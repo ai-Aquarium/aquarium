@@ -59,6 +59,23 @@ self-expire, so often the right fix is to wait.
   may still be reachable via cloud tooling (e.g. Alibaba Cloud Assistant /
   `aliyun ecs RunCommand` — see `PRODUCTION.md`).
 
+## ⚠️ Never describe a UI path or run a box command from memory ⚠️
+
+Before telling a user where to click, **trace the real render chain in
+`agent-home/src`**: which component mounts the surface (grep for orphaned
+components — `board/NeedsYouCard` and `IterationsTab` both existed unmounted),
+which step/tab actually owns the action, and the **literal label string** in
+`src/i18n/messages/en/*.json`. A plausible-sounding click-path that doesn't
+match what renders has repeatedly sent the user hunting for buttons that
+aren't there. If you cannot verify it renders, say so — and offer the API or
+CLI equivalent instead of a guessed UI path.
+
+Same rule for box operations: deploy/ops commands are only the ones
+`production/PRODUCTION.md` documents (it has a per-box cheat sheet — follow
+it verbatim). Never `./deploy-hermes.sh` from a local checkout (the tool
+lives at `/opt/data/deploy-hermes.sh` on each box, needs **root**, and is
+reached over the access method the cheat sheet names for that box).
+
 ## ★ Primary UI = `agent-home` (not the dashboard) ★
 
 **`agent-home/` is THE key, main, user-facing UI of Aquarium.** The
