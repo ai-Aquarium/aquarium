@@ -7,6 +7,7 @@ import { useState, useTransition } from "react";
 
 import { ActionButton } from "@/components/projects/ActionButton";
 import { ActionError } from "@/components/projects/ActionError";
+import { ANSWER_MAX_LEN, unblockPath } from "@/components/projects/CardActions";
 import { useProjectAction } from "@/components/projects/useProjectAction";
 
 import {
@@ -21,6 +22,7 @@ import { BusyRegion } from "@/components/ui/BusyRegion";
 import { Spinner } from "@/components/ui/Spinner";
 import { useServerState } from "@/components/ui/useRefresh";
 import type {
+  ProjectCardDetail,
   ProjectDelivery,
   ProjectRun,
   ProjectRunCard,
@@ -246,8 +248,11 @@ export function RunView({
   const [controlling, setControlling] = useState<RunControl | null>(null);
   const retroAction = useProjectAction();
   const scoreAction = useProjectAction();
+  const waitAction = useProjectAction<ProjectCardDetail>();
+  const [waitAnswer, setWaitAnswer] = useState("");
   const [navigating, startNavigation] = useTransition();
-  const busy = control.busy || retroAction.busy || scoreAction.busy || navigating;
+  const busy =
+    control.busy || retroAction.busy || scoreAction.busy || waitAction.busy || navigating;
   const [budgetGate, setBudgetGate] = useState<string | null>(null);
   const [retroDraft, setRetroDraft] = useState(initial.retro ?? "");
   const [retroSaved, setRetroSaved] = useState(false);
@@ -340,6 +345,29 @@ export function RunView({
   const controlPending = (which: RunControl) =>
     (control.busy || (which === "repeat" && navigating)) && controlling === which;
 
+  /** Answer a waiting card right from the run page — same unblock route the
+   * card page's "Answer the agent" box uses. The reply lands on the card's
+   * thread, the card goes back to ready and a fresh worker picks it up. */
+  const answerWait = (taskId: string) => {
+    if (waitAction.busy) return;
+    const reason = waitAnswer.trim();
+    void waitAction.run(unblockPath(slug, taskId), {
+      body: reason ? { reason } : {},
+      onSuccess: (card) => {
+        setWaitAnswer("");
+        setRun((prev) => ({
+          ...prev,
+          cards: (prev.cards ?? []).map((c) =>
+            c.task_id === card.id ? { ...c, status: card.status } : c,
+          ),
+          waiting_on_you: (prev.waiting_on_you ?? []).filter(
+            (w) => w.task_id !== card.id,
+          ),
+        }));
+      },
+    });
+  };
+
   const deliveries = Array.isArray(run.deliveries) ? run.deliveries : [];
   const cards = run.cards ?? [];
   const blockedTasks = run.blocked_tasks ?? [];
@@ -381,6 +409,9 @@ export function RunView({
     detail?: string;
     href?: string;
     hrefLabel?: string;
+    /** The waiting card can be answered in place (no pending approvals) —
+     * its task id, so the box renders the answer box itself. */
+    answerTaskId?: string;
     /** The successor card(s) a checkpoint hold is keeping in triage —
      * where to actually add answers (Edit card → brief), before tapping
      * Continue below. */
@@ -422,6 +453,10 @@ export function RunView({
           ? `"${humanWait.title ?? humanWait.task_id}" was ${parkedText(humanWait)}. It won't be restarted automatically — review the revised plan, or answer the card and re-run it.`
           : `"${humanWait.title ?? humanWait.task_id}" is waiting on you. This run continues once you answer or unblock it; scheduled runs are skipped until then.`,
         detail: humanWait.reason ?? undefined,
+        answerTaskId:
+          (humanWait.pending_approvals ?? 0) === 0
+            ? humanWait.task_id
+            : undefined,
         href: `/projects/${encodeURIComponent(slug)}/cards/${encodeURIComponent(humanWait.task_id)}`,
         hrefLabel: "Open the card",
       };
@@ -519,14 +554,48 @@ export function RunView({
                     {nextAction.detail}
                   </p>
                 ) : null}
+                {nextAction.answerTaskId ? (
+                  <div
+                    data-component="RunWaitAnswer"
+                    className="mt-2 flex flex-col gap-2"
+                  >
+                    <textarea
+                      value={waitAnswer}
+                      onChange={(e) => setWaitAnswer(e.target.value)}
+                      maxLength={ANSWER_MAX_LEN}
+                      rows={3}
+                      disabled={busy}
+                      placeholder="e.g. paste the Drive link, or the detail it asked for"
+                      className="w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm outline-none focus:border-[var(--color-accent)]"
+                    />
+                    <div>
+                      <ActionButton
+                        busy={waitAction.busy}
+                        pendingLabel="Re-running…"
+                        onClick={() => answerWait(nextAction.answerTaskId!)}
+                        disabled={busy}
+                        className="rounded-lg bg-[var(--color-accent)] px-3 py-1.5 text-xs font-medium text-[var(--color-accent-fg)] disabled:opacity-40"
+                      >
+                        {waitAnswer.trim()
+                          ? "Re-run with my answer"
+                          : "Re-run card"}
+                      </ActionButton>
+                    </div>
+                  </div>
+                ) : null}
                 {nextAction.href ? (
                   <Link
                     href={nextAction.href}
-                    className="mt-1.5 inline-block underline"
+                    className={`mt-2 inline-flex w-fit items-center rounded-lg px-3 py-1.5 text-xs font-medium ${
+                      nextAction.tone === "action"
+                        ? "border border-[var(--color-accent)] text-[var(--color-accent)]"
+                        : "border border-current/40"
+                    }`}
                   >
                     {nextAction.hrefLabel ?? "Open"}
                   </Link>
                 ) : null}
+                <ActionError action={waitAction} className="mt-2 text-xs text-[var(--color-danger)]" />
                 {nextAction.heldCards?.length ? (
                   <div className="mt-1.5">
                     <p className="text-xs">

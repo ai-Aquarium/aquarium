@@ -2554,6 +2554,9 @@ export interface ProjectRunHumanWait {
   block_kind: string;
   /** The card's latest note — what it is asking for. */
   reason: string | null;
+  /** Pending Allow/Deny asks on the card — when non-zero the card page
+   * shows those instead of its answer box, and so does the run page. */
+  pending_approvals?: number;
   /** Parked by the unblock-loop breaker: re-blocked for the same cause
    * until it stopped being retried automatically. */
   parked?: boolean;
