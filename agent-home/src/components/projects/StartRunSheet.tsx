@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { ActionError } from "@/components/projects/ActionError";
@@ -65,6 +66,15 @@ export function StartRunSheet({
       [...project.runs]
         .filter((r) => r.started_at != null)
         .sort((a, b) => b.started_at - a.started_at)[0] ?? null,
+    [project.runs],
+  );
+  // A project holds one open run at a time (the API's RunAlreadyOpen —
+  // `running`/`waiting`). Saying so here beats discovering it on submit.
+  const openRun = useMemo(
+    () =>
+      project.runs.find(
+        (r) => r.status === "running" || r.status === "waiting",
+      ) ?? null,
     [project.runs],
   );
   const newSince = useMemo(() => {
@@ -182,6 +192,23 @@ export function StartRunSheet({
         </div>
 
         <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
+
+        {openRun ? (
+          <div
+            data-component="StartRunInFlight"
+            className="rounded-[var(--radius-md)] border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm"
+          >
+            {openRun.status === "waiting"
+              ? t("startRun.inFlightWaiting", { run: openRun.run_no })
+              : t("startRun.inFlightRunning", { run: openRun.run_no })}{" "}
+            <Link
+              href={`/projects/${encodeURIComponent(project.slug)}/runs/${openRun.run_no}`}
+              className="font-semibold text-[var(--color-accent)]"
+            >
+              {t("startRun.viewRun")}
+            </Link>
+          </div>
+        ) : null}
 
         <Field label={t("startRun.planVersion")}>
           <SelectBox
@@ -339,7 +366,7 @@ export function StartRunSheet({
             <button
               type="button"
               onClick={() => void start()}
-              disabled={action.busy}
+              disabled={action.busy || openRun != null}
               data-action="confirm-start-run"
               data-appmcp-hint="Start the run with the chosen plan version"
               className="rounded-[var(--radius-md)] bg-[var(--color-accent)] px-4 py-2 text-sm font-semibold text-[var(--color-accent-fg)] disabled:opacity-50"

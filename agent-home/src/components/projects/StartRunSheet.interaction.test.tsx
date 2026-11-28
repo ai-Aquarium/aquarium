@@ -173,3 +173,54 @@ describe("StartRunSheet", () => {
     );
   });
 });
+
+
+describe("StartRunSheet — a run already open", () => {
+  it("says the run is in flight, links to it, and disables Start", () => {
+    const posts = stubFetch();
+    render(
+      <StartRunSheet
+        project={project({ runs: [run(1), run(4, { status: "running", ended_at: null })] })}
+        playbook={PLAYBOOK}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(
+      screen.getByText(/Run 4 is still running — finish, continue or cancel it/),
+    ).toBeTruthy();
+    expect(screen.getByText("Open the run").closest("a")?.getAttribute("href")).toBe(
+      `/projects/${SLUG}/runs/4`,
+    );
+    const start = screen.getByText("Start run", { selector: "button" }) as HTMLButtonElement;
+    expect(start.disabled).toBe(true);
+    expect(posts).toHaveLength(0);
+  });
+
+  it("a waiting run gates the same way", () => {
+    render(
+      <StartRunSheet
+        project={project({ runs: [run(4, { status: "waiting", ended_at: null })] })}
+        playbook={PLAYBOOK}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(screen.getByText(/Run 4 is waiting for you/)).toBeTruthy();
+    expect(
+      (screen.getByText("Start run", { selector: "button" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+  });
+
+  it("a finished run does not gate the sheet", () => {
+    render(
+      <StartRunSheet
+        project={project({ runs: [run(4)] })}
+        playbook={PLAYBOOK}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(screen.queryByText(/is still running|is waiting for you/)).toBeNull();
+    expect(
+      (screen.getByText("Start run", { selector: "button" }) as HTMLButtonElement).disabled,
+    ).toBe(false);
+  });
+});

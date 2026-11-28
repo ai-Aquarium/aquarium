@@ -362,7 +362,10 @@
     "newBatchTitle": "Batch title (e.g. Christmas Testing)",
     "newBatchDesc": "Description (optional)",
     "note": "Note for this run",
-    "notePlaceholder": "What should this run know? e.g. which input file is the raw workbook"
+    "notePlaceholder": "What should this run know? e.g. which input file is the raw workbook",
+    "inFlightRunning": "Run {run} is still running — finish, continue or cancel it before starting another.",
+    "inFlightWaiting": "Run {run} is waiting for you — finish, continue or cancel it before starting another.",
+    "viewRun": "Open the run"
   },
   "reqDoc": {
     "title": "Requirements",
