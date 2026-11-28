@@ -39,3 +39,17 @@ look like progress but aren't:
   asserts the payload lists cards in playbook order — 29 run tests pass.
 - 3 new sheet tests (running gates, waiting gates, finished doesn't) —
   6 pass. tsc + eslint clean.
+
+## Follow-up — run note never reached kanban cards (found via run 5)
+
+Run 5's step-1 intake card blocked asking which raw workbook to use even
+though the user had written "use …110426… as the input workbook" in
+"Note for this run". Diagnosis: `project_runs.note` was compiled into the
+guidance block (`### This run only`), but that block only feeds
+**inline-step sessions** — kanban cards get just the step body +
+provenance trailer, so card workers never saw the note.
+
+`instantiate_run_cards` now accepts `run_note` and stamps
+`### This run only` onto every card body (both call sites: run open and
+`move_run_onto_revision`, so re-planned cards keep it too). The existing
+note test now asserts the card-body stamp.

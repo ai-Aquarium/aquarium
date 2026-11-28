@@ -731,6 +731,12 @@ def test_run_note_lands_in_guidance_and_never_leaks(stores):
     assert first["run"]["note"] == "use before-v4.xlsx as the raw workbook"
     assert "### This run only" in first["guidance"]
     assert "use before-v4.xlsx" in first["guidance"]
+    # Kanban workers only see the card body — the note must be stamped
+    # there too, not just in the compiled guidance block (which only
+    # feeds inline-step sessions).
+    with kanban_db.connect_closing() as bconn:
+        for tid in first["cards"].values():
+            assert "use before-v4.xlsx" in kanban_db.get_task(bconn, tid).body
     with projects_db.connect_closing() as conn:
         projects_db.update_project_run(conn, first["run"]["id"], status="done")
     second = _start(project.id)
