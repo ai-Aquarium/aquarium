@@ -362,7 +362,10 @@
     "newBatchTitle": "批次標題（例如：聖誕節測試）",
     "newBatchDesc": "描述（選填）",
     "note": "本次執行備註",
-    "notePlaceholder": "本次執行需要知道什麼？例如：哪個輸入檔是原始工作簿"
+    "notePlaceholder": "本次執行需要知道什麼？例如：哪個輸入檔是原始工作簿",
+    "inFlightRunning": "第 {run} 輪仍在執行 — 請先完成、繼續或取消它，再開始另一輪。",
+    "inFlightWaiting": "第 {run} 輪正在等待你處理 — 請先完成、繼續或取消它，再開始另一輪。",
+    "viewRun": "查看該輪執行"
   },
   "reqDoc": {
     "title": "需求",

@@ -914,6 +914,44 @@ def test_run_cards_carry_step_timing_for_comparison(env):
     assert all(c["completed_at"] is None for c in others)
 
 
+def test_run_detail_lists_cards_in_playbook_order(env):
+    """``project_run_cards`` returns rows by primary key (task id) — an
+    arbitrary order vs the playbook. The run payload must still list the
+    cards by playbook position: consumers number the running card
+    "step N of M" and render the cards in this order."""
+    project = _active_project(env)
+    client, _state = env
+    _save_and_activate_playbook(env, project)
+    client.post(f"/api/registry/projects/{project['slug']}/runs", json={})
+
+    # Scramble the link rows into reverse playbook order so the payload's
+    # ordering is proven, not inherited from an insert order.
+    with projects_db.connect_closing() as conn:
+        run_id = conn.execute(
+            "SELECT id FROM project_runs WHERE project_id = ?",
+            (project["id"],),
+        ).fetchone()["id"]
+        rows = conn.execute(
+            "SELECT task_id, step_key FROM project_run_cards WHERE run_id = ?",
+            (run_id,),
+        ).fetchall()
+        conn.execute(
+            "DELETE FROM project_run_cards WHERE run_id = ?", (run_id,)
+        )
+        for row in reversed(rows):
+            conn.execute(
+                "INSERT INTO project_run_cards (run_id, task_id, step_key) "
+                "VALUES (?, ?, ?)",
+                (run_id, row["task_id"], row["step_key"]),
+            )
+        conn.commit()
+
+    body = client.get(f"/api/registry/projects/{project['slug']}/runs/1").json()
+    assert [c["step_key"] for c in body["cards"]] == [
+        s["key"] for s in STEPS
+    ]
+
+
 def test_run_brief_names_the_playbook_version_its_run_used(env):
     """The project read's recent runs feed the Execution table and the
     per-version score trend: each brief row carries the same

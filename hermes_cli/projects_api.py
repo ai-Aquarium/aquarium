@@ -5098,6 +5098,22 @@ def _run_payload(
     )
     for card in cards:
         card["ref"] = card_refs.get(card["task_id"])
+    # ``project_run_cards`` has no natural order — SQLite returns its rows
+    # by primary key (task id), arbitrary relative to the playbook — yet
+    # consumers number the running card "step N of M" from this list and
+    # show the cards in it. Order by the run's playbook position; cards
+    # without a matching step key (ad-hoc, or a superseded card's leftover)
+    # keep their relative order at the end.
+    if run.get("playbook_rev") is not None:
+        playbook = projects_db.get_playbook(
+            conn, project.id, rev=run["playbook_rev"], include_discarded=True
+        )
+        step_order = {
+            s["key"]: i
+            for i, s in enumerate((playbook or {}).get("steps") or [])
+            if s.get("key")
+        }
+        cards.sort(key=lambda c: step_order.get(c["step_key"], len(step_order)))
     payload = dict(run)
     if run.get("batch_id"):
         payload["batch"] = projects_db.get_iteration_batch(
