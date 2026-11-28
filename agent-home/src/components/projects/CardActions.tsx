@@ -6,7 +6,6 @@ import { ActionButton } from "@/components/projects/ActionButton";
 import { ActionError } from "@/components/projects/ActionError";
 import { useProjectAction } from "@/components/projects/useProjectAction";
 import { BusyRegion } from "@/components/ui/BusyRegion";
-import { useConfirm } from "@/components/ui/useConfirm";
 import type { ProjectCardDetail } from "@/types";
 
 /**
@@ -17,12 +16,8 @@ import type { ProjectCardDetail } from "@/types";
  * no claim (Stop released it), so its way back is **unblock**: the person's
  * answer (if any) lands on the card's thread first, then the card moves to
  * ready and the next worker reads the current brief plus that thread.
- * **Archive** is the way out when the card itself is obsolete — e.g. a stale
- * block nobody should answer: it leaves the board for good and never runs
- * again, so it sits behind a confirm. A running card is stopped first —
- * matching the Move dropdown in Edit card, Archive isn't offered there.
  */
-type Action = "stop" | "reclaim" | "unblock" | "archive";
+type Action = "stop" | "reclaim" | "unblock";
 
 /** Matches `projects_board_api._REASON_MAX_LEN`. */
 export const ANSWER_MAX_LEN = 2_000;
@@ -60,7 +55,6 @@ export function CardActions({
   // One lock for the card: busy from the click until the refreshed page
   // has rendered.
   const action = useProjectAction<ProjectCardDetail>();
-  const confirm = useConfirm();
   const [last, setLast] = useState<Action | null>(null);
   const inFlight = action.busy;
   const busy = inFlight ? last : null;
@@ -71,30 +65,14 @@ export function CardActions({
     onAnswerChange?.(next);
   };
 
-  if (status === "archived") {
+  if (status !== "running" && status !== "ready" && status !== "blocked" && !parked) {
     return null;
   }
 
-  const act = async (next: Action) => {
+  const act = (next: Action) => {
     if (inFlight) return;
-    const base = `/api/projects/${encodeURIComponent(slug)}/cards/${encodeURIComponent(taskId)}`;
-    if (next === "archive") {
-      const yes = await confirm.ask({
-        title: "Archive this card?",
-        body: "It leaves the board and won't run again — its history stays on this page. Any pending asks die with it.",
-        confirmLabel: "Archive",
-        tone: "danger",
-      });
-      if (!yes || inFlight) return;
-      setLast(next);
-      void action.run(base, {
-        method: "PATCH",
-        body: { status: "archived" },
-        onSuccess: (card) => onUpdated?.(card),
-      });
-      return;
-    }
     setLast(next);
+    const base = `/api/projects/${encodeURIComponent(slug)}/cards/${encodeURIComponent(taskId)}`;
     if (next !== "unblock") {
       void action.run(`${base}/${next}`);
       return;
@@ -172,21 +150,7 @@ export function CardActions({
           </div>
         </BusyRegion>
       ) : null}
-      {status !== "running" ? (
-        <BusyRegion busy={busy === "archive"} label="Archiving…" className="ml-auto">
-          <ActionButton
-            busy={busy === "archive"}
-            pendingLabel="Archiving…"
-            onClick={() => void act("archive")}
-            disabled={inFlight}
-            className="rounded-lg px-2 py-1.5 text-xs text-[var(--color-muted)] hover:text-[var(--color-danger)] disabled:opacity-40"
-          >
-            Archive
-          </ActionButton>
-        </BusyRegion>
-      ) : null}
       <ActionError action={action} className="flex w-full flex-wrap items-center gap-2 text-xs text-[var(--color-danger)]" />
-      {confirm.dialog}
     </div>
   );
 }
