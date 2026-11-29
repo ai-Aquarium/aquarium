@@ -8,9 +8,9 @@ import type { AgentSettingsResponse } from "@/types";
 
 /**
  * The agent iteration budget (`agent.max_turns`): how many model calls one
- * session — a chat, a cron job, a project card — may make before it stops
- * mid-task. A session reads it when it starts, so the section says an edit
- * reaches the next session rather than implying it is live.
+ * agent run — a chat message, a cron job, a project card — may make before it
+ * stops mid-task. A run reads it when it starts, so the section says an edit
+ * reaches the next run rather than implying it is live.
  *
  * Arrives as a prop from the server-rendered page, like the entity goal.
  */
@@ -34,6 +34,10 @@ export function AgentSettingsSection({
     parsed >= current.min &&
     parsed <= current.max;
   const locked = readOnly || current?.managed === true;
+  const invalidMessage =
+    current !== null && !locked && !valid
+      ? `Enter a whole number from ${current.min} to ${current.max}.`
+      : null;
 
   async function save() {
     if (!valid || saving) return;
@@ -94,6 +98,8 @@ export function AgentSettingsSection({
                   setSaved(false);
                 }}
                 aria-label="Iteration limit"
+                aria-invalid={invalidMessage !== null}
+                aria-describedby={invalidMessage ? "iteration-limit-error" : undefined}
                 className="w-32 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm text-[var(--color-fg)]"
               />
               <span className="text-xs text-[var(--color-muted)]">
@@ -101,6 +107,11 @@ export function AgentSettingsSection({
                 {current.max}
               </span>
             </div>
+            {invalidMessage ? (
+              <p id="iteration-limit-error" role="alert" className="text-xs text-red-300">
+                {invalidMessage}
+              </p>
+            ) : null}
             {current.managed ? (
               <p className="text-xs text-[var(--color-muted)]">
                 This limit is set by your administrator and cannot be changed here.
@@ -130,7 +141,7 @@ export function AgentSettingsSection({
                 </button>
                 {saved ? (
                   <span className="text-xs text-[var(--color-muted)]">
-                    Saved. New sessions will use {current.max_turns}.
+                    Saved. The next run will use {current.max_turns}.
                   </span>
                 ) : null}
               </div>
