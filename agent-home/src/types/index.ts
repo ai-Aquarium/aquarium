@@ -3317,8 +3317,15 @@ export interface ModelProviderOption {
   authenticated?: boolean;
   auth_type?: string;
   key_env?: string | null;
-  /** Env var for a required companion endpoint URL (e.g. Azure Foundry). */
+  /** Env var for a companion endpoint URL — emitted for every provider that
+   * declares one, even with a default endpoint, so regional endpoints and
+   * subscription-plan variants stay configurable without editing .env. */
   base_url_env?: string | null;
+  /** True only when a key alone can't activate the provider (no default
+   * endpoint, e.g. Azure Foundry). False = endpoint field is optional. */
+  endpoint_required?: boolean;
+  /** The endpoint the provider will actually hit (env override → default). */
+  effective_base_url?: string | null;
   warning?: string | null;
 }
 
