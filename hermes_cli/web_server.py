@@ -279,6 +279,7 @@ from hermes_cli.todos_api import router as _todos_router  # noqa: E402
 from hermes_cli.credentials_api import router as _credentials_router  # noqa: E402
 from hermes_cli.email_accounts_api import router as _email_accounts_router  # noqa: E402
 from hermes_cli.goals_api import router as _goals_router  # noqa: E402
+from hermes_cli.agent_settings_api import router as _agent_settings_router  # noqa: E402
 from hermes_cli.projects_api import router as _projects_router  # noqa: E402
 
 app.include_router(_memory_oauth_router)
@@ -289,6 +290,7 @@ app.include_router(_todos_router)
 app.include_router(_credentials_router)
 app.include_router(_email_accounts_router)
 app.include_router(_goals_router)
+app.include_router(_agent_settings_router)
 app.include_router(_projects_router)
 
 # ---------------------------------------------------------------------------

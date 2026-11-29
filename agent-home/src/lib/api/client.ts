@@ -17,6 +17,7 @@ import "server-only";
 import { hermesApiBaseUrl } from "@/lib/env";
 import type {
   AgentAttachmentPayload,
+  AgentSettingsResponse,
   CapacityResponse,
   ChangeOpResponse,
   ChangesResponse,
@@ -1296,6 +1297,21 @@ export class HermesApiClient {
     description?: string;
   }): Promise<EntityGoalResponse> {
     return this.request("/api/registry/goals/entity", {
+      method: "PATCH",
+      json: payload,
+    });
+  }
+
+  /** The agent iteration budget (`agent.max_turns`) and its bounds. */
+  async agentSettings(): Promise<AgentSettingsResponse> {
+    return this.request("/api/registry/agent-settings");
+  }
+
+  /** Change the iteration budget. Owner only, and effective in the next session. */
+  async updateAgentSettings(payload: {
+    max_turns: number;
+  }): Promise<AgentSettingsResponse> {
+    return this.request("/api/registry/agent-settings", {
       method: "PATCH",
       json: payload,
     });

@@ -2,12 +2,13 @@
 
 import { useEffect, useState } from "react";
 
+import { AgentSettingsSection } from "@/components/settings/AgentSettingsSection";
 import { EntityGoalSection } from "@/components/settings/EntityGoalSection";
 import { PushEnroll } from "@/components/push/PushEnroll";
 import { ConnectedAccounts } from "@/components/settings/ConnectedAccounts";
 import { BusyRegion } from "@/components/ui/BusyRegion";
 import { Spinner } from "@/components/ui/Spinner";
-import type { EntityGoal, SessionTag } from "@/types";
+import type { AgentSettingsResponse, EntityGoal, SessionTag } from "@/types";
 import {
   applyTheme,
   DEFAULT_THEME,
@@ -41,14 +42,17 @@ const TAG_DOT: Record<string, string> = {
  * The Settings page body. Currently provides:
  * - A UI theme selector (applies immediately, persists in localStorage).
  * - The entity goal — what the whole system is for (owner-editable).
+ * - The agent iteration limit (`agent.max_turns`, owner-editable).
  * - A Tags management section (create / list / delete tags).
  */
 export function SettingsView({
   entityGoal = null,
   entityGoalReadOnly = false,
+  agentSettings = null,
 }: {
   entityGoal?: EntityGoal | null;
   entityGoalReadOnly?: boolean;
+  agentSettings?: AgentSettingsResponse | null;
 } = {}) {
   const [theme, setTheme] = usePersistentState<ThemeId>(
     THEME_STORAGE_KEY,
@@ -115,6 +119,11 @@ export function SettingsView({
       <ConnectedAccounts />
 
       <EntityGoalSection goal={entityGoal} readOnly={entityGoalReadOnly} />
+
+      <AgentSettingsSection
+        settings={agentSettings}
+        readOnly={entityGoalReadOnly}
+      />
 
       <TagsSection />
     </div>
