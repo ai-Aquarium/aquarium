@@ -60,7 +60,7 @@ async def test_reads_the_configured_budget_and_the_default(home, monkeypatch) ->
     from hermes_cli.config import DEFAULT_CONFIG
 
     assert payload["default_max_turns"] == DEFAULT_CONFIG["agent"]["max_turns"]
-    assert payload["effective"] == "next_session"
+    assert payload["effective"] == "next_run"
 
 
 @pytest.mark.asyncio
@@ -108,3 +108,32 @@ async def test_a_managed_budget_is_refused(home, monkeypatch) -> None:
     with pytest.raises(HTTPException) as excinfo:
         await agent_settings_api.update_agent_settings(_Request({"max_turns": 500}))
     assert excinfo.value.status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_an_unreadable_config_is_refused_not_overwritten(home, monkeypatch) -> None:
+    _bind(monkeypatch, OWNER)
+    broken = "model: {default: keep-me\nagent: [\n"
+    (home / "config.yaml").write_text(broken)
+    with pytest.raises(HTTPException) as exc:
+        await agent_settings_api.update_agent_settings(_Request({"max_turns": 500}))
+    assert exc.value.status_code == 409
+    assert (home / "config.yaml").read_text() == broken
+
+
+@pytest.mark.asyncio
+async def test_other_managed_keys_keep_their_user_values(home, monkeypatch) -> None:
+    _bind(monkeypatch, OWNER)
+    (home / "config.yaml").write_text(
+        yaml.safe_dump({"model": {"default": "keep-me"}, "agent": {"max_turns": 90}})
+    )
+    from hermes_cli import managed_scope
+
+    monkeypatch.setattr(managed_scope, "managed_config_keys", lambda: {"model.default"})
+    monkeypatch.setattr(
+        managed_scope, "is_key_managed", lambda key: key == "model.default"
+    )
+    await agent_settings_api.update_agent_settings(_Request({"max_turns": 500}))
+    on_disk = _on_disk(home)
+    assert on_disk["agent"]["max_turns"] == 500
+    assert on_disk["model"]["default"] == "keep-me"
