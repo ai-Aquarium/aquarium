@@ -33,6 +33,7 @@ Substrate facts (verified May 2026):
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, replace
 from typing import Optional
 
@@ -295,8 +296,25 @@ def _append_unconfigured_rows(rows: list[dict], ctx: ConfigContext) -> list[dict
     return extras
 
 
-def _provider_auth_hints(slug: str) -> tuple[str, str, str]:
-    """Return ``(auth_type, key_env, base_url_env)`` for a provider slug.
+def _provider_auth_hints(slug: str) -> dict:
+    """Return the picker's setup hints for a provider slug.
+
+    Keys:
+
+    * ``auth_type`` — ``api_key`` / ``oauth_*`` / etc.
+    * ``key_env`` — env var the picker writes for the API key.
+    * ``base_url_env`` — the provider's endpoint-override env var, non-empty
+      whenever one is declared — including providers that already have a
+      default endpoint. Regional endpoints, subscription-plan variants
+      (e.g. a token-plan URL under ``DASHSCOPE_BASE_URL``) and proxies must
+      stay UI-configurable without hand-editing ``.env``; the field only
+      surfaced before when the provider had NO default, which made every
+      other provider's endpoint unreachable from the UI.
+    * ``endpoint_required`` — True only when a key alone can't activate the
+      provider (no default endpoint, e.g. Azure Foundry). When False the
+      endpoint field is optional and the picker shows the default.
+    * ``effective_base_url`` — the endpoint the provider will actually hit:
+      the live env override when set, else the built-in default.
 
     ``PROVIDER_REGISTRY`` covers the built-ins; the plugin catalog fills the
     gap for providers the registry deliberately skips — ``openrouter`` and
@@ -304,22 +322,24 @@ def _provider_auth_hints(slug: str) -> tuple[str, str, str]:
     the registry even though their plugin profiles carry the ``env_vars``
     the picker needs to render a key field. Without this fallback those
     providers surfaced as keyless skeletons with no way to paste a key.
-
-    ``base_url_env`` is non-empty only when the provider has no default
-    endpoint URL (e.g. Azure Foundry) — a key alone can't activate it, so
-    the picker must collect the endpoint URL alongside the key.
     """
     from hermes_cli.auth import PROVIDER_REGISTRY
 
     cfg = PROVIDER_REGISTRY.get(slug)
     if cfg is not None:
         key_env = cfg.api_key_env_vars[0] if cfg.api_key_env_vars else ""
-        base_url_env = (
-            cfg.base_url_env_var
-            if cfg.auth_type == "api_key" and cfg.base_url_env_var and not cfg.inference_base_url
-            else ""
-        )
-        return cfg.auth_type, key_env, base_url_env
+        url_var = cfg.base_url_env_var if cfg.auth_type == "api_key" else ""
+        return {
+            "auth_type": cfg.auth_type,
+            "key_env": key_env,
+            "base_url_env": url_var,
+            "endpoint_required": bool(url_var and not cfg.inference_base_url),
+            "effective_base_url": (
+                (os.environ.get(url_var, "") or cfg.inference_base_url)
+                if url_var
+                else (cfg.inference_base_url or "")
+            ),
+        }
     try:
         from providers import get_provider_profile
 
@@ -327,7 +347,13 @@ def _provider_auth_hints(slug: str) -> tuple[str, str, str]:
     except Exception:
         profile = None
     if profile is None:
-        return "api_key", "", ""
+        return {
+            "auth_type": "api_key",
+            "key_env": "",
+            "base_url_env": "",
+            "endpoint_required": False,
+            "effective_base_url": "",
+        }
     key_vars = [
         v for v in profile.env_vars
         if not v.endswith("_BASE_URL") and not v.endswith("_URL")
@@ -336,8 +362,17 @@ def _provider_auth_hints(slug: str) -> tuple[str, str, str]:
         v for v in profile.env_vars
         if v.endswith("_BASE_URL") or v.endswith("_URL")
     ]
-    base_url_env = url_vars[0] if url_vars and not profile.base_url else ""
-    return profile.auth_type or "api_key", (key_vars or [""])[0], base_url_env
+    url_var = url_vars[0] if url_vars else ""
+    default_url = getattr(profile, "base_url", "") or ""
+    return {
+        "auth_type": profile.auth_type or "api_key",
+        "key_env": (key_vars or [""])[0],
+        "base_url_env": url_var,
+        "endpoint_required": bool(url_var and not default_url),
+        "effective_base_url": (
+            (os.environ.get(url_var, "") or default_url) if url_var else default_url
+        ),
+    }
 
 
 def _apply_picker_hints(rows: list[dict]) -> None:
@@ -353,11 +388,24 @@ def _apply_picker_hints(rows: list[dict]) -> None:
     offer Disconnect and user-defined skeletons, which previously fell
     through to a "configure elsewhere" dead end with no key field.
     """
+    from hermes_cli.models import _PROVIDER_LABELS
+
     for row in rows:
-        auth_type, key_env, base_url_env = _provider_auth_hints(row["slug"])
-        row.setdefault("auth_type", auth_type)
-        row.setdefault("key_env", key_env)
-        row.setdefault("base_url_env", base_url_env)
+        hints = _provider_auth_hints(row["slug"])
+        for key in (
+            "auth_type", "key_env", "base_url_env",
+            "endpoint_required", "effective_base_url",
+        ):
+            row.setdefault(key, hints[key])
+        # One canonical display name per provider, independent of auth
+        # state — the authenticated rows take their name from models.dev
+        # ("Alibaba") while the unconfigured skeletons take the registry
+        # label ("Qwen Cloud"), so the same provider appeared under two
+        # names depending on whether a key was saved. User-defined rows
+        # (config ``providers:`` / ``custom_providers:``) keep the name
+        # their owner gave them.
+        if not row.get("is_user_defined") and row["slug"] in _PROVIDER_LABELS:
+            row["name"] = _PROVIDER_LABELS[row["slug"]]
         if "authenticated" in row:
             continue
         # Distinguish authenticated rows (returned by
@@ -370,9 +418,9 @@ def _apply_picker_hints(rows: list[dict]) -> None:
         if row["authenticated"]:
             continue
         row["warning"] = (
-            f"paste {key_env} to activate"
-            if auth_type == "api_key" and key_env
-            else f"run `hermes model` to configure ({auth_type})"
+            f"paste {hints['key_env']} to activate"
+            if hints["auth_type"] == "api_key" and hints["key_env"]
+            else f"run `hermes model` to configure ({hints['auth_type']})"
         )
 
 

@@ -400,7 +400,7 @@ def test_picker_hints_plugin_fallback_for_registry_skipped_provider():
 def test_picker_hints_base_url_env_for_endpointless_provider():
     """azure-foundry has no default inference URL — a key alone can't
     activate it, so the row must carry base_url_env for the picker to
-    collect the endpoint alongside the key."""
+    collect the endpoint alongside the key, flagged required."""
     rows = []
     ctx = _empty_ctx()
     with _list_auth_returning(rows):
@@ -412,11 +412,81 @@ def test_picker_hints_base_url_env_for_endpointless_provider():
     )
     assert azure["key_env"] == "AZURE_FOUNDRY_API_KEY"
     assert azure["base_url_env"] == "AZURE_FOUNDRY_BASE_URL"
-    # Providers with a default endpoint emit no base_url_env hint.
-    anthropic = next(
-        r for r in payload["providers"] if r["slug"] == "anthropic"
+    assert azure["endpoint_required"] is True
+
+
+def test_picker_hints_endpoint_overridable_when_default_exists():
+    """A provider WITH a default endpoint still emits its override env var
+    (endpoint_required=False) — regional endpoints, subscription-plan
+    variants and proxies must stay UI-configurable without editing .env.
+    This is the Alibaba token-plan case: DASHSCOPE_BASE_URL redirects the
+    same provider at a different endpoint."""
+    rows = []
+    ctx = _empty_ctx()
+    with _list_auth_returning(rows):
+        payload = build_models_payload(
+            ctx, include_unconfigured=True, picker_hints=True,
+        )
+    alibaba = next(
+        r for r in payload["providers"] if r["slug"] == "alibaba"
     )
-    assert anthropic["base_url_env"] == ""
+    assert alibaba["base_url_env"] == "DASHSCOPE_BASE_URL"
+    assert alibaba["endpoint_required"] is False
+    assert alibaba["effective_base_url"] == (
+        "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
+    )
+
+
+def test_picker_hints_effective_base_url_reflects_env_override(monkeypatch):
+    """effective_base_url reports the live endpoint — env override first,
+    built-in default second — so the picker shows where calls will land."""
+    monkeypatch.setenv(
+        "DASHSCOPE_BASE_URL",
+        "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1",
+    )
+    rows = []
+    ctx = _empty_ctx()
+    with _list_auth_returning(rows):
+        payload = build_models_payload(
+            ctx, include_unconfigured=True, picker_hints=True,
+        )
+    alibaba = next(
+        r for r in payload["providers"] if r["slug"] == "alibaba"
+    )
+    assert alibaba["effective_base_url"].startswith(
+        "https://token-plan.ap-southeast-1.maas.aliyuncs.com"
+    )
+
+
+def test_picker_hints_one_canonical_name_per_provider():
+    """A provider's display name must not change when a key is saved —
+    authenticated rows (models.dev name) and skeleton rows (registry
+    label) normalize to the same canonical label. User-defined rows keep
+    their owner's name."""
+    authed = [
+        {"slug": "alibaba", "name": "Alibaba", "models": ["qwen3.7-max"],
+         "total_models": 1, "is_current": False, "is_user_defined": False,
+         "source": "built-in"},
+        {"slug": "alibaba", "name": "My DashScope", "models": ["m1"],
+         "total_models": 1, "is_current": False, "is_user_defined": True,
+         "source": "user"},
+    ]
+    ctx = _empty_ctx()
+    with _list_auth_returning(authed):
+        payload = build_models_payload(
+            ctx, include_unconfigured=True, picker_hints=True,
+        )
+    canon = [
+        r for r in payload["providers"]
+        if r["slug"] == "alibaba" and not r.get("is_user_defined")
+    ]
+    # Authenticated + (no skeleton needed — slug is present) share one name.
+    assert {r["name"] for r in canon} == {"Alibaba Cloud (DashScope)"}
+    # A user-defined row keeps its own label even on a canonical slug.
+    user_row = next(
+        r for r in payload["providers"] if r.get("is_user_defined")
+    )
+    assert user_row["name"] == "My DashScope"
 
 
 def test_picker_hints_authenticated_rows_carry_auth_metadata():

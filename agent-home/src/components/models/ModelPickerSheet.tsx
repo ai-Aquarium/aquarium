@@ -173,7 +173,12 @@ export function ModelPickerSheet({
   const isCustomEndpoint = providerSlug === CUSTOM_PROVIDER;
   const authenticated = provider?.authenticated === true;
   const keyBased = provider?.auth_type === "api_key" && !!provider?.key_env;
-  const needsEndpoint = !!provider?.base_url_env;
+  /** Any provider that declares an endpoint env var gets the field —
+   * required only when there's no built-in default (endpoint_required),
+   * optional otherwise so plan variants/regional endpoints/proxies stay
+   * configurable without editing .env. */
+  const hasEndpointSlot = !!provider?.base_url_env;
+  const endpointRequired = provider?.endpoint_required === true;
 
   async function saveFallback(model: string) {
     if (!provider || slot.kind !== "fallback") return;
@@ -304,9 +309,10 @@ export function ModelPickerSheet({
 
   async function saveKey() {
     if (!provider?.key_env || busy) return;
-    // Only first-time connect must supply the endpoint URL — when changing
-    // the key on an already-connected provider the env var is on disk.
-    if (!authenticated && needsEndpoint && !endpointUrl.trim()) {
+    // Only first-time connect must supply the endpoint URL when the
+    // provider has no default — when changing the key on an already-
+    // connected provider the env var is on disk either way.
+    if (!authenticated && endpointRequired && !endpointUrl.trim()) {
       setNote(`${provider.name} needs its endpoint URL too.`);
       return;
     }
@@ -322,7 +328,7 @@ export function ModelPickerSheet({
               key: provider.key_env,
               value: keyValue,
               extra_env:
-                needsEndpoint && endpointUrl.trim()
+                hasEndpointSlot && endpointUrl.trim()
                   ? { [provider.base_url_env as string]: endpointUrl.trim() }
                   : undefined,
             },
@@ -607,15 +613,27 @@ export function ModelPickerSheet({
                   isn&apos;t connected yet. Paste its API key — it&apos;s
                   validated, then stored in Hermes&apos; .env.
                 </p>
-                {needsEndpoint ? (
-                  <input
-                    type="url"
-                    value={endpointUrl}
-                    onChange={(e) => setEndpointUrl(e.target.value)}
-                    placeholder={`Endpoint URL (${provider.base_url_env})`}
-                    autoComplete="off"
-                    className="mb-2 w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2.5 font-mono text-xs"
-                  />
+                {hasEndpointSlot ? (
+                  <>
+                    <input
+                      type="url"
+                      value={endpointUrl}
+                      onChange={(e) => setEndpointUrl(e.target.value)}
+                      placeholder={
+                        endpointRequired
+                          ? `Endpoint URL (${provider.base_url_env})`
+                          : `Endpoint URL — optional (${provider.base_url_env})`
+                      }
+                      autoComplete="off"
+                      className="mb-2 w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2.5 font-mono text-xs"
+                    />
+                    {!endpointRequired && provider.effective_base_url ? (
+                      <p className="-mt-1 mb-2 text-[11px] text-[var(--color-muted)]">
+                        Leave empty for the default endpoint:{" "}
+                        {provider.effective_base_url}
+                      </p>
+                    ) : null}
+                  </>
                 ) : null}
                 <input
                   type="password"

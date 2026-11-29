@@ -272,6 +272,7 @@ describe("ModelPickerSheet", () => {
           auth_type: "api_key",
           key_env: "AZURE_FOUNDRY_API_KEY",
           base_url_env: "AZURE_FOUNDRY_BASE_URL",
+          endpoint_required: true,
         },
       ],
     };
@@ -310,6 +311,128 @@ describe("ModelPickerSheet", () => {
       value: "az-key",
       extra_env: { AZURE_FOUNDRY_BASE_URL: "https://acct.openai.azure.com/v1" },
     });
+  });
+
+  it("offers an optional endpoint override for providers with a default", async () => {
+    // A token-plan / regional / proxy key needs a different endpoint under
+    // the same provider — the field must be reachable without editing .env.
+    const alibabaOptions = {
+      ...OPTIONS,
+      providers: OPTIONS.providers.map((p) =>
+        p.slug === "alibaba"
+          ? {
+              slug: "alibaba",
+              name: "Alibaba Cloud (DashScope)",
+              models: [],
+              authenticated: false,
+              auth_type: "api_key",
+              key_env: "DASHSCOPE_API_KEY",
+              base_url_env: "DASHSCOPE_BASE_URL",
+              endpoint_required: false,
+              effective_base_url:
+                "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+            }
+          : p,
+      ),
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(200, alibabaOptions))
+      .mockResolvedValueOnce(jsonResponse(200, { ok: true, verified: false }))
+      .mockResolvedValueOnce(jsonResponse(200, OPTIONS));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { findByPlaceholderText, findByText, container } = renderSheet();
+    await findByText("Alibaba Cloud (DashScope) — not connected");
+    fireEvent.change(container.querySelector("select")!, {
+      target: { value: "alibaba" },
+    });
+
+    // Optional field renders with the default shown — key alone can save.
+    fireEvent.change(
+      await findByPlaceholderText(
+        "Endpoint URL — optional (DASHSCOPE_BASE_URL)",
+      ),
+      {
+        target: {
+          value:
+            "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1",
+        },
+      },
+    );
+    fireEvent.change(await findByPlaceholderText("DASHSCOPE_API_KEY"), {
+      target: { value: "ds-key" },
+    });
+    fireEvent.click(await findByText("Save key"));
+
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/models/provider-key",
+        expect.objectContaining({ method: "POST" }),
+      ),
+    );
+    const keyCall = JSON.parse(
+      (fetchMock.mock.calls[1][1] as RequestInit).body as string,
+    ) as { key: string; value: string; extra_env: Record<string, string> };
+    expect(keyCall).toEqual({
+      key: "DASHSCOPE_API_KEY",
+      value: "ds-key",
+      extra_env: {
+        DASHSCOPE_BASE_URL:
+          "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1",
+      },
+    });
+  });
+
+  it("saves an optional-endpoint provider with no override given", async () => {
+    const alibabaOptions = {
+      ...OPTIONS,
+      providers: OPTIONS.providers.map((p) =>
+        p.slug === "alibaba"
+          ? {
+              slug: "alibaba",
+              name: "Alibaba Cloud (DashScope)",
+              models: [],
+              authenticated: false,
+              auth_type: "api_key",
+              key_env: "DASHSCOPE_API_KEY",
+              base_url_env: "DASHSCOPE_BASE_URL",
+              endpoint_required: false,
+              effective_base_url:
+                "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+            }
+          : p,
+      ),
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(200, alibabaOptions))
+      .mockResolvedValueOnce(jsonResponse(200, { ok: true, verified: false }))
+      .mockResolvedValueOnce(jsonResponse(200, OPTIONS));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { findByPlaceholderText, findByText, container } = renderSheet();
+    await findByText("Alibaba Cloud (DashScope) — not connected");
+    fireEvent.change(container.querySelector("select")!, {
+      target: { value: "alibaba" },
+    });
+    // Endpoint left empty → no extra_env companion write, key saves alone.
+    fireEvent.change(await findByPlaceholderText("DASHSCOPE_API_KEY"), {
+      target: { value: "ds-key" },
+    });
+    fireEvent.click(await findByText("Save key"));
+
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/models/provider-key",
+        expect.objectContaining({ method: "POST" }),
+      ),
+    );
+    const keyCall = JSON.parse(
+      (fetchMock.mock.calls[1][1] as RequestInit).body as string,
+    ) as { key: string; value: string; extra_env?: unknown };
+    expect(keyCall.key).toBe("DASHSCOPE_API_KEY");
+    expect(keyCall.extra_env).toBeUndefined();
   });
 
   it("offers a retry when the initial options load fails", async () => {
