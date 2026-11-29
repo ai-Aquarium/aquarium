@@ -846,6 +846,65 @@ def test_detect_crashed_workers_skips_freshly_claimed_tasks(
         assert tid in crashed, "should reclaim task past grace period"
 
 
+def test_detect_crashed_workers_provider_wall_blocks_with_reason(
+    kanban_home, monkeypatch,
+):
+    """A clean-exit worker whose log shows a billing wall is NOT a protocol
+    violation — the card blocks with kind=capability and the real reason
+    (no failure counted, latest summary carries the actionable text)."""
+    import hermes_cli.kanban_db as _kb
+
+    monkeypatch.setattr(_kb, "_pid_alive", lambda _pid: False)
+
+    with kb.connect() as conn:
+        host = _kb._claimer_id().split(":", 1)[0]
+        walled = kb.create_task(conn, title="wall test", assignee="a")
+        clean = kb.create_task(conn, title="clean-exit test", assignee="a")
+        conn.execute(
+            "UPDATE tasks SET status='running', worker_pid=?, claim_lock=? WHERE id=?",
+            (91000, f"{host}:w", walled),
+        )
+        conn.execute(
+            "UPDATE tasks SET status='running', worker_pid=?, claim_lock=? WHERE id=?",
+            (91001, f"{host}:w", clean),
+        )
+        conn.commit()
+
+        # Reap registry: both exited cleanly (WIFEXITED, status 0).
+        _kb._record_worker_exit(91000, 0)
+        _kb._record_worker_exit(91001, 0)
+
+        # Only the walled task's log shows the CLI's billing-abort lines.
+        log_dir = _kb.worker_logs_dir()
+        log_dir.mkdir(parents=True, exist_ok=True)
+        (log_dir / f"{walled}.log").write_text(
+            "⚠️  API call failed: APIStatusError HTTP 402\n"
+            "📝 Error: HTTP 402: Insufficient Balance\n"
+            "💡 deepseek reported that billing, credits, or account "
+            "entitlement is exhausted\n"
+        )
+
+        crashed = kb.detect_crashed_workers(conn)
+
+        # The provider-wall task is not a crash and counts no failure —
+        # it routed straight to blocked(kind=capability) via block_task.
+        assert walled not in crashed
+        assert walled in _kb.detect_crashed_workers._last_provider_walled
+        task = kb.get_task(conn, walled)
+        assert task.status == "blocked"
+        assert task.block_kind == "capability"
+        assert task.consecutive_failures == 0
+        summary = kb.latest_summary(conn, walled) or ""
+        assert "credit" in summary.lower()
+
+        # The clean-exit without a wall in its log stays a protocol
+        # violation — crashed, breaker tripped at limit 1.
+        assert clean in crashed
+        task2 = kb.get_task(conn, clean)
+        assert task2.status == "blocked"
+        assert task2.block_kind != "capability"
+
+
 def test_detect_crashed_workers_grace_period_env_override(
     kanban_home, monkeypatch,
 ):

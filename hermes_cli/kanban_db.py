@@ -6525,6 +6525,70 @@ _RESPAWN_BLOCKER_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Fatal provider-wall signatures in a worker's session log. A worker that
+# clean-exits (rc=0) without calling kanban_complete/kanban_block is
+# normally a protocol violation — but when its log shows the CLI's own
+# fatal-abort lines for an exhausted balance or a rejected credential,
+# the card should block with the real reason instead of counting a
+# phantom crash. Phrases match what the conversation loop prints on a
+# non-retryable abort, kept specific so stray numbers in tool output
+# (a fetched page's "HTTP 403") can't false-positive.
+_WORKER_BILLING_LOG_RE = re.compile(
+    r"insufficient balance|insufficient credits|payment required|"
+    r"credits? (?:have been )?exhausted|out of (?:funds|credits)|"
+    r"billing, credits, or account entitlement is exhausted|"
+    r"http 402|add credits or update billing",
+    re.IGNORECASE,
+)
+_WORKER_AUTH_LOG_RE = re.compile(
+    r"api key was rejected|oauth token was rejected|token was rejected|"
+    r"authentication failed|re-authenticate",
+    re.IGNORECASE,
+)
+_WORKER_PROVIDER_WALL_TAIL_BYTES = 32768
+
+
+def _detect_worker_provider_wall(
+    task_id: str, board: Optional[str] = None,
+) -> Optional[dict]:
+    """Scan the dead worker's session-log tail for a fatal provider wall —
+    billing/credit exhaustion or a rejected credential — the reason a
+    clean-exit worker died before it could call ``kanban_block``.
+
+    Returns ``{"kind": "billing"|"auth", "reason": <human sentence>}`` or
+    None when the tail shows no provider wall (a real protocol violation).
+    """
+    try:
+        log = worker_logs_dir(board) / f"{task_id}.log"
+        with log.open("rb") as fh:
+            fh.seek(0, 2)
+            size = fh.tell()
+            fh.seek(max(0, size - _WORKER_PROVIDER_WALL_TAIL_BYTES))
+            tail = fh.read().decode("utf-8", errors="replace")
+    except OSError:
+        return None
+    if _WORKER_BILLING_LOG_RE.search(tail):
+        return {
+            "kind": "billing",
+            "reason": (
+                "The model provider refused every call — the account is "
+                "out of credit/balance. Top up the provider account or "
+                "switch the card's profile to a provider with credit, "
+                "then unblock this card."
+            ),
+        }
+    if _WORKER_AUTH_LOG_RE.search(tail):
+        return {
+            "kind": "auth",
+            "reason": (
+                "The model provider rejected the credential. "
+                "Re-authenticate it or switch the card's profile to a "
+                "working provider, then unblock this card."
+            ),
+        }
+    return None
+
+
 # Within this window a completed run counts as "recent proof"; don't re-spawn.
 _RESPAWN_GUARD_SUCCESS_WINDOW = 3600  # 1 hour
 
@@ -6599,6 +6663,12 @@ class DispatchResult:
     (EX_TEMPFAIL sentinel exit) and were released back to ``ready`` WITHOUT
     counting a failure. These never trip the circuit breaker — a long quota
     window just makes the task bounce cheaply until the window clears."""
+    provider_walled: list[str] = field(default_factory=list)
+    """Task ids whose workers exited cleanly (rc=0) but whose log tail
+    showed a fatal provider wall — billing/credit exhaustion or a rejected
+    credential. Routed ready → ``blocked`` (kind=capability) with the real
+    reason on the card, NOT counted as crashes or task failures. A human
+    has to fix the account before the card can run again."""
     auto_retried: list[str] = field(default_factory=list)
     """Task ids unblocked because their ``retry_at`` timer
     (``block_task(..., retry_after_seconds=...)``) passed — see
@@ -7209,7 +7279,9 @@ def _error_fingerprint(error_text: str) -> str:
     return fp.lower().strip()
 
 
-def detect_crashed_workers(conn: sqlite3.Connection) -> list[str]:
+def detect_crashed_workers(
+    conn: sqlite3.Connection, board: Optional[str] = None,
+) -> list[str]:
     """Reclaim ``running`` tasks whose worker PID is no longer alive.
 
     Appends a ``crashed`` event and drops the task back to ``ready``.
@@ -7239,6 +7311,10 @@ def detect_crashed_workers(conn: sqlite3.Connection) -> list[str]:
     """
     crashed: list[str] = []
     rate_limited: list[str] = []
+    # ``(task_id, reason)`` — workers that died on a provider billing/auth
+    # wall; released to ``ready`` in the txn, then routed ready → blocked
+    # via ``block_task`` after it so the capability kind + real reason land.
+    provider_walled: list[tuple[str, str]] = []
     # Per-crash details collected inside the main txn, used after it
     # closes to run ``_record_task_failure`` (which needs its own
     # write_txn so can't nest). ``protocol_violation`` flags the
@@ -7271,7 +7347,37 @@ def detect_crashed_workers(conn: sqlite3.Connection) -> list[str]:
             pid = int(row["worker_pid"])
             kind, code = _classify_worker_exit(pid)
             rate_limited_exit = False
-            if kind == "clean_exit":
+            provider_wall_exit: Optional[dict] = None
+            if kind in ("clean_exit", "nonzero_exit"):
+                # A worker can die on a provider wall with either exit
+                # code — some CLIs exit 0 on a graceful abort, others
+                # exit 1 on the same fatal error. The log tail is the
+                # truth either way.
+                provider_wall_exit = _detect_worker_provider_wall(
+                    row["id"], board=board,
+                )
+            if provider_wall_exit is not None:
+                # Clean exit, but the session log shows the CLI's own
+                # fatal-abort lines: the model provider refused every
+                # call (billing/auth). Not a protocol violation and not a
+                # task failure — a human has to fix the account. Released
+                # to ``ready`` here, then routed ready → blocked below via
+                # ``block_task`` (kind=capability) so the card surfaces the
+                # real reason instead of the stale question it last asked.
+                protocol_violation = False
+                error_text = (
+                    f"worker exited on a provider wall "
+                    f"({provider_wall_exit['kind']}): "
+                    f"{provider_wall_exit['reason']}"
+                )
+                event_kind = "provider_wall"
+                event_payload = {
+                    "pid": pid,
+                    "claimer": row["claim_lock"],
+                    "exit_code": code,
+                    "wall": provider_wall_exit["kind"],
+                }
+            elif kind == "clean_exit":
                 # Worker subprocess returned 0 but its task is still
                 # ``running`` in the DB — it exited without calling
                 # ``kanban_complete`` / ``kanban_block``. Retrying won't
@@ -7329,16 +7435,24 @@ def detect_crashed_workers(conn: sqlite3.Connection) -> list[str]:
                 (row["id"], pid, row["claim_lock"]),
             )
             if cur.rowcount == 1:
-                # Rate-limited requeues are a clean release, not a crash —
-                # record the run outcome as ``rate_limited`` so the board
-                # history doesn't show a phantom crash for a quota wall.
-                _run_outcome = "rate_limited" if rate_limited_exit else "crashed"
-                run_id = _end_run(
-                    conn, row["id"],
-                    outcome=_run_outcome, status=_run_outcome,
-                    error=error_text,
-                    metadata=dict(event_payload),
-                )
+                if provider_wall_exit is not None:
+                    # Leave the task run OPEN — ``block_task`` below closes
+                    # it with outcome=blocked + summary=<the real reason>,
+                    # which is what ``latest_summary`` surfaces on the card.
+                    run_id = None
+                else:
+                    # Rate-limited requeues are a clean release, not a crash —
+                    # record the run outcome as ``rate_limited`` so the board
+                    # history doesn't show a phantom crash for a quota wall.
+                    _run_outcome = (
+                        "rate_limited" if rate_limited_exit else "crashed"
+                    )
+                    run_id = _end_run(
+                        conn, row["id"],
+                        outcome=_run_outcome, status=_run_outcome,
+                        error=error_text,
+                        metadata=dict(event_payload),
+                    )
                 _append_event(
                     conn, row["id"], event_kind,
                     event_payload,
@@ -7355,6 +7469,10 @@ def detect_crashed_workers(conn: sqlite3.Connection) -> list[str]:
                         (error_text[:500], row["id"]),
                     )
                     rate_limited.append(row["id"])
+                elif provider_wall_exit is not None:
+                    provider_walled.append(
+                        (row["id"], provider_wall_exit["reason"])
+                    )
                 else:
                     crashed.append(row["id"])
                     crash_details.append(
@@ -7395,6 +7513,20 @@ def detect_crashed_workers(conn: sqlite3.Connection) -> list[str]:
             )
             if tripped:
                 auto_blocked.append(tid)
+    # Provider-wall releases: the worker died on an exhausted balance or a
+    # rejected credential — a human must fix the account, so route each to
+    # ``blocked`` with kind=capability and the real reason (which
+    # ``block_task`` writes into the run summary, fixing the stale-question
+    # display). Not a crash, not a counted failure — same class as the
+    # rate-limit requeue above.
+    for tid, reason in provider_walled:
+        try:
+            block_task(conn, tid, kind="capability", reason=reason)
+        except Exception:
+            _log.warning(
+                "kanban: provider-wall block_task failed for %s", tid,
+                exc_info=True,
+            )
     # Stash auto-blocked ids on the function for the dispatch loop to pick up.
     # Keeps the public return type (``list[str]``) stable for direct callers
     # and tests that destructure the result; ``dispatch_once`` reads this
@@ -7403,6 +7535,9 @@ def detect_crashed_workers(conn: sqlite3.Connection) -> list[str]:
     # Same side-channel for rate-limited requeues — these did NOT count a
     # failure and are NOT crashes, so they stay out of the ``crashed`` return.
     detect_crashed_workers._last_rate_limited = rate_limited  # type: ignore[attr-defined]
+    detect_crashed_workers._last_provider_walled = [
+        tid for tid, _ in provider_walled
+    ]  # type: ignore[attr-defined]
     return crashed
 
 
@@ -7916,7 +8051,7 @@ def _dispatch_once_locked(
     result.stale = detect_stale_running(
         conn, stale_timeout_seconds=stale_timeout_seconds,
     )
-    result.crashed = detect_crashed_workers(conn)
+    result.crashed = detect_crashed_workers(conn, board=board)
     # detect_crashed_workers stashes protocol-violation auto-blocks on
     # itself so the public list-return stays stable. Pull them into the
     # DispatchResult here so telemetry / tests see the trip.
@@ -7933,6 +8068,15 @@ def _dispatch_once_locked(
     )
     if _crash_rate_limited:
         result.rate_limited.extend(_crash_rate_limited)
+    # Provider-walled clean exits (billing/auth wall in the worker's log
+    # tail) — routed to ``blocked`` (kind=capability) by detect_crashed_workers
+    # itself. Same "no failure counted" class as rate_limited, but a human
+    # must fix the account — there is no quota window to wait out.
+    _crash_provider_walled = getattr(
+        detect_crashed_workers, "_last_provider_walled", []
+    )
+    if _crash_provider_walled:
+        result.provider_walled.extend(_crash_provider_walled)
     result.timed_out = enforce_max_runtime(conn)
     result.promoted = recompute_ready(conn, failure_limit=failure_limit)
 
