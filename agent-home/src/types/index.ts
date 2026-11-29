@@ -1243,7 +1243,7 @@ export interface AgentSettingsResponse {
   min: number;
   max: number;
   managed: boolean;
-  effective: "next_session";
+  effective: "next_run";
 }
 
 // ── Projects (design ed.3.2 §2–§9, §12) ─────────────────────────────────────

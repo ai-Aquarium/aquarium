@@ -10,7 +10,7 @@ const SETTINGS: AgentSettingsResponse = {
   min: 1,
   max: 10000,
   managed: false,
-  effective: "next_session",
+  effective: "next_run",
 };
 
 describe("AgentSettingsSection", () => {
@@ -22,9 +22,10 @@ describe("AgentSettingsSection", () => {
     expect(html).toContain("Save limit");
   });
 
-  it("says a change applies to new sessions", () => {
+  it("says a change applies from the next run", () => {
     const html = renderToStaticMarkup(<AgentSettingsSection settings={SETTINGS} />);
-    expect(html).toContain("Changes apply to new sessions");
+    expect(html).toContain("Changes apply")
+    expect(html).toContain("from the next run");
   });
 
   it("is read-only for a non-owner", () => {

@@ -1,9 +1,9 @@
 """HTTP routes for the agent's iteration budget — what agent-home settings edits.
 
-``agent.max_turns`` is the number of model calls one agent session may make
-before it stops mid-task. Every chat, cron job and kanban worker reads it when
-its session starts, so a change here reaches the next session, never one
-already running.
+``agent.max_turns`` is the number of model calls one agent run may make before
+it stops mid-task. Each chat message, cron job run and kanban worker builds a
+fresh agent that reads it at start, so a change here reaches the next run,
+never one already running.
 
 Owner only: the budget bounds how much any session on this box may spend.
 
@@ -56,8 +56,44 @@ def _payload() -> dict[str, Any]:
         "min": MAX_TURNS_MIN,
         "max": MAX_TURNS_MAX,
         "managed": _is_managed(),
-        "effective": "next_session",
+        "effective": "next_run",
     }
+
+
+def _write_max_turns(value: int) -> None:
+    """Set the one key in config.yaml, leaving every other byte of intent alone.
+
+    Not ``save_config``: it strips every managed key from the file, which would
+    delete the user's own values for unrelated managed settings. Refuses to
+    write over a file it cannot parse rather than replacing it.
+    """
+    from hermes_cli.config import _CONFIG_LOCK, get_config_path
+    from utils import atomic_yaml_write, fast_safe_load
+
+    path = get_config_path()
+    with _CONFIG_LOCK:
+        config: Any = {}
+        if path.exists():
+            try:
+                with open(path, encoding="utf-8") as f:
+                    config = fast_safe_load(f) or {}
+            except Exception as exc:
+                raise HTTPException(
+                    status_code=409,
+                    detail="config.yaml could not be read; fix it before changing the iteration limit",
+                ) from exc
+        if not isinstance(config, dict):
+            raise HTTPException(
+                status_code=409,
+                detail="config.yaml is not a mapping; fix it before changing the iteration limit",
+            )
+        agent = config.get("agent")
+        # Copy: a YAML alias may share this mapping with another section.
+        agent = dict(agent) if isinstance(agent, dict) else {}
+        agent["max_turns"] = value
+        config["agent"] = agent
+        config.pop("max_turns", None)
+        atomic_yaml_write(path, config)
 
 
 async def _resolve_principal(request: Request):
@@ -95,13 +131,6 @@ async def update_agent_settings(request: Request) -> dict[str, Any]:
             detail="The iteration limit is managed by your administrator",
         )
 
-    from hermes_cli.config import read_raw_config, save_config
-
-    config = read_raw_config()
-    agent = dict(config.get("agent") or {})
-    agent["max_turns"] = raw
-    config["agent"] = agent
-    config.pop("max_turns", None)
-    save_config(config, preserve_keys={("agent", "max_turns")})
+    _write_max_turns(raw)
     logger.info("agent.max_turns set to %d by %s", raw, principal.user_id)
     return _payload()
