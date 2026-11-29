@@ -67,10 +67,10 @@ export function AgentSettingsSection({
     <section data-component="AgentSettingsSection" data-section="agent-settings">
       <h2 className="text-sm font-semibold">Iteration limit</h2>
       <p className="mb-3 text-xs text-[var(--color-muted)]">
-        The most model calls one agent session — a chat, a scheduled job or a
-        project card — may make before it stops mid-task. Higher limits let long
-        tasks finish but cost more when a task gets stuck. Changes apply to new
-        sessions — one already running keeps the limit it started with.
+        The most model calls one agent run — a chat message, a scheduled job or
+        a project card — may make before it stops mid-task. Higher limits let
+        long tasks finish but cost more when a task gets stuck. Changes apply
+        from the next run — one already running keeps the limit it started with.
       </p>
 
       <BusyRegion busy={saving} label="Saving the iteration limit…">
