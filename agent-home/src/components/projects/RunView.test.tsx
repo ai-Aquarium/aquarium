@@ -442,3 +442,64 @@ describe("RunView next-action clarity", () => {
     expect(getByText(/no action needed right now/)).toBeTruthy();
   });
 });
+
+describe("RunView waiting-on-you inline answer", () => {
+  const waitingRun = (wait: Record<string, unknown>) =>
+    RUN({
+      status: "running",
+      cards: [
+        {
+          task_id: "t_intake",
+          step_key: "intake",
+          status: "blocked",
+          title: "Top up inputs in the shared folder",
+        },
+      ],
+      waiting_on_you: [
+        {
+          task_id: "t_intake",
+          title: "Top up inputs in the shared folder",
+          block_kind: "needs_input",
+          reason: "Which raw workbook should this run use?",
+          pending_approvals: 0,
+          ...wait,
+        },
+      ],
+    });
+
+  it("answers the waiting card in place — the run page posts to the card's unblock route", async () => {
+    const fetchMock = vi.fn(
+      async (url: string) =>
+        ({
+          ok: true,
+          json: async () => ({ id: "t_intake", status: "ready" }),
+          url,
+        }) as unknown as Response,
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const { getByPlaceholderText, getByRole } = render(
+      <RunView slug="monday-digest" run={waitingRun({})} />,
+    );
+
+    fireEvent.change(getByPlaceholderText(/paste the Drive link/i), {
+      target: { value: "110426" },
+    });
+    fireEvent.click(getByRole("button", { name: "Re-run with my answer" }));
+
+    await waitFor(() => {
+      const calls = fetchMock.mock.calls.filter(
+        (c) => String(c[0]) === "/api/projects/monday-digest/cards/t_intake/unblock",
+      );
+      expect(calls).toHaveLength(1);
+      expect(JSON.parse(String(calls[0][1]?.body)).reason).toBe("110426");
+    });
+  });
+
+  it("keeps only the Open-the-card link while approvals are still pending", () => {
+    const { queryByPlaceholderText, getByRole } = render(
+      <RunView slug="monday-digest" run={waitingRun({ pending_approvals: 2 })} />,
+    );
+    expect(queryByPlaceholderText(/paste the Drive link/i)).toBeNull();
+    expect(getByRole("link", { name: "Open the card" })).toBeTruthy();
+  });
+});

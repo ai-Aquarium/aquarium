@@ -1709,6 +1709,11 @@ def _human_wait(bconn, task) -> dict:
         "title": task.title,
         "block_kind": task.block_kind,
         "reason": _latest_card_note(bconn, task.id),
+        # The card page only offers its answer box when nothing awaits an
+        # Allow/Deny — the run page mirrors that rule from this count.
+        "pending_approvals": len(
+            kanban_db.list_task_approvals(bconn, [task.id]).get(task.id, [])
+        ),
     }
     if kanban_db.is_block_loop_parked(task):
         wait["parked"] = True
