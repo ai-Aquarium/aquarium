@@ -24,8 +24,21 @@ describe("AgentSettingsSection", () => {
 
   it("says a change applies from the next run", () => {
     const html = renderToStaticMarkup(<AgentSettingsSection settings={SETTINGS} />);
-    expect(html).toContain("Changes apply")
+    expect(html).toContain("Changes apply");
     expect(html).toContain("from the next run");
+  });
+
+  it("explains an out-of-range value instead of only disabling Save", () => {
+    const html = renderToStaticMarkup(
+      <AgentSettingsSection settings={{ ...SETTINGS, max_turns: 20000 }} />,
+    );
+    expect(html).toContain("Enter a whole number from 1 to 10000.");
+    expect(html).toContain('aria-invalid="true"');
+  });
+
+  it("shows no validation message for a valid value", () => {
+    const html = renderToStaticMarkup(<AgentSettingsSection settings={SETTINGS} />);
+    expect(html).not.toContain("Enter a whole number");
   });
 
   it("is read-only for a non-owner", () => {
