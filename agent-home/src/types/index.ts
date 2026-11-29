@@ -1232,6 +1232,20 @@ export interface EntityGoalResponse {
   effective: "next_session";
 }
 
+/**
+ * The agent's iteration budget (`agent.max_turns` in config.yaml): how many
+ * model calls one session may make before it stops mid-task. Read when a
+ * session starts, so a change reaches the next session only.
+ */
+export interface AgentSettingsResponse {
+  max_turns: number;
+  default_max_turns: number;
+  min: number;
+  max: number;
+  managed: boolean;
+  effective: "next_session";
+}
+
 // ── Projects (design ed.3.2 §2–§9, §12) ─────────────────────────────────────
 
 /** ``needs_completion`` is the L2 quarantine for legacy-imported rows —

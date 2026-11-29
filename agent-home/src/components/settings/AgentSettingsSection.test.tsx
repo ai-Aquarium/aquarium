@@ -1,0 +1,51 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+
+import { AgentSettingsSection } from "@/components/settings/AgentSettingsSection";
+import type { AgentSettingsResponse } from "@/types";
+
+const SETTINGS: AgentSettingsResponse = {
+  max_turns: 500,
+  default_max_turns: 90,
+  min: 1,
+  max: 10000,
+  managed: false,
+  effective: "next_session",
+};
+
+describe("AgentSettingsSection", () => {
+  it("shows the configured limit, the default and the bounds", () => {
+    const html = renderToStaticMarkup(<AgentSettingsSection settings={SETTINGS} />);
+    expect(html).toContain("Iteration limit");
+    expect(html).toContain('value="500"');
+    expect(html).toContain("Default 90");
+    expect(html).toContain("Save limit");
+  });
+
+  it("says a change applies to new sessions", () => {
+    const html = renderToStaticMarkup(<AgentSettingsSection settings={SETTINGS} />);
+    expect(html).toContain("Changes apply to new sessions");
+  });
+
+  it("is read-only for a non-owner", () => {
+    const html = renderToStaticMarkup(
+      <AgentSettingsSection settings={SETTINGS} readOnly />,
+    );
+    expect(html).toContain("Only the owner can change the iteration limit");
+    expect(html).not.toContain("Save limit");
+    expect(html).toContain("disabled");
+  });
+
+  it("is locked when the managed layer pins the value", () => {
+    const html = renderToStaticMarkup(
+      <AgentSettingsSection settings={{ ...SETTINGS, managed: true }} />,
+    );
+    expect(html).toContain("set by your administrator");
+    expect(html).not.toContain("Save limit");
+  });
+
+  it("explains when the settings could not be loaded", () => {
+    const html = renderToStaticMarkup(<AgentSettingsSection settings={null} />);
+    expect(html).toContain("could not be loaded");
+  });
+});
