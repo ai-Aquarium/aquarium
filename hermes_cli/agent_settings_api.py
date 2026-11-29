@@ -88,8 +88,8 @@ def _write_max_turns(value: int) -> None:
                 detail="config.yaml is not a mapping; fix it before changing the iteration limit",
             )
         agent = config.get("agent")
-        if not isinstance(agent, dict):
-            agent = {}
+        # Copy: a YAML alias may share this mapping with another section.
+        agent = dict(agent) if isinstance(agent, dict) else {}
         agent["max_turns"] = value
         config["agent"] = agent
         config.pop("max_turns", None)

@@ -137,3 +137,15 @@ async def test_other_managed_keys_keep_their_user_values(home, monkeypatch) -> N
     on_disk = _on_disk(home)
     assert on_disk["agent"]["max_turns"] == 500
     assert on_disk["model"]["default"] == "keep-me"
+
+
+@pytest.mark.asyncio
+async def test_an_aliased_agent_section_only_changes_agent(home, monkeypatch) -> None:
+    _bind(monkeypatch, OWNER)
+    (home / "config.yaml").write_text(
+        "agent: &shared {max_turns: 20}\ngoals: *shared\n"
+    )
+    await agent_settings_api.update_agent_settings(_Request({"max_turns": 500}))
+    on_disk = _on_disk(home)
+    assert on_disk["agent"]["max_turns"] == 500
+    assert on_disk["goals"]["max_turns"] == 20
