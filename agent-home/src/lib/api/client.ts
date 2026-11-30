@@ -3538,10 +3538,11 @@ export class HermesApiClient {
   }
 
   /** `test` connects the VPN if needed, mounts and counts files (result in
-   *  `status.last_check`); `disconnect` unmounts only, the VPN stays up. */
+   *  `status.last_check`); `disconnect` unmounts only, the VPN stays up;
+   *  `sync` starts a local-copy catch-up now (never connects the VPN). */
   async networkFolderAction(
     name: string,
-    action: "test" | "disconnect",
+    action: "test" | "disconnect" | "sync",
   ): Promise<NetworkFolderView> {
     return this.request(
       `/api/vpn/folders/${encodeURIComponent(name)}/${action}`,
