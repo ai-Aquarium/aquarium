@@ -423,10 +423,12 @@ async def _network_folders() -> tuple[list[dict[str, Any]], str | None]:
 
 
 async def _net_call(folder_id: str, fn: Any, *args: Any) -> dict[str, Any]:
-    """Run one filesystem op on a mounted network folder (mounting it first)."""
+    """Run one filesystem op on a mounted network folder (mounting it first),
+    or on its local copy while the share is unreachable."""
     try:
-        root = await nf.ensure_root(hermes, folder_id)
-        return await asyncio.to_thread(fn, root, folder_id, *args)
+        root, copy_as_of = await nf.open_root(hermes, folder_id)
+        result = await asyncio.to_thread(fn, root, folder_id, *args)
+        return nf.mark_copy(result, copy_as_of)
     except nf.NetFolderError as err:
         return {"ok": False, "detail": str(err)}
     except OSError as err:
@@ -544,11 +546,14 @@ async def folder_bridge_search_files(
             problems.append(f"{fid}: unknown network folder")
             continue
         try:
-            root = await nf.ensure_root(hermes, fid)
+            root, copy_as_of = await nf.open_root(hermes, fid)
             found = await asyncio.to_thread(
                 nf.search_folder, root, fid, labels[fid], query, extensions or [],
                 limit - len(matches),
             )
+            if copy_as_of:
+                found = [{**m, "copyAsOf": copy_as_of} for m in found]
+                problems.append(nf.copy_note(labels[fid], copy_as_of))
         except (nf.NetFolderError, OSError) as err:
             problems.append(f"{labels[fid]}: {err}")
             continue

@@ -187,6 +187,13 @@ def _validate_smb_folder(payload: Mapping[str, Any]) -> None:
         or any(part in (".", "..") for part in share[2:].split("/"))
     ):
         fail("share_path must look like //server/share[/folder]")
+    if not isinstance(payload.get("local_copy", False), bool):
+        fail("local_copy must be true or false")
+    hours = payload.get("sync_interval_hours")
+    if hours is not None and (
+        isinstance(hours, bool) or not isinstance(hours, int) or not 1 <= hours <= 720
+    ):
+        fail("sync_interval_hours must be a whole number of hours from 1 to 720")
     password = payload.get("share_password")
     if password not in (None, ""):
         if not isinstance(password, str) or len(password) > 256:
@@ -410,7 +417,14 @@ CREDENTIAL_KINDS: Dict[str, KindSpec] = {
     "smb-folder": KindSpec(
         name="smb-folder",
         required=("vpn", "share_path"),
-        optional=("share_username", "share_password", "share_domain", "trusted_for_import"),
+        optional=(
+            "share_username",
+            "share_password",
+            "share_domain",
+            "trusted_for_import",
+            "local_copy",
+            "sync_interval_hours",
+        ),
         secret_fields=("share_password",),
         keep_secrets_on_put=True,
         materialize=False,
