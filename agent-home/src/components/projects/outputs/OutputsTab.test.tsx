@@ -51,7 +51,8 @@ describe("OutputsTab SSR", () => {
     expect(html).toContain("Accept");
     expect(html).toContain("Request changes");
     expect(html).toContain("Mark superseded");
-    expect(html).toContain('aria-label="Open MOU v2.docx"');
+    expect(html).toContain('aria-label="Download MOU v2.docx"');
+    expect(html).not.toContain('aria-label="Open MOU v2.docx"');
   });
 
   it("decodes escaped specs instead of showing \\u codes", () => {

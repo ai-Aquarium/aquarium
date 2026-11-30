@@ -31,7 +31,7 @@ const SIX = [
 ];
 
 describe("LatestOutputsShelf", () => {
-  it("shows the 4 newest deliverables/drafts with badge, pill and one Open each", () => {
+  it("shows the 4 newest deliverables/drafts with badge, pill and Download (Open where a tab can show it)", () => {
     const html = renderToStaticMarkup(
       <LatestOutputsShelf
         project={PROJECT({ outputs: [OUTPUT({ id: "out_1", status: "in_progress" })] })}
@@ -39,8 +39,10 @@ describe("LatestOutputsShelf", () => {
         initialArtifacts={SIX}
       />,
     );
-    const titles = [...html.matchAll(/aria-label="Open ([^"]+)"/g)].map((m) => m[1]);
-    expect(titles).toEqual(["MOU final.docx", "brief.pdf", "outline.md", "plan.md"]);
+    const labels = (verb: string) =>
+      [...html.matchAll(new RegExp(`aria-label="${verb} ([^"]+)"`, "g"))].map((m) => m[1]);
+    expect(labels("Download")).toEqual(["MOU final.docx", "brief.pdf", "outline.md", "plan.md"]);
+    expect(labels("Open")).toEqual(["brief.pdf"]);
     expect(html).not.toContain("notes.md");
     expect(html).toContain("PDF");
     expect(html).toContain("writing");
@@ -91,7 +93,7 @@ describe("LatestOutputsShelf", () => {
         project={PROJECT()}
         onShowAll={() => {}}
         initialArtifacts={[
-          ARTIFACT({ id: "long", title: "a-very-long-quarterly-memorandum-of-understanding-final-v3.docx", run_no: 12 }),
+          ARTIFACT({ id: "long", title: "a-very-long-quarterly-memorandum-of-understanding-final-v3.pdf", run_no: 12 }),
         ]}
       />,
     );

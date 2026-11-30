@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 
 import type { FileRefTarget } from "@/components/files/FileRefOpener";
 import type { ProjectArtifact } from "@/types";
+import { essenceOf, inlineTypeForName, isInlineSafe } from "@/lib/http/file-headers";
 import { newTabRel } from "@/lib/http/link-rel";
 
 export type OpenFile = (target: FileRefTarget) => Promise<void>;
@@ -15,15 +16,28 @@ export function downloadHref(href: string | null | undefined): string | null {
   return `${href}${href.includes("?") ? "&" : "?"}download=1`;
 }
 
+/** Whether a tab can show a file this app serves. Every other type comes
+ * back as a download (file-headers.ts), so Open would just repeat Download. */
+export function opensInBrowser(
+  file: Pick<ProjectArtifact, "title" | "href" | "link_ref"> &
+    Partial<Pick<ProjectArtifact, "mime">>,
+): boolean {
+  if (!file.href?.startsWith("/api/")) return true;
+  const type = essenceOf(file.mime);
+  if (type && type !== "application/octet-stream") return isInlineSafe(type);
+  return isInlineSafe(inlineTypeForName(file.title) ?? inlineTypeForName(file.link_ref));
+}
+
 /**
  * Open and Download for a produced file (Download only where the file's
- * bytes come through this app).
+ * bytes come through this app; Download alone for an app-served file a
+ * browser cannot show, such as a workbook).
  */
 export function OpenArtifact(
   props: Parameters<typeof OpenOnly>[0] & { onDownloadFile?: OpenFile },
 ) {
   const { file, onDownloadFile, resolving, className } = props;
-  const open = <OpenOnly {...props} />;
+  const open = opensInBrowser(file) ? <OpenOnly {...props} /> : null;
   const label = `Download ${file.title}`;
   const cls =
     className ??
@@ -80,7 +94,7 @@ function OpenOnly({
   className = "rounded-lg border border-[var(--color-border)] px-2.5 py-1 text-xs",
 }: {
   file: Pick<ProjectArtifact, "title" | "href" | "link_kind" | "link_ref"> &
-    Partial<Pick<ProjectArtifact, "missing" | "location">>;
+    Partial<Pick<ProjectArtifact, "missing" | "location" | "mime">>;
   onOpenFile?: OpenFile;
   resolving?: string | null;
   className?: string;
