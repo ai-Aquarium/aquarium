@@ -32,6 +32,7 @@ from hermes_cli.dashboard_auth.token_auth import token_auth_middleware
 
 OWNER = Principal(user_id="owner", display="Owner", role="owner")
 ALICE = Principal(user_id="alice", display="Alice", role="member")
+ADMIN = Principal(user_id="leo", display="Leo", role="admin")
 BOB = Principal(user_id="bob", display="Bob", role="member")
 VPN_PAYLOAD = {
     "host": "vpn.example.com",
@@ -55,6 +56,10 @@ VIEW_KEYS = {
     "copy",
     "mount_path",
     "status",
+    "shared",
+    "owner_user_id",
+    "owner_name",
+    "mine",
 }
 
 
@@ -363,7 +368,7 @@ def test_vpn_must_be_readable_by_caller(client, file_store, helper):
 def test_other_users_get_404(client, file_store, helper):
     make_folder(client, file_store)
     client.holder["principal"] = BOB
-    assert client.get("/api/vpn/folders").json() == {"folders": []}
+    assert client.get("/api/vpn/folders").json()["folders"] == []
     name = "Tender documents"
     assert client.put(f"/api/vpn/folders/{name}", json=folder_body()).status_code == 404
     assert client.delete(f"/api/vpn/folders/{name}").status_code == 404
@@ -371,7 +376,102 @@ def test_other_users_get_404(client, file_store, helper):
     assert client.post(f"/api/vpn/folders/{name}/disconnect").status_code == 404
     # the owner of the box sees the entry in the store, but not in the Bridge API
     client.holder["principal"] = OWNER
-    assert client.get("/api/vpn/folders").json() == {"folders": []}
+    assert client.get("/api/vpn/folders").json()["folders"] == []
+
+
+def _shared_folder(client, file_store, *, share_vpn=False, vpn_visibility="shared"):
+    put_vpn(file_store, ADMIN, visibility=vpn_visibility)
+    client.holder["principal"] = ADMIN
+    body = folder_body(visibility="shared")
+    if share_vpn:
+        body["share_vpn"] = True
+    return client.post("/api/vpn/folders", json=body)
+
+
+def test_admin_shares_a_folder_with_everyone(client, file_store, helper):
+    r = _shared_folder(client, file_store)
+    assert r.status_code == 201, r.text
+    view = r.json()
+    assert view["shared"] is True and view["mine"] is True
+    assert view["owner_user_id"] == "leo"
+    stored = run(file_store.get(ADMIN, "fortinet", "Tender documents"))
+    assert stored.visibility == "shared"
+    assert client.get("/api/vpn/folders").json()["can_share"] is True
+    for other in (OWNER, BOB):
+        client.holder["principal"] = other
+        r = client.get("/api/vpn/folders")
+        assert r.json()["can_share"] is (other is OWNER)
+        [seen] = r.json()["folders"]
+        assert "s3cret" not in r.text
+        assert seen["name"] == "Tender documents" and seen["mine"] is False
+        assert seen["shared"] is True and seen["owner_name"] == "leo"
+
+
+def test_others_test_and_sync_a_shared_folder_but_cannot_change_it(client, file_store, helper):
+    assert _shared_folder(client, file_store).status_code == 201
+    client.put("/api/vpn/folders/Tender documents",
+               json=folder_body(visibility="shared", local_copy=True))
+    client.holder["principal"] = BOB
+    name = "Tender documents"
+    r = client.post(f"/api/vpn/folders/{name}/test")
+    assert r.status_code == 200 and r.json()["status"]["mounted"] is True
+    assert r.json()["mine"] is False
+    assert client.post(f"/api/vpn/folders/{name}/sync").status_code == 200
+    assert client.put(f"/api/vpn/folders/{name}", json=folder_body()).status_code == 404
+    assert client.delete(f"/api/vpn/folders/{name}").status_code == 404
+    assert client.post(f"/api/vpn/folders/{name}/disconnect").status_code == 404
+    assert run(file_store.get(ADMIN, "fortinet", name)).visibility == "shared"
+
+
+def test_own_folder_wins_over_a_shared_one_with_the_same_name(client, file_store, helper):
+    assert _shared_folder(client, file_store).status_code == 201
+    client.holder["principal"] = BOB
+    put_vpn(file_store, BOB, name="Bob VPN")
+    r = client.post("/api/vpn/folders", json=folder_body(vpn="Bob VPN"))
+    assert r.status_code == 201, r.text
+    folders = client.get("/api/vpn/folders").json()["folders"]
+    assert [(f["owner_user_id"], f["mine"]) for f in folders] == [("bob", True), ("leo", False)]
+    r = client.post("/api/vpn/folders/Tender documents/test")
+    assert r.json()["owner_user_id"] == "bob"
+
+
+def test_members_cannot_share(client, file_store, helper):
+    put_vpn(file_store, ALICE, visibility="shared")
+    r = client.post("/api/vpn/folders", json=folder_body(visibility="shared"))
+    assert r.status_code == 400 and "owner or an admin" in r.json()["detail"]
+    r = client.post("/api/vpn/folders", json=folder_body(visibility="everyone"))
+    assert r.status_code == 400 and "visibility" in r.json()["detail"]
+
+
+def test_sharing_needs_a_shared_vpn_or_share_vpn(client, file_store, helper):
+    r = _shared_folder(client, file_store, vpn_visibility="private:leo")
+    assert r.status_code == 400 and "share it too" in r.json()["detail"]
+    r = client.post("/api/vpn/folders",
+                    json={**folder_body(visibility="shared"), "share_vpn": True})
+    assert r.status_code == 201, r.text
+    vpn_cred = run(file_store.get(ADMIN, "fortinet", "Office files"))
+    assert vpn_cred.visibility == "shared"
+    assert vpn_cred.payload["password"] == "s3cret-vpn"
+
+
+def test_cannot_share_through_someone_elses_private_vpn(client, file_store, helper):
+    put_vpn(file_store, BOB, name="Bob private", visibility="private:bob")
+    client.holder["principal"] = OWNER
+    r = client.post("/api/vpn/folders",
+                    json={**folder_body(vpn="Bob private", visibility="shared"), "share_vpn": True})
+    assert r.status_code == 400 and "ask its owner" in r.json()["detail"]
+    assert run(file_store.get(BOB, "fortinet", "Bob private")).visibility == "private:bob"
+
+
+def test_edit_keeps_sharing_unless_changed(client, file_store, helper):
+    assert _shared_folder(client, file_store).status_code == 201
+    name = "Tender documents"
+    r = client.put(f"/api/vpn/folders/{name}", json=folder_body(trusted_for_import=False))
+    assert r.status_code == 200 and r.json()["shared"] is True
+    r = client.put(f"/api/vpn/folders/{name}", json=folder_body(visibility="private"))
+    assert r.status_code == 200 and r.json()["shared"] is False
+    client.holder["principal"] = BOB
+    assert client.get("/api/vpn/folders").json()["folders"] == []
 
 
 def test_edit_keeps_password_and_rename_keeps_id(client, file_store, helper):
@@ -533,7 +633,7 @@ def test_disconnect_and_delete_unmount(client, file_store, helper):
     r = client.delete("/api/vpn/folders/Tender documents")
     assert r.status_code == 200 and r.json() == {"ok": True}
     assert ("umount", "tender-documents", None) in helper.calls
-    assert client.get("/api/vpn/folders").json() == {"folders": []}
+    assert client.get("/api/vpn/folders").json()["folders"] == []
 
 
 def test_generic_delete_of_folder_unmounts(client, file_store, helper):

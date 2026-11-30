@@ -2,8 +2,9 @@
  * GET/POST /api/vpn/folders — BFF for Files → Bridge → Network folders.
  *
  * Forwards to the Python `/api/vpn/folders` under the bridged principal;
- * Hermes scopes the list to the caller's own `smb-folder` entries, checks the
- * chosen VPN is theirs to use, and never returns the share password.
+ * Hermes scopes the list to the caller's own `smb-folder` entries plus the
+ * shared ones, checks the chosen VPN is theirs to use, and never returns the
+ * share password.
  */
 import { NextResponse } from "next/server";
 

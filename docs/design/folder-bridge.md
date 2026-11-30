@@ -259,6 +259,16 @@ the VPN login. A VPN entry is only the network connection; `hermes vpn
 migrate-shares [--dry-run]` turns a legacy VPN's own share into a network
 folder and strips the share and routes from the VPN.
 
+Sharing: a folder is private to the person who added it (`private:<user>`)
+unless an owner or admin picks "Everyone on this Aquarium" (`visibility:
+shared`, `can_share` on the list response). A shared folder needs a shared VPN:
+sharing through the caller's own private VPN needs `share_vpn: true`, which
+shares the VPN too; another person's private VPN is refused. Everyone then sees
+the folder in Files → Bridge ("Shared by …") and Files → Browse, and may test
+and sync it; only the person who added it edits, disconnects or removes it.
+Neither login is ever returned. Files an agent imports from it are still
+owned by the folder's owner.
+
 Visibility: while mounted, any agent on the box may read a network folder
 (box-level, like a VPN's own share), so `folder_bridge_list_folders` lists all
 of them (`kind: "network"`, `trusted` = `trusted_for_import`). Agent calls
