@@ -1,7 +1,7 @@
 ---
 name: fortinet-vpn
-description: "hermes vpn CLI: connect a configured Fortinet VPN; office file shares are network folders read one folder at a time through folder_bridge_* tools (read-only)."
-version: 1.2.0
+description: "hermes vpn CLI: connect a configured Fortinet VPN; office file shares are network folders read one folder at a time through folder_bridge_* tools (read-only), local copy first when the folder keeps one."
+version: 1.3.0
 author: core
 license: MIT
 platforms: [linux]
@@ -41,6 +41,31 @@ Folder Bridge tools for those, not `hermes vpn`:
 - `folder_bridge_import_file` copies a file into Files when the folder is
   "trusted for import"; otherwise use `folder_bridge_import_file_approved` so
   the user approves it in chat.
+
+### Local copy first
+
+A network folder can keep a **local copy** on this server (the user turns on
+"Keep a local copy" in Files → Bridge; Hermes catches it up every few hours).
+`folder_bridge_list_folders` shows it as `localCopy: true` with `copyAsOf`
+(the last finished sync) and `copyPath`. When a folder has a `copyAsOf`:
+
+- **Use the copy first.** The folder_bridge_* tools already read it by
+  default, with no VPN connection. Results say `source: "local_copy"` and
+  `copyAsOf`. In the terminal, read or copy files from `copyPath`
+  (`/opt/data/vpn-copies/net-<slug>/...`, read-only) instead of the mount
+  `/opt/data/vpn-files/net-<slug>/...`.
+- **Go live only when you need the latest version.** For example: the user asks
+  for the latest or current version, says the file changed after `copyAsOf`, or
+  the task depends on today's edits. A file or folder missing from the copy
+  may also be newer than the copy. Then pass `live: true` (or read the mount
+  path in the terminal). Say why you went live.
+- **Tell the user how fresh the files are** when it matters, e.g. "from the
+  local copy as of 30 Nov 09:00".
+- **No `copyAsOf` yet** (the first sync hasn't finished, or local copy is off):
+  read the share as usual. Never read a half-finished copy directory.
+
+The "one folder at a time" rules below still apply to the copy: it is fast,
+but it is the same size as the share.
 
 ### Browse one folder at a time
 

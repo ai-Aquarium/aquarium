@@ -281,3 +281,45 @@ def test_no_copy_yet_reports_the_mount_error(world, tmp_path, monkeypatch):
     world.folders[0]["copy"] = None
     out = run(server.folder_bridge_list_directory("net-tenders", ""))
     assert out["ok"] is False and "VPN is not connected" in out["detail"]
+
+
+def test_local_copy_is_read_first_without_mounting(world, tmp_path, monkeypatch):
+    copies = tmp_path / "vpn-copies"
+    (copies / "net-tenders" / "2026").mkdir(parents=True)
+    (copies / "net-tenders" / "readme.txt").write_text("copy")
+    (copies / "net-tenders" / "2026" / "Bid notes.md").write_text("# Bid\nprice 41\n")
+    monkeypatch.setenv("APP_MCP_NET_COPY_ROOT", str(copies))
+    world.folders[0]["local_copy"] = True
+    world.folders[0]["copy"] = {"path": "/ignored", "synced_at": "2026-11-30T03:00:00Z"}
+
+    read = run(server.folder_bridge_read_file("net-tenders", "readme.txt"))
+    assert read["content"] == "copy" and read["source"] == "local_copy"
+    assert "live=true" in read["note"]
+    meta = run(server.folder_bridge_get_file_metadata("net-tenders", "readme.txt"))
+    assert meta["copyAsOf"] == "2026-11-30T03:00:00Z"
+    found = run(server.folder_bridge_search_files(["net-tenders"], "Bid"))
+    assert found["matches"][0]["copyAsOf"] == "2026-11-30T03:00:00Z"
+    assert "local copy first" in found["warnings"][0]
+    assert not any(path.endswith("/ensure") for _, path, _ in world.requests)
+    folders = run(server.folder_bridge_list_folders())
+    net = [f for f in folders["folders"] if f["id"] == "net-tenders"][0]
+    assert net["copyPath"] == str(copies / "net-tenders")
+
+    live = run(server.folder_bridge_read_file("net-tenders", "readme.txt", live=True))
+    assert live["content"] == "hello" and "copyAsOf" not in live
+    listing = run(server.folder_bridge_list_directory("net-tenders", "", live=True))
+    assert "source" not in listing
+    found = run(server.folder_bridge_search_files(["net-tenders"], "Bid", live=True))
+    assert "copyAsOf" not in found["matches"][0]
+
+
+def test_unfinished_first_copy_reads_the_share(world, tmp_path, monkeypatch):
+    copies = tmp_path / "vpn-copies"
+    (copies / "net-tenders").mkdir(parents=True)
+    monkeypatch.setenv("APP_MCP_NET_COPY_ROOT", str(copies))
+    world.folders[0]["local_copy"] = True
+    world.folders[0]["copy"] = None
+    read = run(server.folder_bridge_read_file("net-tenders", "readme.txt"))
+    assert read["content"] == "hello" and "copyAsOf" not in read
+    folders = run(server.folder_bridge_list_folders())
+    assert "copyPath" not in [f for f in folders["folders"] if f["id"] == "net-tenders"][0]
