@@ -504,7 +504,8 @@ def _project_cards(principal) -> list[dict]:
     approvals_sql = (
         "SELECT t.id, t.title, t.project_id, a.approval_key, a.label, a.detail, "
         "a.requested_at FROM task_approvals a JOIN tasks t ON t.id = a.task_id "
-        "WHERE a.status = 'pending' AND t.project_id IS NOT NULL"
+        "WHERE a.status = 'pending' AND t.project_id IS NOT NULL "
+        "AND t.status NOT IN ('done', 'archived')"
         f"{vis_sql} LIMIT {_PER_SOURCE_LIMIT}"
     )
     out: list[dict] = []
