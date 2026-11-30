@@ -82,6 +82,9 @@ FAKES = {
 log_call("systemd-run")
 args = sys.argv[1:]
 unit = [a.split("=", 1)[1] for a in args if a.startswith("--unit=")][0]
+if "syncrun" in args:
+    open(os.path.join(W, "units", unit), "w").close()
+    sys.exit(0)
 if any(a.startswith("--on-active") for a in args):
     open(os.path.join(W, "units", unit + ".timer"), "w").close()
     sys.exit(0)
@@ -206,6 +209,7 @@ def h(tmp_path, monkeypatch):
     monkeypatch.setattr(helper, "SAFE_PATH", f"{world / 'bin'}:/usr/bin:/bin")
     monkeypatch.setattr(helper, "RUN_DIR", str(tmp_path / "run"))
     monkeypatch.setattr(helper, "MOUNT_ROOT", str(data / "vpn-files"))
+    monkeypatch.setattr(helper, "COPY_ROOT", str(data / "vpn-copies"))
     monkeypatch.setattr(helper, "TOOLS_GROUP", "no-such-group-for-tests")
     monkeypatch.setattr(helper, "SYS_NET", str(world / "sysnet"))
     monkeypatch.setattr(helper, "PROC_MOUNTS", str(world / "mounts"))
@@ -1574,3 +1578,108 @@ def test_spec_without_idle_minutes_never_disconnects():
     spec = base_spec()
     del spec["idle_minutes"]
     assert h.validate_spec(spec)["idle_minutes"] == 0
+
+
+# -- local copy ------------------------------------------------------------
+
+
+def _copy_root(h, slug="tenders"):
+    return Path(h.COPY_ROOT) / f"net-{slug}"
+
+
+def _tree(root):
+    return {
+        str(p.relative_to(root)): p.read_text()
+        for p in sorted(root.rglob("*"))
+        if p.is_file() and not p.is_symlink()
+    }
+
+
+def test_local_copy_syncs_deltas_and_mirrors_deletions(h, tmp_path):
+    up(h)
+    fmount(h)
+    src = Path(folder_mount_path(h))
+    (src / "2026").mkdir()
+    (src / "a.pdf").write_text("aaa")
+    (src / "2026" / "b.docx").write_text("bb")
+    (src / "old.txt").write_text("gone soon")
+    outside = tmp_path / "secret.txt"
+    outside.write_text("not in the share")
+    (src / "link.txt").symlink_to(outside)
+
+    doc = h.cmd_syncrun("tenders")
+    assert doc["state"] == "idle" and doc["error"] is None, doc
+    assert (doc["added"], doc["changed"], doc["removed"]) == (3, 0, 0)
+    assert doc["file_count"] == 3 and doc["bytes"] == 3 + 2 + 9
+    assert doc["exists"] is True and doc["synced_at"]
+    copy = _copy_root(h)
+    assert doc["copy_path"] == str(copy)
+    assert _tree(copy) == {"a.pdf": "aaa", "2026/b.docx": "bb", "old.txt": "gone soon"}
+    assert not (copy / "link.txt").exists()
+    assert stat.S_IMODE((copy / "a.pdf").stat().st_mode) == 0o440
+    assert stat.S_IMODE((copy / "2026").stat().st_mode) == 0o550
+    assert stat.S_IMODE(Path(h.COPY_ROOT, ".state").stat().st_mode) == 0o700
+
+    (src / "a.pdf").write_text("changed!")
+    os.utime(src / "a.pdf", (1_900_000_000, 1_900_000_000))
+    (src / "old.txt").unlink()
+    (src / "2026" / "c.xlsx").write_text("c")
+    doc = h.cmd_syncrun("tenders")
+    assert doc["state"] == "idle", doc
+    assert (doc["added"], doc["changed"], doc["removed"]) == (1, 1, 1)
+    assert _tree(copy) == {"a.pdf": "changed!", "2026/b.docx": "bb", "2026/c.xlsx": "c"}
+
+    doc = h.cmd_syncrun("tenders")
+    assert (doc["added"], doc["changed"], doc["removed"]) == (0, 0, 0)
+    assert h.cmd_sstatus("tenders")["file_count"] == 3
+
+
+def test_local_copy_needs_the_folder_mounted(h):
+    doc = h.cmd_syncrun("tenders")
+    assert doc["state"] == "error" and "not mounted" in doc["error"]
+    assert doc["exists"] is False
+    with pytest.raises(h.HelperError, match="not mounted"):
+        h.cmd_sync("tenders")
+
+
+def test_sync_starts_a_background_unit(h):
+    up(h)
+    fmount(h)
+    doc = h.cmd_sync("tenders")
+    assert doc["state"] == "syncing"
+    run = calls(h, "systemd-run")[-1]
+    assert "--unit=hermes-vpn-sync-net-tenders.service" in run
+    assert run[-2:] == ["syncrun", "tenders"]
+    assert h.cmd_sstatus("tenders")["state"] == "syncing"
+    h.cmd_sync("tenders")
+    assert len([c for c in calls(h, "systemd-run") if "syncrun" in c]) == 1
+
+
+def test_interrupted_sync_is_reported(h):
+    up(h)
+    fmount(h)
+    h.cmd_syncrun("tenders")
+    cp = h.copy_paths("tenders")
+    state = h.load_copy_state(cp)
+    h.save_copy_state(cp, {**state, "state": "syncing"})
+    doc = h.cmd_sstatus("tenders")
+    assert doc["state"] == "error" and "interrupted" in doc["error"]
+    assert doc["exists"] is True
+
+
+def test_sdrop_deletes_the_copy(h):
+    up(h)
+    fmount(h)
+    (Path(folder_mount_path(h)) / "d").mkdir()
+    (Path(folder_mount_path(h)) / "d" / "x.txt").write_text("x")
+    h.cmd_syncrun("tenders")
+    assert _copy_root(h).is_dir()
+    assert h.cmd_sdrop("tenders") == {"folder_slug": "tenders", "dropped": True}
+    assert not _copy_root(h).exists()
+    assert h.cmd_sstatus("tenders")["exists"] is False
+    assert h.cmd_sdrop("tenders")["dropped"] is False
+
+
+def test_local_copy_rejects_bad_slug(h):
+    with pytest.raises(h.InputError):
+        h.cmd_sstatus("../etc")
