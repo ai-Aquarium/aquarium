@@ -88,6 +88,19 @@ describe("agentTriageCards", () => {
     );
     expect(agentTriageCards(p, b).map((t) => t.id)).toEqual(["t1", "t2", "t3"]);
   });
+
+  it("drops an open run's own step cards, which the run releases itself, unless the project is manual", () => {
+    const b = board(
+      card({ id: "step", status: "triage", created_by: "admin", run_no: 4 }),
+      card({ id: "orphan", status: "triage", created_by: "admin", run_no: 3 }),
+    );
+    const runs = [run({ run_no: 4, status: "running", ended_at: null }), run({ run_no: 3 })];
+    expect(agentTriageCards(project({ runs }), b).map((t) => t.id)).toEqual(["orphan"]);
+    expect(agentTriageCards(project({ runs, autonomy: "manual" }), b).map((t) => t.id)).toEqual([
+      "step",
+      "orphan",
+    ]);
+  });
 });
 
 describe("nextAction priority", () => {

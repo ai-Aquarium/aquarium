@@ -201,6 +201,12 @@ def _waiting_project(env):
             owner_user_id="mallory", visibility="private:mallory", triage=True,
         )
         gated = kanban_db.create_task(bconn, title="Send email", project_id=pid)
+        finished = kanban_db.create_task(bconn, title="Went another way", project_id=pid)
+        bconn.execute("UPDATE tasks SET status = 'done' WHERE id = ?", (finished,))
+        bconn.execute(
+            "INSERT INTO task_approvals (task_id, approval_key, label, status, requested_at) "
+            "VALUES (?, 'rm', 'delete in root path', 'pending', 1700000021)", (finished,),
+        )
         bconn.execute(
             "UPDATE tasks SET status = 'blocked', created_at = 1700000010 WHERE id IN (?, ?)",
             (blocked, private),
