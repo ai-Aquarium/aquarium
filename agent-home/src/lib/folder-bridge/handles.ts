@@ -217,6 +217,10 @@ export function isFolderTrusted(id: string): boolean {
   return registry.get(id)?.trusted ?? false;
 }
 
+export function getFolderPermission(id: string): FolderPermission | null {
+  return registry.get(id)?.permission ?? null;
+}
+
 export function getFolderLabel(id: string): string | null {
   return registry.get(id)?.label ?? null;
 }

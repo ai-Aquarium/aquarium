@@ -2692,6 +2692,13 @@ DEFAULT_CONFIG = {
     # cron_mode — what to do when a cron job hits a dangerous command:
     #   deny    — block the command and let the agent find another way (default, safe)
     #   approve — auto-approve all dangerous commands in cron jobs
+    # Folder Bridge: where app-mcp keeps the local copies of browser folders
+    # (Local copy on /files/bridge). Empty = app-mcp's state folder
+    # /var/lib/app-mcp/folder-copies, else $HERMES_HOME/app-mcp/folder-copies.
+    # Hermes reads it to import a file from a copy while the tab is closed.
+    "folder_bridge": {
+        "local_copy_root": "",
+    },
     "approvals": {
         "mode": "manual",
         "timeout": 60,

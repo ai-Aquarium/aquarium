@@ -16,9 +16,11 @@ rather than a new service — see "Why extend app-mcp" below.
 
 ## What it is not
 
-- Not a file upload/sync feature. The bytes never leave the user's machine
-  except when a specific `readFile`/`searchFiles` MCP call asks for them,
-  and only for files inside a folder the user explicitly approved.
+- Not a file upload/sync feature by default. The bytes never leave the
+  user's machine except when a specific `readFile`/`searchFiles` MCP call
+  asks for them, and only for files inside a folder the user explicitly
+  approved — unless the user turns on **Local copy** for a folder (see
+  [Local copy](#local-copy-browser-folders)).
 - Not always-on. Unlike the UI-introspection bridge (`AppMcpBridge`, mounted
   on every agent-home page), Folder Bridge only exists while the user has
   `/files/bridge` open and has pressed **Connect** — both because
@@ -173,6 +175,64 @@ Approval is two-tier, decided in the browser:
   the user approves that file in chat. The `approved: true` flag it sends is
   only honoured because the tool is gated — deployments that leave it ungated
   turn it into an unconditional import.
+
+## Local copy (browser folders)
+
+Each browser folder row on `/files/bridge` has a **Local copy** toggle next to
+**Trusted for import**. With it on, the tab mirrors the folder's structure and
+files onto this Aquarium server, so the agent can keep reading the folder after
+the tab closes. Each Aquarium instance keeps its own copies; nothing is shared
+between boxes, and the VPN is not involved.
+
+- **Live first.** While the tab is connected and the folder's permission is
+  granted, every `folder_bridge_*` tool reads the live folder exactly as before.
+  app-mcp falls back to the copy only when the live folder is unavailable: no
+  tab connected, a hub timeout, or the browser answering `unavailable: true`
+  (folder not in this browser / needs re-approval). Results keep their shapes
+  and add `source: "local-copy"` and `copyAsOf` (when the last completed sync
+  started); `folder_bridge_list_folders` lists the copy as a `kind: "browser"`
+  folder with `copyAsOf`. A copy whose first sync never finished says so.
+- **Imports from a copy** always need approval (`needsApproval` →
+  `folder_bridge_import_file_approved`): trust is a tab-session setting. app-mcp
+  has no Storage key, so it asks Hermes —
+  `POST /api/internal/folder-copies/import` (`hermes_cli/folder_copy_api.py`,
+  app-mcp bearer token + loopback, like the network-folder import) — which
+  opens the file under the copy with `vpn_folders.open_inside` (no symlinks)
+  and stores it with `vpn_folders.store_file`.
+- **Where.** `app-mcp/app_mcp/localcopy.py` keeps
+  `<root>/<sha256(user)[:32]>/<folderId>/{meta.json,files/,.staging/}` with
+  `root` = `$STATE_DIRECTORY/folder-copies` (`/var/lib/app-mcp`, from
+  `deploy/app-mcp-ledger.conf`'s `StateDirectory=app-mcp`) else
+  `$HERMES_HOME/app-mcp/folder-copies`. Hermes finds the same root
+  (`folder_bridge.local_copy_root` in config.yaml overrides it). `meta.json`
+  holds the setting and sync state (label, `intervalHours`, `lastSyncAt`,
+  counts, `lastResult`, `lastError`), so it survives reloads and restarts;
+  browser folder ids are per browser, so a copy belongs to one browser's folder.
+  A copy whose folder this browser no longer has is listed under the folders
+  with a **Delete copy** button.
+- **Catch-up.** Per folder, every `intervalHours` (default 24, 1-720; no
+  box-wide default). Browser folders only catch up while `/files/bridge` is
+  open and connected: on connect and every minute the page asks the server
+  for its copies (`status`) and syncs those that are due; an overdue catch-up
+  starts as soon as the page is opened. Turning the copy on starts the first
+  copy right away; **Sync now** catches up at once.
+- **Delta.** The browser drives the sync over its folder WebSocket
+  (`agent-home/src/lib/folder-bridge/localCopy.ts`): `begin` returns the copy's
+  manifest (path → size + lastModified ms); the tab walks the folder, then
+  sends `remove` (files and folders gone at the source — deletions are
+  mirrored), `mkdirs`, the added/changed files as binary chunk frames (4-byte
+  header length + JSON header + up to 1 MiB; resumable via the server's
+  `received` offset; staged as `.part` then renamed, mtime set from
+  lastModified), and `commit` with the counts the page shows
+  ("+4 added, 1 changed, 0 removed"). It reuses the WebSocket rather than
+  `POST /api/files/import` because that route registers each upload as a
+  Files asset; a copy is a mirror, not a set of imports.
+- **No size limit.** A full disk (or any write error) stops the sync; the
+  error is kept in `meta.json` and shown on the folder ("Sync stopped: …").
+- **Off deletes.** Turning Local copy off (or removing the folder) asks
+  "Turn off local copy?" and deletes the copy; the original files are not
+  touched. The toggles are `data-appmcp-deny="consent"` so the agent cannot
+  flip them through app-mcp.
 
 ## Network folders (office file shares through a VPN)
 
