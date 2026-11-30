@@ -1063,6 +1063,30 @@ def test_sync_due_schedule():
     assert not due(off, {}, {}, now)
 
 
+def test_next_sync_time_follows_the_schedule():
+    cred = type("C", (), {"payload": {"local_copy": True, "sync_interval_hours": 24}})()
+    nxt = vpn_folders.next_sync_ts
+    assert nxt(cred, {}, {}) == 0.0  # never synced: next tick
+    assert nxt(cred, {"state": "syncing"}, {}) is None
+    synced = {"synced_at": "2026-11-30T00:00:00Z"}
+    assert nxt(cred, synced, {}) == _ts("2026-12-01T00:00:00Z")
+    failed = {"copy_attempt": "2026-12-01T00:05:00Z"}
+    assert nxt(cred, synced, failed) == _ts("2026-12-01T00:20:00Z")
+
+
+def test_copy_view_shows_progress_only_while_syncing():
+    cred = type("C", (), {"payload": {"local_copy": True, "sync_interval_hours": 24}})()
+    progress = {"phase": "delta", "percent": 75, "files_done": 75, "files_total": 100}
+    view = vpn_folders.copy_view(cred, "x", {"state": "syncing", "progress": progress}, {})
+    assert view["progress"] == progress and view["next_sync_at"] is None
+    odd = {"phase": "?", "percent": 250, "files_done": True, "files_total": -1}
+    assert vpn_folders.copy_view(cred, "x", {"state": "syncing", "progress": odd}, {})[
+        "progress"] == {"phase": "initial", "percent": 100, "files_done": None,
+                        "files_total": None}
+    idle = vpn_folders.copy_view(cred, "x", {"state": "idle", "progress": progress}, {})
+    assert idle["progress"] is None and idle["next_sync_at"]
+
+
 def test_sync_tick_only_syncs_due_folders_on_connected_vpns(file_store, helper):
     put_vpn(file_store, ALICE)
     due = _folder(file_store, "Due", local_copy=True, sync_interval_hours=24)

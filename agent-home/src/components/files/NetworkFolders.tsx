@@ -126,6 +126,24 @@ export function parseSyncHours(text: string): number | null {
   return n >= 1 && n <= 720 ? n : null;
 }
 
+/** Where the agent reads this folder right now: the live share (mounted, or
+ * mountable over a connected VPN), the server's local copy, or nothing. */
+export type FolderSource = "live" | "copy" | "none";
+
+export function folderSource(folder: NetworkFolderView): FolderSource {
+  if (folder.status.mounted || folder.status.vpn_state === "connected") return "live";
+  return folder.copy?.available ? "copy" : "none";
+}
+
+export function sourceBadge(folder: NetworkFolderView, now: Date = new Date()): string {
+  const source = folderSource(folder);
+  if (source === "live") return "Live";
+  if (source === "copy") {
+    return `Local version · as of ${formatLocalTime(folder.copy!.synced_at, now) ?? "earlier"}`;
+  }
+  return "Unavailable";
+}
+
 /** Sharing a folder through a VPN only its owner can use needs the VPN shared too. */
 export function needsVpnShared(values: NetworkFolderFormValues, vpn: VpnView | undefined): boolean {
   return values.shared && !!vpn && vpn.visibility !== "shared";
@@ -133,22 +151,54 @@ export function needsVpnShared(values: NetworkFolderFormValues, vpn: VpnView | u
 
 /** "Agent reads …": the live share first, the local copy while it's unreachable. */
 export function agentReads(folder: NetworkFolderView, now: Date = new Date()): string {
-  if (folder.status.mounted) return "live share";
-  if (folder.copy?.available) {
-    return `local copy (synced ${formatLocalTime(folder.copy.synced_at, now) ?? "earlier"})`;
+  const source = folderSource(folder);
+  if (source === "live") return "live share";
+  if (source === "copy") {
+    return `local copy (synced ${formatLocalTime(folder.copy!.synced_at, now) ?? "earlier"})`;
   }
   return folder.local_copy
     ? "nothing — share not reachable and no copy yet"
     : "nothing until the share is reachable";
 }
 
-/** The local-copy status line, e.g. "1,234 files · 3.2 GB · synced 09:00 · next catch-up 09:00 tomorrow". */
+/** The running sync, e.g. { percent: 42, label: "First copy · 42% · 120 of 300 files" }. */
+export function syncProgress(
+  folder: NetworkFolderView,
+): { percent: number | null; label: string } | null {
+  const copy = folder.copy;
+  if (copy?.state !== "syncing") return null;
+  const p = copy.progress;
+  const initial = p ? p.phase === "initial" : !copy.available;
+  const what = initial ? "First copy" : "Catching up";
+  const percent = p?.percent ?? null;
+  if (percent === null) return { percent: null, label: `${what} · scanning the share…` };
+  const bits = [what, `${percent}%`];
+  if (p?.files_total !== null && p?.files_total !== undefined && p.files_done !== null) {
+    bits.push(
+      `${p.files_done.toLocaleString()} of ${p.files_total.toLocaleString()} files${initial ? "" : " checked"}`,
+    );
+  }
+  return { percent, label: bits.join(" · ") };
+}
+
+/** "Next sync: …" — the scheduled catch-up time. */
+export function nextSync(folder: NetworkFolderView, now: Date = new Date()): string | null {
+  const copy = folder.copy;
+  if (!copy) return null;
+  if (copy.state === "syncing") return "after this sync finishes";
+  if (copy.waiting) return `on hold — ${copy.waiting}`;
+  if (!copy.next_sync_at) return null;
+  const at = new Date(copy.next_sync_at);
+  if (Number.isNaN(at.getTime())) return null;
+  if (at.getTime() - now.getTime() < 60_000) return "within a minute";
+  // Always with the date: a 24 h interval is usually tomorrow.
+  return formatLocalTime(copy.next_sync_at, new Date(0));
+}
+
+/** The local-copy status line, e.g. "1,234 files · 3.2 GB · synced 09:00". */
 export function copySummary(folder: NetworkFolderView, now: Date = new Date()): string {
   const copy = folder.copy;
   if (!copy) return "";
-  if (copy.state === "syncing") {
-    return copy.available ? "Catching up now…" : "Making the first copy…";
-  }
   const bits: string[] = [];
   if (copy.available) {
     if (copy.file_count !== null) bits.push(`${copy.file_count.toLocaleString()} files`);
@@ -157,11 +207,6 @@ export function copySummary(folder: NetworkFolderView, now: Date = new Date()): 
     if (synced) bits.push(`synced ${synced}`);
   } else {
     bits.push("No copy yet");
-  }
-  if (copy.waiting) bits.push(copy.waiting);
-  else if (copy.next_sync_at) {
-    const next = formatLocalTime(copy.next_sync_at, now);
-    if (next) bits.push(`next catch-up ${next}`);
   }
   return bits.join(" · ");
 }
@@ -215,6 +260,33 @@ function folderUrl(name: string, action?: string): string {
 
 function isFolderView(v: unknown): v is NetworkFolderView {
   return !!v && typeof v === "object" && "name" in v && "status" in v;
+}
+
+const SOURCE_CLS: Record<FolderSource, string> = {
+  live: "border-[var(--color-success)]/60 text-[var(--color-success)]",
+  copy: "border-[var(--color-warn-text)]/60 text-[var(--color-warn-text)]",
+  none: "border-[var(--color-danger)]/60 text-[var(--color-danger)]",
+};
+
+function SyncProgressBar({ progress }: { progress: { percent: number | null; label: string } }) {
+  return (
+    <div data-sync-progress className="space-y-0.5 pr-2">
+      <div
+        role="progressbar"
+        aria-label={progress.label}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={progress.percent ?? undefined}
+        className="h-1.5 w-full max-w-xs overflow-hidden rounded-full bg-[var(--color-border)]"
+      >
+        <div
+          className={`h-full rounded-full bg-[var(--color-accent)] ${progress.percent === null ? "w-1/3 animate-pulse" : ""}`}
+          style={progress.percent === null ? undefined : { width: `${progress.percent}%` }}
+        />
+      </div>
+      <p>{progress.label}</p>
+    </div>
+  );
 }
 
 const sectionCls =
@@ -598,6 +670,13 @@ export function NetworkFolders() {
                     </span>
                   ) : null}
                   <span
+                    data-folder-source={folderSource(folder)}
+                    title="Where the agent reads this folder right now"
+                    className={`shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${SOURCE_CLS[folderSource(folder)]}`}
+                  >
+                    {sourceBadge(folder)}
+                  </span>
+                  <span
                     data-vpn-chip={status.vpn_state}
                     className={`${chipCls} ${status.vpn_state === "connected" ? "text-[var(--color-success)]" : status.vpn_state === "error" ? "text-[var(--color-danger)]" : ""}`}
                   >
@@ -671,9 +750,17 @@ export function NetworkFolders() {
                           {agentReads(folder)}
                         </span>
                       </p>
+                      {syncProgress(folder) ? (
+                        <SyncProgressBar progress={syncProgress(folder)!} />
+                      ) : null}
                       <p>
-                        {copySummary(folder)} · every {folder.sync_interval_hours} h
+                        {[copySummary(folder), `every ${folder.sync_interval_hours} h`]
+                          .filter(Boolean)
+                          .join(" · ")}
                       </p>
+                      {nextSync(folder) ? (
+                        <p data-next-sync>Next sync: {nextSync(folder)}</p>
+                      ) : null}
                       {copyDelta(folder) ? <p>{copyDelta(folder)}</p> : null}
                       {folder.copy?.state === "error" && folder.copy.error ? (
                         <p className="text-[var(--color-danger)]">

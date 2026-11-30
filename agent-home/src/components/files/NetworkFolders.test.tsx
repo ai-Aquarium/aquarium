@@ -206,6 +206,7 @@ const COPY: NonNullable<NetworkFolderView["copy"]> = {
   state: "idle",
   synced_at: "2026-11-30T03:00:00Z",
   next_sync_at: "2026-12-01T03:00:00Z",
+  progress: null,
   file_count: 1234,
   bytes: 3.2 * 1024 ** 3,
   added: 4,
@@ -242,6 +243,68 @@ describe("NetworkFolders local copy", () => {
     expect(down.textContent).toContain("every 6 h");
   });
 
+  it("badges each folder live or local version and shows the next sync time", async () => {
+    mockApi({
+      folders: [
+        folder({ local_copy: true, copy: COPY }),
+        folder({
+          id: "net-hr", name: "HR", local_copy: true,
+          copy: COPY, status: { vpn_state: "disconnected", mounted: false },
+        }),
+        folder({
+          id: "net-x", name: "Archive",
+          status: { vpn_state: "disconnected", mounted: false },
+        }),
+      ],
+      vpns: [vpn()],
+    });
+    render(<NetworkFolders />);
+    const live = (await screen.findByText("Tender documents")).closest("li")!;
+    const badge = (name: string) =>
+      screen.getByText(name).closest("li")!.querySelector("[data-folder-source]")!;
+    expect(badge("Tender documents").getAttribute("data-folder-source")).toBe("live");
+    expect(badge("Tender documents").textContent).toBe("Live");
+    expect(badge("HR").getAttribute("data-folder-source")).toBe("copy");
+    expect(badge("HR").textContent).toMatch(/^Local version · as of /);
+    expect(badge("Archive").getAttribute("data-folder-source")).toBe("none");
+    expect(live.querySelector("[data-next-sync]")!.textContent).toMatch(
+      /^Next sync: 2026-12-0[12] \d\d:\d\d/,
+    );
+  });
+
+  it("shows % progress for the first copy and for a catch-up", async () => {
+    mockApi({
+      folders: [
+        folder({
+          local_copy: true,
+          copy: {
+            ...COPY, state: "syncing", available: false, next_sync_at: null,
+            progress: { phase: "initial", percent: 42, files_done: 120, files_total: 300 },
+          },
+        }),
+        folder({
+          id: "net-hr", name: "HR", local_copy: true,
+          copy: {
+            ...COPY, state: "syncing", next_sync_at: null,
+            progress: { phase: "delta", percent: 75, files_done: 900, files_total: 1200 },
+          },
+        }),
+      ],
+      vpns: [vpn()],
+    });
+    render(<NetworkFolders />);
+    const first = (await screen.findByText("Tender documents")).closest("li")!;
+    const bar = within(first).getByRole("progressbar");
+    expect(bar.getAttribute("aria-valuenow")).toBe("42");
+    expect(first.textContent).toContain("First copy · 42% · 120 of 300 files");
+    expect(first.querySelector("[data-next-sync]")!.textContent).toBe(
+      "Next sync: after this sync finishes",
+    );
+    const delta = screen.getByText("HR").closest("li")!;
+    expect(within(delta).getByRole("progressbar").getAttribute("aria-valuenow")).toBe("75");
+    expect(delta.textContent).toContain("Catching up · 75% · 900 of 1,200 files checked");
+  });
+
   it("Sync now posts …/sync and shows the copy catching up", async () => {
     const calls = mockApi(
       { folders: [folder({ local_copy: true, copy: COPY })], vpns: [vpn()] },
@@ -253,7 +316,7 @@ describe("NetworkFolders local copy", () => {
     );
     render(<NetworkFolders />);
     fireEvent.click(await screen.findByText("Sync now"));
-    await screen.findByText(/Catching up now/);
+    await screen.findByText(/Catching up · scanning the share/);
     expect(calls.some((c) => c.method === "POST" && c.url.endsWith("/sync"))).toBe(true);
   });
 

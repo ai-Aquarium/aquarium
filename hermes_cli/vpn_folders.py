@@ -345,19 +345,41 @@ def _iso(ts: float) -> str:
     return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _progress(doc: Any) -> Optional[Dict[str, Any]]:
+    """The helper's sync progress, e.g. ``{"phase": "delta", "percent": 75,
+    "files_done": 75, "files_total": 100}``; None while it is unknown."""
+    if not isinstance(doc, dict):
+        return None
+
+    def num(key: str) -> Optional[int]:
+        v = doc.get(key)
+        return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else None
+
+    pct = num("percent")
+    return {
+        "phase": "delta" if doc.get("phase") == "delta" else "initial",
+        "percent": min(pct, 100) if pct is not None else None,
+        "files_done": num("files_done"),
+        "files_total": num("files_total"),
+    }
+
+
 def copy_view(
     cred: Credential, slug: str, cdoc: Optional[Dict[str, Any]], entry: Dict[str, Any]
 ) -> Dict[str, Any]:
     """The folder's local copy: helper ``sstatus`` plus the schedule."""
     cdoc = cdoc or {}
-    synced = _ts(cdoc.get("synced_at"))
     state = cdoc.get("state") if cdoc.get("state") in ("idle", "syncing", "error") else "idle"
+    nxt = next_sync_ts(cred, cdoc, entry) if cred.payload.get("local_copy") else None
     return {
         "path": copy_path(slug),
         "available": bool(cdoc.get("exists")),
         "state": state,
         "synced_at": cdoc.get("synced_at"),
-        "next_sync_at": _iso(synced + sync_hours(cred) * 3600) if synced else None,
+        "next_sync_at": (
+            _iso(max(nxt, datetime.now(timezone.utc).timestamp())) if nxt is not None else None
+        ),
+        "progress": _progress(cdoc.get("progress")) if state == "syncing" else None,
         "file_count": cdoc.get("file_count"),
         "bytes": cdoc.get("bytes"),
         "added": cdoc.get("added"),
@@ -772,19 +794,27 @@ async def sync_now(principal: Any, name: str) -> Dict[str, Any]:
     return await view_of(cred, principal)
 
 
-def sync_due(cred: Credential, cdoc: Dict[str, Any], entry: Dict[str, Any], now: float) -> bool:
-    """Never synced or interval passed; after a failed/waiting attempt, retry
-    every SYNC_RETRY_SECONDS (or the interval, if that is shorter)."""
+def next_sync_ts(
+    cred: Credential, cdoc: Dict[str, Any], entry: Dict[str, Any]
+) -> Optional[float]:
+    """When the scheduler next syncs the copy (0 = at its next tick; None =
+    not scheduled: local copy off, or a sync is running). Never synced or
+    interval passed; after a failed/waiting attempt, retry every
+    SYNC_RETRY_SECONDS (or the interval, if that is shorter)."""
     if not cred.payload.get("local_copy") or cdoc.get("state") == "syncing":
-        return False
+        return None
     interval = sync_hours(cred) * 3600
     attempt = _ts(entry.get("copy_attempt"))
     synced = _ts(cdoc.get("synced_at"))
-    if synced is not None and now < synced + interval:
-        return False
+    due = synced + interval if synced is not None else 0.0
     if attempt is not None and (synced is None or attempt > synced):
-        return now >= attempt + min(SYNC_RETRY_SECONDS, interval)
-    return True
+        due = max(due, attempt + min(SYNC_RETRY_SECONDS, interval))
+    return due
+
+
+def sync_due(cred: Credential, cdoc: Dict[str, Any], entry: Dict[str, Any], now: float) -> bool:
+    due = next_sync_ts(cred, cdoc, entry)
+    return due is not None and now >= due
 
 
 async def sync_tick(*, now: Optional[float] = None) -> List[str]:

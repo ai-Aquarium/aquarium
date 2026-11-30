@@ -1634,6 +1634,43 @@ def test_local_copy_syncs_deltas_and_mirrors_deletions(h, tmp_path):
     assert h.cmd_sstatus("tenders")["file_count"] == 3
 
 
+def test_sync_progress_first_copy_uses_bytes_catch_up_uses_files(h):
+    assert h.sync_progress(True, None, None, None) == {
+        "phase": "initial", "percent": None, "files_done": None, "files_total": None}
+    assert h.sync_progress(True, 42, 30, 100)["percent"] == 42
+    delta = h.sync_progress(False, 3, 25, 100)
+    assert delta == {"phase": "delta", "percent": 75, "files_done": 75, "files_total": 100}
+    assert h.sync_progress(False, 0, None, None)["percent"] is None
+    assert h.PROGRESS_RE.match("     9,000,000 100%  855.18MB/s    0:00:00 (xfr#30, to-chk=0/31)")
+    assert not h.PROGRESS_RE.match(">f+++++++++ 2026/100% done.txt")
+
+
+def test_local_copy_reports_progress_while_syncing(h, monkeypatch):
+    up(h)
+    fmount(h)
+    src = Path(folder_mount_path(h))
+    for i in range(20):
+        (src / f"f{i}.bin").write_bytes(os.urandom(50_000))
+    saved = []
+    real_save = h.save_copy_state
+    monkeypatch.setattr(h, "PROGRESS_EVERY", 0.0)
+    monkeypatch.setattr(h, "save_copy_state",
+                        lambda cp, doc: (saved.append(dict(doc)), real_save(cp, doc)))
+    doc = h.cmd_syncrun("tenders")
+    assert doc["state"] == "idle" and doc["progress"] is None and doc["added"] == 20
+    first = [d["progress"] for d in saved if d.get("progress")]
+    assert first[0]["phase"] == "initial" and first[0]["percent"] is None
+    assert first[-1]["percent"] == 100 and first[-1]["files_total"] == 21
+
+    saved.clear()
+    (src / "f3.bin").write_bytes(b"changed")
+    doc = h.cmd_syncrun("tenders")
+    assert doc["changed"] == 1
+    delta = [d["progress"] for d in saved if d.get("progress")]
+    assert {p["phase"] for p in delta} == {"delta"}
+    assert delta[-1]["percent"] == 100 and delta[-1]["files_done"] == 21
+
+
 def test_local_copy_needs_the_folder_mounted(h):
     doc = h.cmd_syncrun("tenders")
     assert doc["state"] == "error" and "not mounted" in doc["error"]
