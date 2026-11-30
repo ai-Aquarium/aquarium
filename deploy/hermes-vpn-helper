@@ -49,6 +49,7 @@ import json
 import os
 import random
 import re
+import select
 import shutil
 import socket
 import ssl
@@ -1737,10 +1738,69 @@ def rsync_argv(cp):
         "--delete", "--delete-excluded", "--delay-updates", "--one-file-system",
         "--no-links", "--no-devices", "--no-specials",
         "--chmod=D0550,F0440", "--out-format=%i %n",
+        "--info=progress2", "--no-inc-recursive",
     ]
     if os.geteuid() == 0:
         argv.append(f"--chown=root:{mount_group()}")
     return argv + ["--", cp["mount"] + "/", cp["copy"] + "/"]
+
+
+PROGRESS_RE = re.compile(
+    r"^\s*[\d,]+\s+(\d{1,3})%.*?(?:(?:to|ir)-chk=(\d+)/(\d+))?\)?\s*$"
+)
+PROGRESS_EVERY = 2.0
+
+
+def run_rsync(argv, on_progress, *, timeout):
+    """Run rsync, calling ``on_progress(percent, to_check, total)`` from its
+    ``--info=progress2`` lines; returns (returncode, out-format lines, stderr)."""
+    env = {"PATH": SAFE_PATH, "LANG": "C", "LC_ALL": "C"}
+    deadline = time.monotonic() + timeout
+    with tempfile.TemporaryFile() as err:
+        proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=err,
+                                stdin=subprocess.DEVNULL, env=env)
+        lines, buf = [], b""
+        try:
+            while True:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    raise HelperError("rsync timed out")
+                ready, _, _ = select.select([proc.stdout], [], [], min(left, 5.0))
+                if not ready:
+                    continue
+                chunk = os.read(proc.stdout.fileno(), 65536)
+                if not chunk:
+                    break
+                buf += chunk
+                *done, buf = re.split(rb"[\r\n]", buf)
+                for raw in done:
+                    line = raw.decode("utf-8", "replace")
+                    m = PROGRESS_RE.match(line)
+                    if m:
+                        on_progress(int(m.group(1)),
+                                    int(m.group(2)) if m.group(2) else None,
+                                    int(m.group(3)) if m.group(3) else None)
+                    elif line.strip():
+                        lines.append(line)
+            if buf.strip():
+                lines.append(buf.decode("utf-8", "replace"))
+            code = proc.wait(timeout=max(1.0, deadline - time.monotonic()))
+        except BaseException:
+            proc.kill()
+            proc.wait()
+            raise
+        err.seek(0)
+        return code, "\n".join(lines), err.read().decode("utf-8", "replace")
+
+
+def sync_progress(initial, percent, to_check, total):
+    """First copy: rsync's byte percentage. Catch-up: rsync only transfers the
+    changes, so its byte percentage stays near 0 — use files checked instead."""
+    done = total - to_check if total is not None and to_check is not None else None
+    if not initial:
+        percent = int(done * 100 / total) if done is not None and total else None
+    return {"phase": "initial" if initial else "delta", "percent": percent,
+            "files_done": done, "files_total": total}
 
 
 def copy_doc(folder_slug):
@@ -1757,6 +1817,7 @@ def copy_doc(folder_slug):
     for key in ("synced_at", "started_at", "finished_at", "file_count", "bytes",
                 "added", "changed", "removed", "error"):
         doc[key] = state.get(key)
+    doc["progress"] = state.get("progress") if doc["state"] == "syncing" else None
     return doc
 
 
@@ -1768,7 +1829,9 @@ def cmd_syncrun(folder_slug):
         if not got:
             return copy_doc(folder_slug)
         state = load_copy_state(cp)
-        state.update(state="syncing", started_at=now_iso(), error=None)
+        initial = not (state.get("synced_at") and os.path.isdir(cp["copy"]))
+        state.update(state="syncing", started_at=now_iso(), error=None,
+                     progress=sync_progress(initial, None, None, None))
         save_copy_state(cp, state)
         if not is_mounted(cp["mount"]):
             state.update(state="error", finished_at=now_iso(),
@@ -1776,17 +1839,27 @@ def cmd_syncrun(folder_slug):
             save_copy_state(cp, state)
             return copy_doc(folder_slug)
         _real_dir(cp["copy"], 0o755)
-        proc = run(rsync_argv(cp), timeout=SYNC_TIMEOUT)
-        counts = parse_rsync(proc.stdout or "")
+        saved = [0.0]
+
+        def on_progress(percent, to_check, total):
+            progress = sync_progress(initial, percent, to_check, total)
+            if progress != state["progress"] and time.monotonic() - saved[0] >= PROGRESS_EVERY:
+                state["progress"] = progress
+                save_copy_state(cp, state)
+                saved[0] = time.monotonic()
+
+        code, out, err = run_rsync(rsync_argv(cp), on_progress, timeout=SYNC_TIMEOUT)
+        counts = parse_rsync(out)
         counts["file_count"], counts["bytes"] = copy_totals(cp["copy"])
+        state["progress"] = None
         # 24 = files vanished at the source mid-run: the copy is still consistent.
-        if proc.returncode in (0, 24):
+        if code in (0, 24):
             state.update(counts, state="idle", synced_at=state["started_at"],
                          finished_at=now_iso(), error=None)
         else:
-            tail = (proc.stderr or proc.stdout or "").strip().splitlines()[-1:] or ["failed"]
+            tail = (err or out or "").strip().splitlines()[-1:] or ["failed"]
             state.update(state="error", finished_at=now_iso(),
-                         error=f"rsync exit {proc.returncode}: {tail[0][:200]}")
+                         error=f"rsync exit {code}: {tail[0][:200]}")
         save_copy_state(cp, state)
     return copy_doc(folder_slug)
 
@@ -1801,7 +1874,9 @@ def cmd_sync(folder_slug):
         raise HelperError("Network folder is not mounted")
     with copy_lock(cp):
         state = load_copy_state(cp)
-        state.update(state="syncing", started_at=now_iso(), error=None)
+        initial = not (state.get("synced_at") and os.path.isdir(cp["copy"]))
+        state.update(state="syncing", started_at=now_iso(), error=None,
+                     progress=sync_progress(initial, None, None, None))
         save_copy_state(cp, state)
     run([
         bin_path("systemd-run"), f"--unit={cp['unit']}", "--collect", "--quiet",

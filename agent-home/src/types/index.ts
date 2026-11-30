@@ -1540,6 +1540,18 @@ export interface NetworkFolderView {
   status: NetworkFolderStatus;
 }
 
+/**
+ * A running local-copy sync. `initial` = the first copy (percent of bytes
+ * copied); `delta` = a catch-up (percent of files checked). `percent` is
+ * null while rsync is still listing the share.
+ */
+export interface NetworkFolderSyncProgress {
+  phase: "initial" | "delta";
+  percent: number | null;
+  files_done: number | null;
+  files_total: number | null;
+}
+
 /** A network folder's local copy (null while `local_copy` is off). */
 export interface NetworkFolderCopy {
   path: string;
@@ -1547,7 +1559,10 @@ export interface NetworkFolderCopy {
   available: boolean;
   state: "idle" | "syncing" | "error";
   synced_at: string | null;
+  /** When the scheduler next catches the copy up; null while a sync runs. */
   next_sync_at: string | null;
+  /** How far the running sync is; null when no sync is running. */
+  progress: NetworkFolderSyncProgress | null;
   file_count: number | null;
   bytes: number | null;
   added: number | null;
