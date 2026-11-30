@@ -20,6 +20,11 @@ import type {
 } from "@/types";
 import { useTimeLabel } from "@/components/projects/useTimeLabel";
 
+/** The distinct notes a version's files were delivered with. */
+function versionNotes(files: { delivery: { note: string | null } }[]): string[] {
+  return [...new Set(files.map((f) => f.delivery.note?.trim() ?? "").filter(Boolean))];
+}
+
 const STATUS_TONE: Record<ProjectOutputStatus, Tone> = {
   pending: "muted",
   in_progress: "accent",
@@ -137,6 +142,15 @@ export function DeliverableCard({
                   );
                 })}
               </ul>
+              {versionNotes(v.files).map((note) => (
+                <p
+                  key={note}
+                  data-testid="delivery-note"
+                  className="mt-1 whitespace-pre-line rounded-lg border border-[var(--color-border)] px-2 py-1.5 text-xs leading-relaxed text-[var(--color-muted)]"
+                >
+                  {note}
+                </p>
+              ))}
             </li>
           ))}
         </ol>

@@ -590,6 +590,21 @@ def _preferred_claim(entries: list[tuple[str, dict]]) -> tuple[str, dict]:
     return min(entries, key=_rank)
 
 
+def _delivery_folders(deliveries: list[dict], tasks: dict, board: Optional[str]) -> list[Path]:
+    """Folders the project delivered a local file from, e.g. a shared
+    ``auction-work/<date>/delivered/``. A card's notes beside its delivered
+    workbook open from there too; nothing else outside the managed roots."""
+    folders: set[Path] = set()
+    for d in deliveries:
+        ref = d.get("link_ref")
+        if d.get("link_kind") not in ("workspace", "path") or not ref:
+            continue
+        found = _delivery_servable(ref, tasks.get(d.get("task_id") or ""), board)
+        if found is not None:
+            folders.add(found.parent)
+    return sorted(folders)
+
+
 def _files_by_id(project, ctx: dict) -> dict[str, dict]:
     """Every local file the project's cards produced, keyed by artifact id,
     with the resolved path when it can be served. One row per physical
@@ -598,12 +613,14 @@ def _files_by_id(project, ctx: dict) -> dict[str, dict]:
     board = project.board_slug or None
     claims: dict[str, list[tuple[str, dict]]] = {}
     out: dict[str, dict] = {}
+    shared = _delivery_folders(ctx.get("deliveries") or [], ctx["tasks"], board)
     for tid, task in ctx["tasks"].items():
         roots = _managed_roots(task, board)
         for f in _claimed_files(task, ctx["task_runs"].get(tid, [])):
             aid = f"f:{tid}:{_short_hash(f['path'])}"
+            serve = _served_or_kept(f["path"], task, roots) or _servable(f["path"], shared)
             claims.setdefault(f["path"], []).append(
-                (aid, {**f, "task": task, "serve": _served_or_kept(f["path"], task, roots)})
+                (aid, {**f, "task": task, "serve": serve})
             )
         for att in ctx["attachments"].get(tid, []):
             aid = f"att:{att.id}"

@@ -97,7 +97,12 @@
     "notePlaceholder": "What should the agent remember next time?",
     "saveNote": "Save note",
     "gradeFirst": "Grade the run first — a note saves with the score.",
-    "compareWith": "Compare with R{n}"
+    "compareWith": "Compare with R{n}",
+    "reportHeading": "What happened",
+    "reportFromDelivery": "From the delivery note",
+    "reportFromCard": "From card “{card}”",
+    "reportMore": "Show all",
+    "reportLess": "Show less"
   },
   "compare": {
     "heading": "Compare runs {runs}",

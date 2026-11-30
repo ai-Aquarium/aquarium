@@ -2475,6 +2475,15 @@ export interface ProjectLink {
 }
 
 /** The last N runs as one-line rows. */
+/** What a run did, readable without opening its cards: the note its
+ * output was delivered with, else its last finished card's summary. */
+export interface ProjectRunReport {
+  text: string;
+  source: "delivery" | "card";
+  task_id?: string;
+  card_title?: string | null;
+}
+
 export interface ProjectRunBrief {
   run_no: number;
   /** `P12-R3` — the project's ref plus `run_no`. */
@@ -2487,6 +2496,7 @@ export interface ProjectRunBrief {
   outcome: string | null;
   /** The run's own short write-up, once it ends. */
   summary?: string | null;
+  report?: ProjectRunReport | null;
   error?: string | null;
   score_user: number | null;
   /** The playbook version the run executed (the list returns full rows). */
@@ -2625,6 +2635,7 @@ export interface ProjectRun {
   trace_id: string | null;
   outcome: string | null;
   summary: string | null;
+  report?: ProjectRunReport | null;
   retro: string | null;
   retro_at: number | null;
   score_self: number | null;
