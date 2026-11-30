@@ -133,6 +133,7 @@ describe("POST /api/vpn/folders", () => {
       share_username: "alice",
       share_password: "s3cret",
       share_domain: null,
+      visibility: "shared",
     });
   });
 
