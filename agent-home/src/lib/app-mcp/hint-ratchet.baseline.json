@@ -107,7 +107,7 @@
   "src/components/projects/ProjectsList.tsx": 3,
   "src/components/projects/ProjectsPagination.tsx": 2,
   "src/components/projects/ReadinessChecklist.tsx": 2,
-  "src/components/projects/RunView.tsx": 7,
+  "src/components/projects/RunView.tsx": 5,
   "src/components/projects/SummariseSheet.tsx": 2,
   "src/components/projects/ask/AskOrChangeBox.tsx": 8,
   "src/components/projects/board/BoardView.tsx": 2,

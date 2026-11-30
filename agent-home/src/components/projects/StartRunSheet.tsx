@@ -202,6 +202,7 @@ export function StartRunSheet({
               ? t("startRun.inFlightWaiting", { run: openRun.run_no })
               : t("startRun.inFlightRunning", { run: openRun.run_no })}{" "}
             <Link
+              data-appmcp-hint="Open the run already in progress"
               href={`/projects/${encodeURIComponent(project.slug)}/runs/${openRun.run_no}`}
               className="font-semibold text-[var(--color-accent)]"
             >
