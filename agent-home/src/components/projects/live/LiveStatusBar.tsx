@@ -30,6 +30,8 @@ import {
   type StopMode,
   type StopRequest,
 } from "./liveState";
+import { RunBadge } from "./RunBadge";
+import type { RunChipTone } from "./runLabels";
 import { useHydrated } from "@/lib/use-hydrated";
 
 /** Scrolled past this many pixels, the bar folds to one line. */
@@ -85,6 +87,21 @@ function StateDot({ kind }: { kind: LiveState["kind"] }) {
           : "bg-[var(--color-muted)]";
   return <span aria-hidden className={`inline-block h-3 w-3 shrink-0 rounded-full ${colour}`} />;
 }
+
+const BADGE_TONE: Partial<Record<LiveState["kind"], RunChipTone>> = {
+  working: "live",
+  needs_you: "attention",
+  stopping: "attention",
+  stalled: "danger",
+};
+
+/** The open run's card on the project page, tinted by its state. */
+const RUN_CARD: Partial<Record<LiveState["kind"], string>> = {
+  working: "border-emerald-500/60 bg-emerald-500/10",
+  needs_you: "border-amber-500/60 bg-amber-500/10",
+  stopping: "border-amber-500/60 bg-amber-500/10",
+  stalled: "border-red-500/60 bg-red-500/10",
+};
 
 const LABEL_COLOUR: Partial<Record<LiveState["kind"], string>> = {
   stalled: "text-[var(--color-danger)]",
@@ -158,15 +175,24 @@ function ReasoningBox({
 function RowMeta({
   parts,
   silentFor,
+  runNo = null,
 }: {
   parts: string[];
   silentFor: number | null;
+  /** The run this row belongs to, named first so no row is anonymous. */
+  runNo?: number | null;
 }) {
   const level = silenceLevel(silentFor);
   const tone =
     level === "silent" ? "text-[var(--color-danger)] font-medium" : level === "quiet" ? "text-[var(--color-warn-text)] font-medium" : "";
   return (
     <div className="truncate text-xs text-[var(--color-muted)]">
+      {runNo != null ? (
+        <>
+          <b data-component="RowRun" className="text-emerald-500">Run {runNo}</b>
+          {parts.some(Boolean) ? " · " : ""}
+        </>
+      ) : null}
       {parts.filter(Boolean).join(" · ")}
       {silentFor != null ? (
         <>
@@ -223,10 +249,12 @@ function TaskRow({
   stopped,
   canStop,
   onStopped,
+  runNo,
 }: {
   slug: string;
   task: LiveTask;
   now: number | null;
+  runNo: number | null;
   stopped: boolean;
   canStop: boolean;
   onStopped: (task: LiveTask) => void;
@@ -252,6 +280,7 @@ function TaskRow({
         <div className="min-w-0 flex-1">
           <b className="block truncate text-sm">{task.title}</b>
           <RowMeta
+            runNo={runNo}
             parts={[
               task.stepIndex != null && task.stepTotal != null
                 ? `step ${task.stepIndex} of ${task.stepTotal}`
@@ -493,7 +522,7 @@ function PrimaryAction({
   const stopAll =
     state.canStopAll && state.runNo != null && p?.kind !== "close" ? (
       <ActionButton busy={stopBusy} pendingLabel="Stopping…" className={STOP_BTN} onClick={onStopAll}>
-        ■ Stop all
+        ■ Stop run {state.runNo}
       </ActionButton>
     ) : null;
   return (
@@ -512,7 +541,12 @@ function PrimaryAction({
   );
 }
 
-function summaryLine(state: LiveState, project: ProjectDetail, now: number | null): string {
+function summaryLine(
+  state: LiveState,
+  project: ProjectDetail,
+  now: number | null,
+  withRun = true,
+): string {
   const n = state.runNo;
   if (state.kind === "idle") {
     const last = project.runs[0];
@@ -521,7 +555,7 @@ function summaryLine(state: LiveState, project: ProjectDetail, now: number | nul
   }
   const count = state.running.length + (state.inlineRunning ? 1 : 0);
   const parts = [
-    n != null ? `Run ${n}` : "",
+    n != null && withRun ? `Run ${n}` : "",
     state.kind === "stalled"
       ? "nothing is running"
       : state.kind === "needs_you"
@@ -549,6 +583,7 @@ export function LiveStatusBar({
   streamRun = true,
   showTaskRows = true,
   flat = false,
+  hideWhenIdle = false,
 }: {
   project: ProjectDetail;
   board: ProjectBoardView | null;
@@ -564,6 +599,8 @@ export function LiveStatusBar({
   showTaskRows?: boolean;
   /** True when the parent card draws the chrome (merged status card). */
   flat?: boolean;
+  /** Render nothing while idle (the journey bar already names the run). */
+  hideWhenIdle?: boolean;
 }) {
   const slug = project.slug;
   const now = useNow();
@@ -632,9 +669,13 @@ export function LiveStatusBar({
       </>
     ) : null;
 
+  if (hideWhenIdle && state.kind === "idle") return null;
+  const badge = state.kind !== "idle" && state.runNo != null ? state.runNo : null;
+
   return (
     <section
       data-component="LiveStatusBar"
+      data-run={badge ?? undefined}
       data-state={state.kind}
       data-collapsed={collapsed ? "true" : undefined}
       aria-label="Live status"
@@ -643,7 +684,9 @@ export function LiveStatusBar({
         ownsNextStep
           ? "sticky top-0 z-30 rounded-2xl border-2 border-[var(--color-accent)] bg-[var(--color-surface)] px-3 py-2.5 shadow-lg"
           : flat
-            ? "mt-2 border-t border-[var(--color-border)] pt-2"
+            ? badge != null
+              ? `mt-2 rounded-xl border-2 p-2.5 ${RUN_CARD[state.kind] ?? ""}`
+              : "mt-2 border-t border-[var(--color-border)] pt-2"
             : "rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2.5"
       }
     >
@@ -652,12 +695,20 @@ export function LiveStatusBar({
           type="button"
           onClick={() => setExpanded((v) => !v)}
           aria-expanded={!collapsed}
-          className="flex min-w-0 flex-1 items-center gap-2 text-left"
+          className="flex min-w-0 flex-1 basis-56 items-center gap-2 text-left"
         >
-          <StateDot kind={state.kind} />
-          <b className={`text-base ${LABEL_COLOUR[state.kind] ?? ""}`}>{state.label}</b>
-          <span className={`min-w-0 truncate text-sm text-[var(--color-muted)] ${collapsed ? "hidden sm:inline" : ""}`}>
-            {summaryLine(state, project, now)}
+          {badge != null ? (
+            <RunBadge runNo={badge} tone={BADGE_TONE[state.kind] ?? "muted"} />
+          ) : (
+            <StateDot kind={state.kind} />
+          )}
+          <span className="flex min-w-0 flex-1 flex-col">
+            <b className={`whitespace-nowrap text-base leading-tight ${LABEL_COLOUR[state.kind] ?? ""}`}>
+              {state.kind === "working" ? "Working now" : state.label}
+            </b>
+            <span className={`min-w-0 truncate text-sm text-[var(--color-muted)] ${collapsed ? "hidden sm:inline" : ""}`}>
+              {summaryLine(state, project, now, badge == null)}
+            </span>
           </span>
         </button>
         {steps ? <span className="text-sm">{steps}</span> : null}
@@ -715,6 +766,7 @@ export function LiveStatusBar({
                   key={task.id}
                   slug={slug}
                   task={task}
+                  runNo={task.runNo ?? state.runNo}
                   now={now}
                   stopped={stopped || stoppedByRun}
                   canStop={!project.archived && state.kind !== "stopping"}

@@ -19,6 +19,7 @@ import {
   spanLabel,
   suggestScopeFirst,
 } from "@/components/projects/dashboard/derive";
+import { awaitingByRun, outputsNoun, outputsPhrase } from "@/components/projects/live/runLabels";
 import type {
   PlaybookStep,
   ProjectBoardTask,
@@ -415,20 +416,7 @@ export function needsYouItems({
   if (project.status !== "done") {
     // (d) outputs to accept
     const awaiting = awaitingAcceptance(project);
-    if (awaiting > 0) {
-      items.push({
-        key: "outputs",
-        group: "outputs",
-        tone: "info",
-        title: `${plural(awaiting, "delivered output")} ${awaiting === 1 ? "isn't" : "aren't"} accepted yet`,
-        detail: "Accept them, or tell the agent what to change.",
-        action: {
-          label: "Review outputs",
-          effect: "Opens the Outputs tab.",
-          intent: { kind: "navigate", tab: "outputs" },
-        },
-      });
-    }
+    if (awaiting > 0) items.push(outputsItem(project, awaiting, open?.run_no ?? null));
 
     // (e) inputs
     if (!hasInputs(project)) {
@@ -551,6 +539,37 @@ function nextCheckpoint(playbook: ProjectPlaybookResponse | null): {
   const index = steps.findIndex((step) => step.checkpoint === true);
   if (index < 0) return null;
   return { step: steps[index], index, total: steps.length };
+}
+
+/** Outputs to accept, named by the run that delivered them. */
+function outputsItem(project: ProjectDetail, awaiting: number, openNo: number | null): NeedsYouItem {
+  const byRun = awaitingByRun(project);
+  const known = byRun != null && byRun.reduce((n, g) => n + g.outputs.length, 0) === awaiting;
+  const one = known && byRun.length === 1 ? byRun[0]! : null;
+  const verb = awaiting === 1 ? "isn't" : "aren't";
+  let title = `${plural(awaiting, "delivered output")} ${verb} accepted yet`;
+  let detail = "Accept them, or tell the agent what to change.";
+  let label = "Review outputs";
+  if (one) {
+    title = `Run ${one.runNo}'s ${outputsPhrase(one.outputs)} ${verb} accepted yet`;
+    label = `Review Run ${one.runNo}'s ${outputsNoun(one.outputs)}`;
+    if (openNo != null && openNo !== one.runNo) {
+      detail = `Run ${openNo} is making a newer one — you can wait for it.`;
+    } else if (one.replaces.length > 0) {
+      detail = `Replaces ${one.replaces.map((n) => `Run ${n}'s`).join(" and ")} unaccepted ${outputsNoun(one.outputs)} — accepting Run ${one.runNo}'s is enough.`;
+    }
+  } else if (known && byRun.length > 1) {
+    const runs = byRun.map((g) => g.runNo).sort((a, b) => a - b);
+    title = `${plural(awaiting, "delivered output")} from Runs ${runs.join(", ")} ${verb} accepted yet`;
+  }
+  return {
+    key: "outputs",
+    group: "outputs",
+    tone: "info",
+    title,
+    detail,
+    action: { label, effect: "Opens the Outputs tab.", intent: { kind: "navigate", tab: "outputs" } },
+  };
 }
 
 function heroFromItem(item: NeedsYouItem, state: NextActionState): NextAction {

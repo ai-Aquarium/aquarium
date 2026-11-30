@@ -48,6 +48,8 @@ export interface LiveTask {
   /** 1-based position among the run's steps, when the run lists it. */
   stepIndex: number | null;
   stepTotal: number | null;
+  /** The run the card belongs to, when the board says. */
+  runNo?: number | null;
 }
 
 export type LivePrimary =
@@ -160,6 +162,7 @@ export function liveState(
       startedAt: t.started_at,
       stepIndex: stepOf.get(t.id) ?? null,
       stepTotal: stepOf.has(t.id) ? runCards.length : null,
+      runNo: t.run_no ?? null,
     }));
   const triageTasks = tasks.filter((t) => t.status === "triage");
   const triage = triageTasks.length;
