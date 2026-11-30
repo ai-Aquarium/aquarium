@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  parseSyncHours,
   NetworkFolders,
   buildNetworkFolderInput,
   networkFolderFormError,
@@ -58,6 +59,9 @@ function folder(
     share_domain: null,
     trusted_for_import: true,
     mount_path: "/opt/data/vpn-files/net-tender-documents",
+    local_copy: false,
+    sync_interval_hours: 24,
+    copy: null,
     ...rest,
     status: {
       vpn_state: "connected",
@@ -142,6 +146,8 @@ describe("helpers", () => {
     share_password: "",
     share_domain: "",
     trusted_for_import: false,
+    local_copy: false,
+    sync_interval_hours: "24",
   };
 
   it("accepts a file server outside the VPN's routes (Hermes adds its /32)", () => {
@@ -170,6 +176,8 @@ describe("helpers", () => {
       vpn: "Office files",
       share_path: "//fs01/Projects/Tenders",
       trusted_for_import: false,
+      local_copy: false,
+      sync_interval_hours: 24,
       share_username: null,
       share_domain: null,
     });
@@ -182,6 +190,92 @@ describe("helpers", () => {
     expect(buildNetworkFolderInput({ ...own, share_password: "s3cret" })).toMatchObject({
       share_password: "s3cret",
     });
+  });
+});
+
+const COPY: NonNullable<NetworkFolderView["copy"]> = {
+  path: "/opt/data/vpn-copies/net-tender-documents",
+  available: true,
+  state: "idle",
+  synced_at: "2026-11-30T03:00:00Z",
+  next_sync_at: "2026-12-01T03:00:00Z",
+  file_count: 1234,
+  bytes: 3.2 * 1024 ** 3,
+  added: 4,
+  changed: 1,
+  removed: 0,
+  error: null,
+  waiting: null,
+};
+
+describe("NetworkFolders local copy", () => {
+  it("shows what the agent reads, the copy stats and the last delta", async () => {
+    mockApi({
+      folders: [
+        folder({ local_copy: true, copy: COPY }),
+        folder({
+          id: "net-hr", name: "HR", local_copy: true, sync_interval_hours: 6,
+          copy: { ...COPY, waiting: "Waiting for the VPN 'Office files' to connect" },
+          status: { vpn_state: "disconnected", mounted: false },
+        }),
+      ],
+      vpns: [vpn()],
+    });
+    render(<NetworkFolders />);
+    const live = (await screen.findByText("Tender documents")).closest("li")!;
+    expect(within(live).getByText("Local copy")).toBeTruthy();
+    expect(within(live).getByText("Sync now")).toBeTruthy();
+    expect(live.querySelector("[data-agent-reads]")!.textContent).toBe("live share");
+    expect(live.textContent).toContain("1,234 files · 3.2 GB · synced");
+    expect(live.textContent).toContain("every 24 h");
+    expect(live.textContent).toContain("+4 added, 1 changed, 0 removed");
+    const down = screen.getByText("HR").closest("li")!;
+    expect(down.querySelector("[data-agent-reads]")!.textContent).toMatch(/^local copy \(synced/);
+    expect(down.textContent).toContain("Waiting for the VPN 'Office files' to connect");
+    expect(down.textContent).toContain("every 6 h");
+  });
+
+  it("Sync now posts …/sync and shows the copy catching up", async () => {
+    const calls = mockApi(
+      { folders: [folder({ local_copy: true, copy: COPY })], vpns: [vpn()] },
+      {
+        "POST /api/vpn/folders/Tender%20documents/sync": () => ({
+          data: folder({ local_copy: true, copy: { ...COPY, state: "syncing" } }),
+        }),
+      },
+    );
+    render(<NetworkFolders />);
+    fireEvent.click(await screen.findByText("Sync now"));
+    await screen.findByText(/Catching up now/);
+    expect(calls.some((c) => c.method === "POST" && c.url.endsWith("/sync"))).toBe(true);
+  });
+
+  it("turning local copy off asks before deleting the copy", async () => {
+    const calls = mockApi(
+      { folders: [folder({ local_copy: true, copy: COPY })], vpns: [vpn()] },
+      {
+        "PUT /api/vpn/folders/Tender%20documents": () => ({ data: folder() }),
+        "POST /api/vpn/folders/Tender%20documents/test": () => ({ data: folder() }),
+      },
+    );
+    render(<NetworkFolders />);
+    fireEvent.click(await screen.findByText("Edit"));
+    const box = screen.getByLabelText("Keep a local copy on this server") as HTMLInputElement;
+    expect(box.checked).toBe(true);
+    expect((screen.getByLabelText("Catch up every (hours)") as HTMLInputElement).value).toBe("24");
+    fireEvent.click(box);
+    fireEvent.click(screen.getByText("Save & test"));
+    await screen.findByText("Turn off local copy?");
+    expect(calls.some((c) => c.method === "PUT")).toBe(false);
+    fireEvent.click(screen.getByText("Turn off and delete copy"));
+    await waitFor(() => expect(calls.some((c) => c.method === "PUT")).toBe(true));
+    const put = calls.find((c) => c.method === "PUT")!;
+    expect(put.body).toMatchObject({ local_copy: false });
+  });
+
+  it("validates the catch-up interval", () => {
+    expect(parseSyncHours("24")).toBe(24);
+    for (const bad of ["0", "721", "2.5", "", "x"]) expect(parseSyncHours(bad)).toBeNull();
   });
 });
 
@@ -388,6 +482,8 @@ describe("NetworkFolders", () => {
       share_password: "s3cret",
       share_domain: "OFFICE",
       trusted_for_import: true,
+      local_copy: false,
+      sync_interval_hours: 24,
     });
     // The row appears without a reload, and the form now just closes.
     expect(screen.getByText("Tender documents", { selector: "span" }).closest("li")).toBeTruthy();

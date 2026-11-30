@@ -213,3 +213,17 @@ hashes it, streams it to Storage under the folder owner's prefix
 (`file_registry.storage_key`), checks the streamed hash matches, and registers
 a `file_assets` row (`surface=agent_home`, `conversation=<folder name>/<path>`)
 owned by the folder's owner. The result has the browser import's shape.
+
+### Local copy (network folders)
+
+Per folder, "Keep a local copy on this server" (`local_copy`, off by default)
+keeps a copy of the share's folders and files on this Aquarium server, caught
+up every `sync_interval_hours` (default 24, 1–720). Each Aquarium box keeps its
+own copy and schedule; nothing is coordinated between boxes.
+
+| Piece | Where / how |
+|---|---|
+| Settings | `local_copy`, `sync_interval_hours` on the `smb-folder` credential (validated in `credential_store.py`). Turning it off, changing the share, or deleting the folder deletes the copy (`sdrop`); the UI asks first. |
+| Copy | root helper `sync` / `sstatus` / `sdrop <folder_slug>`: `rsync` from the mount to `/opt/data/vpn-copies/net-<slug>` with `--delete` (deletions mirrored), `--delay-updates` (a changed file appears only once complete), `--no-links` (symlinks skipped), `--one-file-system`, root-owned `0550/0440` with the mount group. Each run is its own systemd unit (`hermes-vpn-sync-net-<slug>`), so a long first copy isn't bound by helper timeouts. State (synced time, file count, bytes, added/changed/removed, error) is in `/opt/data/vpn-copies/.state/net-<slug>.json`. No size limit; a full disk fails the run and the row shows the error. |
+| Schedule | `vpn_folders.sync_loop` (started with the VPN reconnect loop in `web_server.py`) checks every 60 s. A folder is due when it has never synced or its last sync + interval has passed. It never connects or disconnects a VPN: if the folder's VPN is down it records "Waiting for the VPN …" and tries again 15 min later, as it does after a failed run. `POST /api/vpn/folders/{name}/sync` (Sync now) starts a run immediately. |
+| Agent side | Live first: app-mcp reads the mount when the share is reachable and falls back to the copy (`APP_MCP_NET_COPY_ROOT`, default `/opt/data/vpn-copies`) only when Hermes can't mount it and a finished sync exists. Results from the copy carry `source: "local_copy"`, `copyAsOf` and a note that newer changes on the share are not included; `folder_bridge_list_folders` shows `localCopy`/`copyAsOf`. Import falls back to the copy the same way. |
