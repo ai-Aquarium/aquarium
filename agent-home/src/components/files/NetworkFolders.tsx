@@ -583,6 +583,7 @@ export function NetworkFolders() {
                   ) : null}
                   {folder.local_copy ? (
                     <ActionButton busyLabel="Syncing…"
+                      data-appmcp-hint="Catch this network folder's local copy up with the share now"
                       disabled={!!b || folder.copy?.state === "syncing"}
                       onAction={() => runSync(folder.name)}
                       className={btnCls}
