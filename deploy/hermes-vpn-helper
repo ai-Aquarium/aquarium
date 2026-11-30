@@ -1733,7 +1733,7 @@ def copy_totals(path):
 
 def rsync_argv(cp):
     argv = [
-        bin_path("rsync"), "--recursive", "--times", "--modify-window=2",
+        bin_path("rsync"), "--recursive", "--times", "--perms", "--modify-window=2",
         "--delete", "--delete-excluded", "--delay-updates", "--one-file-system",
         "--no-links", "--no-devices", "--no-specials",
         "--chmod=D0550,F0440", "--out-format=%i %n",
