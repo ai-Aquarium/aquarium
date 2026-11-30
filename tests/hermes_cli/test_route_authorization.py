@@ -326,6 +326,7 @@ SIGNED_IN = {
     "PUT /api/vpn/folders/{name}",
     "DELETE /api/vpn/folders/{name}",
     "POST /api/vpn/folders/{name}/test",
+    "POST /api/vpn/folders/{name}/sync",
     "POST /api/vpn/folders/{name}/disconnect",
     "GET /api/vpn",
     "POST /api/vpn/{name}/connect",

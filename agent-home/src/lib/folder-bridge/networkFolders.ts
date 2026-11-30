@@ -106,5 +106,18 @@ export function parseNetworkFolderBody(
     }
     input.trusted_for_import = b.trusted_for_import;
   }
+  if (b.local_copy !== undefined) {
+    if (typeof b.local_copy !== "boolean") {
+      return { input: null, error: "local_copy must be true or false" };
+    }
+    input.local_copy = b.local_copy;
+  }
+  if (b.sync_interval_hours !== undefined) {
+    const h = b.sync_interval_hours;
+    if (typeof h !== "number" || !Number.isInteger(h) || h < 1 || h > 720) {
+      return { input: null, error: "sync_interval_hours must be a whole number from 1 to 720" };
+    }
+    input.sync_interval_hours = h;
+  }
   return { input: input as NetworkFolderInput, error: null };
 }

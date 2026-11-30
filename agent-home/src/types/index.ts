@@ -1532,7 +1532,30 @@ export interface NetworkFolderView {
   share_domain: string | null;
   trusted_for_import: boolean;
   mount_path: string;
+  /** Keep a copy of the share on this Aquarium server, caught up every
+   *  `sync_interval_hours`; agents read it while the share is unreachable. */
+  local_copy: boolean;
+  sync_interval_hours: number;
+  copy: NetworkFolderCopy | null;
   status: NetworkFolderStatus;
+}
+
+/** A network folder's local copy (null while `local_copy` is off). */
+export interface NetworkFolderCopy {
+  path: string;
+  /** A finished sync exists, so agents can fall back to it. */
+  available: boolean;
+  state: "idle" | "syncing" | "error";
+  synced_at: string | null;
+  next_sync_at: string | null;
+  file_count: number | null;
+  bytes: number | null;
+  added: number | null;
+  changed: number | null;
+  removed: number | null;
+  error: string | null;
+  /** Why the next sync is on hold, e.g. waiting for the VPN. */
+  waiting: string | null;
 }
 
 /** Body of POST /api/vpn/folders and PUT /api/vpn/folders/{name}. On PUT an
@@ -1545,6 +1568,8 @@ export interface NetworkFolderInput {
   share_password?: string;
   share_domain?: string | null;
   trusted_for_import?: boolean;
+  local_copy?: boolean;
+  sync_interval_hours?: number;
 }
 
 /**

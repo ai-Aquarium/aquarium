@@ -40,6 +40,9 @@ export interface NetworkFolderFormValues {
   share_password: string;
   share_domain: string;
   trusted_for_import: boolean;
+  local_copy: boolean;
+  /** Text of the "catch up every N hours" input. */
+  sync_interval_hours: string;
 }
 
 type FormState = {
@@ -69,6 +72,9 @@ export function networkFolderFormError(
   if (!values.share_username.trim() && (values.share_password || values.share_domain.trim())) {
     return "Enter the share username, or clear the share password and domain to use the VPN's login.";
   }
+  if (values.local_copy && parseSyncHours(values.sync_interval_hours) === null) {
+    return "Catch up every 1 to 720 hours (whole hours).";
+  }
   return null;
 }
 
@@ -80,6 +86,8 @@ export function buildNetworkFolderInput(values: NetworkFolderFormValues): Networ
     vpn: values.vpn,
     share_path: normalizeSmbPath(values.share_path).path,
     trusted_for_import: values.trusted_for_import,
+    local_copy: values.local_copy,
+    sync_interval_hours: parseSyncHours(values.sync_interval_hours) ?? DEFAULT_SYNC_HOURS,
     share_username: null,
     share_domain: null,
   };
@@ -90,6 +98,67 @@ export function buildNetworkFolderInput(values: NetworkFolderFormValues): Networ
     if (values.share_password) input.share_password = values.share_password;
   }
   return input;
+}
+
+export const DEFAULT_SYNC_HOURS = 24;
+
+export function formatCopySize(bytes: number): string {
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let n = bytes;
+  let i = 0;
+  while (n >= 1024 && i < units.length - 1) {
+    n /= 1024;
+    i += 1;
+  }
+  return `${i === 0 ? n : n.toFixed(1)} ${units[i]}`;
+}
+
+/** Whole hours 1–720, or null. */
+export function parseSyncHours(text: string): number | null {
+  if (!/^\s*\d+\s*$/.test(text)) return null;
+  const n = Number(text);
+  return n >= 1 && n <= 720 ? n : null;
+}
+
+/** "Agent reads …": the live share first, the local copy while it's unreachable. */
+export function agentReads(folder: NetworkFolderView, now: Date = new Date()): string {
+  if (folder.status.mounted) return "live share";
+  if (folder.copy?.available) {
+    return `local copy (synced ${formatLocalTime(folder.copy.synced_at, now) ?? "earlier"})`;
+  }
+  return folder.local_copy
+    ? "nothing — share not reachable and no copy yet"
+    : "nothing until the share is reachable";
+}
+
+/** The local-copy status line, e.g. "1,234 files · 3.2 GB · synced 09:00 · next catch-up 09:00 tomorrow". */
+export function copySummary(folder: NetworkFolderView, now: Date = new Date()): string {
+  const copy = folder.copy;
+  if (!copy) return "";
+  if (copy.state === "syncing") {
+    return copy.available ? "Catching up now…" : "Making the first copy…";
+  }
+  const bits: string[] = [];
+  if (copy.available) {
+    if (copy.file_count !== null) bits.push(`${copy.file_count.toLocaleString()} files`);
+    if (copy.bytes !== null) bits.push(formatCopySize(copy.bytes));
+    const synced = formatLocalTime(copy.synced_at, now);
+    if (synced) bits.push(`synced ${synced}`);
+  } else {
+    bits.push("No copy yet");
+  }
+  if (copy.waiting) bits.push(copy.waiting);
+  else if (copy.next_sync_at) {
+    const next = formatLocalTime(copy.next_sync_at, now);
+    if (next) bits.push(`next catch-up ${next}`);
+  }
+  return bits.join(" · ");
+}
+
+export function copyDelta(folder: NetworkFolderView): string | null {
+  const c = folder.copy;
+  if (!c?.available || c.state === "syncing" || c.added === null) return null;
+  return `Last sync: +${c.added} added, ${c.changed ?? 0} changed, ${c.removed ?? 0} removed`;
 }
 
 function testResult(folder: NetworkFolderView): TestResult {
@@ -155,6 +224,8 @@ const EMPTY_VALUES: NetworkFolderFormValues = {
   share_password: "",
   share_domain: "",
   trusted_for_import: false,
+  local_copy: false,
+  sync_interval_hours: String(DEFAULT_SYNC_HOURS),
 };
 
 export function NetworkFolders() {
@@ -166,6 +237,7 @@ export function NetworkFolders() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState<Record<string, string>>({});
+  const [confirmCopyOff, setConfirmCopyOff] = useState<NetworkFolderView | null>(null);
   const [form, setForm] = useState<FormState | null>(null);
   const [formProblem, setFormProblem] = useState<string | null>(null);
   const [saving, setSaving] = useState<"saving" | "testing" | null>(null);
@@ -266,6 +338,33 @@ export function NetworkFolders() {
     [upsert],
   );
 
+  /** POST …/sync: catch the local copy up now (never connects the VPN). */
+  const runSync = useCallback(
+    async (name: string) => {
+      setBusyFor(name, "sync");
+      setNotice((n) => {
+        const next = { ...n };
+        delete next[name];
+        return next;
+      });
+      try {
+        const res = await fetch(folderUrl(name, "sync"), { method: "POST" });
+        if (!res.ok) {
+          const detail = await errorDetail(res, `Could not sync ${name}.`);
+          setNotice((n) => ({ ...n, [name]: detail }));
+          return;
+        }
+        const view = (await res.json()) as unknown;
+        if (isFolderView(view)) upsert(view);
+      } catch {
+        setNotice((n) => ({ ...n, [name]: `Could not sync ${name}.` }));
+      } finally {
+        setBusyFor(name, null);
+      }
+    },
+    [upsert],
+  );
+
   const openAdd = () => {
     setFormProblem(null);
     setResult(null);
@@ -292,6 +391,8 @@ export function NetworkFolders() {
         share_password: "",
         share_domain: folder.share_domain ?? "",
         trusted_for_import: folder.trusted_for_import,
+        local_copy: folder.local_copy,
+        sync_interval_hours: String(folder.sync_interval_hours ?? DEFAULT_SYNC_HOURS),
       },
     });
   };
@@ -301,12 +402,17 @@ export function NetworkFolders() {
     value: NetworkFolderFormValues[K],
   ) => setForm((f) => (f ? { ...f, values: { ...f.values, [field]: value } } : f));
 
-  const save = async () => {
+  const save = async (copyOffConfirmed = false) => {
     if (!form) return;
     const taken = folders.map((f) => f.name).filter((n) => n !== form.original);
     const problem = networkFolderFormError(form.values, taken);
     if (problem) {
       setFormProblem(problem);
+      return;
+    }
+    const before = folders.find((f) => f.name === form.original);
+    if (!copyOffConfirmed && before?.local_copy && !form.values.local_copy) {
+      setConfirmCopyOff(before);
       return;
     }
     setFormProblem(null);
@@ -470,6 +576,21 @@ export function NetworkFolders() {
                       Trusted for import
                     </span>
                   ) : null}
+                  {folder.local_copy ? (
+                    <span data-local-copy-chip className={chipCls}>
+                      Local copy
+                    </span>
+                  ) : null}
+                  {folder.local_copy ? (
+                    <ActionButton busyLabel="Syncing…"
+                      data-appmcp-hint="Catch this network folder's local copy up with the share now"
+                      disabled={!!b || folder.copy?.state === "syncing"}
+                      onAction={() => runSync(folder.name)}
+                      className={btnCls}
+                    >
+                      {b === "sync" ? "Syncing…" : "Sync now"}
+                    </ActionButton>
+                  ) : null}
                   <ActionButton busyLabel="Testing…"
                     disabled={!!b}
                     onAction={() => runTest(folder.name)}
@@ -493,6 +614,38 @@ export function NetworkFolders() {
                   >
                     {b === "remove" ? "Removing…" : "Remove"}
                   </button>
+                  {folder.local_copy ? (
+                    <div
+                      data-component="NetworkFolderCopy"
+                      data-copy-state={folder.copy?.state ?? "idle"}
+                      className="basis-full space-y-0.5 pl-4 text-xs text-[var(--color-muted)]"
+                    >
+                      <p>
+                        Agent reads:{" "}
+                        <span
+                          data-agent-reads
+                          className={
+                            status.mounted
+                              ? "text-[var(--color-success)]"
+                              : folder.copy?.available
+                                ? "text-[var(--color-warn-text)]"
+                                : "text-[var(--color-danger)]"
+                          }
+                        >
+                          {agentReads(folder)}
+                        </span>
+                      </p>
+                      <p>
+                        {copySummary(folder)} · every {folder.sync_interval_hours} h
+                      </p>
+                      {copyDelta(folder) ? <p>{copyDelta(folder)}</p> : null}
+                      {folder.copy?.state === "error" && folder.copy.error ? (
+                        <p className="text-[var(--color-danger)]">
+                          Last sync failed: {folder.copy.error}
+                        </p>
+                      ) : null}
+                    </div>
+                  ) : null}
                 </li>
               );
             })}
@@ -617,6 +770,38 @@ export function NetworkFolders() {
             />
             Trusted for import (agent may copy files into Files without asking each time)
           </label>
+          <div className="mt-3 rounded-xl border border-[var(--color-border)] p-3">
+            <label className="flex items-center gap-2 text-xs">
+              <input
+                type="checkbox"
+                aria-label="Keep a local copy on this server"
+                checked={form.values.local_copy}
+                onChange={(e) => setField("local_copy", e.target.checked)}
+              />
+              Keep a local copy on this server
+            </label>
+            {form.values.local_copy ? (
+              <label className="mt-2 flex items-center gap-2 text-xs text-[var(--color-muted)]">
+                Catch up every
+                <input
+                  type="number"
+                  min={1}
+                  max={720}
+                  aria-label="Catch up every (hours)"
+                  value={form.values.sync_interval_hours}
+                  onChange={(e) => setField("sync_interval_hours", e.target.value)}
+                  className="w-20 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-2)] px-2 py-1 text-sm"
+                />
+                hours
+              </label>
+            ) : null}
+            <p className="mt-2 text-xs text-[var(--color-muted)]">
+              A copy of the folders and files is kept on this Aquarium server and caught up
+              with only the changes (deleted files are deleted from the copy too). The agent
+              reads the live share when it is reachable and the copy while it is not. Syncing
+              never connects or disconnects the VPN.
+            </p>
+          </div>
           {formProblem ? (
             <p role="alert" className="mt-2 text-xs text-[var(--color-danger)]">
               {formProblem}
@@ -661,6 +846,19 @@ export function NetworkFolders() {
             </p>
           ) : null}
         </section>
+      ) : null}
+
+      {confirmCopyOff ? (
+        <ConfirmDialog
+          title="Turn off local copy?"
+          body={`The copy of ${confirmCopyOff.name} on this server${confirmCopyOff.copy?.available ? ` (${copySummary(confirmCopyOff).split(" · synced")[0]})` : ""} is deleted. While the VPN is down, the agent can no longer read this folder. The original files are not touched.`}
+          confirmLabel="Turn off and delete copy"
+          onCancel={() => setConfirmCopyOff(null)}
+          onConfirm={() => {
+            setConfirmCopyOff(null);
+            return save(true);
+          }}
+        />
       ) : null}
 
       {confirmRemove ? (

@@ -341,12 +341,24 @@ async def _lifespan_services(app: "FastAPI"):
     except Exception:  # noqa: BLE001 - never block the dashboard on it
         _log.debug("vpn reconnect loop not started", exc_info=True)
 
+    # Network folders with "local copy" on catch up on their schedule.
+    copy_task = None
+    try:
+        from hermes_cli import vpn as vpn_mod, vpn_folders as vpn_folders_mod
+
+        if vpn_mod.reconnect_enabled():
+            copy_task = asyncio.create_task(vpn_folders_mod.sync_loop(sites_stop))
+    except Exception:  # noqa: BLE001 - never block the dashboard on it
+        _log.debug("local copy sync loop not started", exc_info=True)
+
     try:
         yield
     finally:
         sites_stop.set()
         if vpn_task is not None:
             vpn_task.cancel()
+        if copy_task is not None:
+            copy_task.cancel()
         if sites_task is not None:
             sites_task.cancel()
         if schema_task is not None:

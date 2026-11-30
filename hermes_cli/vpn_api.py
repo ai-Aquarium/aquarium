@@ -99,6 +99,12 @@ async def test_folder(request: Request, name: str):
     return await _guard(vpn_folders.test(principal, name))
 
 
+@router.post("/folders/{name}/sync")
+async def sync_folder(request: Request, name: str):
+    principal = await _principal(request, allow_as=False)
+    return await _guard(vpn_folders.sync_now(principal, name))
+
+
 @router.post("/folders/{name}/disconnect")
 async def disconnect_folder(request: Request, name: str):
     principal = await _principal(request, allow_as=False)

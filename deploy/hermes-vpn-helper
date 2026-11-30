@@ -17,6 +17,10 @@ local/docker networks are never touched.
     hermes-vpn-helper umount <folder_slug>
     hermes-vpn-helper fstatus <folder_slug>
     hermes-vpn-helper fcheck <folder_slug>   # list the mounted folder, count files
+    hermes-vpn-helper sync <folder_slug>     # local copy: start a delta sync (rsync) of the mounted folder
+    hermes-vpn-helper syncrun <folder_slug>  # the sync itself (run by ``sync`` in a transient unit)
+    hermes-vpn-helper sstatus <folder_slug>  # local copy state: last sync, counts, error
+    hermes-vpn-helper sdrop <folder_slug>    # stop any sync and delete the local copy
     hermes-vpn-helper route <spec.json>    # host route: reach one server (e.g. SQL Server) through a connected VPN
     hermes-vpn-helper unroute <spec.json>
 
@@ -60,6 +64,7 @@ from datetime import datetime, timezone
 SAFE_PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
 RUN_DIR = "/run/hermes-vpn"
 MOUNT_ROOT = "/opt/data/vpn-files"
+COPY_ROOT = "/opt/data/vpn-copies"
 SYS_NET = "/sys/class/net"
 PROC_MOUNTS = "/proc/self/mounts"
 SELF_PATH = "/usr/local/sbin/hermes-vpn-helper"
@@ -75,6 +80,7 @@ UP_TIMEOUT = 60.0
 CERT_TIMEOUT = 10.0
 MOUNT_TIMEOUT = 45.0
 CHECK_TIMEOUT = 20.0
+SYNC_TIMEOUT = 7 * 24 * 3600.0
 #: Extra wait for a walker blocked inside one directory listing; after it the
 #: check reports the files counted so far if the share's top folder answered.
 CHECK_GRACE = 5.0
@@ -1623,6 +1629,239 @@ def cmd_unroute(spec_path):
     return route_doc(spec)
 
 
+# ---------------------------------------------------------------------------
+# Local copy (Folder Bridge network folders)
+# ---------------------------------------------------------------------------
+
+
+def copy_paths(folder_slug):
+    name = folder_name(folder_slug)
+    root = os.path.abspath(COPY_ROOT)
+    meta = os.path.join(root, ".state")
+    return {
+        "name": name, "root": root, "copy": os.path.join(root, name),
+        "state": os.path.join(meta, f"{name}.json"),
+        "lock": os.path.join(meta, f"{name}.lock"),
+        "mount": folder_paths(folder_slug)["mount"],
+        "unit": f"hermes-vpn-sync-{name}.service",
+    }
+
+
+def _real_dir(path, mode):
+    if not os.path.lexists(path):
+        os.mkdir(path, mode)
+    st = os.lstat(path)
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+        raise HelperError(f"{path} must be a real directory")
+    if st.st_uid not in TRUSTED_UIDS or st.st_mode & 0o022:
+        raise HelperError(f"{path} must be root-owned and not writable by others")
+    if stat.S_IMODE(st.st_mode) != mode:
+        os.chmod(path, mode)
+
+
+def secure_copy_root(cp):
+    """COPY_ROOT (0755, agents traverse) and its private ``.state`` dir."""
+    os.makedirs(os.path.dirname(cp["root"]), mode=0o755, exist_ok=True)
+    _real_dir(cp["root"], 0o755)
+    _real_dir(os.path.dirname(cp["state"]), 0o700)
+
+
+def load_copy_state(cp):
+    try:
+        with open(cp["state"], encoding="utf-8") as fh:
+            doc = json.load(fh)
+        return doc if isinstance(doc, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_copy_state(cp, doc):
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(cp["state"]), prefix=".copy-")
+    with os.fdopen(fd, "w") as fh:
+        json.dump(doc, fh)
+    os.replace(tmp, cp["state"])
+
+
+@contextlib.contextmanager
+def copy_lock(cp, *, blocking=True):
+    fd = os.open(cp["lock"], os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
+        except BlockingIOError:
+            yield False
+            return
+        yield True
+    finally:
+        os.close(fd)
+
+
+def copy_lock_busy(cp):
+    if not os.path.exists(cp["lock"]):
+        return False
+    with copy_lock(cp, blocking=False) as got:
+        return not got
+
+
+def parse_rsync(out):
+    """added/changed/removed files from ``--out-format='%i %n'`` lines."""
+    added = changed = removed = 0
+    for line in out.splitlines():
+        if line.startswith("*deleting "):
+            if not line.rstrip().endswith("/"):
+                removed += 1
+        elif len(line) > 12 and line[0] == ">" and line[1] == "f":
+            if line[2:11].startswith("+++++++++"):
+                added += 1
+            else:
+                changed += 1
+    return {"added": added, "changed": changed, "removed": removed}
+
+
+def copy_totals(path):
+    """(regular files, bytes) in a local copy; never follows symlinks."""
+    count = total = 0
+    for top, dirs, names in os.walk(path):
+        dirs[:] = [d for d in dirs if d != ".~tmp~"]
+        for name in names:
+            st = os.lstat(os.path.join(top, name))
+            if stat.S_ISREG(st.st_mode):
+                count += 1
+                total += st.st_size
+    return count, total
+
+
+def rsync_argv(cp):
+    argv = [
+        bin_path("rsync"), "--recursive", "--times", "--perms", "--modify-window=2",
+        "--delete", "--delete-excluded", "--delay-updates", "--one-file-system",
+        "--no-links", "--no-devices", "--no-specials",
+        "--chmod=D0550,F0440", "--out-format=%i %n",
+    ]
+    if os.geteuid() == 0:
+        argv.append(f"--chown=root:{mount_group()}")
+    return argv + ["--", cp["mount"] + "/", cp["copy"] + "/"]
+
+
+def copy_doc(folder_slug):
+    cp = copy_paths(folder_slug)
+    state = load_copy_state(cp)
+    if state.get("state") == "syncing" and not copy_lock_busy(cp):
+        state["state"] = "error"
+        state["error"] = state.get("error") or "The last sync was interrupted"
+    doc = {
+        "folder_slug": folder_slug, "copy_path": cp["copy"],
+        "exists": bool(state.get("synced_at")) and os.path.isdir(cp["copy"]),
+        "state": state.get("state") or "idle",
+    }
+    for key in ("synced_at", "started_at", "finished_at", "file_count", "bytes",
+                "added", "changed", "removed", "error"):
+        doc[key] = state.get(key)
+    return doc
+
+
+def cmd_syncrun(folder_slug):
+    """One delta sync, mount -> copy (run in its own systemd unit by ``sync``)."""
+    cp = copy_paths(folder_slug)
+    secure_copy_root(cp)
+    with copy_lock(cp, blocking=False) as got:
+        if not got:
+            return copy_doc(folder_slug)
+        state = load_copy_state(cp)
+        state.update(state="syncing", started_at=now_iso(), error=None)
+        save_copy_state(cp, state)
+        if not is_mounted(cp["mount"]):
+            state.update(state="error", finished_at=now_iso(),
+                         error="Network folder is not mounted")
+            save_copy_state(cp, state)
+            return copy_doc(folder_slug)
+        _real_dir(cp["copy"], 0o755)
+        proc = run(rsync_argv(cp), timeout=SYNC_TIMEOUT)
+        counts = parse_rsync(proc.stdout or "")
+        counts["file_count"], counts["bytes"] = copy_totals(cp["copy"])
+        # 24 = files vanished at the source mid-run: the copy is still consistent.
+        if proc.returncode in (0, 24):
+            state.update(counts, state="idle", synced_at=state["started_at"],
+                         finished_at=now_iso(), error=None)
+        else:
+            tail = (proc.stderr or proc.stdout or "").strip().splitlines()[-1:] or ["failed"]
+            state.update(state="error", finished_at=now_iso(),
+                         error=f"rsync exit {proc.returncode}: {tail[0][:200]}")
+        save_copy_state(cp, state)
+    return copy_doc(folder_slug)
+
+
+def cmd_sync(folder_slug):
+    """Start a delta sync of a mounted network folder in the background."""
+    cp = copy_paths(folder_slug)
+    secure_copy_root(cp)
+    if copy_lock_busy(cp) or unit_active(cp["unit"]):
+        return copy_doc(folder_slug)
+    if not is_mounted(cp["mount"]):
+        raise HelperError("Network folder is not mounted")
+    with copy_lock(cp):
+        state = load_copy_state(cp)
+        state.update(state="syncing", started_at=now_iso(), error=None)
+        save_copy_state(cp, state)
+    run([
+        bin_path("systemd-run"), f"--unit={cp['unit']}", "--collect", "--quiet",
+        "--property=Nice=10", "--property=IOSchedulingClass=idle",
+        "--", SELF_PATH, "syncrun", folder_slug,
+    ], check=True)
+    # The unit takes the lock within a moment; report "syncing" meanwhile.
+    for _ in range(20):
+        if copy_lock_busy(cp) or not unit_active(cp["unit"]):
+            break
+        time.sleep(0.1)
+    doc = copy_doc(folder_slug)
+    if unit_active(cp["unit"]):
+        doc["state"] = "syncing"
+    return doc
+
+
+def cmd_sstatus(folder_slug):
+    cp = copy_paths(folder_slug)
+    doc = copy_doc(folder_slug)
+    if doc["state"] == "error" and os.path.exists(cp["state"]) and unit_active(cp["unit"]):
+        doc["state"] = "syncing"
+    return doc
+
+
+def _rmtree(path):
+    def fix(func, target, _exc):
+        os.chmod(os.path.dirname(target), 0o700)
+        with contextlib.suppress(OSError):
+            os.chmod(target, 0o700)
+        func(target)
+
+    st = os.lstat(path)
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+        os.unlink(path)
+        return
+    os.chmod(path, 0o700)
+    shutil.rmtree(path, onerror=fix)
+
+
+def cmd_sdrop(folder_slug):
+    """Stop any sync and delete the folder's local copy."""
+    cp = copy_paths(folder_slug)
+    if not os.path.isdir(cp["root"]):
+        return {"folder_slug": folder_slug, "dropped": False}
+    with contextlib.suppress(HelperError):
+        if unit_active(cp["unit"]):
+            run([bin_path("systemctl"), "stop", cp["unit"]], timeout=60.0)
+    secure_copy_root(cp)
+    with copy_lock(cp):
+        existed = os.path.lexists(cp["copy"])
+        if existed:
+            _rmtree(cp["copy"])
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(cp["state"])
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(cp["lock"])
+    return {"folder_slug": folder_slug, "dropped": existed}
+
+
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     os.environ["PATH"] = SAFE_PATH
@@ -1630,13 +1869,14 @@ def main(argv=None):
     commands = {"up": cmd_up, "down": cmd_down, "status": cmd_status,
                 "check": cmd_check, "idle-check": cmd_idle_check, "mount": cmd_mount,
                 "umount": cmd_umount, "fstatus": cmd_fstatus, "fcheck": cmd_fcheck,
-                "route": cmd_route, "unroute": cmd_unroute}
+                "route": cmd_route, "unroute": cmd_unroute, "sync": cmd_sync,
+                "syncrun": cmd_syncrun, "sstatus": cmd_sstatus, "sdrop": cmd_sdrop}
     try:
         if len(argv) != 2 or argv[0] not in commands:
             raise InputError(
                 "usage: hermes-vpn-helper up|mount|route|unroute <spec.json>"
                 " | down|status|check|idle-check <slug>"
-                " | umount|fstatus|fcheck <folder_slug>"
+                " | umount|fstatus|fcheck|sync|sstatus|sdrop <folder_slug>"
             )
         if os.geteuid() != 0:
             raise HelperError("hermes-vpn-helper must run as root (use sudo -n)")
