@@ -21,6 +21,7 @@ vi.mock("@/lib/folder-bridge/fsOps", () => ({
 vi.mock("@/lib/folder-bridge/handles", () => ({
   getFolderHandle: vi.fn(() => ({})),
   getFolderLabel: vi.fn(() => "f"),
+  getFolderPermission: vi.fn(() => "granted"),
   isFolderTrusted: vi.fn(() => true),
   listFolders: vi.fn(() => [
     { id: "f1", label: "f", permission: "granted", trusted: true },

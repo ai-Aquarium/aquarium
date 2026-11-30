@@ -24,6 +24,7 @@ import {
 import {
   getFolderHandle,
   getFolderLabel,
+  getFolderPermission,
   isFolderTrusted,
   listFolders,
 } from "@/lib/folder-bridge/handles";
@@ -103,6 +104,15 @@ async function fetchTicket(): Promise<string | null> {
   }
 }
 
+// `unavailable` tells app-mcp the live folder can't answer, so it may serve
+// the folder's local copy on the server instead (app_mcp/localcopy.py).
+const UNKNOWN_FOLDER = { ok: false, unavailable: true, detail: "Unknown or removed folder." };
+const NOT_PERMITTED = {
+  ok: false,
+  unavailable: true,
+  detail: "This folder needs re-approval on /files/bridge before the agent can read it.",
+};
+
 /** Execute one relayed command against the local folder registry.
  * `reportBytes`, if given, is called with the latest known (sent, total)
  * for an in-flight importFile — used to carry real byte counts on the
@@ -117,7 +127,8 @@ export async function runCommand(
         return { ok: true, folders: listFolders() };
       case "listDirectory": {
         const handle = getFolderHandle(command.folderId);
-        if (!handle) return { ok: false, detail: "Unknown or removed folder." };
+        if (!handle) return UNKNOWN_FOLDER;
+        if (getFolderPermission(command.folderId) !== "granted") return NOT_PERMITTED;
         return { ok: true, entries: await listDirectoryEntries(handle, command.path) };
       }
       case "searchFiles": {
@@ -140,7 +151,8 @@ export async function runCommand(
       }
       case "readFile": {
         const handle = getFolderHandle(command.folderId);
-        if (!handle) return { ok: false, detail: "Unknown or removed folder." };
+        if (!handle) return UNKNOWN_FOLDER;
+        if (getFolderPermission(command.folderId) !== "granted") return NOT_PERMITTED;
         const result = await readFileContent(handle, command.path, {
           maxBytes: command.maxBytes,
         });
@@ -164,7 +176,8 @@ export async function runCommand(
       }
       case "importFile": {
         const handle = getFolderHandle(command.folderId);
-        if (!handle) return { ok: false, detail: "Unknown or removed folder." };
+        if (!handle) return UNKNOWN_FOLDER;
+        if (getFolderPermission(command.folderId) !== "granted") return NOT_PERMITTED;
         if (!command.approved && !isFolderTrusted(command.folderId)) {
           return {
             ok: false,
@@ -195,7 +208,8 @@ export async function runCommand(
       }
       case "getFileMetadata": {
         const handle = getFolderHandle(command.folderId);
-        if (!handle) return { ok: false, detail: "Unknown or removed folder." };
+        if (!handle) return UNKNOWN_FOLDER;
+        if (getFolderPermission(command.folderId) !== "granted") return NOT_PERMITTED;
         const meta = await fileMetadata(handle, command.path);
         return { ok: true, folderId: command.folderId, path: command.path, ...meta };
       }
@@ -249,6 +263,10 @@ async function connect(): Promise<void> {
     } catch {
       return;
     }
+    if (msg.type === "copyResult") {
+      resolveCopy(msg as unknown as Record<string, unknown>);
+      return;
+    }
     if (msg.type !== "cmd" || !msg.command) return;
     // Latest known byte counts for an in-flight importFile, if any — sent on
     // every ping so the hub (and anyone querying folder_bridge_state) can
@@ -284,8 +302,80 @@ async function connect(): Promise<void> {
         if (ping !== null) clearInterval(ping);
       });
   };
-  sock.onclose = () => scheduleReconnect();
+  sock.onclose = () => {
+    failPendingCopies();
+    scheduleReconnect();
+  };
   sock.onerror = () => sock.close();
+}
+
+// -- Local copy requests (browser -> server, see app_mcp/localcopy.py) -------
+
+const pendingCopies = new Map<string, (result: Record<string, unknown>) => void>();
+let copySeq = 0;
+const COPY_TIMEOUT_MS = 120_000;
+const DISCONNECTED = { ok: false, detail: "The Folder Bridge is not connected." };
+
+function resolveCopy(msg: Record<string, unknown>): void {
+  const id = typeof msg.id === "string" ? msg.id : "";
+  const done = pendingCopies.get(id);
+  if (!done) return;
+  pendingCopies.delete(id);
+  const rest = { ...msg };
+  delete rest.type;
+  delete rest.id;
+  done(rest);
+}
+
+function failPendingCopies(): void {
+  for (const done of pendingCopies.values()) done(DISCONNECTED);
+  pendingCopies.clear();
+}
+
+function sendCopy(id: string, frame: string | ArrayBuffer): Promise<Record<string, unknown>> {
+  const sock = ws;
+  if (!sock || status !== "connected") return Promise.resolve(DISCONNECTED);
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      pendingCopies.delete(id);
+      resolve({ ok: false, detail: "The server did not answer in time." });
+    }, COPY_TIMEOUT_MS);
+    pendingCopies.set(id, (result) => {
+      clearTimeout(timer);
+      resolve(result);
+    });
+    try {
+      sock.send(frame);
+    } catch {
+      pendingCopies.delete(id);
+      clearTimeout(timer);
+      resolve(DISCONNECTED);
+    }
+  });
+}
+
+/** One `{type: "copy", op}` request to app-mcp; resolves with its reply. */
+export function copyRequest(
+  op: string,
+  payload: Record<string, unknown> = {},
+): Promise<Record<string, unknown>> {
+  const id = `c${++copySeq}`;
+  return sendCopy(id, JSON.stringify({ type: "copy", id, op, ...payload }));
+}
+
+/** One binary chunk of a file for the local copy: 4-byte big-endian header
+ * length, the JSON header, then the bytes. */
+export function copyChunk(
+  header: Record<string, unknown>,
+  data: Uint8Array,
+): Promise<Record<string, unknown>> {
+  const id = `c${++copySeq}`;
+  const head = new TextEncoder().encode(JSON.stringify({ ...header, id }));
+  const frame = new Uint8Array(4 + head.length + data.length);
+  new DataView(frame.buffer).setUint32(0, head.length);
+  frame.set(head, 4);
+  frame.set(data, 4 + head.length);
+  return sendCopy(id, frame.buffer);
 }
 
 /** User pressed Connect. */
@@ -315,4 +405,5 @@ export function __resetTransportForTest(): void {
   if (reconnectTimer) clearTimeout(reconnectTimer);
   reconnectTimer = null;
   listeners.clear();
+  pendingCopies.clear();
 }

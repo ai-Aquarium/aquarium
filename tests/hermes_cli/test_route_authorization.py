@@ -136,6 +136,7 @@ HANDLER_CHECKED = {
     "GET /api/internal/vpn/folders": ("internal", "_require_app_mcp"),
     "POST /api/internal/vpn/folders/ensure": ("internal", "_require_app_mcp"),
     "POST /api/internal/vpn/folders/import": ("internal", "_require_app_mcp"),
+    "POST /api/internal/folder-copies/import": ("internal", "_require_app_mcp"),
     "WS /api/pty": ("admin", "_ws_ticket_is_admin"),
     "WS /api/ws": ("admin", "_ws_ticket_is_admin"),
     "WS /api/pub": ("admin", "_ws_ticket_is_admin"),

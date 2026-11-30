@@ -424,6 +424,8 @@ from hermes_cli.vpn_api import router as _vpn_router  # noqa: E402
 from hermes_cli.browse_api import router as _browse_router  # noqa: E402
 from hermes_cli.vpn_api import internal_router as _vpn_internal_router  # noqa: E402
 from hermes_cli.vpn_api import install_internal_auth as _vpn_install_internal_auth  # noqa: E402
+from hermes_cli.folder_copy_api import internal_router as _folder_copy_internal_router  # noqa: E402
+from hermes_cli.folder_copy_api import install_internal_auth as _folder_copy_install_internal_auth  # noqa: E402
 from hermes_cli.email_accounts_api import router as _email_accounts_router  # noqa: E402
 from hermes_cli.telegram_bot_api import router as _telegram_bot_router  # noqa: E402
 from hermes_cli.email_mailboxes_api import router as _email_mailboxes_router  # noqa: E402
@@ -475,6 +477,8 @@ app.include_router(_browse_router)
 app.include_router(_vpn_internal_router)
 app.include_router(_telegram_bot_router)
 _vpn_install_internal_auth()
+app.include_router(_folder_copy_internal_router)
+_folder_copy_install_internal_auth()
 app.include_router(_email_accounts_router)
 app.include_router(_email_mailboxes_router)
 app.include_router(_sources_router)

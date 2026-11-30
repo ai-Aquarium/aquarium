@@ -3,6 +3,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 
 import { FolderBridgeSkeleton } from "@/components/files/FilesSkeletons";
+import { LocalCopyRow, copySize } from "@/components/files/LocalCopyRow";
 import { NetworkFolders } from "@/components/files/NetworkFolders";
 import { PageSkeleton } from "@/components/ui/PageSkeleton";
 import { PanelLoading } from "@/components/ui/PanelLoading";
@@ -29,6 +30,15 @@ import {
 import type { ImportProgress } from "@/lib/folder-bridge/transport";
 import type { ConnectionStatus, FolderRecord, SearchMatch } from "@/lib/folder-bridge/types";
 import { ActionButton } from "@/components/ui/ActionButton";
+import { useConfirm } from "@/components/ui/useConfirm";
+import {
+  disableLocalCopy,
+  enableLocalCopy,
+  getCopyState,
+  getServerCopyState,
+  startCatchUpScheduler,
+  subscribeCopies,
+} from "@/lib/folder-bridge/localCopy";
 import { useAction } from "@/lib/use-action";
 
 const STATUS_LABEL: Record<ConnectionStatus, string> = {
@@ -80,8 +90,26 @@ function usePickerSupport(): boolean | null {
  * picker and the connection both need the tab open to work — this is a
  * live bridge, not an upload.
  */
+function useCopies() {
+  return useSyncExternalStore(subscribeCopies, getCopyState, getServerCopyState);
+}
+
+/** Re-render every minute so "synced 3 h ago" stays current. */
+function useNow(): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(timer);
+  }, []);
+  return now;
+}
+
 export function FolderBridgeView() {
   const status = useConnectionStatus();
+  const copyState = useCopies();
+  const now = useNow();
+  const { ask, dialog } = useConfirm();
+  const [copyError, setCopyError] = useState<string | null>(null);
   const importProgress = useImportProgress();
   const supported = usePickerSupport();
   const snapshotMode = supported === true && !fileSystemAccessSupported();
@@ -95,6 +123,9 @@ export function FolderBridgeView() {
   // Until the saved folders are back, "No folders yet" would be a false empty state.
   const [restoring, setRestoring] = useState(true);
   const tf = useT("filesBrowse");
+  const orphanCopies = restoring
+    ? []
+    : Object.values(copyState.copies).filter((c) => !folders.some((f) => f.id === c.folderId));
 
   useEffect(() => {
     if (!supported) return;
@@ -116,7 +147,46 @@ export function FolderBridgeView() {
     }
   };
 
+  useEffect(() => startCatchUpScheduler(), []);
+
+  const askDeleteCopy = (id: string, label: string, confirmLabel: string) => {
+    const view = copyState.copies[id];
+    const size = view && view.lastSyncAt ? ` (${copySize(view)})` : "";
+    return ask({
+      title: "Turn off local copy?",
+      body:
+        `The copy of ${label} on this server${size} is deleted. While this tab is ` +
+        "closed, the agent can no longer read this folder. The original files are not touched.",
+      confirmLabel,
+      cancelLabel: "Cancel",
+    });
+  };
+
+  const handleToggleLocalCopy = async (folder: FolderRecord, on: boolean) => {
+    setCopyError(null);
+    try {
+      if (on) {
+        await enableLocalCopy(folder.id, folder.label);
+      } else if (await askDeleteCopy(folder.id, folder.label, "Turn off and delete copy")) {
+        await disableLocalCopy(folder.id);
+      }
+    } catch (err) {
+      setCopyError(err instanceof Error ? err.message : "The local copy could not be changed.");
+    }
+  };
+  const toggleLocalCopy = useAction(handleToggleLocalCopy);
+
   const handleRemoveFolder = async (id: string) => {
+    const label = folders.find((f) => f.id === id)?.label ?? id;
+    if (copyState.copies[id]) {
+      if (!(await askDeleteCopy(id, label, "Remove and delete copy"))) return;
+      try {
+        await disableLocalCopy(id);
+      } catch (err) {
+        setCopyError(err instanceof Error ? err.message : "The local copy could not be deleted.");
+        return;
+      }
+    }
     await removeFolder(id);
     setFolders((prev) => prev.filter((f) => f.id !== id));
   };
@@ -222,7 +292,9 @@ export function FolderBridgeView() {
           tab or pressing Disconnect ends its access immediately. The agent
           can also ask to copy a file (any type, including PDF and
           spreadsheets) into Files; you approve each copy in chat unless you
-          mark the folder &ldquo;trusted for import&rdquo;.
+          mark the folder &ldquo;trusted for import&rdquo;. Folders with a
+          local copy stay readable after you close the tab: the agent reads the
+          copy on this Aquarium server instead.
         </p>
         {importProgress ? (
           <div data-component="FolderBridgeImportProgress" className="mt-3">
@@ -290,8 +362,9 @@ export function FolderBridgeView() {
             {folders.map((folder) => (
               <li
                 key={folder.id}
-                className="flex items-center gap-2 rounded-lg bg-[var(--color-surface-2)] px-3 py-2 text-sm"
+                className="rounded-lg bg-[var(--color-surface-2)] px-3 py-2 text-sm"
               >
+               <div className="flex items-center gap-2">
                 <span className="min-w-0 flex-1 truncate">{folder.label}</span>
                 <label
                   data-appmcp-deny="consent"
@@ -306,6 +379,24 @@ export function FolderBridgeView() {
                     onChange={(e) => handleToggleTrusted(folder.id, e.target.checked)}
                   />
                   Trusted for import
+                </label>
+                <label
+                  data-appmcp-deny="consent"
+                  className="flex items-center gap-1 text-xs text-[var(--color-muted)]"
+                  title="Keep a copy of this folder on this Aquarium server so the agent can read it while this tab is closed."
+                >
+                  <input
+                    type="checkbox"
+                    data-component="FolderBridgeLocalCopyToggle"
+                    checked={Boolean(copyState.copies[folder.id])}
+                    disabled={
+                      status !== "connected" ||
+                      folder.permission !== "granted" ||
+                      toggleLocalCopy.pending
+                    }
+                    onChange={(e) => void toggleLocalCopy.run(folder, e.target.checked)}
+                  />
+                  Local copy
                 </label>
                 {folder.permission !== "granted" ? (
                   <ActionButton
@@ -322,10 +413,61 @@ export function FolderBridgeView() {
                 >
                   Remove
                 </ActionButton>
+               </div>
+                {copyState.copies[folder.id] ? (
+                  <LocalCopyRow
+                    view={copyState.copies[folder.id]}
+                    progress={copyState.progress[folder.id] ?? null}
+                    live={status === "connected" && folder.permission === "granted"}
+                    connected={status === "connected"}
+                    now={now}
+                  />
+                ) : null}
               </li>
             ))}
           </ul>
         ) : null}
+        {orphanCopies.length > 0 ? (
+          <div data-component="FolderBridgeOrphanCopies" className="mt-3">
+            <p className="text-xs text-[var(--color-muted)]">
+              Local copies of folders this browser no longer has (the agent can
+              still read them):
+            </p>
+            <ul className="mt-1 flex flex-col gap-1.5">
+              {orphanCopies.map((view) => (
+                <li
+                  key={view.folderId}
+                  className="flex items-center gap-2 rounded-lg bg-[var(--color-surface-2)] px-3 py-2 text-sm"
+                >
+                  <span className="min-w-0 flex-1 truncate">{view.label}</span>
+                  <span className="text-xs text-[var(--color-muted)]">
+                    {view.lastSyncAt ? copySize(view) : "Not synced"}
+                  </span>
+                  <ActionButton
+                    data-appmcp-deny="consent"
+                    disabled={status !== "connected"}
+                    onAction={async () => {
+                      if (await askDeleteCopy(view.folderId, view.label, "Turn off and delete copy")) {
+                        await disableLocalCopy(view.folderId).catch((err: unknown) =>
+                          setCopyError(err instanceof Error ? err.message : "Could not delete."),
+                        );
+                      }
+                    }}
+                    className="rounded-lg border border-[var(--color-border)] px-2 py-1 text-xs text-[var(--color-muted)]"
+                  >
+                    Delete copy
+                  </ActionButton>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+        {copyError ? (
+          <p role="alert" className="mt-2 text-xs text-[var(--color-danger)]">
+            {copyError}
+          </p>
+        ) : null}
+        {dialog}
       </section>
 
       <NetworkFolders />
