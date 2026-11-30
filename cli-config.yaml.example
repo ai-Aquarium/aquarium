@@ -1436,6 +1436,12 @@ updates:
 # disables the links; the agent then asks the person to add the secret in
 # Settings -> Connected accounts.
 #
+# Folder Bridge local copies (browser folders with "Local copy" on, on
+# /files/bridge). app-mcp keeps them in its state folder; set this only if that
+# folder is not /var/lib/app-mcp/folder-copies or $HERMES_HOME/app-mcp/folder-copies.
+# folder_bridge:
+#   local_copy_root: ""
+
 # agent_home:
 #   public_url: "https://aquarium.example.com"
 

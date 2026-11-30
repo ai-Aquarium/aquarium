@@ -388,6 +388,7 @@ export function FolderBridgeView() {
                   <input
                     type="checkbox"
                     data-component="FolderBridgeLocalCopyToggle"
+                    data-appmcp-hint="Keep a copy of this folder on the server (user-only)"
                     checked={Boolean(copyState.copies[folder.id])}
                     disabled={
                       status !== "connected" ||
