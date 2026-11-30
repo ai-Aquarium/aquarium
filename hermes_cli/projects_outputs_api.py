@@ -688,7 +688,9 @@ def build_artifacts(project, ctx: dict) -> list[dict]:
             run = run or ctx["run_of_task"].get(f["task"].id)
             name = d.get("label") or f.get("filename") or os.path.basename(f["path"])
             location = _location(f["path"], f["task"])
-            if f["serve"] is not None:
+            if f["serve"] is not None or (
+                kind in ("workspace", "path") and _delivery_servable(ref, task, board)
+            ):
                 href = _content_href(slug, f"d:{d['id']}")
         if href is None and ref and kind in ("workspace", "file"):
             # The scratch workspace may be gone — open the uploaded copy
@@ -816,8 +818,10 @@ def resolve_content(project, principal, artifact_id: str) -> Optional[Path]:
                 (f for aid, f in files.items() if aid.startswith("f:") and f["path"] == ref),
                 None,
             )
-            if match is None and ref:
-                task = ctx["tasks"].get(delivery.get("task_id") or "")
+            if ref and (match is None or match["serve"] is None):
+                task = ctx["tasks"].get(delivery.get("task_id") or "") or (
+                    match["task"] if match else None
+                )
                 return _delivery_servable(ref, task, project.board_slug or None)
         elif delivery.get("link_kind") == "attachment":
             match = files.get(f"att:{ref}")
