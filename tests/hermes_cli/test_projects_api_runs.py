@@ -966,3 +966,36 @@ def test_run_brief_names_the_playbook_version_its_run_used(env):
     row = {r["run_no"]: r for r in brief}[1]
     assert detail["playbook_rev"] is not None
     assert row["playbook_rev"] == detail["playbook_rev"]
+
+
+def test_each_run_carries_a_report_from_its_delivery_note_else_its_last_card(env):
+    """The run list and run page say what a run did without opening cards:
+    the note its output was delivered with, else its last done card's
+    hand-off summary."""
+    project = _active_project(env)
+    client, _state = env
+    _save_and_activate_playbook(env, project)
+    slug = project["slug"]
+    started = client.post(f"/api/registry/projects/{slug}/runs", json={}).json()
+    gather_id = started["cards"]["gather"]
+    with kanban_db.connect_closing() as bconn:
+        assert kanban_db.claim_task(bconn, gather_id, claimer="test:1")
+        assert kanban_db.complete_task(
+            bconn, gather_id, result="ok", summary="Gathered 12 sources"
+        )
+    report = client.get(f"/api/registry/projects/{slug}/runs/1").json()["report"]
+    assert report["source"] == "card" and report["text"] == "Gathered 12 sources"
+    assert report["task_id"] == gather_id
+
+    with projects_db.connect_closing() as conn:
+        run = projects_db.get_project_run(conn, project["id"], 1)
+        projects_db.record_output_delivery(
+            conn, output_id=project["outputs"][0]["id"], run_id=run["id"],
+            link_kind="url", link_ref="https://example.com/d", profile="default",
+            note="Digest sent: 99.7% match",
+        )
+    report = client.get(f"/api/registry/projects/{slug}/runs/1").json()["report"]
+    assert report == {"text": "Digest sent: 99.7% match", "source": "delivery"}
+    listed = client.get(f"/api/registry/projects/{slug}/runs").json()["runs"]
+    assert listed[0]["report"]["text"] == "Digest sent: 99.7% match"
+
