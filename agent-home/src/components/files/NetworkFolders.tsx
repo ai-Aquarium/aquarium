@@ -43,6 +43,10 @@ export interface NetworkFolderFormValues {
   local_copy: boolean;
   /** Text of the "catch up every N hours" input. */
   sync_interval_hours: string;
+  /** Everyone on this Aquarium can use it (owner/admin only). */
+  shared: boolean;
+  /** Also share the folder's private VPN when sharing the folder. */
+  share_vpn: boolean;
 }
 
 type FormState = {
@@ -90,7 +94,9 @@ export function buildNetworkFolderInput(values: NetworkFolderFormValues): Networ
     sync_interval_hours: parseSyncHours(values.sync_interval_hours) ?? DEFAULT_SYNC_HOURS,
     share_username: null,
     share_domain: null,
+    visibility: values.shared ? "shared" : "private",
   };
+  if (values.shared && values.share_vpn) input.share_vpn = true;
   const username = values.share_username.trim();
   if (username) {
     input.share_username = username;
@@ -118,6 +124,11 @@ export function parseSyncHours(text: string): number | null {
   if (!/^\s*\d+\s*$/.test(text)) return null;
   const n = Number(text);
   return n >= 1 && n <= 720 ? n : null;
+}
+
+/** Sharing a folder through a VPN only its owner can use needs the VPN shared too. */
+export function needsVpnShared(values: NetworkFolderFormValues, vpn: VpnView | undefined): boolean {
+  return values.shared && !!vpn && vpn.visibility !== "shared";
 }
 
 /** "Agent reads …": the live share first, the local copy while it's unreachable. */
@@ -226,6 +237,8 @@ const EMPTY_VALUES: NetworkFolderFormValues = {
   trusted_for_import: false,
   local_copy: false,
   sync_interval_hours: String(DEFAULT_SYNC_HOURS),
+  shared: false,
+  share_vpn: false,
 };
 
 export function NetworkFolders() {
@@ -234,6 +247,7 @@ export function NetworkFolders() {
   const [vpns, setVpns] = useState<VpnView[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [vpnsLoaded, setVpnsLoaded] = useState(false);
+  const [canShare, setCanShare] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState<Record<string, string>>({});
@@ -252,9 +266,13 @@ export function NetworkFolders() {
     ]);
     if (!mounted.current) return;
     if (foldersRes?.ok) {
-      const data = (await foldersRes.json().catch(() => ({}))) as { folders?: unknown[] };
+      const data = (await foldersRes.json().catch(() => ({}))) as {
+        folders?: unknown[];
+        can_share?: unknown;
+      };
       if (!mounted.current) return;
       setFolders((data.folders ?? []).filter(isFolderView));
+      setCanShare(data.can_share === true);
       setLoadError(null);
     } else {
       setLoadError("Could not load network folders.");
@@ -393,6 +411,8 @@ export function NetworkFolders() {
         trusted_for_import: folder.trusted_for_import,
         local_copy: folder.local_copy,
         sync_interval_hours: String(folder.sync_interval_hours ?? DEFAULT_SYNC_HOURS),
+        shared: folder.shared,
+        share_vpn: false,
       },
     });
   };
@@ -408,6 +428,13 @@ export function NetworkFolders() {
     const problem = networkFolderFormError(form.values, taken);
     if (problem) {
       setFormProblem(problem);
+      return;
+    }
+    const formVpn = vpns.find((v) => v.name === form.values.vpn);
+    if (needsVpnShared(form.values, formVpn) && !form.values.share_vpn) {
+      setFormProblem(
+        `The VPN "${form.values.vpn}" is only yours. Tick "Also share the VPN" or pick a shared VPN.`,
+      );
       return;
     }
     const before = folders.find((f) => f.name === form.original);
@@ -565,6 +592,11 @@ export function NetworkFolders() {
                       <span className="font-semibold">{folder.vpn}</span>
                     </span>
                   </span>
+                  {folder.shared ? (
+                    <span data-shared-chip className={chipCls}>
+                      {folder.mine ? "Shared with everyone" : `Shared by ${folder.owner_name}`}
+                    </span>
+                  ) : null}
                   <span
                     data-vpn-chip={status.vpn_state}
                     className={`${chipCls} ${status.vpn_state === "connected" ? "text-[var(--color-success)]" : status.vpn_state === "error" ? "text-[var(--color-danger)]" : ""}`}
@@ -598,22 +630,26 @@ export function NetworkFolders() {
                   >
                     {b === "test" ? "Testing…" : "Test"}
                   </ActionButton>
-                  <button
-                    type="button"
-                    disabled={!!b}
-                    onClick={() => openEdit(folder)}
-                    className={btnCls}
-                  >
-                    Edit
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!!b}
-                    onClick={() => setConfirmRemove(folder)}
-                    className={`${btnCls} text-[var(--color-muted)]`}
-                  >
-                    {b === "remove" ? "Removing…" : "Remove"}
-                  </button>
+                  {folder.mine ? (
+                    <>
+                      <button
+                        type="button"
+                        disabled={!!b}
+                        onClick={() => openEdit(folder)}
+                        className={btnCls}
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!!b}
+                        onClick={() => setConfirmRemove(folder)}
+                        className={`${btnCls} text-[var(--color-muted)]`}
+                      >
+                        {b === "remove" ? "Removing…" : "Remove"}
+                      </button>
+                    </>
+                  ) : null}
                   {folder.local_copy ? (
                     <div
                       data-component="NetworkFolderCopy"
@@ -708,6 +744,40 @@ export function NetworkFolders() {
               />
             </label>
           </div>
+          {canShare || form.values.shared ? (
+            <div className="mt-3 space-y-2">
+              <label className={labelCls}>
+                <span>Who can use it</span>
+                <select
+                  value={form.values.shared ? "shared" : "private"}
+                  aria-label="Who can use it"
+                  onChange={(e) => setField("shared", e.target.value === "shared")}
+                  className={inputCls}
+                >
+                  <option value="private">Only me</option>
+                  <option value="shared">Everyone on this Aquarium</option>
+                </select>
+                {form.values.shared ? (
+                  <span className="block">
+                    Everyone can browse, test and sync it without setting anything up; only
+                    you can edit or remove it. The share and VPN logins are never shown.
+                  </span>
+                ) : null}
+              </label>
+              {needsVpnShared(form.values, selectedVpn) ? (
+                <label className="flex items-center gap-2 text-xs">
+                  <input
+                    type="checkbox"
+                    aria-label="Also share the VPN"
+                    checked={form.values.share_vpn}
+                    onChange={(e) => setField("share_vpn", e.target.checked)}
+                  />
+                  Also share the VPN &ldquo;{form.values.vpn}&rdquo; with everyone (it is only
+                  yours now)
+                </label>
+              ) : null}
+            </div>
+          ) : null}
           <label className={`${labelCls} mt-3`}>
             <span>SMB path</span>
             <input

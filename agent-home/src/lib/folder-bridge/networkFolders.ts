@@ -112,6 +112,18 @@ export function parseNetworkFolderBody(
     }
     input.local_copy = b.local_copy;
   }
+  if (b.visibility !== undefined) {
+    if (b.visibility !== "private" && b.visibility !== "shared") {
+      return { input: null, error: "visibility must be private or shared" };
+    }
+    input.visibility = b.visibility;
+  }
+  if (b.share_vpn !== undefined) {
+    if (typeof b.share_vpn !== "boolean") {
+      return { input: null, error: "share_vpn must be true or false" };
+    }
+    input.share_vpn = b.share_vpn;
+  }
   if (b.sync_interval_hours !== undefined) {
     const h = b.sync_interval_hours;
     if (typeof h !== "number" || !Number.isInteger(h) || h < 1 || h > 720) {

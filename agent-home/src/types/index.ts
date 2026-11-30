@@ -1538,6 +1538,12 @@ export interface NetworkFolderView {
   sync_interval_hours: number;
   copy: NetworkFolderCopy | null;
   status: NetworkFolderStatus;
+  /** Shared with everyone on this Aquarium (only the owner can edit it). */
+  shared: boolean;
+  owner_user_id: string;
+  owner_name: string;
+  /** The caller added this folder (Edit / Disconnect / Remove are theirs). */
+  mine: boolean;
 }
 
 /** A network folder's local copy (null while `local_copy` is off). */
@@ -1570,6 +1576,10 @@ export interface NetworkFolderInput {
   trusted_for_import?: boolean;
   local_copy?: boolean;
   sync_interval_hours?: number;
+  /** "shared" needs an owner/admin and a shared VPN; omitted keeps it. */
+  visibility?: "private" | "shared";
+  /** With "shared": also share the caller's private VPN. */
+  share_vpn?: boolean;
 }
 
 /**
