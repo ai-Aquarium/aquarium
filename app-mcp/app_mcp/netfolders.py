@@ -125,6 +125,9 @@ def folder_record(view: dict[str, Any]) -> dict[str, Any]:
         "mounted": bool(view.get("mounted")),
         "localCopy": bool(view.get("local_copy")),
         "copyAsOf": (view.get("copy") or {}).get("synced_at"),
+        **({"copyPath": str(copy_root_dir() / view["id"])}
+           if (view.get("copy") or {}).get("synced_at") and ID_RE.fullmatch(view.get("id") or "")
+           else {}),
     }
 
 
@@ -166,6 +169,19 @@ async def open_root(
         return copy_root, str(copy["synced_at"])
     status = view.get("status") or {}
     raise NetFolderError(status.get("error") or "The network folder could not be mounted.")
+
+
+async def copy_first_root(client: HermesClient, folder_id: str) -> tuple[Path, str] | None:
+    """(copy root, copy_as_of) when the folder keeps a finished local copy:
+    read it first, without connecting the VPN. None = use the live share."""
+    if not ID_RE.fullmatch(folder_id or ""):
+        raise NetFolderError("Unknown network folder.")
+    view = next((v for v in await client.list_folders() if v.get("id") == folder_id), None)
+    copy = (view or {}).get("copy")
+    if not (view or {}).get("local_copy") or not isinstance(copy, dict) or not copy.get("synced_at"):
+        return None
+    root = copy_root_dir() / folder_id
+    return (root, str(copy["synced_at"])) if root.is_dir() else None
 
 
 # ---------------------------------------------------------------------------
@@ -341,16 +357,24 @@ def file_metadata(root: Path, folder_id: str, path: str) -> dict[str, Any]:
             "size": st.st_size, "modifiedAt": iso(st.st_mtime)}
 
 
-def copy_note(label: str, copy_as_of: str) -> str:
+def copy_note(label: str, copy_as_of: str, *, first: bool = False) -> str:
+    if first:
+        return (
+            f"{label}: read from the local copy on this server as of {copy_as_of} "
+            "(local copy first); newer changes on the share are not included. "
+            "Repeat with live=true only if the latest version is needed."
+        )
     return (
         f"{label}: the network share is unreachable, so this is the local copy "
         f"on this server as of {copy_as_of}; newer changes on the share are not included."
     )
 
 
-def mark_copy(result: dict[str, Any], copy_as_of: str | None) -> dict[str, Any]:
+def mark_copy(
+    result: dict[str, Any], copy_as_of: str | None, *, first: bool = False
+) -> dict[str, Any]:
     """Tag a result read from the local copy so the agent can say how fresh it is."""
     if not copy_as_of or not isinstance(result, dict):
         return result
     return {**result, "source": "local_copy", "copyAsOf": copy_as_of,
-            "note": copy_note("This folder", copy_as_of)}
+            "note": copy_note("This folder", copy_as_of, first=first)}

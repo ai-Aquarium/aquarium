@@ -479,10 +479,16 @@ async def _network_folders() -> tuple[list[dict[str, Any]], str | None]:
         return [], str(err)
 
 
-async def _net_call(folder_id: str, fn: Any, *args: Any) -> dict[str, Any]:
-    """Run one filesystem op on a mounted network folder (mounting it first),
-    or on its local copy while the share is unreachable."""
+async def _net_call(folder_id: str, fn: Any, *args: Any, live: bool = False) -> dict[str, Any]:
+    """Run one filesystem op on a network folder: its finished local copy
+    first (unless ``live``), else the mounted share (mounting it first), else
+    the copy while the share is unreachable."""
     try:
+        first = None if live else await nf.copy_first_root(hermes, folder_id)
+        if first is not None:
+            root, copy_as_of = first
+            result = await asyncio.to_thread(fn, root, folder_id, *args)
+            return nf.mark_copy(result, copy_as_of, first=True)
         root, copy_as_of = await nf.open_root(hermes, folder_id)
         result = await asyncio.to_thread(fn, root, folder_id, *args)
         return nf.mark_copy(result, copy_as_of)
@@ -548,7 +554,10 @@ async def folder_bridge_list_folders() -> dict[str, Any]:
     tools. Browse a network folder one directory at a time with
     folder_bridge_list_directory, one call after another: never walk a whole
     share (or run `find`/`ls -R` on its mount) and never list in parallel —
-    it jams the VPN link. Totals of big shares are unknown. A browser folder
+    it jams the VPN link. Totals of big shares are unknown. A network folder
+    with `copyAsOf` keeps a local copy on this server (at `copyPath`): the
+    folder_bridge_* tools read that copy first, and live=true reads the share
+    when the latest version is needed. A browser folder
     with a local copy on this server (`source: "local-copy"`, `copyAsOf`) is
     still listed while the tab is closed; the folder_bridge_* tools then read
     the copy, and their results say `copyAsOf` (tell the user the files are
@@ -573,12 +582,15 @@ async def folder_bridge_list_folders() -> dict[str, Any]:
 
 @mcp.tool()
 async def folder_bridge_list_directory(
-    folder_id: str, path: str | None = None
+    folder_id: str, path: str | None = None, live: bool = False
 ) -> dict[str, Any]:
     """List the contents of a directory inside one approved folder.
-    `path` is relative to the folder root (omit or "" for the root)."""
+    `path` is relative to the folder root (omit or "" for the root).
+    `live` (network folders only): read the share itself even when the
+    folder keeps a local copy; by default a finished local copy is read
+    first. Use live=true only when the latest version is needed."""
     if nf.is_net_id(folder_id):
-        return await _net_call(folder_id, nf.list_directory, path or "")
+        return await _net_call(folder_id, nf.list_directory, path or "", live=live)
     return await _live_or_copy(
         folder_id,
         {"type": "listDirectory", "folderId": folder_id, "path": path or ""},
@@ -592,6 +604,7 @@ async def folder_bridge_search_files(
     query: str,
     extensions: list[str] | None = None,
     limit: int = 50,
+    live: bool = False,
 ) -> dict[str, Any]:
     """Search by file or folder name (case-insensitive substring, or a
     `*`/`?` glob such as "*.pdf"; a query containing `/` is matched against
@@ -599,7 +612,10 @@ async def folder_bridge_search_files(
     where feasible, across one or more approved folders. `folder_ids` from
     folder_bridge_list_folders; `extensions` optionally narrows to file
     types (e.g. [".md", ".pdf", ".txt"]). Browser and network (`net-…`)
-    folder ids may be mixed."""
+    folder ids may be mixed.
+    `live` (network folders only): read the share itself even when the
+    folder keeps a local copy; by default a finished local copy is read
+    first. Use live=true only when the latest version is needed."""
     net_ids = [f for f in folder_ids if nf.is_net_id(f)]
     browser_ids = [f for f in folder_ids if not nf.is_net_id(f)]
     matches: list[dict[str, Any]] = []
@@ -651,14 +667,15 @@ async def folder_bridge_search_files(
             problems.append(f"{fid}: unknown network folder")
             continue
         try:
-            root, copy_as_of = await nf.open_root(hermes, fid)
+            first = None if live else await nf.copy_first_root(hermes, fid)
+            root, copy_as_of = first or await nf.open_root(hermes, fid)
             found = await asyncio.to_thread(
                 nf.search_folder, root, fid, labels[fid], query, extensions or [],
                 limit - len(matches),
             )
             if copy_as_of:
                 found = [{**m, "copyAsOf": copy_as_of} for m in found]
-                problems.append(nf.copy_note(labels[fid], copy_as_of))
+                problems.append(nf.copy_note(labels[fid], copy_as_of, first=first is not None))
         except (nf.NetFolderError, OSError) as err:
             problems.append(f"{labels[fid]}: {err}")
             continue
@@ -673,16 +690,19 @@ async def folder_bridge_search_files(
 
 @mcp.tool()
 async def folder_bridge_read_file(
-    folder_id: str, path: str, max_bytes: int = 200_000
+    folder_id: str, path: str, max_bytes: int = 200_000, live: bool = False
 ) -> dict[str, Any]:
     """Read a UTF-8 text file's content from an approved folder (capped at
     max_bytes). Binary files (PDF, .numbers/.xlsx, images, ...) are refused
     with `binary: true` — use folder_bridge_import_file for those, which
     copies the bytes intact into Files instead of decoding them. This is a
     read of the user's own local files — Hermes recommends gating this tool
-    behind approvals.tools so the user sees and approves each read in chat."""
+    behind approvals.tools so the user sees and approves each read in chat.
+    `live` (network folders only): read the share itself even when the
+    folder keeps a local copy; by default a finished local copy is read
+    first. Use live=true only when the latest version is needed."""
     if nf.is_net_id(folder_id):
-        return await _net_call(folder_id, nf.read_file, path, max_bytes)
+        return await _net_call(folder_id, nf.read_file, path, max_bytes, live=live)
     return await _live_or_copy(
         folder_id,
         {
@@ -752,11 +772,16 @@ async def folder_bridge_import_file_approved(folder_id: str, path: str) -> dict[
 
 
 @mcp.tool()
-async def folder_bridge_get_file_metadata(folder_id: str, path: str) -> dict[str, Any]:
+async def folder_bridge_get_file_metadata(
+    folder_id: str, path: str, live: bool = False
+) -> dict[str, Any]:
     """Get a file's size, last-modified time and path without reading its
-    content."""
+    content.
+    `live` (network folders only): read the share itself even when the
+    folder keeps a local copy; by default a finished local copy is read
+    first. Use live=true only when the latest version is needed."""
     if nf.is_net_id(folder_id):
-        return await _net_call(folder_id, nf.file_metadata, path)
+        return await _net_call(folder_id, nf.file_metadata, path, live=live)
     return await _live_or_copy(
         folder_id,
         {"type": "getFileMetadata", "folderId": folder_id, "path": path},
