@@ -75,6 +75,15 @@ def file_store(tmp_path, monkeypatch):
     return store
 
 
+def _ts(text):
+    return datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
+
+
+def _iso_ago(seconds):
+    then = datetime.now(timezone.utc).timestamp() - seconds
+    return datetime.fromtimestamp(then, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 class FakeHelper:
     def __init__(self) -> None:
         self.calls: List[tuple] = []
@@ -147,7 +156,9 @@ class FakeHelper:
             return {"folder_slug": slug, "dropped": self.copies.pop(slug, None) is not None}
         raise AssertionError(command)
 
-    def finish_sync(self, slug, synced_at="2026-11-30T03:00:00Z", **extra):
+    def finish_sync(self, slug, synced_at=None, **extra):
+        if synced_at is None:
+            synced_at = _iso_ago(3600)
         self.copies[slug] = {"state": "idle", "exists": True, "synced_at": synced_at,
                              "file_count": 3, "bytes": 14, "added": 3, "changed": 0,
                              "removed": 0, "error": None, **extra}
@@ -983,8 +994,6 @@ def test_internal_import_route(internal, file_store, helper, monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def _ts(text):
-    return datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
 
 
 def test_local_copy_settings_default_and_validate(client, file_store, helper):
@@ -1112,14 +1121,15 @@ def test_agent_import_falls_back_to_the_copy(file_store, helper, tmp_path, monke
     cred = _folder(file_store, "Copied", local_copy=True, trusted_for_import=True)
     slug = vpn_folders.folder_slug_for(cred)
     helper.finish_sync(slug)
+    synced_at = helper.copies[slug]["synced_at"]
     copy = Path(vpn_folders.copy_path(slug))
     copy.mkdir(parents=True)
     (copy / "q.txt").write_bytes(b"quarterly")
     helper.up_state = "error"  # the share is unreachable
     fid = vpn_folders.folder_id(slug)
     view = run(vpn_folders.internal_view(cred))
-    assert view["copy"] == {"path": str(copy), "synced_at": "2026-11-30T03:00:00Z"}
+    assert view["copy"] == {"path": str(copy), "synced_at": synced_at}
     storage, registry = FakeStorage(), FakeRegistry()
     result = run(vpn_folders.import_file(fid, "q.txt", approved=False,
                                          storage=storage, registry=registry))
-    assert result["ok"] is True and result["copyAsOf"] == "2026-11-30T03:00:00Z", result
+    assert result["ok"] is True and result["copyAsOf"] == synced_at, result
