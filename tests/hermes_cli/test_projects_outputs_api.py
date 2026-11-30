@@ -918,6 +918,35 @@ def test_a_delivery_its_card_also_lists_opens_from_the_home(env, tmp_path, monke
     assert got.status_code == 200 and got.content == b"book"
 
 
+def test_a_cards_notes_beside_its_delivery_open_but_not_the_rest_of_the_home(
+    env, tmp_path, monkeypatch
+):
+    """A run note next to the delivered workbook opens; a file the card
+    names elsewhere under the home stays closed."""
+    monkeypatch.setenv("HERMES_KANBAN_HOME", str(tmp_path))
+    project = _project(env)
+    delivered = tmp_path / "auction-work" / "delivered"
+    delivered.mkdir(parents=True)
+    book = delivered / "run10-book.xlsx"
+    book.write_bytes(b"book")
+    note = delivered / "run10-run_note.md"
+    note.write_text("# Run 10")
+    elsewhere = tmp_path / "auction-work" / "secret.md"
+    elsewhere.write_text("no")
+    tid = _done_card(
+        project, title="Deliver",
+        metadata={"artifacts": [str(book), str(note), str(elsewhere)]},
+    )
+    with projects_db.connect_closing() as conn:
+        projects_db.record_output_delivery(
+            conn, output_id=project["outputs"][0]["id"], task_id=tid,
+            link_kind="workspace", link_ref=str(book), profile="default",
+        )
+    items = {i["title"]: i for i in _artifacts(env, project["slug"])}
+    assert items["run10-run_note.md"]["href"]
+    assert items["secret.md"]["href"] is None
+
+
 def test_urls_and_non_paths_are_delivered_as_given(env):
     project = _project(env)
     url = "https://home.example/api/files/abc/content?download=1"

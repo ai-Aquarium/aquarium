@@ -16,6 +16,7 @@ import {
 import { parkedText } from "@/components/projects/live/liveState";
 import { unwrapRunEnvelope } from "@/components/projects/envelopes";
 import { useRunLive } from "@/components/projects/useRunLive";
+import { RunReport } from "@/components/projects/execution/RunReport";
 import { useRunActivity } from "@/components/projects/useRunActivity";
 import { LiveActivity } from "@/components/chat/LiveActivity";
 import { BusyRegion } from "@/components/ui/BusyRegion";
@@ -643,6 +644,7 @@ export function RunView({
             {run.error ? (
               <p className="mt-1 text-sm text-[var(--color-danger)]">{run.error}</p>
             ) : null}
+            <RunReport report={run.report} />
             {run.score_user != null || run.score_self != null ? (
               <p className="mt-2 text-xs text-[var(--color-muted)]">
                 score:
