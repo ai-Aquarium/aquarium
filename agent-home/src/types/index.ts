@@ -2462,6 +2462,8 @@ export interface ProjectDelivery {
   id: string;
   output_id: string;
   run_id: string | null;
+  /** The producing run's number (detail read); absent on older servers. */
+  run_no?: number | null;
   task_id: string | null;
   link_kind: string | null;
   link_ref: string | null;

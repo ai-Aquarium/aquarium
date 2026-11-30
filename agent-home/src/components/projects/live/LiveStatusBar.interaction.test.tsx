@@ -154,7 +154,7 @@ describe("Stop on one task", () => {
 
 describe("Stop all", () => {
   function openDialog() {
-    fireEvent.click(screen.getByText("■ Stop all"));
+    fireEvent.click(screen.getByText("■ Stop run 3"));
     return screen.getByRole("dialog");
   }
 
@@ -255,7 +255,7 @@ describe("collapsing", () => {
     });
     expect(bar().getAttribute("data-collapsed")).toBe("true");
     expect(document.querySelector('[data-component="LiveTaskRow"]')).toBeNull();
-    expect(screen.getByText("■ Stop all")).toBeTruthy();
+    expect(screen.getByText("■ Stop run 3")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { expanded: false }));
     expect(bar().getAttribute("data-collapsed")).toBeNull();
     Object.defineProperty(window, "scrollY", { value: 0, configurable: true });

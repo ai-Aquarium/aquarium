@@ -1,5 +1,5 @@
 import type { DashIntent, NextAction } from "@/components/projects/dashboard/nextAction";
-import { latestRun } from "@/components/projects/dashboard/derive";
+import { latestRun, openRun } from "@/components/projects/dashboard/derive";
 import type { ReadinessItem } from "@/components/projects/readiness";
 import type { ProjectDetail } from "@/types";
 
@@ -43,7 +43,8 @@ export function journeyPhase(
       : "running";
   }
   // needs_you: which kind of help is asked for decides the stop.
-  if (action.key === "outputs") return "review";
+  // An older run's output waiting while a newer run works: still running.
+  if (action.key === "outputs") return openRun(project) ? "running" : "review";
   if (action.key === "triage" || action.key.startsWith("blocked:")) return "running";
   if (project.status === "needs_completion") return "setup";
   const runnable = readiness.every((item) => item.ok);

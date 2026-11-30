@@ -1716,6 +1716,12 @@ def _detail_sync(project, principal, *, include_address: bool) -> dict:
         pid = project.id
         outputs = projects_db.get_project_outputs(conn, pid)
         deliveries = projects_db.get_output_deliveries(conn, project_id=pid)
+        run_nos = {
+            row[0]: row[1]
+            for row in conn.execute(
+                "SELECT id, run_no FROM project_runs WHERE project_id = ?", (pid,)
+            ).fetchall()
+        }
         members = projects_db.get_project_members(conn, pid)
         profiles = projects_db.get_project_profiles(conn, pid)
         contacts = projects_db.get_project_contacts(conn, pid)
@@ -1723,6 +1729,8 @@ def _detail_sync(project, principal, *, include_address: bool) -> dict:
 
     deliveries_by_output: dict[str, list[dict]] = {}
     for d in deliveries:
+        # Which run produced it, by number, so the page can say "Run 11's …".
+        d = {**d, "run_no": run_nos.get(d.get("run_id") or "")}
         deliveries_by_output.setdefault(d["output_id"], []).append(d)
     outputs_out = [
         {**o, "deliveries": deliveries_by_output.get(o["id"], [])}

@@ -681,6 +681,23 @@ def test_detail_brief_keeps_an_old_waiting_run(env):
     assert held["run_no"] == 1  # the oldest run, still in the brief
 
 
+def test_detail_deliveries_name_their_run(env):
+    """Each delivery in the detail read carries its run's number, so the
+    page can say "Run 11's workbook" instead of a run-less count."""
+    project = _active_project(env)
+    client, _state = env
+    with projects_db.connect_closing() as conn:
+        run = projects_db.open_project_run(
+            conn, project_id=project["id"], trigger="manual", profile="default",
+        )
+        output_id = project["outputs"][0]["id"]
+        projects_db.record_output_delivery(conn, output_id=output_id, run_id=run["id"])
+        projects_db.record_output_delivery(conn, output_id=output_id)
+    detail = client.get(f"/api/registry/projects/{project['slug']}").json()
+    deliveries = next(o for o in detail["outputs"] if o["id"] == output_id)["deliveries"]
+    assert {d["run_no"] for d in deliveries} == {run["run_no"], None}
+
+
 # ---------------------------------------------------------------------------
 # Instruments + autonomy (§4 / §4.1)
 # ---------------------------------------------------------------------------

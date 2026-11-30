@@ -16,6 +16,9 @@ import {
 } from "@/components/projects/dashboard/journeyHint";
 import type { DashAction, NextAction } from "@/components/projects/dashboard/nextAction";
 import { TONE_DOT } from "@/components/projects/dashboard/tone";
+import { RunBadge } from "@/components/projects/live/RunBadge";
+import { RunsStrip } from "@/components/projects/live/RunLines";
+import { awaitingByRun, olderAwaiting, openRunNo } from "@/components/projects/live/runLabels";
 import type { ReadinessItem } from "@/components/projects/readiness";
 import type { ProjectTab } from "@/components/projects/tabs/types";
 import type { ProjectDetail } from "@/types";
@@ -49,6 +52,7 @@ export function JourneyBar({
   onReveal,
   onChangeRequest,
   flat = false,
+  showRuns = false,
 }: {
   project: ProjectDetail;
   action: NextAction;
@@ -63,6 +67,8 @@ export function JourneyBar({
   onChangeRequest: (initialText?: string) => void;
   /** True when the parent card draws the chrome (merged status card). */
   flat?: boolean;
+  /** The project page: runs strip, run-named steps, and the run cards. */
+  showRuns?: boolean;
 }) {
   const phase = journeyPhase(project, readiness, action);
   const current = JOURNEY_STEPS.findIndex((step) => step.phase === phase);
@@ -70,6 +76,14 @@ export function JourneyBar({
   const guide = closed ? null : readinessLine(readiness);
   const { next } = readinessProgress(readiness);
   const blocked = primaryBlockedReason(action.primary.intent, { canLead, canAct });
+  const delivered = awaitingByRun(project);
+  const stepRun =
+    phase === "running" ? openRunNo(project) : phase === "review" ? (delivered?.[0]?.runNo ?? null) : null;
+  // Outputs to accept: an older run's sit in the slim line under the open
+  // run's card; a single run's become that run's card here.
+  const outputsHero = showRuns && action.key === "outputs";
+  const hideHeadline = outputsHero && olderAwaiting(project).length > 0;
+  const deliveredRun = outputsHero && !hideHeadline && delivered?.length === 1 ? delivered[0]!.runNo : null;
 
   const [confirmation, setConfirmation] = useState<string | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -139,6 +153,7 @@ export function JourneyBar({
               >
                 {state === "done" ? "✓ " : ""}
                 {step.label}
+                {state === "current" && stepRun != null ? ` · Run ${stepRun}` : ""}
               </span>
               {i < JOURNEY_STEPS.length - 1 ? (
                 <span aria-hidden className="hidden text-[var(--color-muted)] opacity-50 sm:inline">
@@ -150,16 +165,38 @@ export function JourneyBar({
         })}
       </ol>
 
-      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+      {showRuns ? <RunsStrip project={project} onNavigate={onNavigate} /> : null}
+
+      {hideHeadline ? null : (
+      <div
+        data-component={deliveredRun != null ? "DeliveredRunCard" : undefined}
+        data-run={deliveredRun ?? undefined}
+        className={`mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 ${
+          deliveredRun != null ? "rounded-xl border-2 border-amber-500/60 bg-amber-500/10 p-2.5" : ""
+        }`}
+      >
+        {deliveredRun != null ? <RunBadge runNo={deliveredRun} tone="attention" /> : null}
         <div className="min-w-0 flex-1 basis-48">
-          <p className="flex items-center gap-2 text-sm font-semibold leading-snug">
-            <span aria-hidden className={`inline-block h-2 w-2 shrink-0 rounded-full ${TONE_DOT[action.tone]}`} />
-            <span data-component="JourneyHeadline">{action.headline}</span>
-          </p>
-          <p className="hidden text-xs text-[var(--color-muted)] sm:block">{action.why}</p>
-          <p data-component="NextActionEffect" className="hidden text-xs text-[var(--color-muted)] sm:block">
-            {action.primary.effect}
-          </p>
+          {deliveredRun != null ? (
+            <>
+              <p className="text-base font-bold leading-tight">Delivered — waiting for your acceptance</p>
+              <p data-component="JourneyHeadline" className="text-sm text-[var(--color-muted)]">
+                {action.headline}
+              </p>
+              <p className="text-xs text-[var(--color-muted)]">{action.why}</p>
+            </>
+          ) : (
+            <>
+              <p className="flex items-center gap-2 text-sm font-semibold leading-snug">
+                <span aria-hidden className={`inline-block h-2 w-2 shrink-0 rounded-full ${TONE_DOT[action.tone]}`} />
+                <span data-component="JourneyHeadline">{action.headline}</span>
+              </p>
+              <p className="hidden text-xs text-[var(--color-muted)] sm:block">{action.why}</p>
+              <p data-component="NextActionEffect" className="hidden text-xs text-[var(--color-muted)] sm:block">
+                {action.primary.effect}
+              </p>
+            </>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <span id="journey-primary" data-component="JourneyPrimary" className="inline-flex rounded-xl">
@@ -188,6 +225,7 @@ export function JourneyBar({
           ) : null}
         </div>
       </div>
+      )}
 
       {blocked ? (
         <p data-component="JourneyBlockedReason" className="mt-1 text-xs text-[var(--color-warn-text)]">
