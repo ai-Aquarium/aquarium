@@ -7,7 +7,8 @@ tests and trusts them (see ``hermes_cli/vpn.py``). Connection failures are
 input (400) are HTTP errors. Responses never carry passwords.
 
 Network folders (``/api/vpn/folders``, ``hermes_cli/vpn_folders.py``) are the
-caller's own ``smb-folder`` entries; another user's folder is a 404. The
+caller's own ``smb-folder`` entries plus the ones shared with everyone; another
+user's private folder is a 404, and only a folder's owner edits it. The
 ``/api/internal/vpn/folders*`` routes are for app-mcp only: bearer token
 ``APP_MCP_HERMES_TOKEN`` through the dashboard token-auth seam, refused when a
 reverse proxy forwarded the request.
@@ -69,7 +70,10 @@ async def _json_body(request: Request) -> dict:
 @router.get("/folders")
 async def list_folders(request: Request):
     principal = await _principal(request, allow_as=False)
-    return {"folders": await _guard(vpn_folders.list_views(principal))}
+    return {
+        "folders": await _guard(vpn_folders.list_views(principal)),
+        "can_share": vpn_folders.can_share(principal),
+    }
 
 
 @router.post("/folders", status_code=201)

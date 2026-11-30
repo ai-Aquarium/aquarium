@@ -62,6 +62,10 @@ function folder(
     local_copy: false,
     sync_interval_hours: 24,
     copy: null,
+    shared: false,
+    owner_user_id: "alice",
+    owner_name: "Alice",
+    mine: true,
     ...rest,
     status: {
       vpn_state: "connected",
@@ -95,7 +99,7 @@ type Call = { method: string; url: string; body: unknown };
 type Reply = { status?: number; data: unknown };
 
 function mockApi(
-  state: { folders: NetworkFolderView[]; vpns: VpnView[] },
+  state: { folders: NetworkFolderView[]; vpns: VpnView[]; canShare?: boolean },
   handlers: Record<string, (call: Call) => Reply> = {},
 ) {
   const calls: Call[] = [];
@@ -110,7 +114,7 @@ function mockApi(
       let reply: Reply;
       if (handler) reply = handler(call);
       else if (url === "/api/vpn/folders" && method === "GET") {
-        reply = { data: { folders: state.folders } };
+        reply = { data: { folders: state.folders, can_share: state.canShare ?? false } };
       } else if (url === "/api/vpn") reply = { data: { vpns: state.vpns } };
       else reply = { status: 500, data: { detail: `unmocked ${method} ${url}` } };
       return new Response(JSON.stringify(reply.data), {
@@ -148,6 +152,8 @@ describe("helpers", () => {
     trusted_for_import: false,
     local_copy: false,
     sync_interval_hours: "24",
+    shared: false,
+    share_vpn: false,
   };
 
   it("accepts a file server outside the VPN's routes (Hermes adds its /32)", () => {
@@ -180,6 +186,7 @@ describe("helpers", () => {
       sync_interval_hours: 24,
       share_username: null,
       share_domain: null,
+      visibility: "private",
     });
     const own = { ...values, share_username: " alice ", share_domain: "OFFICE" };
     expect(buildNetworkFolderInput(own)).toMatchObject({
@@ -547,6 +554,7 @@ describe("NetworkFolders", () => {
       trusted_for_import: true,
       local_copy: false,
       sync_interval_hours: 24,
+      visibility: "private",
     });
     // The row appears without a reload, and the form now just closes.
     expect(screen.getByText("Tender documents", { selector: "span" }).closest("li")).toBeTruthy();
@@ -645,5 +653,62 @@ describe("NetworkFolders", () => {
     );
     render(<NetworkFolders />);
     expect(await screen.findByText("Could not load network folders.")).toBeTruthy();
+  });
+});
+
+describe("NetworkFolders sharing", () => {
+  it("shows who shared a folder and offers no Edit or Remove on it", async () => {
+    mockApi({
+      folders: [
+        folder({ shared: true, mine: false, owner_user_id: "leo", owner_name: "Leo Lau" }),
+      ],
+      vpns: [vpn({ visibility: "shared", owner_user_id: "leo" })],
+    });
+    render(<NetworkFolders />);
+    const row = (await screen.findByText("Tender documents", { selector: "span" })).closest("li")!;
+    expect(within(row).getByText("Shared by Leo Lau")).toBeTruthy();
+    expect(within(row).getByText("Test")).toBeTruthy();
+    expect(within(row).queryByText("Edit")).toBeNull();
+    expect(within(row).queryByText("Remove")).toBeNull();
+  });
+
+  it("hides the sharing choice from people who can't share", async () => {
+    mockApi({ folders: [], vpns: [vpn()] });
+    render(<NetworkFolders />);
+    await openAddForm();
+    expect(screen.queryByLabelText("Who can use it")).toBeNull();
+  });
+
+  it("asks to share a private VPN too, then sends share_vpn", async () => {
+    const saved = folder({ shared: true });
+    const calls = mockApi(
+      { folders: [], vpns: [vpn()], canShare: true },
+      {
+        "POST /api/vpn/folders": () => ({ status: 201, data: saved }),
+        "POST /api/vpn/folders/Tender%20documents/test": () => ({ data: saved }),
+      },
+    );
+    render(<NetworkFolders />);
+    await openAddForm();
+    fill("Name shown to the agent", "Tender documents");
+    fill("SMB path", "\\\\fs01.office.local\\Projects\\Tenders");
+    fill("Who can use it", "shared");
+    fireEvent.click(screen.getByText("Save & test"));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/Also share the VPN/);
+    expect(calls.some((c) => c.method === "POST" && c.url === "/api/vpn/folders")).toBe(false);
+    fireEvent.click(screen.getByLabelText("Also share the VPN"));
+    fireEvent.click(screen.getByText("Save & test"));
+    await screen.findByText(/Test OK:/);
+    const post = calls.find((c) => c.method === "POST" && c.url === "/api/vpn/folders")!;
+    expect(post.body).toMatchObject({ visibility: "shared", share_vpn: true });
+    expect(screen.getByText("Shared with everyone")).toBeTruthy();
+  });
+
+  it("needs no VPN tick when the VPN is already shared", async () => {
+    mockApi({ folders: [], vpns: [vpn({ visibility: "shared" })], canShare: true });
+    render(<NetworkFolders />);
+    await openAddForm();
+    fill("Who can use it", "shared");
+    expect(screen.queryByLabelText("Also share the VPN")).toBeNull();
   });
 });

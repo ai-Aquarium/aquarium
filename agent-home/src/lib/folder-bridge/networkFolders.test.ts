@@ -71,3 +71,16 @@ describe("parseNetworkFolderBody", () => {
     },
   );
 });
+
+describe("parseNetworkFolderBody sharing", () => {
+  const base = { name: "T", vpn: "V", share_path: "//fs01/P" };
+  it("keeps visibility and share_vpn", () => {
+    expect(
+      parseNetworkFolderBody({ ...base, visibility: "shared", share_vpn: true }).input,
+    ).toMatchObject({ visibility: "shared", share_vpn: true });
+  });
+  it("rejects anything else", () => {
+    expect(parseNetworkFolderBody({ ...base, visibility: "everyone" }).error).toMatch(/visibility/);
+    expect(parseNetworkFolderBody({ ...base, share_vpn: "yes" }).error).toMatch(/share_vpn/);
+  });
+});

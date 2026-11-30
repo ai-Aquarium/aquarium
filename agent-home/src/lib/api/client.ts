@@ -3510,8 +3510,9 @@ export class HermesApiClient {
 
   // -- network folders (Files → Bridge → through a VPN) ---------------------
 
-  /** The caller's own network folders with mount / VPN status. */
-  async networkFolders(): Promise<{ folders: NetworkFolderView[] }> {
+  /** The caller's own network folders and the shared ones, with mount / VPN
+   *  status; `can_share` says whether the caller may share a folder. */
+  async networkFolders(): Promise<{ folders: NetworkFolderView[]; can_share?: boolean }> {
     return this.request("/api/vpn/folders");
   }
 
