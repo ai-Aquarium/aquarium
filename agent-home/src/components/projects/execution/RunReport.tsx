@@ -49,6 +49,7 @@ export function RunReport({
         </span>
         {long ? (
           <button
+            data-appmcp-hint="Show or hide the run's full summary"
             type="button"
             onClick={() => setOpen((v) => !v)}
             className="font-semibold text-[var(--color-accent)]"

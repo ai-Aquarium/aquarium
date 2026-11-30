@@ -616,6 +616,7 @@ export function ModelPickerSheet({
                 {hasEndpointSlot ? (
                   <>
                     <input
+                      data-appmcp-hint="Custom endpoint URL for this provider"
                       type="url"
                       value={endpointUrl}
                       onChange={(e) => setEndpointUrl(e.target.value)}
