@@ -131,3 +131,72 @@ def test_keyword_search_reads_past_the_embedding_cut():
     assert len(dds.table_text("orders", entry)) > dds.EMBED_CHARS
     assert dds.keyword_rank({"tables": {"orders": entry}}, "chargeback")[0][1] == "orders"
     assert all(len(text) <= dds.EMBED_CHARS for _k, _key, text in dds.units({"tables": {"orders": entry}}))
+
+
+def test_catalog_units_tables_and_columns_under_cap():
+    units = dds.catalog_units({"orders": {"id", "total"}, "refunds": {"id", "order_id"}})
+    kinds = {(k, key) for k, key, _t in units}
+    assert ("catalog_table", "orders") in kinds
+    assert ("catalog_column", "refunds.order_id") in kinds
+    body = next(t for k, key, t in units if (k, key) == ("catalog_table", "orders"))
+    assert "id" in body and "total" in body
+
+
+def test_catalog_units_skips_columns_over_cap(monkeypatch):
+    monkeypatch.setattr(dds, "CATALOG_COLUMN_CAP", 3)
+    units = dds.catalog_units({"t": {"a", "b", "c", "d"}})
+    assert all(k == "catalog_table" for k, _key, _t in units)
+
+
+def test_catalog_rank_keyword_hits_tables_and_columns(monkeypatch):
+    rows = [
+        {"kind": "catalog_table", "key": "orders", "body": "Table orders. Columns: id, total"},
+        {"kind": "catalog_column", "key": "orders.total", "body": "Column total of table orders (orders.total)"},
+        {"kind": "catalog_table", "key": "zebra", "body": "Table zebra. Columns: stripes"},
+    ]
+
+    async def catalog_rows(_source, **_kw):
+        return rows, None
+
+    monkeypatch.setattr(dds, "_catalog_rows", catalog_rows)
+    hits = run(dds.catalog_rank(SOURCE, "order totals", embedder=None))
+    assert hits and hits[0]["name"] == "orders"
+    assert any(h.get("column") == "total" for h in hits)
+    assert run(dds.catalog_rank(SOURCE, "   ", embedder=None)) == []
+
+
+def test_answerable_flags_undescribed_catalog_hits(monkeypatch):
+    entries = big_dictionary()
+    approved = {"version": 1, "entries": entries}
+
+    async def catalog(_source, _q, **_kw):
+        return [{"name": "stripe_sessions", "kind": "catalog_table"}]
+
+    monkeypatch.setattr(dds, "catalog_rank", catalog)
+    monkeypatch.setattr(dds, "get_embedder", lambda: None)
+    out = run(dds.answerable(SOURCE, approved, "refund orders"))
+    names = {m["name"]: m for m in out["matches"]}
+    assert names["refunds"]["described"] is True and names["refunds"]["joins"]
+    assert names["stripe_sessions"]["described"] is False
+    assert out["coverage"] == "covered"
+
+
+def test_answerable_partially_when_only_catalog_matches(monkeypatch):
+    approved = {"version": 1, "entries": {"tables": {"refunds": {"meaning": "m"}}, "glossary": []}}
+
+    async def catalog(_source, _q, **_kw):
+        return [{"name": "stripe_sessions", "kind": "catalog_table", "column": None}]
+
+    monkeypatch.setattr(dds, "catalog_rank", catalog)
+    monkeypatch.setattr(dds, "get_embedder", lambda: None)
+    out = run(dds.answerable(SOURCE, approved, "stripe payouts"))
+    assert out["coverage"] == "partially" and out["matches"][0]["described"] is False
+
+
+def test_search_carries_catalog_hits(monkeypatch):
+    async def catalog(_source, _q, **_kw):
+        return [{"name": "stripe_sessions", "kind": "catalog_table"}]
+
+    monkeypatch.setattr(dds, "catalog_rank", catalog)
+    out = run(dds.search(SOURCE, big_dictionary(), 1, "refund", embedder=None))
+    assert out["search"]["catalog"] == [{"name": "stripe_sessions", "kind": "catalog_table"}]

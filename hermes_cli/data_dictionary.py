@@ -933,6 +933,12 @@ async def check_source(source: Source, *, db: Any = None) -> List[Dict[str, Any]
             "schema_fingerprint = $3 WHERE id = $1::uuid",
             source.id, json.dumps(drift), schema_fingerprint(truth),
         )
+    try:
+        from hermes_cli import data_dictionary_search
+
+        await data_dictionary_search.sync_catalog_index(source, truth, db=db)
+    except Exception:  # noqa: BLE001 - the drift check is what check_source is for
+        logger.warning("catalog index sync failed for source %s", source.id, exc_info=True)
     return drift
 
 

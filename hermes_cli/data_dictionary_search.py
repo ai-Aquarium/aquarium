@@ -48,10 +48,20 @@ _ARM_DEPTH = 50
 _RRF_K = 60
 _MEANING_CHARS = 160
 
+#: Index rows describing approved dictionary entries.
+ENTRY_KINDS = ("table", "term")
+#: Index rows describing the raw catalog — every synced table and column,
+#: described or not, so undescribed tables are still findable (auto-ontology
+#: catalog embedding, plan 2026-12-01).
+CATALOG_KINDS = ("catalog_table", "catalog_column")
+#: Sources with more columns than this index only their tables — the column
+#: index is per-column rows and a wide catalog would dominate it.
+CATALOG_COLUMN_CAP = 4_000
+
 DDL = """
 CREATE TABLE IF NOT EXISTS public.data_dictionary_index (
     source_id uuid NOT NULL REFERENCES public.data_sources (id) ON DELETE CASCADE,
-    kind text NOT NULL CHECK (kind IN ('table', 'term')),
+    kind text NOT NULL CHECK (kind IN ('table', 'term', 'catalog_table', 'catalog_column')),
     key text NOT NULL,
     body text NOT NULL,
     body_hash text NOT NULL,
@@ -65,6 +75,37 @@ CREATE TABLE IF NOT EXISTS public.data_dictionary_index_state (
     indexed_at timestamptz NOT NULL DEFAULT now()
 );
 REVOKE ALL ON public.data_dictionary_index, public.data_dictionary_index_state FROM PUBLIC;
+DO $$
+DECLARE old text;
+BEGIN
+    SELECT conname INTO old FROM pg_constraint
+     WHERE conrelid = 'public.data_dictionary_index'::regclass AND contype = 'c'
+       AND pg_get_constraintdef(oid) LIKE '%kind = ANY%'
+       AND pg_get_constraintdef(oid) NOT LIKE '%catalog%';
+    IF old IS NOT NULL THEN
+        EXECUTE format('ALTER TABLE public.data_dictionary_index DROP CONSTRAINT %I', old);
+        ALTER TABLE public.data_dictionary_index ADD CONSTRAINT data_dictionary_index_kind_check
+            CHECK (kind IN ('table', 'term', 'catalog_table', 'catalog_column'));
+    END IF;
+END $$;
+"""
+
+#: Widening for installs created before catalog kinds existed — same
+#: constraint replace the DDL carries for fresh creates.
+_WIDEN_KIND = """
+DO $$
+DECLARE old text;
+BEGIN
+    SELECT conname INTO old FROM pg_constraint
+     WHERE conrelid = 'public.data_dictionary_index'::regclass AND contype = 'c'
+       AND pg_get_constraintdef(oid) LIKE '%kind = ANY%'
+       AND pg_get_constraintdef(oid) NOT LIKE '%catalog%';
+    IF old IS NOT NULL THEN
+        EXECUTE format('ALTER TABLE public.data_dictionary_index DROP CONSTRAINT %I', old);
+        ALTER TABLE public.data_dictionary_index ADD CONSTRAINT data_dictionary_index_kind_check
+            CHECK (kind IN ('table', 'term', 'catalog_table', 'catalog_column'));
+    END IF;
+END $$;
 """
 
 _TABLES = ("data_dictionary_index", "data_dictionary_index_state")
@@ -129,6 +170,33 @@ def units(entries: Mapping[str, Any]) -> List[Tuple[str, str, str]]:
     return out
 
 
+def catalog_units(schema: Mapping[str, Any]) -> List[Tuple[str, str, str]]:
+    """``(kind, key, text)`` for the raw catalog — one row per table and, under
+    :data:`CATALOG_COLUMN_CAP` columns total, one per column. Names only (the
+    ``{table: {columns}}`` schema mapping carries no types or comments); a
+    dictionary entry's text is what the entry kinds carry instead."""
+    tables = sorted(str(t) for t in schema)
+    total_columns = sum(len(schema[t]) for t in schema)
+    out = [
+        (
+            "catalog_table",
+            name,
+            (f"Table {name}. Columns: " + ", ".join(sorted(str(c) for c in schema[name])))[
+                :EMBED_CHARS
+            ],
+        )
+        for name in tables
+    ]
+    if total_columns <= CATALOG_COLUMN_CAP:
+        for name in tables:
+            for col in sorted(str(c) for c in schema[name]):
+                key = f"{name}.{col}"
+                out.append(
+                    ("catalog_column", key, f"Column {col} of table {name} ({key})"[:EMBED_CHARS])
+                )
+    return out
+
+
 def _size(value: Any) -> int:
     return len(json.dumps(value, ensure_ascii=False, default=str))
 
@@ -146,9 +214,6 @@ def keyword_rank(entries: Mapping[str, Any], q: str) -> List[Tuple[str, str, flo
     Each query word counts once, weighted by how rare it is across the units and
     by where it appears: the table name (3), a column name (2), any other text (1).
     """
-    wanted = set(tokens(q))
-    if not wanted:
-        return []
     fields: List[Tuple[str, str, List[set]]] = []
     for name, entry in (entries.get("tables") or {}).items():
         fields.append(("table", name, [
@@ -160,6 +225,14 @@ def keyword_rank(entries: Mapping[str, Any], q: str) -> List[Tuple[str, str, flo
         key = str(term.get("term") or "")
         if key:
             fields.append(("term", key, [set(tokens(key)), set(), set(tokens(term_text(term)))]))
+    return _keyword_score(fields, q)
+
+
+def _keyword_score(fields: List[Tuple[str, str, List[set]]], q: str) -> List[Tuple[str, str, float]]:
+    """Score ``(kind, key, [name tokens, column tokens, body tokens])`` fields."""
+    wanted = set(tokens(q))
+    if not wanted:
+        return []
     count = len(fields) or 1
     df = {t: sum(1 for _k, _n, f in fields if t in f[0] or t in f[1] or t in f[2]) for t in wanted}
     scored = []
@@ -226,6 +299,7 @@ async def _ensure(conn: Any, db: Any) -> None:
     if may and not getattr(conn, "_hermes_skip_setup", False):
         if not present:
             await conn.execute(DDL)
+        await conn.execute(_WIDEN_KIND)
         await _add_embedding_column(conn)
     elif not present:
         raise ss.SiteError(
@@ -430,16 +504,112 @@ async def reindex_quiet(source: dd.Source, *, db: Any = None) -> None:
         logger.warning("dictionary re-index failed for source %s", source.id, exc_info=True)
 
 
+async def sync_catalog_index(
+    source: dd.Source,
+    schema: Mapping[str, Any],
+    *,
+    db: Any = None,
+    embedder: Any = "config",
+) -> Dict[str, Any]:
+    """Make the catalog rows match ``schema`` ({table: {columns}}) — changed-only.
+
+    Same diff discipline as :func:`reindex` but scoped to :data:`CATALOG_KINDS`
+    so entry rows are untouched. Called from ``check_source`` whenever the live
+    schema is read; failures there are already tolerated by its quiet callers.
+    """
+    if embedder == "config":
+        embedder = get_embedder()
+    lock = f"dd-catalog:{source.id}"
+    async with _Conn(db) as conn:
+        await conn.execute("SELECT pg_advisory_lock(hashtext($1))", lock)
+        try:
+            return await _catalog_reindex_locked(conn, source, schema, embedder)
+        finally:
+            await conn.execute("SELECT pg_advisory_unlock(hashtext($1))", lock)
+
+
+async def _catalog_reindex_locked(
+    conn: Any, source: dd.Source, schema: Mapping[str, Any], embedder: Any
+) -> Dict[str, Any]:
+    has_column = await _has_embedding_column(conn)
+    vectors_ok = has_column and embedder is not None
+    kinds = ",".join("'" + k + "'" for k in CATALOG_KINDS)
+    existing = {
+        (r["kind"], r["key"]): r
+        for r in await conn.fetch(
+            "SELECT kind, key, body_hash, embedding_model, "
+            + ("embedding IS NOT NULL" if has_column else "false")
+            + f" AS embedded FROM public.data_dictionary_index "
+              f"WHERE source_id = $1::uuid AND kind IN ({kinds})",
+            source.id,
+        )
+    }
+    wanted = catalog_units(schema)
+    model = _model_key(embedder) if vectors_ok else ""
+    todo = [
+        u for u in wanted
+        if (old := existing.get((u[0], u[1]))) is None
+        or old["body_hash"] != _hash(u[2])
+        or (model and (old["embedding_model"] != model or not old["embedded"]))
+    ]
+    vectors = await _embed(embedder, [u[2] for u in todo]) if model and todo else None
+    if model and todo and vectors is None:
+        model = ""
+    keep = {(u[0], u[1]) for u in wanted}
+    async with conn.transaction():
+        gone = [k for k in existing if k not in keep]
+        if gone:
+            await conn.executemany(
+                "DELETE FROM public.data_dictionary_index "
+                "WHERE source_id = $1::uuid AND kind = $2 AND key = $3",
+                [(source.id, kind, key) for kind, key in gone],
+            )
+        if not model and vectors_ok:
+            # One model per source's catalog rows: a failed embed leaves no mix.
+            await conn.execute(
+                f"UPDATE public.data_dictionary_index SET embedding = NULL, embedding_model = '' "
+                f"WHERE source_id = $1::uuid AND kind IN ({kinds})",
+                source.id,
+            )
+        if todo and vectors is not None:
+            vschema = _quote_ident(await _vector_schema(conn))
+            await conn.executemany(
+                "INSERT INTO public.data_dictionary_index (source_id, kind, key, body, body_hash, "
+                f"embedding_model, embedding) VALUES ($1::uuid, $2, $3, $4, $5, $6, $7::{vschema}.vector) "
+                "ON CONFLICT (source_id, kind, key) DO UPDATE SET body = EXCLUDED.body, "
+                "body_hash = EXCLUDED.body_hash, embedding_model = EXCLUDED.embedding_model, "
+                "embedding = EXCLUDED.embedding",
+                [(source.id, k, key, text, _hash(text), model, _literal(v))
+                 for (k, key, text), v in zip(todo, vectors)],
+            )
+        elif todo:
+            clear = ", embedding = NULL" if has_column else ""
+            await conn.executemany(
+                "INSERT INTO public.data_dictionary_index (source_id, kind, key, body, body_hash) "
+                "VALUES ($1::uuid, $2, $3, $4, $5) ON CONFLICT (source_id, kind, key) DO UPDATE "
+                f"SET body = EXCLUDED.body, body_hash = EXCLUDED.body_hash, embedding_model = ''{clear}",
+                [(source.id, k, key, text, _hash(text)) for k, key, text in todo],
+            )
+    return {"catalog_rows": len(wanted), "embedded": len(todo) if vectors else 0,
+            "embedding_model": model}
+
+
 async def _vector_rank(
-    source: dd.Source, vector: Sequence[float], model: str, *, db: Any = None
+    source: dd.Source,
+    vector: Sequence[float],
+    model: str,
+    *,
+    kinds: Sequence[str] = ENTRY_KINDS,
+    db: Any = None,
 ) -> List[Tuple[str, str]]:
     async with _Conn(db) as conn:
         schema = _quote_ident(await _vector_schema(conn))
         rows = await conn.fetch(
             "SELECT kind, key FROM public.data_dictionary_index "
             "WHERE source_id = $1::uuid AND embedding_model = $2 AND embedding IS NOT NULL "
+            "AND kind = ANY($4) "
             f"ORDER BY embedding OPERATOR({schema}.<=>) $3::{schema}.vector, kind, key LIMIT {_ARM_DEPTH}",
-            source.id, model, _literal(vector),
+            source.id, model, _literal(vector), list(kinds),
         )
     return [(r["kind"], r["key"]) for r in rows]
 
@@ -466,7 +636,160 @@ async def _semantic(
     return await _vector_rank(source, vector, model, db=db), model
 
 
-# -- search ------------------------------------------------------------------
+# -- catalog search ------------------------------------------------------------
+
+
+async def _catalog_rows(
+    source: dd.Source, *, db: Any = None
+) -> Tuple[List[Dict[str, Any]], Optional[str]]:
+    kinds = ",".join("'" + k + "'" for k in CATALOG_KINDS)
+    async with _Conn(db) as conn:
+        rows = await conn.fetch(
+            "SELECT kind, key, body FROM public.data_dictionary_index "
+            f"WHERE source_id = $1::uuid AND kind IN ({kinds})",
+            source.id,
+        )
+        model = await conn.fetchval(
+            "SELECT embedding_model FROM public.data_dictionary_index "
+            f"WHERE source_id = $1::uuid AND kind IN ({kinds}) "
+            "AND embedding IS NOT NULL LIMIT 1",
+            source.id,
+        )
+    return [{"kind": r["kind"], "key": r["key"], "body": r["body"]} for r in rows], model
+
+
+def _catalog_keyword_fields(rows: List[Dict[str, Any]]) -> List[Tuple[str, str, List[set]]]:
+    fields = []
+    for row in rows:
+        key = row["key"]
+        if row["kind"] == "catalog_column":
+            table, _, col = key.rpartition(".")
+            fields.append((row["kind"], key, [
+                set(_name_tokens(col)), set(_name_tokens(table)), set(tokens(row["body"])),
+            ]))
+        else:
+            fields.append((row["kind"], key, [
+                set(_name_tokens(key)), set(), set(tokens(row["body"])),
+            ]))
+    return fields
+
+
+async def catalog_rank(
+    source: dd.Source,
+    q: str,
+    *,
+    top_k: int = TOP_K,
+    db: Any = None,
+    embedder: Any = "config",
+    vector: Any = None,
+) -> List[Dict[str, Any]]:
+    """Catalog tables (and the columns that matched) ranked for ``q``.
+
+    Covers every synced table — described or not — via the catalog index. Each
+    hit is ``{name, kind, column?}``: ``catalog_table`` hits name the table;
+    ``catalog_column`` hits carry the matched ``column``. Degrades to keywords
+    when the catalog isn't indexed with the configured model.
+    """
+    q = (q or "").strip()
+    if not q:
+        return []
+    if embedder == "config":
+        embedder = get_embedder()
+    rows, stored_model = await _catalog_rows(source, db=db)
+    if not rows:
+        return []
+    lexical = [(k, key) for k, key, _s in _keyword_score(_catalog_keyword_fields(rows), q)]
+    semantic: List[Tuple[str, str]] = []
+    model = _model_key(embedder)
+    if model and model == stored_model and embedder is not None:
+        try:
+            if vector is None:
+                vectors = await _embed(embedder, [q])
+                vector = vectors[0] if vectors else None
+            if vector is not None:
+                semantic = await _vector_rank(
+                    source, vector, model, kinds=CATALOG_KINDS, db=db
+                )
+        except Exception:  # noqa: BLE001 - keyword search still answers
+            logger.warning("catalog vector search failed for source %s", source.id, exc_info=True)
+    by_key = {(r["kind"], r["key"]): r for r in rows}
+    hits = []
+    for kind, key in fuse(semantic, lexical)[: max(1, min(int(top_k or TOP_K), MAX_TOP_K))]:
+        row = by_key.get((kind, key))
+        if row is None:
+            continue
+        if kind == "catalog_column":
+            table, _, col = key.rpartition(".")
+            hits.append({"name": table, "kind": kind, "column": col})
+        else:
+            hits.append({"name": key, "kind": kind})
+    return hits
+
+
+async def answerable(
+    source: dd.Source,
+    approved: Optional[Mapping[str, Any]],
+    q: str,
+    *,
+    top_k: int = TOP_K,
+    db: Any = None,
+) -> Dict[str, Any]:
+    """``check_answerable``: can ``q`` be answered — and is it described?
+
+    Fuses the approved-entry ranking with the catalog ranking at table level:
+    described hits carry their entry's joins; catalog-only hits surface with
+    ``described: false`` so the agent knows to ``study`` them. ``coverage`` is
+    ``covered`` when the best hit is described, ``partially`` when only the raw
+    catalog matches, ``none`` when nothing does.
+    """
+    entries = (approved or {}).get("entries") or {}
+    described = entries.get("tables") or {}
+    embedder = get_embedder()
+    vector = None
+    if embedder is not None:
+        vectors = await _embed(embedder, [q])
+        vector = vectors[0] if vectors else None
+    entry_names: List[str] = []
+    catalog: List[Dict[str, Any]] = []
+    if approved is not None and (q or "").strip():
+        found = await search(
+            source, entries, approved["version"], q, top_k=top_k,
+            budget=10 ** 9, db=db, embedder=embedder, vector=vector,
+        )
+        entry_names = found["search"]["returned"]
+        catalog = found["search"]["catalog"]
+    else:
+        try:
+            catalog = await catalog_rank(
+                source, q, top_k=top_k * 2, db=db, embedder=embedder, vector=vector
+            )
+        except Exception:  # noqa: BLE001 - no dictionary and no catalog: report none
+            logger.warning("catalog search failed for source %s", source.id, exc_info=True)
+    columns: Dict[str, List[str]] = {}
+    for hit in catalog:
+        if hit.get("column"):
+            columns.setdefault(hit["name"], []).append(hit["column"])
+    fused = fuse(
+        [("t", n) for n in entry_names],
+        [("t", h["name"]) for h in catalog],
+    )
+    matches = []
+    for _kind, name in fused[: max(1, min(int(top_k or TOP_K), MAX_TOP_K))]:
+        entry = described.get(name) or {}
+        matches.append({
+            "name": name,
+            "described": name in described,
+            "meaning": _short(entry.get("meaning")),
+            "joins": entry.get("joins") or [],
+            **({"matched_columns": columns[name]} if name in columns else {}),
+        })
+    coverage = (
+        "none" if not matches
+        else "covered" if matches[0]["described"]
+        else "partially"
+    )
+    return {"coverage": coverage, "matches": matches,
+            "mode": "semantic" if vector is not None else "keyword"}
 
 
 def _short(text: Any) -> str:
@@ -543,6 +866,13 @@ async def search(
     except Exception:  # noqa: BLE001 - keyword search still answers
         logger.warning("semantic dictionary search failed for source %s", source.id, exc_info=True)
         semantic, model = [], ""
+    try:
+        catalog = await catalog_rank(
+            source, q, top_k=top_k * 2, db=db, embedder=embedder, vector=vector
+        )
+    except Exception:  # noqa: BLE001 - entry search still answers
+        logger.warning("catalog search failed for source %s", source.id, exc_info=True)
+        catalog = []
     ranked = fuse(semantic, lexical) if semantic else lexical
     tables = entries.get("tables") or {}
     glossary = {str(t.get("term")): t for t in entries.get("glossary") or []}
@@ -581,6 +911,7 @@ async def search(
             "total_tables": len(tables),
             "returned": list(picked),
             "more": more[:MAX_TOP_K],
+            "catalog": catalog,
         },
     }
 
@@ -649,19 +980,33 @@ async def search_all(
             continue
         found = await search(source, approved["entries"], approved["version"], q, top_k=per_source,
                              db=db, embedder=embedder, vector=vector)
-        hits = [{"name": n, "meaning": _short(approved["entries"]["tables"][n].get("meaning"))}
+        described = (approved["entries"] or {}).get("tables") or {}
+        hits = [{"name": n, "meaning": _short(described[n].get("meaning")), "described": True}
                 for n in found["search"]["returned"]]
+        seen = set(found["search"]["returned"])
+        for hit in found["search"]["catalog"]:
+            if hit["name"] not in described and hit["name"] not in seen:
+                seen.add(hit["name"])
+                hits.append({"name": hit["name"], "described": False,
+                             **({"matched_columns": [hit["column"]]} if hit.get("column") else {})})
         if hits:
             out.append({"source": source.view(item["access"]), "version": approved["version"],
                         "mode": found["search"]["mode"], "tables": hits})
     return out
 
 
-async def rank_tables(source: dd.Source, q: str, *, top_k: int = TOP_K, db: Any = None) -> List[str]:
-    """Table names in ``source``'s approved dictionary ranked for ``q`` (``describe q=``)."""
+async def rank_tables(
+    source: dd.Source, q: str, *, top_k: int = TOP_K, db: Any = None, meta: bool = False
+) -> List[Any]:
+    """Table names ranked for ``q`` (``describe q=``) — the approved dictionary
+    fused with the raw catalog, so undescribed tables rank too.
+
+    ``meta=True`` returns ``answerable``'s ``matches`` instead of bare names:
+    ``{name, described, meaning, joins, matched_columns?}`` per hit.
+    """
     approved = (await dd.dictionary(source, db=db))["approved"]
-    if approved is None or not (q or "").strip():
-        return []
-    found = await search(source, approved["entries"], approved["version"], q, top_k=top_k,
-                         budget=10 ** 9, db=db)
-    return found["search"]["returned"]
+    found = await answerable(source, approved, q, top_k=top_k, db=db)
+    matches = found["matches"]
+    if meta:
+        return matches
+    return [m["name"] for m in matches]
