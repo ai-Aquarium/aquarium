@@ -17,7 +17,7 @@ Impl plan: `plans/2026-12-01-auto-ontology-impl.md`
 | 4 | query-history mining → `metrics`/`examples` (`origin: query_history`, `hermes data-dictionary mine` CLI) — depends on PR 3 | pending |
 | 5 | eval harness (optional, deferred until PR 3 log has data) | deferred |
 
-Open decisions flagged in the impl doc: auto-emit lands in draft vs. straight to approved; reranker as a route on the existing embedding service vs. separate; index CHECK-constraint migration path.
+Decisions (2026-12-01): high-confidence proposals go straight to `approved` (`approved_by: auto:suggest_joins`, revertible via version restore); reranker is a `/rerank` route on the existing local embedding service; index CHECK widened via constraint replace (same pattern as `data_sources.kind`).
 
 ## Fleet page: per-box layout switch, only where a fleet is configured
 

@@ -25,9 +25,9 @@ cheap pre-flight before spending `study`/`query` calls.
 
 `hermes_cli/data_dictionary_search.py`:
 - DDL: `data_dictionary_index.kind` CHECK gains `'catalog_table'` and
-  `'catalog_column'` (the table is `CREATE IF NOT EXISTS` — existing installs
-  need `ALTER TABLE ... DROP CONSTRAINT` + re-add, or a `_v2` table; pick the
-  constraint-replace path used elsewhere in the codebase).
+  `'catalog_column'` — via constraint replace (`DROP CONSTRAINT IF EXISTS` +
+  `ADD CONSTRAINT`), the pattern already used for `data_sources.kind` in the
+  same file.
 - New `catalog_units(schema) -> [(kind, key, text)]`: per table
   `catalog_table:<name>` → `name + (comment or '')`, per column
   `catalog_column:<table>.<col>` → `table col type (comment)`; cut to
@@ -107,10 +107,13 @@ New `hermes_cli/dictionary_joins.py`:
   call marks it auto-emit; else `low` → queued for owner review.
 
 `hermes_cli/data_dictionary.py`:
-- `propose()` join entries accept `confidence`; high-confidence joins are
-  written flagged `auto` so the approval UI can show which were machine-emitted
-  (keep them in `draft` state — "auto-emit" means *into the draft without an
-  agent round-trip*, not skipping approval; see Open questions).
+- `propose()` join entries accept `confidence`; **high-confidence proposals go
+  straight to `approved`** (decided 2026-12-01): after `propose()` creates the
+  version, immediately call `approve()` (`data_dictionary.py:740`) with
+  `approved_by` recorded as `auto:suggest_joins` so the audit trail shows it
+  was machine-approved — the UI can badge these and the owner can still revert
+  via the existing version-restore path. Low-confidence proposals stay in the
+  draft queue as before.
 - `study` tool description updated: mention `suggest_joins` availability.
 
 `tools/site_db_tool.py`:
@@ -197,18 +200,19 @@ question through `check_answerable`+`query` twice — with and without dictionar
 context — and reports an accuracy delta. Deferred until PR 3's log accumulates
 real questions to seed from.
 
-## Open questions (decide in PR 1/2 review)
+## Decisions (2026-12-01)
 
-1. **Auto-emit vs. approval**: the proposal's "high-confidence auto-emit" —
-  does it mean *into the draft* (still needs owner click) or *straight to
-  approved*? The doc currently says into-draft-with-flag; straight-to-approved
-  is the fully-unattended reading but changes the governance contract — needs a
-  call. Default: into-draft flagged `auto`.
-2. **Reranker deployment**: which package hosts the local service — extend the
-  existing memory-embedding service with a `/rerank` route (preferred: one
-  model server, one config block) vs. a second service.
-3. **`data_dictionary_index` CHECK constraint migration**: constraint replace
-  vs. new table — check how other catalog CHECKs were migrated.
+1. **Auto-emit target**: high-confidence proposals go **straight to
+   `approved`**, recorded `approved_by: auto:suggest_joins` — the audit trail
+   keeps who/what approved, UI badges machine-approvals, owner reverts via the
+   existing version-restore path if one proves wrong.
+2. **Reranker deployment**: extend the **existing local memory-embedding
+   service** with a `/rerank` route — one model server, one `memory.*` config
+   block, same absent→degrade contract as `memory.embedding`.
+3. **Index CHECK migration**: **constraint replace** — the established pattern
+   in this codebase (`access.py:252`, `goal_registry.py:110`,
+   `data_dictionary.py:116` for `data_sources.kind`): `DROP CONSTRAINT IF
+   EXISTS` + `ADD CONSTRAINT` with the widened set, no data movement.
 
 ## Risks (from the proposal doc — reproduced for PR owners)
 

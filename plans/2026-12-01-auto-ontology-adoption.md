@@ -142,10 +142,12 @@ entries. Adopt exactly that:
   column's" check — strictly stronger than "the join returns a row") → emit as
   `propose_dictionary` `joins` entries with `origin: study`.
 - **Confidence tiers, unattended by default**: proposals where containment
-  ≥0.9 AND reranker/LLM agree on top-1 auto-emit into the draft as
-  high-confidence; anything weaker queues for owner review. Design goal is
-  unattended correctness — human approval is the last resort for ambiguous
-  cases, not the routine path.
+  ≥0.9 AND reranker/LLM agree on top-1 go **straight to `approved`**
+  (decided 2026-12-01), `approved_by` recorded as `auto:suggest_joins`; the
+  owner can revert a bad one via the existing version-restore path. Anything
+  weaker queues in the draft for owner review. Design goal is unattended
+  correctness — human approval is the last resort for ambiguous cases, not the
+  routine path.
 
 ### Phase 3 — query log + metric mining + grounding
 
