@@ -58,6 +58,8 @@ ExecStart=/opt/data/hermes-embed/venv/bin/python \
     /opt/data/hermes-agent/scripts/embedding_server.py \
     --model BAAI/bge-m3 \
     --revision 5617a9f61b028005a4858fdac845db406aefb181 \
+    --rerank-model BAAI/bge-reranker-v2-m3 \
+    --rerank-revision 953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e \
     --cache-dir /opt/data/hermes-embed/models \
     --host 127.0.0.1 --port 8791 --batch-size 16 --offline
 Restart=on-failure
@@ -76,7 +78,7 @@ ProtectControlGroups=yes
 RestrictSUIDSGID=yes
 RestrictRealtime=yes
 RestrictAddressFamilies=AF_INET AF_UNIX
-MemoryMax=3G
+MemoryMax=6G
 CPUWeight=50
 
 [Install]
@@ -95,10 +97,15 @@ Each of those lines is doing a job:
 - **`--offline`** — sets `HF_HUB_OFFLINE`, so once the weights are cached the
   process needs no egress and cannot fetch different ones.
 - **`User=hermes`** — same unprivileged user as everything else Hermes runs.
-- **`MemoryMax=3G`** — the service's measured RSS is **2.0 GB** (the model's
-  1.6 GB of weights plus torch itself), so the cap is deliberately close: it
-  stops a runaway from taking the box down, and the gateway plus Supabase share
-  these 16 GB. Raise it only with a measurement, not a guess.
+- **`--rerank-model BAAI/bge-reranker-v2-m3`** — the optional cross-encoder
+  behind `POST /rerank`, scored shortlists for `suggest_joins` (and any future
+  rerank consumer). It shares the process, the model cache, and the inference
+  lock — one model server per box, not a second deployment. Omit the flag and
+  `/rerank` 503s while `/embed` keeps working; callers degrade, never break.
+- **`MemoryMax=6G`** — was 3G for the embedder alone (measured RSS 2.0 GB).
+  The reranker is roughly the same size, so the cap doubles; **re-measure RSS
+  after the first boot with both models** and tighten back toward the real
+  number rather than leaving headroom nobody verified.
 - **`CPUWeight=50`** — a large ingestion (P4, all of Drive) must lose to live
   chat on the 4 shared vCPUs, not compete evenly with it.
 - **`ProtectSystem=strict` + `ReadWritePaths`** — the only writable path is the
@@ -241,6 +248,27 @@ as fact every turn, a missing one is one question away.
 Re-measure after any model change — the probe is a handful of on- and off-topic
 queries through `store.query(..., min_score=0.0)` and reading the top score.
 
+## Reranking — `memory.rerank` and `/rerank`
+
+The same service also hosts `POST /rerank` when `--rerank-model` is set. The
+client is opt-in, same pattern as `memory.embedding`:
+
+```yaml
+memory:
+  rerank:
+    provider: local_http
+    endpoint: http://127.0.0.1:8791   # defaults to memory.embedding's
+    model: BAAI/bge-reranker-v2-m3
+    timeout_seconds: 20
+```
+
+`suggest_joins` uses it to order its embedding-shortlisted join candidates
+before the containment check. **No `memory.rerank` block means no reranker** —
+the LLM pick is the fallback and nothing fails. The wire format mirrors
+`/embed`: `{"query", "documents", "model?"}` in, `{"scores": [...]}` out, with
+the same model-mismatch 409 and loading 503 semantics. `/health` reports the
+reranker under a `rerank` key only when one is configured.
+
 ## Health
 
 ```bash
@@ -322,6 +350,9 @@ python3.11 -m venv venv
 ./venv/bin/python - <<'PY'
 from huggingface_hub import snapshot_download
 snapshot_download("BAAI/bge-m3", revision="5617a9f61b028005a4858fdac845db406aefb181",
+                  cache_dir="/opt/data/hermes-embed/models",
+                  ignore_patterns=["onnx/*","*.onnx","*openvino*","colbert*","sparse*","imgs/*"])
+snapshot_download("BAAI/bge-reranker-v2-m3", revision="953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e",
                   cache_dir="/opt/data/hermes-embed/models",
                   ignore_patterns=["onnx/*","*.onnx","*openvino*","colbert*","sparse*","imgs/*"])
 PY
