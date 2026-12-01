@@ -1860,6 +1860,17 @@ DEFAULT_CONFIG = {
             "timeout": 900,
             "extra_body": {},
         },
+        # suggest_joins — one tiny call per candidate column picking the join
+        # target from the reranked shortlist, when no local /rerank route is
+        # deployed (hermes_cli/dictionary_joins.py). Pin a cheap model.
+        "suggest_joins": {
+            "provider": "auto",
+            "model": "",
+            "base_url": "",
+            "api_key": "",
+            "timeout": 30,
+            "extra_body": {},
+        },
     },
     
     "display": {

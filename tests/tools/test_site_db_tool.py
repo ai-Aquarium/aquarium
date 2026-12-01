@@ -459,6 +459,52 @@ def test_check_answerable_reports_coverage_and_matches(fake_registry, monkeypatc
         "stranger", "member", action="check_answerable", source="app", q="x")["error"]
 
 
+def test_suggest_joins_action(fake_registry, monkeypatch):
+    from hermes_cli import data_dictionary as dd
+    from hermes_cli import data_engines as de
+    from hermes_cli import dictionary_joins as dj
+
+    app = dd.Source(id="s1", kind="app", profile="default", name="Aquarium data")
+    calls = {}
+
+    async def sync_sources(profile, **_kw):
+        return [app]
+
+    async def resolve_access(source, principal, **_kw):
+        return {"reader": "read", "editor": "propose"}.get(principal.user_id)
+
+    async def dictionary(source, *, draft=False, **_kw):
+        return {"approved": None}
+
+    async def adapter_for(source, principal, **_kw):
+        return object()
+
+    async def suggest(source, adapter, **kw):
+        calls["suggest"] = kw
+        return {"suggested": [{"from_table": "t", "from_col": "c", "to_table": "u",
+                               "to_col": "id", "containment": 1.0, "confidence": "high"}],
+                "rejected": []}
+
+    async def emit(source, suggested, **kw):
+        calls["emit"] = (suggested, kw)
+        return {"approved": {"version": 2, "status": "approved"}}
+
+    monkeypatch.setattr(dd, "sync_sources", sync_sources)
+    monkeypatch.setattr(dd, "resolve_access", resolve_access)
+    monkeypatch.setattr(dd, "dictionary", dictionary)
+    monkeypatch.setattr(de, "adapter_for", adapter_for)
+    monkeypatch.setattr(dj, "suggest_joins", suggest)
+    monkeypatch.setattr(dj, "emit_suggested", emit)
+
+    out = call("editor", "member", action="suggest_joins", source="app")
+    assert out["success"] and out["suggested"][0]["confidence"] == "high"
+    assert out["approved"]["status"] == "approved"
+    assert calls["suggest"]["verify"] is True
+    assert calls["emit"][1]["by"] == "editor"
+    denied = call("reader", "member", action="suggest_joins", source="app")
+    assert "not suggest" in denied["error"]
+
+
 def test_study_reads_named_tables_else_chosen_schemas_undescribed_first():
     found = [{"name": "dbo.a", "schema": "dbo"}, {"name": "dbo.b", "schema": "dbo"},
              {"name": "hr.c", "schema": "hr"}]

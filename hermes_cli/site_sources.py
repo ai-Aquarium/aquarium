@@ -50,6 +50,8 @@ from typing import Any, Awaitable, Callable, Dict, Iterable, Iterator, List, Map
 from urllib.parse import quote, unquote, urlsplit, urlunsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from hermes_cli import value_profile
+
 logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
@@ -2246,6 +2248,46 @@ def _sample(value: Any) -> Any:
     return value
 
 
+def _entity_source(spec: Mapping[str, Any]) -> Tuple[str, List[Any], Any]:
+    """``(source_sql, params, expr)`` — the live-rows subquery for one entity and
+    the column expression over it (a quoted identifier for variable entities,
+    ``payload ->>`` for fixed ones)."""
+    if spec["kind"] == "variable":
+        return f"SELECT * FROM {_ident(spec['name'])} WHERE _removed_at IS NULL", [], _ident
+    return (
+        "SELECT payload FROM (SELECT DISTINCT ON (content_key) payload, valid_to "
+        "FROM _fixed_versions WHERE entity = $1 ORDER BY content_key, version DESC) latest "
+        "WHERE valid_to IS NULL",
+        [spec["name"]],
+        lambda name: f"(payload ->> '{name}')",
+    )
+
+
+async def distinct_values(
+    site: Site,
+    entity: str,
+    column: str,
+    *,
+    limit: int = 200,
+    db: Optional[SiteDatabase] = None,
+) -> List[Any]:
+    """Up to ``limit`` distinct non-null values of ``column`` — the evidence the
+    join-suggestion containment check samples (auto-ontology Phase 2)."""
+    spec = await _entity_spec(site, entity, db)
+    if column not in {c["name"] for c in spec["columns"]}:
+        raise SiteError(f"{entity} has no column {column!r}", 404)
+    limit = max(1, min(int(limit or 200), MAX_QUERY_ROWS))
+    source, params, expr = _entity_source(spec)
+    e = expr(column)
+    async with _reader(site, db) as conn:
+        async with conn.transaction(readonly=True):
+            rows = await conn.fetch(
+                f"SELECT DISTINCT {e} AS v FROM ({source}) t WHERE {e} IS NOT NULL LIMIT {limit}",
+                *params,
+            )
+    return [jsonable(r["v"]) for r in rows]
+
+
 async def describe_entity(
     site: Site,
     entity: str,
@@ -2260,20 +2302,7 @@ async def describe_entity(
     """
     spec = await _entity_spec(site, entity, db)
     samples = max(0, min(int(samples if samples is not None else SAMPLE_VALUES), 20))
-    if spec["kind"] == "variable":
-        source = f"SELECT * FROM {_ident(spec['name'])} WHERE _removed_at IS NULL"
-        params: List[Any] = []
-        expr = _ident
-    else:
-        source = (
-            "SELECT payload FROM (SELECT DISTINCT ON (content_key) payload, valid_to "
-            "FROM _fixed_versions WHERE entity = $1 ORDER BY content_key, version DESC) latest "
-            "WHERE valid_to IS NULL"
-        )
-        params = [spec["name"]]
-
-        def expr(name: str) -> str:
-            return f"(payload ->> '{name}')"
+    source, params, expr = _entity_source(spec)
 
     columns: List[Dict[str, Any]] = []
     async with _reader(site, db) as conn:
@@ -2300,6 +2329,12 @@ async def describe_entity(
                         "key": col["name"] in spec["key"],
                         "filled": stats["filled"],
                         "distinct": stats["distinct_values"],
+                        "distinct_ratio": value_profile.distinct_ratio(
+                            stats["filled"], stats["distinct_values"]
+                        ),
+                        "date_format": value_profile.infer_date_format(
+                            [r["value"] for r in common]
+                        ),
                         "common_values": [[_sample(r["value"]), r["n"]] for r in common],
                     }
                 )
