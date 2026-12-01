@@ -4437,6 +4437,20 @@ export interface GoogleClientSaveResult {
 
 // -- Files → Browse ---------------------------------------------------------
 
+/** Which side of a network folder Browse reads: `auto` = its local copy once
+ *  a sync has finished, else the live share; `live` / `copy` force one. */
+export type BrowseSource = "auto" | "live" | "copy";
+
+/** A network folder's local copy as Browse shows it (never its path). */
+export interface BrowseCopy {
+  /** A sync has finished, so Browse reads the copy by default. */
+  available: boolean;
+  state: "idle" | "syncing" | "error";
+  /** When the last finished sync started; null until one has finished. */
+  synced_at: string | null;
+  progress: NetworkFolderSyncProgress | null;
+}
+
 /** A server-side place the caller may browse (`/api/browse/places`). */
 export interface BrowsePlace {
   /** `net-<slug>` for a network folder, `workspace` for the caller's own. */
@@ -4449,6 +4463,8 @@ export interface BrowsePlace {
   trusted_for_import?: boolean;
   mounted?: boolean;
   error?: string | null;
+  /** Null/absent while the folder keeps no local copy. */
+  copy?: BrowseCopy | null;
 }
 
 /** One entry of a folder listing; `path` is relative to the place. */
@@ -4465,6 +4481,9 @@ export interface BrowseListing {
   path: string;
   entries: BrowseEntry[];
   truncated: boolean;
+  /** Where this listing was read: the workspace, the live share or its local copy. */
+  source?: "workspace" | "live" | "copy";
+  copy?: BrowseCopy | null;
 }
 
 /** `POST /api/browse/save` — the file copied into the caller's Files. */

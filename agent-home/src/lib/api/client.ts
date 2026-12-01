@@ -176,6 +176,7 @@ import type {
   NetworkFolderView,
   BrowseListing,
   BrowsePlace,
+  BrowseSource,
   BrowseSaveResult,
   VpnView,
   WaBridge,
@@ -278,6 +279,13 @@ export function isUpstreamUnauthenticated(err: unknown): boolean {
  * copy — *retire one first*, the budget refusal — never with the
  * internal path and status, which is topology nobody can act on.
  */
+/** `place` + `path` (+ `source` unless it is the default `auto`) for `/api/browse/*`. */
+function browseQuery(place: string, path: string, source?: BrowseSource): URLSearchParams {
+  const qs = new URLSearchParams({ place, path });
+  if (source && source !== "auto") qs.set("source", source);
+  return qs;
+}
+
 function upstreamDetail(parsed: unknown, fallback: string): string {
   if (
     parsed &&
@@ -3559,19 +3567,20 @@ export class HermesApiClient {
   }
 
   /** One folder level of a place (`path` relative to it, `""` for the top). */
-  async browseList(place: string, path: string): Promise<BrowseListing> {
-    const qs = new URLSearchParams({ place, path });
+  async browseList(place: string, path: string, source?: BrowseSource): Promise<BrowseListing> {
+    const qs = browseQuery(place, path, source);
     return this.request(`/api/browse/list?${qs.toString()}`);
   }
 
   /** Copy one file into the caller's own Files (Storage + registry). */
-  async browseSave(place: string, path: string): Promise<BrowseSaveResult> {
-    return this.request("/api/browse/save", { method: "POST", json: { place, path } });
+  async browseSave(place: string, path: string, source?: BrowseSource): Promise<BrowseSaveResult> {
+    const json = source && source !== "auto" ? { place, path, source } : { place, path };
+    return this.request("/api/browse/save", { method: "POST", json });
   }
 
   /** The file's bytes as an unconsumed upstream response. */
-  async browseFile(place: string, path: string): Promise<Response> {
-    const qs = new URLSearchParams({ place, path });
+  async browseFile(place: string, path: string, source?: BrowseSource): Promise<Response> {
+    const qs = browseQuery(place, path, source);
     const headers = new Headers();
     if (this.hermesToken) {
       headers.set("cookie", `hermes_session_at=${this.hermesToken}`);

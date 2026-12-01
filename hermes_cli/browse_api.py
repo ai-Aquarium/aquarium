@@ -5,6 +5,10 @@ reach:
 
 * ``net-…`` — network folders the caller added or that are shared with them
   (``vpn_folders.readable_folders``), mounted read-only through their VPN.
+  Local copy first, like the agent's folder tools: once a folder's local
+  copy has finished a sync (``copy.available``), Browse reads the copy under
+  ``/opt/data/vpn-copies`` without touching the VPN; ``source=live`` reads
+  the share instead. A copy whose first sync hasn't finished is never used.
 * ``workspace`` — the caller's own ``$HERMES_HOME/workspaces/<person>`` folder,
   where the agent writes files for them.
 
@@ -24,7 +28,7 @@ import os
 import stat
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, AsyncIterator, Dict, List, Tuple
+from typing import Any, AsyncIterator, Dict, List, NamedTuple, Optional
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
@@ -34,6 +38,10 @@ from hermes_cli import vpn, vpn_folders
 router = APIRouter(prefix="/api/browse")
 
 WORKSPACE = "workspace"
+#: ``source`` query values: ``auto`` = the local copy when one is usable,
+#: else the live share; ``live`` / ``copy`` force one side.
+AUTO, LIVE, COPY = "auto", "live", "copy"
+SOURCES = (AUTO, LIVE, COPY)
 #: A slow SMB share can take 10–15 s for one big folder; past this the page
 #: says so instead of spinning.
 LIST_TIMEOUT = 30.0
@@ -115,6 +123,18 @@ def list_dir(root: str, path: Any) -> Dict[str, Any]:
     return {"path": "/".join(parts), "entries": entries, "truncated": truncated}
 
 
+def copy_summary(copy: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """What the page shows about a folder's local copy (never its path)."""
+    if not copy:
+        return None
+    return {
+        "available": bool(copy.get("available")),
+        "state": copy.get("state"),
+        "synced_at": copy.get("synced_at") if copy.get("available") else None,
+        "progress": copy.get("progress"),
+    }
+
+
 def _network_place(view: Dict[str, Any], cred: Any, me: str) -> Dict[str, Any]:
     return {
         "id": view["id"],
@@ -125,6 +145,7 @@ def _network_place(view: Dict[str, Any], cred: Any, me: str) -> Dict[str, Any]:
         "trusted_for_import": view["trusted_for_import"],
         "mounted": view["status"]["mounted"],
         "error": view["status"]["error"],
+        "copy": copy_summary(view.get("copy")),
     }
 
 
@@ -137,18 +158,50 @@ async def places(principal: Any) -> List[Dict[str, Any]]:
     return out
 
 
-async def resolve_place(principal: Any, place: Any) -> Tuple[str, str]:
-    """``(root on disk, label)``; mounts a network folder that isn't yet."""
+class Resolved(NamedTuple):
+    root: str
+    label: str
+    #: ``workspace``, ``live`` (the mounted share) or ``copy`` (its local copy).
+    source: str
+    #: :func:`copy_summary` of a network folder's local copy, else None.
+    copy: Optional[Dict[str, Any]] = None
+
+    def meta(self) -> Dict[str, Any]:
+        return {"source": self.source, "copy": self.copy}
+
+
+async def resolve_place(principal: Any, place: Any, source: Any = AUTO) -> Resolved:
+    """Where ``place`` is read from. A network folder reads its local copy
+    when it has finished a sync (or ``source=copy``), else the live share,
+    which is mounted first if it isn't yet."""
+    if source not in SOURCES:
+        raise HTTPException(400, "source must be auto, live or copy")
     if place == WORKSPACE:
-        return str(workspace_root(principal.user_id)), "Workspace"
+        return Resolved(str(workspace_root(principal.user_id)), "Workspace", WORKSPACE)
     for cred in await vpn_folders.readable_folders(principal):
-        if vpn_folders.folder_id(vpn_folders.folder_slug_for(cred)) == place:
-            view = await vpn_folders.ensure(cred)
-            if not view["status"]["mounted"]:
-                raise HTTPException(
-                    409, view["status"]["error"] or "The network folder is not mounted"
-                )
-            return view["mount_path"], cred.name
+        slug = vpn_folders.folder_slug_for(cred)
+        if vpn_folders.folder_id(slug) != place:
+            continue
+        copy = await vpn_folders.copy_of(cred)
+        summary = copy_summary(copy)
+        usable = bool(copy and copy.get("available")) and os.path.isdir(
+            vpn_folders.copy_path(slug)
+        )
+        if source == COPY and not usable:
+            raise HTTPException(
+                409,
+                "This folder's local copy is still being made"
+                if copy and copy.get("state") == "syncing"
+                else "This folder has no finished local copy",
+            )
+        if usable and source != LIVE:
+            return Resolved(vpn_folders.copy_path(slug), cred.name, COPY, summary)
+        view = await vpn_folders.ensure(cred)
+        if not view["status"]["mounted"]:
+            raise HTTPException(
+                409, view["status"]["error"] or "The network folder is not mounted"
+            )
+        return Resolved(view["mount_path"], cred.name, LIVE, summary)
     raise HTTPException(404, "Unknown place")
 
 
@@ -172,12 +225,12 @@ async def list_places(request: Request):
 
 
 @router.get("/list")
-async def list_folder(request: Request, place: str, path: str = ""):
+async def list_folder(request: Request, place: str, path: str = "", source: str = AUTO):
     principal = await _principal(request)
-    root, _ = await resolve_place(principal, place)
+    where = await resolve_place(principal, place, source)
     try:
         listing = await asyncio.wait_for(
-            _guard(asyncio.to_thread(list_dir, root, path)), LIST_TIMEOUT
+            _guard(asyncio.to_thread(list_dir, where.root, path)), LIST_TIMEOUT
         )
     except asyncio.TimeoutError:
         raise HTTPException(
@@ -185,7 +238,7 @@ async def list_folder(request: Request, place: str, path: str = ""):
             f"The file server didn't list this folder within {LIST_TIMEOUT:g} s. "
             "Try again; a slow share often answers the second time.",
         )
-    return {"place": place, **listing}
+    return {"place": place, **listing, **where.meta()}
 
 
 async def _stream(fd: int) -> AsyncIterator[bytes]:
@@ -202,17 +255,21 @@ async def _stream(fd: int) -> AsyncIterator[bytes]:
 
 
 @router.get("/file")
-async def read_file(request: Request, place: str, path: str):
+async def read_file(request: Request, place: str, path: str, source: str = AUTO):
     principal = await _principal(request)
-    root, _ = await resolve_place(principal, place)
-    fd = await _guard(asyncio.to_thread(vpn_folders.open_inside, root, path))
+    where = await resolve_place(principal, place, source)
+    fd = await _guard(asyncio.to_thread(vpn_folders.open_inside, where.root, path))
     size = os.fstat(fd).st_size
     name = vpn_folders.split_rel(path)[-1]
     content_type = mimetypes.guess_type(name)[0] or "application/octet-stream"
     return StreamingResponse(
         _stream(fd),
         media_type=content_type,
-        headers={"content-length": str(size), "cache-control": "private, no-store"},
+        headers={
+            "content-length": str(size),
+            "cache-control": "private, no-store",
+            "x-browse-source": where.source,
+        },
     )
 
 
@@ -230,7 +287,11 @@ async def save_file(request: Request):
         body = None
     if not isinstance(body, dict):
         raise HTTPException(400, "body must be a JSON object")
-    root, label = await resolve_place(principal, body.get("place"))
-    path = body.get("path")
-    return await _guard(vpn_folders.store_file(principal, root, path, label=label))
+    where = await resolve_place(principal, body.get("place"), body.get("source") or AUTO)
+    result = await _guard(
+        vpn_folders.store_file(principal, where.root, body.get("path"), label=where.label)
+    )
+    if result.get("ok") and where.source == COPY and where.copy:
+        result["copyAsOf"] = where.copy["synced_at"]
+    return result
 
