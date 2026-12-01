@@ -24,6 +24,8 @@ ExecStart=/opt/data/hermes-embed/venv/bin/python \
     /opt/data/hermes-agent/scripts/embedding_server.py \
     --model BAAI/bge-m3 \
     --revision 5617a9f61b028005a4858fdac845db406aefb181 \
+    --rerank-model BAAI/bge-reranker-v2-m3 \
+    --rerank-revision 953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e \
     --cache-dir /opt/data/hermes-embed/models \
     --host 127.0.0.1 --port 8791 --batch-size 16 --offline
 # torch defaults to one thread per core; uncapped, a nightly ingestion pass
@@ -47,7 +49,9 @@ ProtectControlGroups=yes
 RestrictSUIDSGID=yes
 RestrictRealtime=yes
 RestrictAddressFamilies=AF_INET AF_UNIX
-MemoryMax=3G
+# Two models resident now (bge-m3 embedder + bge-reranker-v2-m3 cross-encoder);
+# 3G fit the embedder alone.
+MemoryMax=6G
 CPUWeight=50
 CPUQuota=300%
 Nice=10

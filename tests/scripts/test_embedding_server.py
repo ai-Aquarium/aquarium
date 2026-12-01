@@ -54,14 +54,31 @@ class _StubHolder:
         return [[0.5] * self.dim for _ in texts]
 
 
+class _StubReranker:
+    """A loaded cross-encoder, without a model."""
+
+    def __init__(self, *, model_id: str = "BAAI/bge-reranker-v2-m3",
+                 revision: Optional[str] = "def456", loaded: bool = True) -> None:
+        self.model_id = model_id
+        self.revision = revision
+        self.loaded = loaded
+        self.calls: List[Tuple[str, List[str], int]] = []
+
+    def score(self, query: str, documents: List[str], batch_size: int) -> List[float]:
+        self.calls.append((query, list(documents), batch_size))
+        return [0.5 for _ in documents]
+
+
 @pytest.fixture
 def server(request):
-    holder = getattr(request, "param", None) or _StubHolder()
+    param = getattr(request, "param", None)
+    holder, reranker = param if isinstance(param, tuple) else (param or _StubHolder(), None)
 
     class Handler(embedding_server.Handler):
         pass
 
     Handler.holder = holder
+    Handler.reranker = reranker
     Handler.batch_size = 16
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
@@ -190,3 +207,97 @@ def test_requests_during_model_load_get_503_not_a_wrong_answer(server) -> None:
     assert status == 503
     assert "still loading" in body["error"]
     assert holder.calls == []
+
+
+def _post_rerank(base: str, payload: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+    request = urllib.request.Request(
+        f"{base}/rerank",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            return response.status, json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        return exc.code, json.loads(exc.read().decode("utf-8"))
+
+
+@pytest.mark.parametrize(
+    "server", [(_StubHolder(), _StubReranker())], indirect=True
+)
+def test_rerank_scores_documents_against_the_query(server) -> None:
+    base, _ = server
+    status, body = _post_rerank(
+        base,
+        {
+            "query": "when do sellers ship",
+            "documents": ["orders.sla_deadline", "orders.delivered_at"],
+        },
+    )
+    assert status == 200
+    assert body["scores"] == [0.5, 0.5]
+    assert body["model"] == "BAAI/bge-reranker-v2-m3"
+
+
+def test_rerank_503s_when_no_reranker_is_configured(server) -> None:
+    """absent -> degrade: the caller falls back to an LLM pick, nothing breaks."""
+    base, _ = server
+    status, body = _post_rerank(base, {"query": "q", "documents": ["d"]})
+    assert status == 503
+    assert "no reranker" in body["error"]
+
+
+@pytest.mark.parametrize(
+    "server", [(_StubHolder(), _StubReranker())], indirect=True
+)
+def test_rerank_model_mismatch_is_refused(server) -> None:
+    base, _ = server
+    status, body = _post_rerank(
+        base, {"query": "q", "documents": ["d"], "model": "other/reranker"}
+    )
+    assert status == 409
+    assert "refusing to score" in body["error"]
+
+
+@pytest.mark.parametrize(
+    "server", [(_StubHolder(), _StubReranker())], indirect=True
+)
+def test_rerank_bad_shapes_and_limits(server) -> None:
+    base, _ = server
+    assert _post_rerank(base, {"documents": ["d"]})[0] == 400
+    assert _post_rerank(base, {"query": "q", "documents": "nope"})[0] == 400
+    assert (
+        _post_rerank(
+            base,
+            {"query": "q", "documents": ["d"] * (embedding_server.MAX_BATCH + 1)},
+        )[0]
+        == 413
+    )
+    status, body = _post_rerank(base, {"query": "q", "documents": []})
+    assert status == 200
+    assert body["scores"] == []
+
+
+@pytest.mark.parametrize(
+    "server", [(_StubHolder(), _StubReranker(loaded=False))], indirect=True
+)
+def test_rerank_during_load_gets_503(server) -> None:
+    base, _ = server
+    status, body = _post_rerank(base, {"query": "q", "documents": ["d"]})
+    assert status == 503
+    assert "still loading" in body["error"]
+
+
+@pytest.mark.parametrize(
+    "server", [(_StubHolder(), _StubReranker())], indirect=True
+)
+def test_health_reports_the_reranker_only_when_configured(server) -> None:
+    base, _ = server
+    status, body = _get(base, "/health")
+    assert status == 200
+    assert body["rerank"] == {
+        "model": "BAAI/bge-reranker-v2-m3",
+        "revision": "def456",
+        "loaded": True,
+    }
