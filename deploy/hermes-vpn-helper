@@ -82,6 +82,9 @@ CERT_TIMEOUT = 10.0
 MOUNT_TIMEOUT = 45.0
 CHECK_TIMEOUT = 20.0
 SYNC_TIMEOUT = 7 * 24 * 3600.0
+#: rsync gives up after this long without I/O, so a sync stuck on a dead share
+#: (VPN dropped mid-copy) ends instead of pinning the old SMB session for days.
+SYNC_IO_TIMEOUT = 600
 #: Extra wait for a walker blocked inside one directory listing; after it the
 #: check reports the files counted so far if the share's top folder answered.
 CHECK_GRACE = 5.0
@@ -938,18 +941,34 @@ def mount_cifs(share, target, creds_path, share_ip):
 
 
 def unmount(path):
-    """Unmount (lazily if busy) and remove the empty mount point."""
+    """Unmount (forcibly, then lazily if busy) and remove the empty mount point.
+
+    ``-f`` aborts requests stuck on a dead file server; a lazy unmount alone
+    leaves the kernel's SMB session to that server alive while anything still
+    holds the old mount, and new mounts of the same server reuse that dead
+    session and fail with "host is down"."""
     if is_mounted(path):
         umount = bin_path("umount")
-        try:
-            done = run([umount, path], timeout=15).returncode == 0
-        except HelperError:
-            done = False
-        if not done:
+        for flags in ([], ["-f"]):
+            try:
+                if run([umount, *flags, path], timeout=15).returncode == 0:
+                    break
+            except HelperError:
+                pass
+        else:
             run([umount, "-l", path], timeout=15)
     if os.path.isdir(path) and not os.path.islink(path) and not is_mounted(path):
         with contextlib.suppress(OSError):
             os.rmdir(path)
+
+
+def unmount_folder(folder_slug):
+    """Stop the folder's local-copy sync, which holds the mount open, then unmount."""
+    unit = copy_paths(folder_slug)["unit"]
+    with contextlib.suppress(HelperError):
+        if unit_active(unit):
+            run([bin_path("systemctl"), "stop", unit], timeout=30)
+    unmount(folder_paths(folder_slug)["mount"])
 
 
 def folders_of(slug, state):
@@ -1000,7 +1019,7 @@ def do_down(slug, *, error=None):
         run([bin_path("systemctl"), "stop", f"{p['timer']}.timer"], timeout=20)
     for folder in folders_of(slug, state):
         fp = folder_paths(folder)
-        unmount(fp["mount"])
+        unmount_folder(folder)
         save_state(fp["name"], {"vpn_slug": slug, "last_error": error})
     if is_mounted(p["mount"]):
         umount = bin_path("umount")
@@ -1464,7 +1483,7 @@ def cmd_mount(spec_path):
     if (isinstance(old_vpn, str) and old_vpn != vpn_slug and SLUG_RE.fullmatch(old_vpn)
             and not old_vpn.startswith(FOLDER_PREFIX)):
         with slug_lock(old_vpn):
-            unmount(fp["mount"])
+            unmount_folder(folder)
             old = load_state(old_vpn)
             changed = release_folder_routes(old, folder, old.get("iface"))
             if folder in (old.get("folders") or {}):
@@ -1475,7 +1494,7 @@ def cmd_mount(spec_path):
     with slug_lock(vpn_slug):
         vpn = status_doc(vpn_slug)
         if vpn["state"] != "connected":
-            unmount(fp["mount"])
+            unmount_folder(folder)
             return _folder_fail(folder, vpn_slug, "VPN is not connected")
         state = load_state(vpn_slug)
         mounted = is_mounted(fp["mount"])
@@ -1484,7 +1503,7 @@ def cmd_mount(spec_path):
             state["last_activity"] = now_iso()
             save_state(vpn_slug, state)
             return folder_doc(folder)
-        unmount(fp["mount"])
+        unmount_folder(folder)
         iface = state.get("iface") or ""
         if not IFACE_RE.fullmatch(iface):
             return _folder_fail(folder, vpn_slug, "VPN is not connected")
@@ -1527,7 +1546,7 @@ def cmd_umount(folder_slug):
     vpn_slug = folder_doc(folder_slug)["vpn_slug"]
     if vpn_slug and not vpn_slug.startswith(FOLDER_PREFIX):
         with slug_lock(vpn_slug):
-            unmount(fp["mount"])
+            unmount_folder(folder_slug)
             state = load_state(vpn_slug)
             changed = release_folder_routes(state, folder_slug, state.get("iface"))
             if folder_slug in (state.get("folders") or {}):
@@ -1536,7 +1555,7 @@ def cmd_umount(folder_slug):
             if changed:
                 save_state(vpn_slug, state)
     else:
-        unmount(fp["mount"])
+        unmount_folder(folder_slug)
     save_state(fp["name"], {"vpn_slug": vpn_slug, "last_error": None})
     return folder_doc(folder_slug)
 
@@ -1738,7 +1757,7 @@ def rsync_argv(cp):
         "--delete", "--delete-excluded", "--delay-updates", "--one-file-system",
         "--no-links", "--no-devices", "--no-specials",
         "--chmod=D0550,F0440", "--out-format=%i %n",
-        "--info=progress2", "--no-inc-recursive",
+        "--info=progress2", "--no-inc-recursive", f"--timeout={SYNC_IO_TIMEOUT}",
     ]
     if os.geteuid() == 0:
         argv.append(f"--chown=root:{mount_group()}")

@@ -124,7 +124,7 @@ if verb == "is-active":
 if verb == "stop":
     if os.path.exists(path):
         os.unlink(path)
-    if unit.endswith(".service") and not unit.startswith("hermes-vpn-idle-"):
+    if unit.endswith(".service") and not unit.startswith(("hermes-vpn-idle-", "hermes-vpn-sync-")):
         import shutil
         shutil.rmtree(os.path.join(W, "sysnet", "ppp0"), ignore_errors=True)
 sys.exit(0)
@@ -178,6 +178,8 @@ with open(os.path.join(W, "mounts"), "a") as fh:
     "umount": """
 log_call("umount")
 target = sys.argv[-1]
+if os.path.exists(os.path.join(W, "umount-busy")) and not {"-f", "-l"} & set(sys.argv[1:-1]):
+    print("umount: target is busy.", file=sys.stderr); sys.exit(32)
 path = os.path.join(W, "mounts")
 lines = open(path).read().splitlines() if os.path.exists(path) else []
 with open(path, "w") as fh:
@@ -1118,6 +1120,34 @@ def test_down_unmounts_folders(h):
         assert doc["mounted"] is False and doc["error"] is None
         assert doc["vpn_state"] == "disconnected"
         assert not os.path.exists(folder_mount_path(h, slug))
+
+
+def test_down_stops_a_running_sync_before_unmounting(h):
+    up(h)
+    fmount(h)
+    h.cmd_sync("tenders")
+    unit = h.copy_paths("tenders")["unit"]
+    h.cmd_down("office-files")
+    seq = [c[:3] for c in calls(h) if c[0] in ("systemctl", "umount")]
+    stop = seq.index(["systemctl", "stop", unit])
+    unmounted = [i for i, c in enumerate(seq) if c[0] == "umount" and folder_mount_path(h) in c]
+    assert unmounted and stop < unmounted[0]
+    assert h.cmd_fstatus("tenders")["mounted"] is False
+
+
+def test_umount_forces_a_mount_stuck_on_a_dead_server(h):
+    up(h)
+    fmount(h)
+    (h.world / "umount-busy").touch()
+    assert h.cmd_umount("tenders")["mounted"] is False
+    tries = [c[1:-1] for c in calls(h, "umount") if c[-1] == folder_mount_path(h)]
+    assert tries == [[], ["-f"]]
+
+
+def test_rsync_gives_up_on_a_silent_share(h):
+    argv = h.rsync_argv(h.copy_paths("tenders"))
+    assert f"--timeout={h.SYNC_IO_TIMEOUT}" in argv
+    assert 0 < h.SYNC_IO_TIMEOUT < h.SYNC_TIMEOUT
 
 
 def test_idle_disconnect_unmounts_folders(h):
