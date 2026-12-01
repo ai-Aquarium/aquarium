@@ -3233,6 +3233,7 @@ _AUX_TASKS: list[tuple[str, str, str]] = [
     ("curator", "Curator", "skill-usage review pass"),
     ("suggest_joins", "Join suggester", "dictionary join picks"),
     ("mine_queries", "Query mining", "dictionary metric/example labels"),
+    ("dictionary_eval", "Dictionary eval", "eval-harness text-to-SQL"),
 ]
 
 
@@ -13257,7 +13258,7 @@ def main():
 
     register_db_subparser(subparsers)
 
-    # data-dictionary command — query-log mining (`hermes data-dictionary mine`)
+    # data-dictionary command — query-log mining + eval (`hermes data-dictionary mine|eval`)
     from hermes_cli.dictionary_mining import register_dictionary_subparser
 
     register_dictionary_subparser(subparsers)

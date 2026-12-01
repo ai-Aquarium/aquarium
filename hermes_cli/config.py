@@ -1883,6 +1883,18 @@ DEFAULT_CONFIG = {
             "timeout": 30,
             "extra_body": {},
         },
+        # dictionary_eval — text-to-SQL inside `hermes data-dictionary eval`:
+        # each eval question is answered twice (with dictionary context and
+        # from the bare schema) to measure the dictionary's accuracy lift
+        # (hermes_cli/dictionary_eval.py). Pin a cheap model.
+        "dictionary_eval": {
+            "provider": "auto",
+            "model": "",
+            "base_url": "",
+            "api_key": "",
+            "timeout": 60,
+            "extra_body": {},
+        },
     },
     
     "display": {
