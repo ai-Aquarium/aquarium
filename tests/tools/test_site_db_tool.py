@@ -547,3 +547,35 @@ def test_data_only_grantees_get_a_sites_structure_but_never_its_values(fake_regi
     # someone the site is shared with (Sites › Sharing) still sees its values
     out = call("reader", "member", action="dictionary", source="s2", entity="customers")
     assert out["studied"]["columns"][0]["common_values"] == [["ann@example.com", 1]]
+
+
+def test_query_warns_on_names_the_dictionary_doesnt_know(fake_registry, monkeypatch):
+    from hermes_cli import data_dictionary_search as dds
+
+    async def known(source, **_kw):
+        assert source == "site:shop"
+        return {"orders", "customers"}
+
+    async def bad_query(site, sql, *a, **kw):
+        raise ss.SiteError('relation "ordrs" does not exist')
+
+    monkeypatch.setattr(dds, "known_identifiers", known)
+    out = call(
+        "reader", "member", action="query", site="shop", sql="SELECT * FROM ordrs"
+    )
+    assert out["success"] is True
+    assert out["unknown_names"] == [{"name": "ordrs", "suggestions": ["orders"]}]
+    clean = call(
+        "reader",
+        "member",
+        action="query",
+        site="shop",
+        sql="SELECT * FROM orders o JOIN customers c ON c.id = o.cid",
+    )
+    assert "unknown_names" not in clean
+    monkeypatch.setattr(ss, "query", bad_query)
+    failed = call(
+        "reader", "member", action="query", site="shop", sql="SELECT * FROM ordrs"
+    )
+    assert failed["success"] is False
+    assert failed["unknown_names"][0]["name"] == "ordrs"
