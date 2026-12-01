@@ -92,17 +92,40 @@ def _untokenize(tokens: Sequence[str]) -> str:
     return "".join(out)
 
 
+def _select_start(tokens: Sequence[str]) -> Optional[int]:
+    """Index of the outer SELECT's keyword (past a leading WITH clause)."""
+    i, n = 0, len(tokens)
+    if i < n and tokens[i].lower() == "with":
+        i += 1
+        if i < n and tokens[i].lower() == "recursive":
+            i += 1
+        while i < n:
+            i += 1  # the CTE name
+            if i < n and tokens[i] == "(":  # optional column list
+                i = de._past_parens(tokens, i)
+            if i < n and tokens[i].lower() == "as":
+                i += 1
+                if i < n and tokens[i] == "(":  # the CTE's subquery
+                    i = de._past_parens(tokens, i)
+            if i < n and tokens[i] == ",":
+                i += 1
+                continue
+            break
+    while i < n and tokens[i].lower() != "select":
+        i += 1
+    return i if i < n else None
+
+
 def _select_items(tokens: Sequence[str]) -> List[List[str]]:
-    """Top-level comma-separated items of the first SELECT list."""
+    """Top-level comma-separated items of the outer SELECT list."""
+    start = _select_start(tokens)
+    if start is None:
+        return []
     items: List[List[str]] = []
-    depth, inside = 0, False
+    depth = 0
     current: List[str] = []
-    for token in tokens:
+    for token in tokens[start + 1 :]:
         low = token.lower()
-        if not inside:
-            if low == "select":
-                inside = True
-            continue
         if token == "(":
             depth += 1
         elif token == ")":

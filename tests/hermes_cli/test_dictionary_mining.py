@@ -73,6 +73,17 @@ def test_metric_names_come_from_alias_or_position():
     assert [m["sql"] for m in metrics] == ["sum(amount)", "count(*)", "avg(price)"]
 
 
+def test_select_items_skip_the_with_clause():
+    # The CTE's inner select must not be mined: the outer list is the one read.
+    sql = "WITH daily AS (SELECT 1 FROM raw) SELECT day, sum(total) AS total_sum FROM daily"
+    tokens = dm.de._sql_tokens(sql, "postgres")
+    metrics = [m for m in (dm._metric(i) for i in dm._select_items(tokens)) if m]
+    assert metrics == [{"name": "total_sum", "sql": "sum(total)"}]
+    cluster = dm.cluster_queries([sql])[0]
+    assert cluster["tables"] == ["raw"]  # daily is a CTE name, not a table
+    assert cluster["metrics"] == metrics
+
+
 def test_metric_handles_distinct_window_and_no_alias():
     sql = "SELECT count(distinct user_id) AS users, sum(x) over (partition by y) FROM t"
     tokens = dm.de._sql_tokens(sql, "postgres")
