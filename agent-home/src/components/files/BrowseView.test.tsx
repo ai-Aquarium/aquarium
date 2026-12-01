@@ -282,3 +282,83 @@ describe("text preview", () => {
     }
   });
 });
+
+describe("local copy first", () => {
+  const SYNCED = "2026-11-30T02:00:00Z";
+  const COPY = { available: true, state: "idle" as const, synced_at: SYNCED, progress: null };
+  const FIRST = {
+    available: false,
+    state: "syncing" as const,
+    synced_at: null,
+    progress: { phase: "initial" as const, percent: 12, files_done: null, files_total: null },
+  };
+
+  const ROOT = [
+    entry({ name: "Offers", path: "Offers", kind: "directory", size: null }),
+    entry({ name: "quote.zip", path: "quote.zip", size: 2048 }),
+  ];
+
+  function serve(copy: typeof COPY | typeof FIRST) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        calls.push({ url, init });
+        const u = new URL(url, "http://x");
+        if (u.pathname === "/api/browse/places")
+          return Response.json({ places: [{ ...PLACES[0], copy }, PLACES[1]] });
+        if (u.pathname === "/api/browse/list") {
+          const key = `${u.searchParams.get("place")}:${u.searchParams.get("path")}`;
+          const source = copy.available && u.searchParams.get("source") !== "live" ? "copy" : "live";
+          const entries = key === "net-jensen:" ? ROOT : (LISTINGS[key] ?? []);
+          return Response.json({ place: "net-jensen", path: "", entries,
+            truncated: false, source, copy });
+        }
+        if (u.pathname === "/api/browse/save") return Response.json({ ok: true, assetId: "f1" });
+        return new Response("nope", { status: 404 });
+      }),
+    );
+  }
+
+  const listCalls = () => calls.filter((c) => c.url.startsWith("/api/browse/list"));
+  const banner = () => document.querySelector("[data-component=BrowseSource]") as HTMLElement;
+
+  it("reads a finished copy, says so with its sync time, and keeps file reads on it", async () => {
+    serve(COPY);
+    await openJensen();
+    expect(new URL(listCalls()[0].url, "http://x").searchParams.get("source")).toBeNull();
+    expect(banner().dataset.source).toBe("copy");
+    expect(banner().textContent).toMatch(/Local copy · last synced .*2026-11-30|Local copy · last synced \d\d:\d\d/);
+    expect(screen.getAllByText(/local copy · synced/).length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getAllByRole("button", { name: /quote\.zip/ })[0]);
+    const download = await screen.findByRole("link", { name: "Download" });
+    expect(download.getAttribute("href")).toBe(serverFileUrl("net-jensen", "quote.zip", true, "copy"));
+    fireEvent.click(screen.getByRole("button", { name: "Save to my files" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save to my files" }));
+    await screen.findByText(/Saved to Files/);
+    const save = calls.find((c) => c.url === "/api/browse/save")!;
+    expect(JSON.parse(String(save.init?.body))).toEqual({ place: "net-jensen", path: "quote.zip", source: "copy" });
+  });
+
+  it("switches to the live share and back", async () => {
+    serve(COPY);
+    await openJensen();
+    fireEvent.click(screen.getByRole("button", { name: "Open live folder" }));
+    await waitFor(() => expect(banner()?.dataset.source).toBe("live"));
+    expect(new URL(listCalls().at(-1)!.url, "http://x").searchParams.get("source")).toBe("live");
+    expect(banner().textContent).toContain("Live network folder");
+    fireEvent.click(screen.getByRole("button", { name: "Use local copy" }));
+    await waitFor(() => expect(banner()?.dataset.source).toBe("copy"));
+    expect(new URL(listCalls().at(-1)!.url, "http://x").searchParams.get("source")).toBeNull();
+  });
+
+  it("never presents an unfinished first sync as the copy", async () => {
+    serve(FIRST);
+    await openJensen();
+    expect(banner().dataset.source).toBe("live");
+    expect(banner().textContent).toContain("The local copy is still being made (12%)");
+    expect(screen.queryByRole("button", { name: "Use local copy" })).toBeNull();
+    expect(screen.queryByText(/local copy · synced/)).toBeNull();
+  });
+});

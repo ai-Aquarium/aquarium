@@ -390,6 +390,17 @@ def copy_view(
     }
 
 
+async def copy_of(cred: Credential) -> Optional[Dict[str, Any]]:
+    """The folder's local copy (:func:`copy_view`) from the helper's
+    ``sstatus`` alone, without touching the VPN or the mount; None while
+    ``local_copy`` is off."""
+    if not cred.payload.get("local_copy"):
+        return None
+    slug = folder_slug_for(cred)
+    cdoc = await vpn._helper("sstatus", slug)
+    return copy_view(cred, slug, cdoc, _entry(slug))
+
+
 async def view_of(cred: Credential, viewer: Any = None) -> Dict[str, Any]:
     slug = folder_slug_for(cred)
     vpn_cred = await vpn_for(cred)

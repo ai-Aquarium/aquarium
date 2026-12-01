@@ -1,5 +1,5 @@
 /**
- * POST /api/browse/attach `{place, path}` — "Ask the agent about this file":
+ * POST /api/browse/attach `{place, path, source?}` — "Ask the agent about this file":
  * copy the file into chat media exactly like a composer upload
  * (`/api/chat/upload`) and return the attachment the composer adds to the
  * next message. Like an upload, it is also recorded on Files → Arrived.
@@ -33,7 +33,7 @@ export async function POST(req: Request): Promise<NextResponse> {
   if (!target) return badRequest();
   try {
     const client = await apiClientForRequest();
-    const upstream = await client.browseFile(target.place, target.path);
+    const upstream = await client.browseFile(target.place, target.path, target.source);
     const size = Number(upstream.headers.get("content-length") ?? "0");
     const refused = uploadRefusal(size, await uploadPolicy());
     if (refused) {

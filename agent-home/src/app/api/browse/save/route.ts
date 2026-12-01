@@ -1,5 +1,5 @@
 /**
- * POST /api/browse/save `{place, path}` — copy one file into the caller's own
+ * POST /api/browse/save `{place, path, source?}` — copy one file into the caller's own
  * Files (it then shows on Files → Arrived). Pressing the button is the
  * person's approval; the page asks first for a network folder that isn't
  * "trusted for import".
@@ -15,7 +15,7 @@ export async function POST(req: Request): Promise<NextResponse> {
   if (!target) return badRequest();
   try {
     const client = await apiClientForRequest();
-    return NextResponse.json(await client.browseSave(target.place, target.path));
+    return NextResponse.json(await client.browseSave(target.place, target.path, target.source));
   } catch (err) {
     return browseFail(err);
   }
