@@ -122,6 +122,11 @@ entries. Adopt exactly that:
   matches + coverage flag (`covered | partially | none`) **without** generating
   SQL — the agent calls it before spending `study`/`query` calls. Deterministic
   + one embedding call; no LLM needed for v1.
+- Match results (both `dictionary q=` and `check_answerable`) include each
+  hit's **join path**: the approved `joins` entries linking the hit to the
+  other tables in the same result — our equivalent of their `find_join_path`
+  incremental reveal. Cheap because approved joins already live in the entry;
+  no graph traversal needed for v1 (single-hop joins only).
 
 ### Phase 2 — evidence-confirmed join discovery
 
