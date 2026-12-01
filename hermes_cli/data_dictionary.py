@@ -810,6 +810,68 @@ async def approve(
     return result
 
 
+async def auto_approve(
+    source: Source,
+    *,
+    tables: Optional[Mapping[str, Any]] = None,
+    origin: str = "edit",
+    note: str = "",
+    by: str,
+    db: Any = None,
+) -> Dict[str, Any]:
+    """Machine-confirmed proposals straight to a new approved version.
+
+    ``suggest_joins``'s containment-verified joins land here rather than in
+    the draft queue (auto-ontology Phase 2): the entries are applied on top of
+    the current approved version and approved in one step, with ``by``
+    recorded as proposer *and* approver (``auto:suggest_joins``) so the audit
+    trail shows a machine approval the owner can revert via restore. An open
+    draft is left alone — it supersedes when the owner approves it.
+    """
+    if origin not in ORIGINS:
+        raise SiteError("origin must be one of: " + ", ".join(ORIGINS))
+    if tables is not None and not isinstance(tables, Mapping):
+        raise SiteError("tables must map table names to entries")
+    clean = {_name(t, "table"): validate_entry(t, e) for t, e in (tables or {}).items()}
+    note = _text(note, "note", 500)
+    if not clean:
+        raise SiteError("nothing to approve: give tables")
+    async with _Conn(db) as conn:
+        async with conn.transaction():
+            approved = await _lock(conn, source)
+            before = _json(approved["entries"]) if approved else _empty()
+            entries = before
+            entries.setdefault("tables", {})
+            entries["tables"].update(clean)
+            if len(entries["tables"]) > _MAX_TABLES:
+                raise SiteError(f"a dictionary holds at most {_MAX_TABLES} tables")
+            version = await conn.fetchval(
+                "SELECT coalesce(max(version), 0) + 1 FROM public.data_dictionary_versions "
+                "WHERE source_id = $1::uuid",
+                source.id,
+            )
+            changes = [{"table": t, "origin": origin, "by": by, "note": note} for t in sorted(clean)]
+            await conn.execute(
+                "UPDATE public.data_dictionary_versions SET status = 'superseded' "
+                "WHERE source_id = $1::uuid AND status = 'approved'",
+                source.id,
+            )
+            await conn.execute(
+                "INSERT INTO public.data_dictionary_versions (source_id, version, status, entries, "
+                "changes, based_on, proposed_by, approved_by, approved_at) "
+                "VALUES ($1::uuid, $2, 'approved', $3::jsonb, $4::jsonb, $5, $6, $6, now())",
+                source.id, version, json.dumps(entries), json.dumps(changes),
+                approved["version"] if approved else None, by,
+            )
+            await conn.execute(
+                "UPDATE public.data_sources SET updated_at = now() WHERE id = $1::uuid", source.id
+            )
+    result = {"version": version, "status": "approved", "changed_tables": sorted(clean)}
+    await _recheck_quiet(source, db=db)
+    await _reindex_quiet(source, db=db)
+    return result
+
+
 async def discard(source: Source, *, by: str, db: Any = None) -> bool:
     async with _Conn(db) as conn:
         result = await conn.execute(

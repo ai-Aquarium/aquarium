@@ -29,6 +29,7 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Set, 
 from urllib.parse import quote
 
 from hermes_cli import site_sources as ss
+from hermes_cli import value_profile
 from hermes_cli.site_sources import SiteError
 
 logger = logging.getLogger(__name__)
@@ -83,6 +84,19 @@ class EngineAdapter(ABC):
     @abstractmethod
     async def schema(self) -> Dict[str, Set[str]]:
         """``{table: {columns}}`` — what the dictionary should describe."""
+
+    async def distinct_values(self, table: str, column: str, *, limit: int = 200) -> List[Any]:
+        """Up to ``limit`` distinct non-null values of ``column`` — the evidence
+        ``suggest_joins``'s containment check samples (auto-ontology Phase 2)."""
+        result = await self.query(
+            f"SELECT DISTINCT {self._quote_name(column)} AS v FROM {self._quote_name(table)} "
+            f"WHERE {self._quote_name(column)} IS NOT NULL LIMIT {int(limit)}",
+            max_rows=limit,
+        )
+        return [row[0] for row in result.get("rows") or []]
+
+    def _quote_name(self, name: str) -> str:
+        return '"' + str(name).replace('"', '""') + '"'
 
     async def fingerprint(self) -> str:
         return schema_fingerprint(await self.schema())
@@ -477,6 +491,9 @@ class SiteAdapter(EngineAdapter):
     async def describe_table(self, name: str, *, samples: int = SAMPLE_VALUES) -> Dict[str, Any]:
         return await ss.describe_entity(self.site, name, samples=samples, db=self.db)
 
+    async def distinct_values(self, table: str, column: str, *, limit: int = 200) -> List[Any]:
+        return await ss.distinct_values(self.site, table, column, limit=limit, db=self.db)
+
     async def query(
         self, sql: str, params: Optional[Mapping[str, Any]] = None, *, max_rows: int = MAX_ROWS
     ) -> Dict[str, Any]:
@@ -691,6 +708,8 @@ class _LiveAdapter(EngineAdapter):
                 col.update(
                     filled=filled,
                     distinct=distinct,
+                    distinct_ratio=value_profile.distinct_ratio(filled, distinct),
+                    date_format=value_profile.infer_date_format([v for v, _n in common]),
                     common_values=[[_cell(v, 200), n] for v, n in common],
                 )
         return {
@@ -707,6 +726,18 @@ class _LiveAdapter(EngineAdapter):
 
     def _after_error(self, conn: Any) -> None:
         """Reset the session after a failed stats query (Postgres-style aborts)."""
+
+    def _sync_distinct(self, name: str, column: str, limit: int) -> List[Any]:
+        with self._open() as conn:
+            table = self._find(conn, name)
+            if column not in {c["name"] for c in self._columns(conn, table)}:
+                raise EngineError(f"{name} has no column {column!r}", 404)
+            c = self._quote(column)
+            src = self._sample_from(self._ref(table))
+            sql = self._top(
+                f"* FROM (SELECT DISTINCT {c} AS v FROM {src} WHERE {c} IS NOT NULL) d", limit
+            )
+            return [r[0] for r in self._fetch(conn, sql)]
 
     def _sync_query(self, sql: str, params: Any, max_rows: int) -> Dict[str, Any]:
         with self._open() as conn:
@@ -729,6 +760,10 @@ class _LiveAdapter(EngineAdapter):
 
     async def describe_table(self, name: str, *, samples: int = SAMPLE_VALUES) -> Dict[str, Any]:
         return await self._thread(self._sync_describe, str(name or ""), samples)
+
+    async def distinct_values(self, table: str, column: str, *, limit: int = 200) -> List[Any]:
+        limit = max(1, min(int(limit or 200), 1_000))
+        return await self._thread(self._sync_distinct, str(table or ""), str(column or ""), limit)
 
     async def query(
         self, sql: str, params: Optional[Mapping[str, Any]] = None, *, max_rows: int = MAX_ROWS

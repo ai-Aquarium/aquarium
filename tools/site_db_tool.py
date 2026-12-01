@@ -35,6 +35,7 @@ ACTIONS = (
     "dictionary",
     "check_answerable",
     "study",
+    "suggest_joins",
     "propose_dictionary",
     "list_sources",
 )
@@ -47,7 +48,7 @@ SCHEMA = {
         "get_design (site); propose_design (site, design, recipe) — stores a design for "
         "approval, creates nothing; approve_design (site, version) — only when the person "
         "explicitly approves; describe (site, entity?, q? keywords — also the tables the dictionary ranks highest) — tables with row counts, or one table's "
-        "columns with fill, distinct counts and common values: use before writing SQL; query (site, sql: one SELECT over the site's tables, at most "
+        "columns with fill, distinct counts and ratios, date formats and common values: use before writing SQL; query (site, sql: one SELECT over the site's tables, at most "
         "500 rows); refresh (site, entities?, mode? incremental|full) — starts a backend "
         "refresh; run_status (site) — recent refresh runs. Studying a site (logs in with the "
         "site's saved login, read-only, writes nothing): explore (site, recipe = draft with "
@@ -75,6 +76,10 @@ SCHEMA = {
         "question's tables are described (coverage covered|partially|none) with each match's "
         "joins; call it before spending study/query calls; study (source, schemas? entities?) — structure and samples of the undescribed tables "
         "first (a big source: the schemas its owner chose, or schemas=/entities= table names) plus which are undescribed; "
+        "suggest_joins (source, entities?) — finds undeclared foreign-key joins: catalog shortlist, "
+        "reranker or LLM pick, verified by sampling the columns' values (≥0.9 containment); verified "
+        "joins the ranker and LLM agree on are approved automatically (approved_by auto:suggest_joins), "
+        "the rest wait in the draft for the source owner; "
         "propose_dictionary (source, tables: {table: {meaning, row, grain, columns: {col: text}, "
         "joins: [{to, on}], metrics: [{name, definition, sql}], examples: [{question, sql}]}}, "
         "remove?, glossary?, note, origin? chat|study|feedback) — adds to the draft the owner "
@@ -342,6 +347,27 @@ async def _dictionary_action(action: str, principal: Any, args: Mapping[str, Any
             next=("Draft entries from this, ask the person about anything unclear, then "
                   "propose_dictionary with origin=study."),
         )
+    if action == "suggest_joins":
+        from hermes_cli import data_engines as de
+        from hermes_cli import dictionary_joins as dj
+
+        adapter = await de.adapter_for(source, principal)
+        found_joins = await dj.suggest_joins(
+            source, adapter,
+            verify=await _row_access(principal, source, site),
+            tables=args.get("entities"),
+        )
+        emitted = await dj.emit_suggested(
+            source, found_joins["suggested"], by=principal.user_id
+        )
+        return _result(
+            source=source.view(access),
+            **found_joins,
+            **emitted,
+            next=("High-confidence joins are already approved (approved_by "
+                  "auto:suggest_joins); the rest wait in the draft for the source "
+                  "owner's review."),
+        )
     origin = str(args.get("origin") or "chat")
     if origin not in ("chat", "study", "feedback"):
         raise ss.SiteError("origin must be chat, study or feedback")
@@ -372,7 +398,7 @@ def study_order(
     return sorted(found, key=lambda t: t.get("name") in described)
 
 
-_ROW_STATS = ("rows", "filled", "distinct", "common_values", "sample")
+_ROW_STATS = ("rows", "filled", "distinct", "distinct_ratio", "date_format", "common_values", "sample")
 
 
 async def _row_access(principal: Any, source: Any, site: Any) -> bool:
@@ -552,7 +578,7 @@ async def site_db_tool(args: Mapping[str, Any], **_kw: Any) -> str:
                 max_rows=args.get("max_rows") or ss.MAX_QUERY_ROWS,
                 areas=args.get("areas") or None,
             )
-        if action in ("dictionary", "check_answerable", "study", "propose_dictionary"):
+        if action in ("dictionary", "check_answerable", "study", "suggest_joins", "propose_dictionary"):
             return await _dictionary_action(action, principal, args)
         if action == "list_sources":
             from hermes_cli import data_dictionary as dd
