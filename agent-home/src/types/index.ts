@@ -4601,6 +4601,17 @@ export interface SkillHubSearchResponse {
   installed: Record<string, SkillHubInstalledEntry>;
 }
 
+export interface SkillHubBrowseResponse {
+  results: SkillHubResult[];
+  total: number;
+  offset: number;
+  limit: number;
+  source_counts: Record<string, number>;
+  source_labels: Record<string, string>;
+  index_available: boolean;
+  installed: Record<string, SkillHubInstalledEntry>;
+}
+
 export interface SkillHubSourcesResponse {
   sources: Array<{ id: string; label: string; rate_limited?: boolean; available?: boolean }>;
   index_available: boolean;

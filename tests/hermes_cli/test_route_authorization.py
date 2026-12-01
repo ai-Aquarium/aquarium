@@ -564,6 +564,7 @@ SIGNED_IN = {
     "GET /api/memory",
     "GET /api/skills/hub/sources",
     "GET /api/skills/hub/search",
+    "GET /api/skills/hub/browse",
     "GET /api/skills/hub/preview",
     "GET /api/skills/hub/scan",
     "GET /api/profiles/active",

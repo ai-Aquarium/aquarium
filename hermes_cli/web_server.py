@@ -16652,6 +16652,7 @@ _SKILL_HUB_SOURCE_LABELS = {
     "official": "Official (Nous)",
     "hermes-index": "Hermes Index",
     "skills-sh": "skills.sh",
+    "skills.sh": "skills.sh",
     "well-known": "Well-Known",
     "url": "Direct URL",
     "github": "GitHub",
@@ -16814,6 +16815,71 @@ async def search_skills_hub(
     except Exception as exc:
         _log.exception("skills hub search failed")
         raise HTTPException(status_code=502, detail=f"Hub search failed: {exc}")
+
+
+@app.get("/api/skills/hub/browse")
+async def browse_skills_hub(
+    q: str = "",
+    source: str = "all",
+    offset: int = 0,
+    limit: int = 20,
+    profile: Optional[str] = None,
+):
+    """Page through the skills hub, optionally narrowed by a query and a source.
+
+    Reads the cached Hermes Skills Index (zero API calls): an empty query lists
+    every skill, builtin and trusted first. Returns ``total`` and per-source
+    ``source_counts`` so the UI can page and filter. When the index is not
+    available, a query falls back to the live source search.
+    """
+    query = (q or "").strip()
+    capped = min(max(limit, 1), 100)
+    start = max(offset, 0)
+
+    def _run():
+        from tools.skills_hub import create_source_router, parallel_search_sources
+
+        sources = create_source_router()
+        index = next((s for s in sources if s.source_id() == "hermes-index"), None)
+        available = bool(index is not None and getattr(index, "is_available", False))
+        if available:
+            page = index.browse(query, source or "all", start, capped)
+            metas, total, counts = page["results"], page["total"], page["source_counts"]
+        elif query:
+            found, _, _ = parallel_search_sources(
+                sources, query=query, source_filter="all", overall_timeout=30
+            )
+            seen = {}
+            for r in found:
+                seen.setdefault(r.identifier, r)
+            matches = list(seen.values())
+            counts = {}
+            for r in matches:
+                counts[r.source] = counts.get(r.source, 0) + 1
+            if source and source != "all":
+                matches = [r for r in matches if r.source == source]
+            total = len(matches)
+            metas = matches[start:start + capped]
+        else:
+            metas, total, counts = [], 0, {}
+        return {
+            "results": [_skill_meta_to_payload(m) for m in metas],
+            "total": total,
+            "offset": start,
+            "limit": capped,
+            "source_counts": counts,
+            "source_labels": {k: _SKILL_HUB_SOURCE_LABELS.get(k, k) for k in counts},
+            "index_available": available,
+            "installed": _installed_hub_identifiers(profile),
+        }
+
+    try:
+        return await asyncio.to_thread(_run)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        _log.exception("skills hub browse failed")
+        raise HTTPException(status_code=502, detail=f"Hub browse failed: {exc}")
 
 
 @app.get("/api/skills/hub/preview")

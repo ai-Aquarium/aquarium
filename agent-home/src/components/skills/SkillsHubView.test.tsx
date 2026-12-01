@@ -49,6 +49,20 @@ describe("SkillsHubView", () => {
       if (url.startsWith("/api/skills/hub/sources")) {
         return reply({ sources: [{ id: "github", label: "GitHub" }], featured: RESULTS, installed: {}, index_available: true });
       }
+      if (url.startsWith("/api/skills/hub/browse")) {
+        const p = new URL(url, "http://x").searchParams;
+        const offset = Number(p.get("offset") ?? 0);
+        return reply({
+          results: offset === 0 ? RESULTS : [{ ...RESULTS[0], identifier: "id-page2", name: "page-two" }],
+          total: 23,
+          offset,
+          limit: 20,
+          source_counts: { github: 21, official: 2 },
+          source_labels: { github: "GitHub", official: "Official (Nous)" },
+          index_available: true,
+          installed: {},
+        });
+      }
       if (url.startsWith("/api/skills/hub/scan")) {
         const v = url.split("id-")[1];
         return reply(scanOf(v, v === "safe" ? "allow" : v === "caution" ? "ask" : "block"));
@@ -79,6 +93,22 @@ describe("SkillsHubView", () => {
         "/api/skills/hub/install",
         expect.objectContaining({ body: JSON.stringify({ identifier: "id-caution", profile: "coder" }) }),
       ),
+    );
+  });
+
+  it("pages through the whole hub and filters by source", async () => {
+    render(<SkillsHubView profile="coder" onInstalled={async () => {}} />);
+    expect((await screen.findByText(/of 23/)).textContent).toBe("1–3 of 23");
+    expect(screen.getByRole("button", { name: /All 23/ }).getAttribute("aria-pressed")).toBe("true");
+    expect((screen.getByRole("button", { name: "Previous" }) as HTMLButtonElement).disabled).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    await screen.findByText("page-two");
+    expect(fetchMock.mock.calls.some(([u]) => String(u).includes("offset=20"))).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: /Official \(Nous\) 2/ }));
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.some(([u]) => /source=official&offset=0/.test(String(u)))).toBe(true),
     );
   });
 });
