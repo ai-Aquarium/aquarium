@@ -339,11 +339,21 @@ def test_migrate_lets_least_privilege_app_login_create_sites(
                 "SELECT nspname FROM pg_namespace WHERE nspname LIKE 'site\\_%'"
             ):
                 await conn.execute(f'DROP SCHEMA "{schema}" CASCADE')
-            await conn.execute(
-                "DROP TABLE IF EXISTS public.data_dictionary_index, public.data_dictionary_index_state, "
-                "public.data_dictionary_versions, public.data_source_grants, public.data_source_queries, "
-                    "public.data_sources, public.site_source_grants, public.site_sources"
-            )
+            tables = [
+                "public.data_dictionary_index", "public.data_dictionary_index_state",
+                "public.data_dictionary_versions", "public.data_source_grants",
+                "public.data_source_queries", "public.eval_questions",
+                "public.data_sources", "public.site_source_grants", "public.site_sources",
+            ]
+            # Later migrations add tables keyed on these; drop those too so a
+            # new one can't block the reset.
+            tables += [r for (r,) in await conn.fetch(
+                "SELECT DISTINCT conrelid::regclass::text FROM pg_constraint "
+                "WHERE contype = 'f' AND confrelid IN "
+                "(SELECT to_regclass(t) FROM unnest($1::text[]) AS t)",
+                tables,
+            )]
+            await conn.execute(f"DROP TABLE IF EXISTS {', '.join(dict.fromkeys(tables))}")
             roles = [r for (r,) in await conn.fetch(
                 "SELECT rolname FROM pg_roles WHERE rolname LIKE 'site\\_%' "
                 "OR rolname = 'aquarium_site_admin' ORDER BY rolname DESC"
