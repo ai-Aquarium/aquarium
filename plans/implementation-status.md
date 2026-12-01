@@ -2,6 +2,18 @@
 
 Tracking file for in-flight feature work. Update as phases land.
 
+## Data dictionary: adopt NVIDIA auto-ontology techniques
+
+Plan: `plans/2026-12-01-auto-ontology-adoption.md`
+Status: **proposed** — updated 2026-12-01
+
+| Phase | Scope | Status |
+|-------|-------|--------|
+| 1 | catalog-level embeddings in `data_dictionary_index` (`catalog_table`/`catalog_column` kinds) + 3-arm `rank_tables` + `check_answerable` action | pending |
+| 2 | `study` distinct_ratio + date_format; `suggest_joins` embedding-shortlist → LLM → join-verified `propose_dictionary` joins | pending |
+| 3 | `data_source_queries` log; query-history mining → `metrics`/`examples` proposals; `query` unknown-names warning | pending |
+| 4 | non-goals: ReAct answering agent, term families (deferred), Ossie/MCP/Vault/KumoRFM; lightweight eval harness folded into phase 3 | n/a |
+
 ## Fleet page: per-box layout switch, only where a fleet is configured
 
 Plan: `plans/2026-11-28-fleet-page.md`
