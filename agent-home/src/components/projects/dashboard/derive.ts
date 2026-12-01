@@ -85,14 +85,21 @@ export function humanIds(project: ProjectDetail): Set<string> {
  * can pick them up. Cards a person filed, and a run's own checkpoint-held
  * successors (created by the run's trigger — a person, or `"projects"` for
  * a scheduled run), are not ours to approve here: Continue releases those.
+ * Nor are an open run's own step cards outside a manual project: the run
+ * moves each to Ready itself once the step before it is done.
  */
 export function agentTriageCards(
   project: ProjectDetail,
   board: ProjectBoardView | null,
 ): ProjectBoardTask[] {
   const people = humanIds(project);
+  const runQueues = project.autonomy !== "manual";
+  const openRuns = new Set(
+    project.runs.filter((run) => run.ended_at == null).map((run) => run.run_no),
+  );
   return boardTasks(board).filter((task) => {
     if (task.status !== "triage") return false;
+    if (runQueues && task.run_no != null && openRuns.has(task.run_no)) return false;
     const by = typeof task.created_by === "string" ? task.created_by : null;
     if (by === "projects") return false;
     return by === null || !people.has(by);

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import difflib
 import hashlib
 import json
 import logging
@@ -342,6 +343,129 @@ def bind_named(
     if engine == "postgres":
         return "".join(pieces), positional
     return "".join(pieces), {k: values[k] for k in used}
+
+
+# -- identifier grounding ------------------------------------------------------
+
+_IDENT = r"[A-Za-z_][A-Za-z0-9_$#@]*"
+_TOKEN_RE = re.compile(rf"{_IDENT}(?:\.{_IDENT})*|[(),;]")
+_WORD_RE = re.compile(_IDENT)
+_QUALIFIED_RE = re.compile(rf"{_IDENT}(?:\.{_IDENT})*")
+_REF_AFTER = frozenset(("from", "join"))
+#: Words that can follow FROM/JOIN without naming a table.
+_REF_STOP = frozenset(
+    (
+        "select where on group order having limit offset fetch union intersect except "
+        "as left right inner outer full cross natural lateral set values returning "
+        "using into update delete insert when then else end case and or not exists "
+        "window for tablesample"
+    ).split()
+)
+
+
+def _sql_tokens(sql: str, engine: str) -> List[str]:
+    """Identifier/punctuation tokens of ``sql`` — strings and comments dropped."""
+    out: List[str] = []
+    for kind, text in _segments(sql, engine):
+        if kind == "ident":
+            out.append(text[1:-1])
+        elif kind == "code":
+            out.extend(_TOKEN_RE.findall(text))
+    return out
+
+
+def _past_parens(tokens: Sequence[str], i: int) -> int:
+    """Index just past the ``(``-group starting at ``i``."""
+    if i >= len(tokens) or tokens[i] != "(":
+        return i + 1
+    depth = 0
+    while i < len(tokens):
+        if tokens[i] == "(":
+            depth += 1
+        elif tokens[i] == ")":
+            depth -= 1
+            if not depth:
+                return i + 1
+        i += 1
+    return i
+
+
+def _cte_names(tokens: Sequence[str]) -> Set[str]:
+    """Names a ``WITH`` clause defines — they're local to the query, not catalog names."""
+    names: Set[str] = set()
+    n = len(tokens)
+    for i, token in enumerate(tokens):
+        if token.lower() != "with":
+            continue
+        j = i + 1
+        if j < n and tokens[j].lower() == "recursive":
+            j += 1
+        while j < n and _WORD_RE.fullmatch(tokens[j]):
+            names.add(tokens[j])
+            j += 1
+            if j < n and tokens[j] == "(":  # optional column list
+                j = _past_parens(tokens, j)
+            if j < n and tokens[j].lower() == "as":
+                j += 1
+                if j < n and tokens[j] == "(":  # the subquery
+                    j = _past_parens(tokens, j)
+            if j < n and tokens[j] == ",":
+                j += 1
+                continue
+            break
+    return names
+
+
+def _table_refs(tokens: Sequence[str]) -> List[str]:
+    """Identifiers in table position — after FROM/JOIN and in their comma lists."""
+    refs: List[str] = []
+    i, n = 0, len(tokens)
+    while i < n:
+        token = tokens[i]
+        if _WORD_RE.fullmatch(token) and token.lower() in _REF_AFTER:
+            j = i + 1
+            while j < n:
+                ref = tokens[j]
+                if not _QUALIFIED_RE.fullmatch(ref) or ref.lower() in _REF_STOP:
+                    break
+                if j + 1 < n and tokens[j + 1] == "(":  # a table function, not a table
+                    break
+                refs.append(ref)
+                if j + 1 < n and tokens[j + 1] == ",":
+                    j += 2
+                    continue
+                break
+            i = max(j, i + 1)
+        else:
+            i += 1
+    return refs
+
+
+def validate_identifiers(
+    sql: Any, known: Iterable[str], engine: str = "postgres"
+) -> List[Dict[str, Any]]:
+    """Table refs in ``sql`` that ``known`` (the dictionary's names) doesn't cover.
+
+    A grounding warning, never a block — the agent legitimately queries
+    undescribed tables. Unknown names come back with the closest real names;
+    an empty ``known`` (nothing documented) stays silent.
+    """
+    by_lower = {str(name).lower(): str(name) for name in known or ()}
+    if not by_lower:
+        return []
+    last_parts = {name.rsplit(".", 1)[-1]: v for name, v in by_lower.items()}
+    tokens = _sql_tokens(str(sql or ""), engine)
+    ctes = {name.lower() for name in _cte_names(tokens)}
+    out: List[Dict[str, Any]] = []
+    seen = set()
+    for ref in _table_refs(tokens):
+        low, last = ref.lower(), ref.rsplit(".", 1)[-1].lower()
+        if low in by_lower or last in last_parts or last in ctes or low in seen:
+            continue
+        seen.add(low)
+        close = difflib.get_close_matches(last, sorted(last_parts), n=3, cutoff=0.6)
+        out.append({"name": ref, "suggestions": [last_parts[s] for s in close]})
+    return out
 
 
 # -- Postgres: site schemas and Aquarium's own data ------------------------------------
@@ -1214,13 +1338,32 @@ async def run_query(
         status, rows = "ok", result.get("row_count", 0)
         return result
     finally:
+        ms = int((time.monotonic() - started) * 1000)
         logger.info(
             "data query: person=%s source=%s kind=%s engine=%s dictionary=%s rows=%s status=%s ms=%d",
-            getattr(principal, "user_id", None), getattr(source, "id", source),
-            getattr(source, "kind", "site"), adapter.engine,
-            f"v{dictionary_version}" if dictionary_version else "none", rows, status,
-            int((time.monotonic() - started) * 1000),
+            getattr(principal, "user_id", None),
+            getattr(source, "id", source),
+            getattr(source, "kind", "site"),
+            adapter.engine,
+            f"v{dictionary_version}" if dictionary_version else "none",
+            rows,
+            status,
+            ms,
         )
+        try:
+            from hermes_cli import data_dictionary as dd
+
+            await dd.log_query(
+                source,
+                principal,
+                sql,
+                ok=status == "ok",
+                ms=ms,
+                rows=rows,
+                dictionary_version=dictionary_version,
+            )
+        except Exception:  # noqa: BLE001 - the query log must never break a query
+            logger.debug("could not record the data query", exc_info=True)
 
 
 async def remember_connection(principal: Any) -> None:

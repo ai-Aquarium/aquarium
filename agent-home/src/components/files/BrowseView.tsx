@@ -17,7 +17,15 @@ import {
   restoreFolders,
 } from "@/lib/folder-bridge/handles";
 import type { FolderPermission } from "@/lib/folder-bridge/types";
-import type { BrowseEntry, BrowsePlace, ChatAttachment } from "@/types";
+import type {
+  BrowseCopy,
+  BrowseEntry,
+  BrowseListing,
+  BrowsePlace,
+  BrowseSource,
+  ChatAttachment,
+} from "@/types";
+import { formatLocalTime } from "@/components/settings/VpnConnections";
 import { ActionButton } from "@/components/ui/ActionButton";
 import { SlowHint } from "@/components/ui/SlowHint";
 import { Spinner } from "@/components/ui/Spinner";
@@ -51,6 +59,14 @@ export interface Place {
   shared?: boolean;
   trusted?: boolean;
   permission?: FolderPermission;
+  /** A network folder's local copy; Browse reads it once a sync has finished. */
+  copy?: BrowseCopy | null;
+}
+
+/** Where the open folder was actually read from (`/api/browse/list`'s answer). */
+export interface ListedFrom {
+  source: "workspace" | "live" | "copy";
+  copy: BrowseCopy | null;
 }
 
 const TEXT_PREVIEW_MAX = 512 * 1024;
@@ -84,8 +100,14 @@ export function formatSize(n: number | null): string {
   return `${(n / (1024 * 1024 * 1024)).toFixed(1)} GB`;
 }
 
-export function serverFileUrl(place: string, path: string, download = false): string {
+export function serverFileUrl(
+  place: string,
+  path: string,
+  download = false,
+  source?: BrowseSource,
+): string {
   const qs = new URLSearchParams({ place, path });
+  if (source && source !== "auto") qs.set("source", source);
   if (download) qs.set("download", "1");
   return `/api/browse/file?${qs.toString()}`;
 }
@@ -165,6 +187,9 @@ export function BrowseView() {
   const [localUrl, setLocalUrl] = useState<string | null>(null);
   const [action, setAction] = useState<"save" | "ask" | null>(null);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  /** Network folders the user switched to the live share (default: local copy when usable). */
+  const [liveWanted, setLiveWanted] = useState<Record<string, boolean>>({});
+  const [listedFrom, setListedFrom] = useState<ListedFrom | null>(null);
   const seq = useRef(0);
 
   const place = places.find((p) => p.key === placeKey) ?? null;
@@ -202,6 +227,7 @@ export function BrowseView() {
             vpn: p.vpn,
             shared: p.shared,
             trusted: p.trusted_for_import,
+            copy: p.copy ?? null,
           });
         }
       } catch (err) {
@@ -237,13 +263,14 @@ export function BrowseView() {
   );
 
   const open = useCallback(
-    async (target: Place, nextPath: string, openingKey: string) => {
+    async (target: Place, nextPath: string, openingKey: string, wantLive?: boolean) => {
       const mine = ++seq.current;
       setOpening(openingKey);
       setListError(null);
       try {
         let list: BrowseEntry[];
         let cut = false;
+        let from: ListedFrom | null = null;
         if (target.source === "local") {
           const handle = getFolderHandle(target.id);
           if (!handle) throw new Error(t("local.gone"));
@@ -259,11 +286,18 @@ export function BrowseView() {
           );
         } else {
           const qs = new URLSearchParams({ place: target.id, path: nextPath });
+          if (wantLive ?? liveWanted[target.key]) qs.set("source", "live");
           const res = await fetch(`/api/browse/list?${qs.toString()}`, { cache: "no-store" });
           if (!res.ok) throw new Error(await detailOf(res, `HTTP ${res.status}`));
-          const body = (await res.json()) as { entries: BrowseEntry[]; truncated: boolean };
+          const body = (await res.json()) as BrowseListing;
           list = body.entries;
           cut = body.truncated;
+          from = body.source ? { source: body.source, copy: body.copy ?? null } : null;
+          if (body.copy !== undefined) {
+            setPlaces((all) =>
+              all.map((x) => (x.key === target.key ? { ...x, copy: body.copy ?? null } : x)),
+            );
+          }
         }
         if (mine !== seq.current) return;
         setPlaceKey(target.key);
@@ -271,11 +305,13 @@ export function BrowseView() {
         setEntries(list);
         setPage(1);
         setTruncated(cut);
+        setListedFrom(from);
         clearSelection();
         setNotice(null);
       } catch (err) {
         if (mine !== seq.current) return;
         setPlaceKey(target.key);
+        setListedFrom(null);
         setListError(errText(err));
         setEntries([]);
         clearSelection();
@@ -283,8 +319,20 @@ export function BrowseView() {
         if (mine === seq.current) setOpening(null);
       }
     },
-    [t, clearSelection],
+    [t, clearSelection, liveWanted],
   );
+
+  /** Files of the open folder are read from the same side it was listed from. */
+  const readFrom = (p: Place): BrowseSource | undefined =>
+    p.kind === "network" && listedFrom && listedFrom.source !== "workspace"
+      ? listedFrom.source
+      : undefined;
+
+  function switchSource(p: Place, live: boolean) {
+    if (busy) return;
+    setLiveWanted((all) => ({ ...all, [p.key]: live }));
+    void open(p, path, `place:${p.key}`, live);
+  }
 
   function choosePlace(p: Place) {
     if (busy) return;
@@ -328,7 +376,7 @@ export function BrowseView() {
         else show({ state: kind === "text" ? "tooBig" : "none" });
         return;
       }
-      const url = serverFileUrl(p.id, entry.path);
+      const url = serverFileUrl(p.id, entry.path, false, readFrom(p));
       if (kind === "image") show({ state: "image", url });
       else if (kind === "text" && (entry.size ?? 0) <= TEXT_PREVIEW_MAX) {
         const res = await fetch(url, { cache: "no-store" });
@@ -364,7 +412,7 @@ export function BrowseView() {
         const res = await fetch("/api/browse/save", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ place: p.id, path: entry.path }),
+          body: JSON.stringify({ place: p.id, path: entry.path, source: readFrom(p) }),
         });
         const body = (await res.json().catch(() => null)) as
           | { ok?: boolean; detail?: string }
@@ -393,7 +441,7 @@ export function BrowseView() {
         res = await fetch("/api/browse/attach", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ place: p.id, path: entry.path }),
+          body: JSON.stringify({ place: p.id, path: entry.path, source: readFrom(p) }),
         });
       }
       if (!res.ok) throw new Error(await detailOf(res, `HTTP ${res.status}`));
@@ -420,9 +468,71 @@ export function BrowseView() {
       ? t("hint.local")
       : p.kind === "workspace"
         ? t("hint.workspace")
-        : p.shared
-          ? t("hint.networkShared")
-          : t("hint.network", { vpn: p.vpn ?? "" });
+        : p.copy?.available && !liveWanted[p.key]
+          ? t("hint.networkCopy", { time: formatLocalTime(p.copy.synced_at) ?? "—" })
+          : p.shared
+            ? t("hint.networkShared")
+            : t("hint.network", { vpn: p.vpn ?? "" });
+
+  /** Which side of a network folder the user is looking at, and the switch. */
+  function sourceBanner(p: Place) {
+    if (p.kind !== "network" || !listedFrom || listedFrom.source === "workspace") return null;
+    const copy = listedFrom.copy;
+    const onCopy = listedFrom.source === "copy";
+    const time = formatLocalTime(copy?.synced_at ?? null) ?? "—";
+    const firstCopy = !copy?.available && copy?.state === "syncing";
+    const percent = copy?.progress?.percent;
+    const switchCls =
+      "min-h-9 shrink-0 rounded-lg border border-[var(--color-border)] px-3 py-1 text-xs hover:bg-[var(--color-bg)] disabled:opacity-60";
+    return (
+      <div
+        data-component="BrowseSource"
+        data-source={listedFrom.source}
+        role="note"
+        className="mb-3 flex flex-col gap-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)] p-3 text-xs sm:flex-row sm:items-center sm:justify-between"
+      >
+        <div className="min-w-0">
+          <div className="text-sm font-medium text-[var(--color-text)]">
+            <span aria-hidden>{onCopy ? "💾 " : "🌐 "}</span>
+            {onCopy
+              ? t(copy?.state === "syncing" ? "source.copySyncing" : "source.copy", { time })
+              : t("source.live")}
+          </div>
+          <p className="mt-0.5 text-[var(--color-muted)]">
+            {onCopy ? t("source.copyNote") : t("source.liveNote")}
+          </p>
+          {firstCopy ? (
+            <p className="mt-0.5 text-[var(--color-muted)]">
+              {percent === null || percent === undefined
+                ? t("source.firstCopyStarting")
+                : t("source.firstCopy", { percent })}
+            </p>
+          ) : null}
+        </div>
+        {onCopy ? (
+          <button
+            type="button"
+            data-appmcp-hint="Read this network folder live from the file server instead of its local copy"
+            disabled={busy}
+            onClick={() => switchSource(p, true)}
+            className={switchCls}
+          >
+            {t("source.openLive")}
+          </button>
+        ) : copy?.available ? (
+          <button
+            type="button"
+            data-appmcp-hint="Read this network folder from its last finished local copy"
+            disabled={busy}
+            onClick={() => switchSource(p, false)}
+            className={switchCls}
+          >
+            {t("source.useCopy")}
+          </button>
+        ) : null}
+      </div>
+    );
+  }
 
   const groups: { kind: Place["kind"]; label: string; icon: string }[] = [
     { kind: "local", label: t("places.local"), icon: "💻" },
@@ -496,7 +606,7 @@ export function BrowseView() {
               >
                 {action === "save" ? t("file.saving") : t("file.save")}
               </ActionButton>
-              {fileLinks(place, selected, localUrl, t)}
+              {fileLinks(place, selected, localUrl, t, readFrom(place))}
             </div>
             {notice ? (
               <p
@@ -651,6 +761,7 @@ export function BrowseView() {
                 {t("readOnly")}
               </span>
             </div>
+            {openingSelf ? null : sourceBanner(place)}
             {openingSlow(openingSelf, slowHint)}
             {listError ? (
               <p className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-3 text-sm text-[var(--color-warn-text)]">
@@ -871,6 +982,7 @@ function fileLinks(
   entry: BrowseEntry,
   localUrl: string | null,
   t: ReturnType<typeof useT>,
+  source?: BrowseSource,
 ) {
   const cls = "rounded-lg border border-[var(--color-border)] px-3 py-2 text-center text-sm";
   const openable = previewKind(entry.name) === "pdf";
@@ -893,7 +1005,7 @@ function fileLinks(
     <>
       {openable ? (
         <a
-          href={serverFileUrl(place.id, entry.path)}
+          href={serverFileUrl(place.id, entry.path, false, source)}
           target="_blank"
           rel="noopener"
           className={cls}
@@ -901,7 +1013,7 @@ function fileLinks(
           {t("file.open")}
         </a>
       ) : null}
-      <a href={serverFileUrl(place.id, entry.path, true)} className={cls}>
+      <a href={serverFileUrl(place.id, entry.path, true, source)} className={cls}>
         {t("file.download")}
       </a>
     </>

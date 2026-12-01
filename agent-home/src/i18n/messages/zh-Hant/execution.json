@@ -97,7 +97,12 @@
     "notePlaceholder": "下次代理該記住什麼？",
     "saveNote": "儲存備註",
     "gradeFirst": "先為執行評分 — 備註會隨評分一起儲存。",
-    "compareWith": "與第 {n} 次比較"
+    "compareWith": "與第 {n} 次比較",
+    "reportHeading": "執行摘要",
+    "reportFromDelivery": "來自交付備註",
+    "reportFromCard": "來自卡片「{card}」",
+    "reportMore": "顯示全部",
+    "reportLess": "收起"
   },
   "compare": {
     "heading": "比較第 {runs} 次執行",

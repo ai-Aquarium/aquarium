@@ -432,7 +432,7 @@ def test_vpn_support_installs_helper_sudoers_and_modules(tmp_path):
     out = _lib(f"aq_install_vpn_support '{REPO_ROOT}'", {"AQ_ROOTFS": str(rootfs)}, _system_stubs(tmp_path))
     assert out.returncode == 0, out.stderr
     calls = (tmp_path / "calls.log").read_text()
-    assert "openfortivpn" in calls and "cifs-utils" in calls
+    assert "openfortivpn" in calls and "cifs-utils" in calls and "rsync" in calls
     assert "apt-get install -y -q linux-modules-extra-6.8.0-45-generic" in calls
     assert "modprobe nls_utf8" in calls
     assert (rootfs / "etc/modules-load.d/aquarium-nls.conf").read_text().strip() == "nls_utf8"

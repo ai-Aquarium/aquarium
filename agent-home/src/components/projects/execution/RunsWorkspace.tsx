@@ -12,6 +12,7 @@ import {
   type OutboundDecisionKind,
 } from "@/components/projects/CardApprovals";
 import { ComparePanel } from "@/components/projects/execution/ComparePanel";
+import { RunReport } from "@/components/projects/execution/RunReport";
 import {
   readRun,
   readRunHistory,
@@ -275,6 +276,7 @@ function RunListRail({
                         ? timeLabel(run.started_at, "ago")
                         : durationLabel(run.duration_seconds)}
                     </span>
+                    <RunReport report={run.report} compact />
                   </button>
                 </div>
               </li>
@@ -400,6 +402,8 @@ function SelectedRun({
           {run.note}
         </p>
       ) : null}
+
+      <RunReport report={run?.report ?? brief.report} />
 
       <div className="mt-3">
         <div className="flex items-baseline gap-2 text-xs">

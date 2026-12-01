@@ -11,9 +11,9 @@ Impl plan: `plans/2026-12-01-auto-ontology-impl.md`
 
 | PR | Scope | Status |
 |----|-------|--------|
-| 1 | catalog embedding index (`catalog_table`/`catalog_column` kinds) + catalog arm in `search()`/`answerable` + `check_answerable` action + `described`/`joins` flags on describe/dictionary/source=all results | in PR |
-| 2 | `study` distinct_ratio + date_format; `suggest_joins` (catalog shortlist → local reranker/LLM fallback → ≥0.9 containment → confidence-tiered `propose_dictionary`) — depends on PR 1 | in PR |
-| 3 | `data_source_queries` log in `run_query` + `query` unknown-names warning — parallel with PR 2 | pending |
+| 1 | catalog embedding index (`catalog_table`/`catalog_column` kinds) + catalog arm in `search()`/`answerable` + `check_answerable` action + `described`/`joins` flags on describe/dictionary/source=all results | merged (#1210) |
+| 2 | `study` distinct_ratio + date_format; `suggest_joins` (catalog shortlist → local reranker/LLM fallback → ≥0.9 containment → confidence-tiered `propose_dictionary`) — depends on PR 1 | in PR (#1213) |
+| 3 | `data_source_queries` log in `run_query` + `query` unknown-names warning — parallel with PR 2 | merged (#1212) |
 | 4 | query-history mining → `metrics`/`examples` (`origin: query_history`, `hermes data-dictionary mine` CLI) — depends on PR 3 | pending |
 | 5 | eval harness (optional, deferred until PR 3 log has data) | deferred |
 
@@ -392,6 +392,7 @@ develop`, HSD via the agent-home software-upgrade release flow) track
 | 2026-11-28 | C2 — Requirements long lists: collapsible counted DocSections (persisted), sources >8 become grouped compact rows with search + kind filters + "Show all N" (#1162) | plans/2026-11-27-project-detail-cleanup.md |
 | 2026-11-28 | C3 — Title band: header + toolbar merged into a full-width band above both columns (title left w/ Add/Edit/Summarise + About beneath; meta+pills and actions stacked right). PageHeader gains `titleSrOnly`; band lives in ProjectDetailView, spans over the chat column | plans/2026-11-27-project-detail-cleanup.md |
 | 2026-11-28 | Fix: legacy `path`/`workspace` output deliveries outside the managed roots (e.g. `auction-work/`) open + download again — read-side serves refs under the kanban home; missing files now flag instead of dead Open | — |
+| 2026-11-30 | Fix: an output delivery its card also lists as an artifact (P7 runs 4–10) opens + downloads — the card-claim path falls back to the kanban-home check like unclaimed deliveries | — |
 | 2026-11-28 | Iterations restore + Run note: `iterations` rejoins STEP_PARTS.runs (Standing instructions / iteration history reachable again — they were orphaned by the step-nav redesign); Start-run dialog gains "Note for this run" → `project_runs.note` → `### This run only` in the compiled guidance (one-off, never a directive) | plans/2026-11-28-run-note-iterations-restore.md |
 | 2026-11-28 | Blocked-card banner: board payload gains `blocked_at`/`block_reason`/`run_no`; needs-you items label each block with its run scope ("not part of run 4"), its ask ("asked 6d ago" + reason), and rank the open run's own blocked cards first | plans/2026-11-28-blocked-banner-run-scope.md |
 | 2026-11-29 | VPN folder remount: `auto_mount` flag set on successful ensure → `vpn._connect` re-mounts flagged folders on every (re)connect (user, trust, ensure_host_route, sweeper); `hermes vpn ensure-folder <net-id|name>` CLI lets run cards self-heal a dead bridge mount | plans/2026-11-29-vpn-folder-remount.md |

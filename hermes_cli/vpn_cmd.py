@@ -116,6 +116,9 @@ async def _dispatch(args: argparse.Namespace) -> int:
                     f"{cred.name}: not mounted — "
                     f"{status.get('error') or 'the network folder could not be mounted'}"
                 )
+            copy = view.get("copy") or {}
+            if copy.get("available"):
+                print(f"{cred.name}: local copy at {copy['path']} (synced {copy['synced_at']})")
         return 0 if (view.get("status") or {}).get("mounted") else 1
     if action == "test":
         view = await vpn.test(principal, args.name, loose=True)

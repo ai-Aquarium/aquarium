@@ -341,12 +341,24 @@ async def _lifespan_services(app: "FastAPI"):
     except Exception:  # noqa: BLE001 - never block the dashboard on it
         _log.debug("vpn reconnect loop not started", exc_info=True)
 
+    # Network folders with "local copy" on catch up on their schedule.
+    copy_task = None
+    try:
+        from hermes_cli import vpn as vpn_mod, vpn_folders as vpn_folders_mod
+
+        if vpn_mod.reconnect_enabled():
+            copy_task = asyncio.create_task(vpn_folders_mod.sync_loop(sites_stop))
+    except Exception:  # noqa: BLE001 - never block the dashboard on it
+        _log.debug("local copy sync loop not started", exc_info=True)
+
     try:
         yield
     finally:
         sites_stop.set()
         if vpn_task is not None:
             vpn_task.cancel()
+        if copy_task is not None:
+            copy_task.cancel()
         if sites_task is not None:
             sites_task.cancel()
         if schema_task is not None:
@@ -424,6 +436,8 @@ from hermes_cli.vpn_api import router as _vpn_router  # noqa: E402
 from hermes_cli.browse_api import router as _browse_router  # noqa: E402
 from hermes_cli.vpn_api import internal_router as _vpn_internal_router  # noqa: E402
 from hermes_cli.vpn_api import install_internal_auth as _vpn_install_internal_auth  # noqa: E402
+from hermes_cli.folder_copy_api import internal_router as _folder_copy_internal_router  # noqa: E402
+from hermes_cli.folder_copy_api import install_internal_auth as _folder_copy_install_internal_auth  # noqa: E402
 from hermes_cli.email_accounts_api import router as _email_accounts_router  # noqa: E402
 from hermes_cli.telegram_bot_api import router as _telegram_bot_router  # noqa: E402
 from hermes_cli.email_mailboxes_api import router as _email_mailboxes_router  # noqa: E402
@@ -475,6 +489,8 @@ app.include_router(_browse_router)
 app.include_router(_vpn_internal_router)
 app.include_router(_telegram_bot_router)
 _vpn_install_internal_auth()
+app.include_router(_folder_copy_internal_router)
+_folder_copy_install_internal_auth()
 app.include_router(_email_accounts_router)
 app.include_router(_email_mailboxes_router)
 app.include_router(_sources_router)
@@ -994,6 +1010,7 @@ _CATEGORY_MERGE: Dict[str, str] = {
     "prompt_caching": "agent",
     "goals": "agent",
     "updates": "general",
+    "folder_bridge": "general",
     # `onboarding.profile_build` is the only schema-surfaced onboarding field
     # (`onboarding.seen` is an internal latch dict, not a user setting), so fold
     # it into the agent tab rather than spawning a one-field orphan category.

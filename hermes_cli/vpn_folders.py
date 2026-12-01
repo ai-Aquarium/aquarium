@@ -10,9 +10,20 @@ tunnel as a ``/32`` when the VPN doesn't reach it yet (the VPN itself has no
 routes to configure); ``down``/idle disconnect of the VPN unmounts it again.
 The bridge folder id is ``net-<slug>``.
 
-Ownership: only the owner sees/edits a folder through ``/api/vpn/folders``.
-While mounted, any agent on the box may read it (box-level, like a VPN's own
-share), which is why the internal app-mcp endpoints list every folder.
+Ownership: a folder is private to the person who added it unless an owner or
+admin shares it with everyone (credential visibility ``shared``, which needs a
+shared VPN). ``/api/vpn/folders`` lists the caller's own folders and the shared
+ones; anyone who can see a folder may test and sync it, but only the person
+who added it edits, disconnects or removes it, and the share login is never
+returned. While mounted, any agent on the box may read it (box-level, like a
+VPN's own share), which is why the internal app-mcp endpoints list every
+folder.
+
+Local copy (``local_copy``): a server-side mirror of the share at
+``/opt/data/vpn-copies/net-<slug>`` (helper ``sync`` = rsync with deletes),
+caught up every ``sync_interval_hours`` (default 24) by :func:`sync_loop`.
+Agents read the live share first and the copy only while the share is
+unreachable. Syncing never connects or disconnects a VPN.
 
 Design doc: ``docs/design/folder-bridge.md`` ("Network folders").
 """
@@ -20,11 +31,14 @@ Design doc: ``docs/design/folder-bridge.md`` ("Network folders").
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
+import logging
 import mimetypes
 import os
 import re
 import stat
+from datetime import datetime, timezone
 from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
 
 from hermes_cli import vpn
@@ -35,6 +49,7 @@ from hermes_cli.credential_store import (
     resolve_owner_principal,
     validate_payload,
 )
+from hermes_cli.access import SHARED
 
 KIND = "smb-folder"
 PROVIDER = vpn.PROVIDER
@@ -47,6 +62,12 @@ _HOST_RE = re.compile(rf"^(?=.{{1,253}}$){_HOST_LABEL}(?:\.{_HOST_LABEL})*$")
 _SHARE_RE = re.compile(r"^[A-Za-z0-9 ._$-]{1,80}$")
 _SUB_RE = re.compile(r'^[^/\\\x00-\x1f\x7f:*?"<>|,]{1,255}$')
 _MOUNT_FIELDS = ("vpn", "share_path", "share_username", "share_password", "share_domain")
+COPY_ROOT = "/opt/data/vpn-copies"
+DEFAULT_SYNC_HOURS = 24
+MIN_SYNC_HOURS = 1
+MAX_SYNC_HOURS = 720
+SYNC_RETRY_SECONDS = 15 * 60
+SYNC_TICK_SECONDS = 60.0
 
 INVALID_PATH = (
     "SMB path must look like \\\\server\\share\\folder, "
@@ -154,6 +175,10 @@ def mount_path(slug: str) -> str:
     return f"{vpn.MOUNT_ROOT}/{folder_id(slug)}"
 
 
+def copy_path(slug: str) -> str:
+    return f"{COPY_ROOT}/{folder_id(slug)}"
+
+
 # ---------------------------------------------------------------------------
 # Store access
 # ---------------------------------------------------------------------------
@@ -182,6 +207,22 @@ async def find_own_folder(principal: Any, name: str) -> Credential:
         if cred.name == name:
             return cred
     raise FolderNotFound(f"no network folder named '{name}'")
+
+
+async def find_readable_folder(principal: Any, name: str) -> Credential:
+    """``name`` among the caller's own folders, else among the shared ones."""
+    me = getattr(principal, "user_id", None)
+    matches = [c for c in await readable_folders(principal) if c.name == name]
+    for cred in sorted(matches, key=lambda c: c.owner_user_id != me):
+        return cred
+    raise FolderNotFound(f"no network folder named '{name}'")
+
+
+def can_share(principal: Any) -> bool:
+    """Only the owner or an admin may share a folder with everyone."""
+    return bool(getattr(principal, "is_owner", False)) or getattr(
+        principal, "role", None
+    ) in ("owner", "admin")
 
 
 async def readable_folders(principal: Any) -> List[Credential]:
@@ -247,6 +288,7 @@ def build_view(
     vpn_doc: Dict[str, Any],
     fdoc: Dict[str, Any],
     entry: Dict[str, Any],
+    cdoc: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """The contract's NetworkFolderView. Never includes ``share_password``."""
     payload = cred.payload
@@ -271,6 +313,9 @@ def build_view(
         "share_domain": payload.get("share_domain") or None,
         "trusted_for_import": bool(payload.get("trusted_for_import")),
         "mount_path": mount_path(slug),
+        "local_copy": bool(payload.get("local_copy")),
+        "sync_interval_hours": sync_hours(cred),
+        "copy": copy_view(cred, slug, cdoc, entry) if payload.get("local_copy") else None,
         "status": {
             "vpn_state": vpn_state,
             "mounted": mounted,
@@ -280,20 +325,109 @@ def build_view(
     }
 
 
-async def view_of(cred: Credential) -> Dict[str, Any]:
+def sync_hours(cred: Credential) -> int:
+    hours = cred.payload.get("sync_interval_hours")
+    return hours if isinstance(hours, int) and not isinstance(hours, bool) else DEFAULT_SYNC_HOURS
+
+
+def _ts(value: Any) -> Optional[float]:
+    if not isinstance(value, str):
+        return None
+    try:
+        return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(
+            tzinfo=timezone.utc
+        ).timestamp()
+    except ValueError:
+        return None
+
+
+def _iso(ts: float) -> str:
+    return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _progress(doc: Any) -> Optional[Dict[str, Any]]:
+    """The helper's sync progress, e.g. ``{"phase": "delta", "percent": 75,
+    "files_done": 75, "files_total": 100}``; None while it is unknown."""
+    if not isinstance(doc, dict):
+        return None
+
+    def num(key: str) -> Optional[int]:
+        v = doc.get(key)
+        return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else None
+
+    pct = num("percent")
+    return {
+        "phase": "delta" if doc.get("phase") == "delta" else "initial",
+        "percent": min(pct, 100) if pct is not None else None,
+        "files_done": num("files_done"),
+        "files_total": num("files_total"),
+    }
+
+
+def copy_view(
+    cred: Credential, slug: str, cdoc: Optional[Dict[str, Any]], entry: Dict[str, Any]
+) -> Dict[str, Any]:
+    """The folder's local copy: helper ``sstatus`` plus the schedule."""
+    cdoc = cdoc or {}
+    state = cdoc.get("state") if cdoc.get("state") in ("idle", "syncing", "error") else "idle"
+    nxt = next_sync_ts(cred, cdoc, entry) if cred.payload.get("local_copy") else None
+    return {
+        "path": copy_path(slug),
+        "available": bool(cdoc.get("exists")),
+        "state": state,
+        "synced_at": cdoc.get("synced_at"),
+        "next_sync_at": (
+            _iso(max(nxt, datetime.now(timezone.utc).timestamp())) if nxt is not None else None
+        ),
+        "progress": _progress(cdoc.get("progress")) if state == "syncing" else None,
+        "file_count": cdoc.get("file_count"),
+        "bytes": cdoc.get("bytes"),
+        "added": cdoc.get("added"),
+        "changed": cdoc.get("changed"),
+        "removed": cdoc.get("removed"),
+        "error": cdoc.get("error") if state == "error" else None,
+        "waiting": entry.get("copy_waiting") if state != "syncing" else None,
+    }
+
+
+async def copy_of(cred: Credential) -> Optional[Dict[str, Any]]:
+    """The folder's local copy (:func:`copy_view`) from the helper's
+    ``sstatus`` alone, without touching the VPN or the mount; None while
+    ``local_copy`` is off."""
+    if not cred.payload.get("local_copy"):
+        return None
+    slug = folder_slug_for(cred)
+    cdoc = await vpn._helper("sstatus", slug)
+    return copy_view(cred, slug, cdoc, _entry(slug))
+
+
+async def view_of(cred: Credential, viewer: Any = None) -> Dict[str, Any]:
     slug = folder_slug_for(cred)
     vpn_cred = await vpn_for(cred)
     vpn_doc: Dict[str, Any] = {}
     if vpn_cred is not None:
         vpn_doc = await vpn._helper("status", vpn.slug_for(vpn_cred))
     fdoc = await vpn._helper("fstatus", slug)
-    return build_view(
-        cred, slug, vpn_cred=vpn_cred, vpn_doc=vpn_doc, fdoc=fdoc, entry=_entry(slug)
+    cdoc = await vpn._helper("sstatus", slug) if cred.payload.get("local_copy") else None
+    view = build_view(
+        cred, slug, vpn_cred=vpn_cred, vpn_doc=vpn_doc, fdoc=fdoc, entry=_entry(slug),
+        cdoc=cdoc,
     )
+    owner = await _principal_for(cred.owner_user_id)
+    view.update(
+        shared=cred.visibility == SHARED,
+        owner_user_id=cred.owner_user_id,
+        owner_name=getattr(owner, "display", None) or cred.owner_user_id,
+        mine=viewer is not None and getattr(viewer, "user_id", None) == cred.owner_user_id,
+    )
+    return view
 
 
 async def list_views(principal: Any) -> List[Dict[str, Any]]:
-    return [await view_of(c) for c in await own_folders(principal)]
+    """The caller's own folders first, then the ones shared with everyone."""
+    me = getattr(principal, "user_id", None)
+    folders = sorted(await readable_folders(principal), key=lambda c: c.owner_user_id != me)
+    return [await view_of(c, principal) for c in folders]
 
 
 # ---------------------------------------------------------------------------
@@ -312,7 +446,7 @@ def _text(body: Dict[str, Any], key: str) -> Optional[str]:
 
 async def _payload_from(
     principal: Any, body: Dict[str, Any], existing: Optional[Credential]
-) -> Tuple[str, Dict[str, Any]]:
+) -> Tuple[str, Dict[str, Any], Credential]:
     old = existing.payload if existing else {}
     name = _text(body, "name") or (existing.name if existing else None)
     if not name:
@@ -335,6 +469,21 @@ async def _payload_from(
     if not isinstance(trusted, bool):
         raise vpn.VpnError("trusted_for_import must be true or false")
     payload["trusted_for_import"] = trusted
+    local_copy = body.get("local_copy", old.get("local_copy", False))
+    if not isinstance(local_copy, bool):
+        raise vpn.VpnError("local_copy must be true or false")
+    payload["local_copy"] = local_copy
+    hours = body.get("sync_interval_hours", old.get("sync_interval_hours", DEFAULT_SYNC_HOURS))
+    if (
+        isinstance(hours, bool)
+        or not isinstance(hours, int)
+        or not MIN_SYNC_HOURS <= hours <= MAX_SYNC_HOURS
+    ):
+        raise vpn.VpnError(
+            f"sync_interval_hours must be a whole number of hours from "
+            f"{MIN_SYNC_HOURS} to {MAX_SYNC_HOURS}"
+        )
+    payload["sync_interval_hours"] = hours
     username = _text(body, "share_username") if "share_username" in body else old.get(
         "share_username"
     )
@@ -356,10 +505,53 @@ async def _payload_from(
         validate_payload(KIND, payload)
     except CredentialError as exc:
         raise vpn.VpnError(str(exc).removeprefix("smb-folder: ")) from exc
-    return name, payload
+    return name, payload, vpn_cred
 
 
-async def _put(principal: Any, name: str, payload: Dict[str, Any]) -> Credential:
+async def _visibility_from(
+    principal: Any, body: Dict[str, Any], existing: Optional[Credential], vpn_cred: Credential
+) -> str:
+    """``private:<caller>`` or ``shared``; sharing also shares a private VPN
+    of the caller's when the body says ``share_vpn: true``."""
+    raw = body.get("visibility")
+    if raw is None:
+        shared = existing is not None and existing.visibility == SHARED
+    elif raw in ("private", SHARED):
+        shared = raw == SHARED
+    else:
+        raise vpn.VpnError("visibility must be 'private' or 'shared'")
+    if not shared:
+        return principal.private_visibility
+    if (existing is None or existing.visibility != SHARED) and not can_share(principal):
+        raise vpn.VpnError("only the owner or an admin can share a network folder")
+    if vpn_cred.visibility != SHARED:
+        if vpn_cred.owner_user_id != getattr(principal, "user_id", None):
+            raise vpn.VpnError(
+                f"the VPN '{vpn_cred.name}' is not shared, so this folder can't be: "
+                "ask its owner to share it in Settings → In&Out"
+            )
+        if body.get("share_vpn") is not True:
+            raise vpn.VpnError(
+                f"the VPN '{vpn_cred.name}' is private: share it too, or pick a shared VPN"
+            )
+        try:
+            await default_credential_store().put(
+                principal,
+                provider=PROVIDER,
+                name=vpn_cred.name,
+                kind=vpn_cred.kind,
+                payload=dict(vpn_cred.payload),
+                services=list(vpn_cred.services),
+                visibility=SHARED,
+            )
+        except CredentialError as exc:
+            raise vpn.VpnError(str(exc)) from exc
+    return SHARED
+
+
+async def _put(
+    principal: Any, name: str, payload: Dict[str, Any], visibility: str
+) -> Credential:
     try:
         return await default_credential_store().put(
             principal,
@@ -367,45 +559,58 @@ async def _put(principal: Any, name: str, payload: Dict[str, Any]) -> Credential
             name=name,
             kind=KIND,
             payload=payload,
-            visibility=principal.private_visibility,
+            visibility=visibility,
         )
     except CredentialError as exc:
         raise vpn.VpnError(str(exc)) from exc
 
 
 async def create(principal: Any, body: Dict[str, Any]) -> Dict[str, Any]:
-    name, payload = await _payload_from(principal, body, None)
+    name, payload, vpn_cred = await _payload_from(principal, body, None)
     clash = await _own_fortinet_entry(principal, name)
     if clash is not None:
         what = "network folder" if clash.kind == KIND else "VPN"
         raise vpn.VpnError(f"the name '{name}' is already used by your {what} '{name}'")
-    return await view_of(await _put(principal, name, payload))
+    visibility = await _visibility_from(principal, body, None, vpn_cred)
+    cred = await _put(principal, name, payload, visibility)
+    if payload["local_copy"]:
+        await sync_folder(cred)
+    return await view_of(cred, principal)
 
 
 async def update(principal: Any, name: str, body: Dict[str, Any]) -> Dict[str, Any]:
     existing = await find_own_folder(principal, name)
-    new_name, payload = await _payload_from(principal, body, existing)
+    new_name, payload, vpn_cred = await _payload_from(principal, body, existing)
     if new_name != existing.name:
         clash = await _own_fortinet_entry(principal, new_name)
         if clash is not None:
             raise vpn.VpnError(f"the name '{new_name}' is already in use")
+    visibility = await _visibility_from(principal, body, existing, vpn_cred)
     remount = any(existing.payload.get(k) != payload.get(k) for k in _MOUNT_FIELDS)
+    had_copy = bool(existing.payload.get("local_copy"))
     slug = _known_slug(existing)
     if remount and slug:
         await vpn._helper("umount", slug)
         _record(slug, last_error=None, last_check=None)
-    updated = await _put(principal, new_name, payload)
+    if slug and had_copy and (remount or not payload["local_copy"]):
+        # Turned off, or now a different share: the old copy is deleted.
+        await vpn._helper("sdrop", slug)
+        _record(slug, copy_waiting=None, copy_attempt=None)
+    updated = await _put(principal, new_name, payload, visibility)
     if new_name != existing.name:
         _rename_slug(existing.owner_user_id, existing.name, new_name)
         await default_credential_store().delete(principal, PROVIDER, existing.name)
-    return await view_of(updated)
+    if payload["local_copy"] and (remount or not had_copy):
+        await sync_folder(updated)
+    return await view_of(updated, principal)
 
 
 async def forget(cred: Credential) -> None:
-    """Unmount a folder whose credential is being deleted."""
+    """Unmount a folder whose credential is being deleted; delete its copy."""
     slug = _known_slug(cred)
     if slug:
         await vpn._helper("umount", slug)
+        await vpn._helper("sdrop", slug)
     _drop_slug(cred)
 
 
@@ -529,7 +734,7 @@ async def remount_for_vpn(vpn_cred: Credential, *, connected: bool = False) -> L
 
 async def test(principal: Any, name: str) -> Dict[str, Any]:
     """Save & test: connect if needed, mount, count files; records last_check."""
-    cred = await find_own_folder(principal, name)
+    cred = await find_readable_folder(principal, name)
     view = await ensure(cred)
     slug = folder_slug_for(cred)
     if view["status"]["mounted"]:
@@ -544,7 +749,7 @@ async def test(principal: Any, name: str) -> Dict[str, Any]:
         check = {"at": vpn._now(), "ok": False, "file_count": None,
                  "message": view["status"]["error"] or "The folder is not mounted"}
     _record(slug, last_check=check)
-    return await view_of(cred)
+    return await view_of(cred, principal)
 
 
 async def disconnect(principal: Any, name: str) -> Dict[str, Any]:
@@ -553,7 +758,106 @@ async def disconnect(principal: Any, name: str) -> Dict[str, Any]:
     slug = folder_slug_for(cred)
     await vpn._helper("umount", slug)
     _record(slug, last_error=None, auto_mount=False)
-    return await view_of(cred)
+    return await view_of(cred, principal)
+
+
+# ---------------------------------------------------------------------------
+# Local copy: a server-side mirror of the share, caught up on a schedule
+# ---------------------------------------------------------------------------
+
+
+async def sync_folder(cred: Credential) -> Dict[str, Any]:
+    """Start a delta sync of ``cred``'s share into its local copy.
+
+    Never connects (or disconnects) a VPN: if the folder's VPN is not up the
+    sync waits — recorded as ``copy_waiting`` — and the scheduler retries.
+    Mounting the share through an already-connected VPN is fine.
+    """
+    slug = folder_slug_for(cred)
+    _record(slug, copy_attempt=vpn._now())
+    vpn_cred = await vpn_for(cred)
+    if vpn_cred is None:
+        _record(slug, copy_waiting=f"The VPN '{cred.payload.get('vpn')}' is not available")
+        return {}
+    vpn_slug = vpn.slug_for(vpn_cred)
+    doc = await vpn._helper("status", vpn_slug)
+    if doc.get("state") != "connected":
+        _record(slug, copy_waiting=f"Waiting for the VPN '{vpn_cred.name}' to connect")
+        return {}
+    try:
+        fdoc = await vpn._helper("mount", slug, mount_spec(cred, vpn_cred, vpn_slug, slug))
+    except vpn.VpnError as exc:
+        fdoc = {"mounted": False, "error": f"Invalid share settings: {exc}"}
+    if not fdoc.get("mounted"):
+        reason = fdoc.get("error") or "the share could not be mounted"
+        _record(slug, copy_waiting=f"Waiting for the share: {reason}")
+        return {}
+    _record(slug, copy_waiting=None, last_error=None)
+    return await vpn._helper("sync", slug)
+
+
+async def sync_now(principal: Any, name: str) -> Dict[str, Any]:
+    """The "Sync now" button."""
+    cred = await find_readable_folder(principal, name)
+    if not cred.payload.get("local_copy"):
+        raise vpn.VpnError("turn on local copy for this folder first")
+    await sync_folder(cred)
+    return await view_of(cred, principal)
+
+
+def next_sync_ts(
+    cred: Credential, cdoc: Dict[str, Any], entry: Dict[str, Any]
+) -> Optional[float]:
+    """When the scheduler next syncs the copy (0 = at its next tick; None =
+    not scheduled: local copy off, or a sync is running). Never synced or
+    interval passed; after a failed/waiting attempt, retry every
+    SYNC_RETRY_SECONDS (or the interval, if that is shorter)."""
+    if not cred.payload.get("local_copy") or cdoc.get("state") == "syncing":
+        return None
+    interval = sync_hours(cred) * 3600
+    attempt = _ts(entry.get("copy_attempt"))
+    synced = _ts(cdoc.get("synced_at"))
+    due = synced + interval if synced is not None else 0.0
+    if attempt is not None and (synced is None or attempt > synced):
+        due = max(due, attempt + min(SYNC_RETRY_SECONDS, interval))
+    return due
+
+
+def sync_due(cred: Credential, cdoc: Dict[str, Any], entry: Dict[str, Any], now: float) -> bool:
+    due = next_sync_ts(cred, cdoc, entry)
+    return due is not None and now >= due
+
+
+async def sync_tick(*, now: Optional[float] = None) -> List[str]:
+    """Start every due local-copy sync on the box; returns their slugs."""
+    now = datetime.now(timezone.utc).timestamp() if now is None else now
+    started: List[str] = []
+    for cred in await box_folders():
+        if not cred.payload.get("local_copy"):
+            continue
+        slug = folder_slug_for(cred)
+        try:
+            cdoc = await vpn._helper("sstatus", slug)
+            if sync_due(cred, cdoc, _entry(slug), now):
+                doc = await sync_folder(cred)
+                if doc.get("state") == "syncing":
+                    started.append(slug)
+        except Exception:  # noqa: BLE001 — one folder never stops the others
+            logging.getLogger(__name__).exception("local copy %s: sync failed", slug)
+    return started
+
+
+async def sync_loop(stop: asyncio.Event, *, interval: float = SYNC_TICK_SECONDS) -> None:
+    """Tick :func:`sync_tick` until ``stop`` is set (web-server lifespan)."""
+    log = logging.getLogger(__name__)
+    while not stop.is_set():
+        try:
+            for slug in await sync_tick():
+                log.info("local copy %s: catch-up sync started", slug)
+        except Exception:  # noqa: BLE001
+            log.exception("local copy sync tick failed")
+        with contextlib.suppress(asyncio.TimeoutError):
+            await asyncio.wait_for(stop.wait(), timeout=interval)
 
 
 # ---------------------------------------------------------------------------
@@ -581,7 +885,16 @@ async def internal_view(cred: Credential) -> Dict[str, Any]:
         "mount_path": view["mount_path"],
         "owner_user_id": cred.owner_user_id,
         "status": view["status"],
+        "local_copy": view["local_copy"],
+        "copy": _internal_copy(view.get("copy")),
     }
+
+
+def _internal_copy(copy: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """What app-mcp needs to fall back to the copy (only once one exists)."""
+    if not copy or not copy.get("available"):
+        return None
+    return {"path": copy["path"], "synced_at": copy["synced_at"]}
 
 
 async def internal_list() -> List[Dict[str, Any]]:
@@ -650,13 +963,19 @@ async def import_file(fid: Any, path: Any, *, approved: bool, storage: Any = Non
     if not approved and not cred.payload.get("trusted_for_import"):
         return {"ok": False, "needsApproval": True, "detail": NEEDS_APPROVAL}
     view = await ensure(cred, agent=True)
+    root, copy_as_of = view["mount_path"], None
     if not view["status"]["mounted"]:
-        return {"ok": False, "detail": view["status"]["error"] or "The network folder is not mounted"}
+        copy = _internal_copy(view.get("copy"))
+        if copy is None:
+            return {"ok": False, "detail": view["status"]["error"] or "The network folder is not mounted"}
+        root, copy_as_of = copy["path"], copy["synced_at"]
     principal = await _principal_for(cred.owner_user_id)
-    result = await store_file(principal, view["mount_path"], path, label=cred.name,
+    result = await store_file(principal, root, path, label=cred.name,
                               storage=storage, registry=registry)
     if result.get("ok"):
         result = {"ok": True, "folderId": fid, **{k: v for k, v in result.items() if k != "ok"}}
+    if copy_as_of:
+        result["copyAsOf"] = copy_as_of
     return result
 
 

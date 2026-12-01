@@ -44,6 +44,9 @@ import { useRefresh } from "@/components/ui/useRefresh";
 import { useProjectEvents } from "@/components/projects/useProjectEvents";
 import { ChangeRequestSheet } from "@/components/projects/changes/ChangeRequestSheet";
 import { LiveStatusBar } from "@/components/projects/live/LiveStatusBar";
+import { RunBadge } from "@/components/projects/live/RunBadge";
+import { OlderRunOutputs } from "@/components/projects/live/RunLines";
+import { awaitingByRun } from "@/components/projects/live/runLabels";
 import { CardsStep } from "@/components/projects/cards/CardsStep";
 import { DashboardTab } from "@/components/projects/tabs/DashboardTab";
 import { RunsWorkspace } from "@/components/projects/execution/RunsWorkspace";
@@ -268,8 +271,17 @@ export function ProjectDetailView({
   const statusOpen = savedStatus
     ? savedStatus === "open"
     : needsYou > 0 || Boolean(liveRun);
+  // The folded phone header leads with the run it is about.
+  const awaitingRuns = awaitingByRun(project);
+  const badgeRun = liveRun?.run_no ?? (awaitingRuns?.length === 1 ? awaitingRuns[0]!.runNo : null);
   const statusLine = [
-    liveRun ? `Run ${liveRun.run_no} ${liveRun.status}` : project.status,
+    liveRun
+      ? liveRun.status === "running"
+        ? "working"
+        : liveRun.status
+      : badgeRun != null
+        ? "delivered · needs your acceptance"
+        : project.status,
     needsYou === 1
       ? t("needsYouOne")
       : needsYou > 1
@@ -611,6 +623,13 @@ export function ProjectDetailView({
               className="flex min-h-11 w-full items-center gap-2 text-left lg:hidden"
             >
               <span className="text-sm font-semibold">{t("status")}</span>
+              {badgeRun != null ? (
+                <RunBadge
+                  runNo={badgeRun}
+                  tone={liveRun?.status === "running" ? "live" : "attention"}
+                  size="sm"
+                />
+              ) : null}
               <span className="min-w-0 flex-1 truncate text-xs text-[var(--color-muted)]">
                 {statusLine}
               </span>
@@ -633,15 +652,20 @@ export function ProjectDetailView({
                   onReveal={reveal}
                   onChangeRequest={openChange}
                   flat
+                  showRuns
                 />
               </div>
-              <LiveStatusBar
-                project={project}
-                board={board}
-                runnable={runnable}
-                ownsNextStep={false}
-                flat
-              />
+              <div>
+                <LiveStatusBar
+                  project={project}
+                  board={board}
+                  runnable={runnable}
+                  ownsNextStep={false}
+                  flat
+                  hideWhenIdle={action.key === "outputs"}
+                />
+                <OlderRunOutputs project={project} onNavigate={selectTab} onChangeRequest={openChange} />
+              </div>
             </div>
           </aside>
 

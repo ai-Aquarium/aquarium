@@ -6,6 +6,7 @@ import { InputRow } from "@/components/projects/inputs/InputRow";
 import {
   downloadHref,
   OpenArtifact,
+  opensInBrowser,
 } from "@/components/projects/outputs/OpenArtifact";
 import type { ProjectLink } from "@/types";
 
@@ -21,14 +22,35 @@ const FILE = {
 };
 
 describe("OpenArtifact", () => {
-  it("a file served by the app gets a Download beside Open", () => {
+  it("a file served by the app that a tab can show gets a Download beside Open", () => {
+    const href = "/api/projects/p/artifacts/f%3At_1%3Aab/content";
+    const html = renderToStaticMarkup(
+      <OpenArtifact file={{ ...FILE, title: "report.pdf", href }} />,
+    );
+    expect(html).toContain(`aria-label="Open report.pdf" class="rounded-lg`);
+    expect(html).toContain(`href="${href}"`);
+    expect(html).toContain(`href="${href}?download=1"`);
+    expect(html).toContain('aria-label="Download report.pdf"');
+  });
+
+  it("a served file a tab cannot show (a workbook) has Download only", () => {
     const href = "/api/projects/p/artifacts/f%3At_1%3Aab/content";
     const html = renderToStaticMarkup(
       <OpenArtifact file={{ ...FILE, href }} />,
     );
-    expect(html).toContain('aria-label="Open sheet.xlsx"');
-    expect(html).toContain(`href="${href}?download=1"`);
+    expect(html).not.toContain('aria-label="Open sheet.xlsx"');
     expect(html).toContain('aria-label="Download sheet.xlsx"');
+  });
+
+  it("opensInBrowser goes by the recorded type, then the file name", () => {
+    const href = "/api/x/content";
+    expect(opensInBrowser({ title: "a", href, link_ref: null, mime: "image/png" })).toBe(true);
+    expect(opensInBrowser({ title: "a.pdf", href, link_ref: null, mime: "text/html" })).toBe(false);
+    expect(
+      opensInBrowser({ title: "Chart", href, link_ref: "/ws/c.png", mime: "application/octet-stream" }),
+    ).toBe(true);
+    expect(opensInBrowser({ title: "notes.md", href, link_ref: null })).toBe(false);
+    expect(opensInBrowser({ title: "sheet.xlsx", href: "https://docs.google.com/x", link_ref: null })).toBe(true);
   });
 
   it("an external link (a Google Doc) has Open only", () => {

@@ -1,6 +1,7 @@
 import type {
   ProjectBoardTask,
   ProjectBoardView,
+  ProjectDelivery,
   ProjectDetail,
   ProjectDirective,
   ProjectLink,
@@ -89,6 +90,22 @@ export function output(over: Partial<ProjectOutputWithDeliveries> = {}): Project
     ...over,
   };
 }
+
+/** A delivery of `out_1` by run `runNo`. */
+export const delivery = (runNo: number | null, at: number, over: Partial<ProjectDelivery> = {}): ProjectDelivery => ({
+  id: `d${runNo}-${at}`,
+  output_id: "out_1",
+  run_id: runNo == null ? null : `run_${runNo}`,
+  run_no: runNo,
+  task_id: null,
+  link_kind: null,
+  link_ref: null,
+  profile: null,
+  label: null,
+  note: null,
+  delivered_at: at,
+  ...over,
+});
 
 export function link(over: Partial<ProjectLink> = {}): ProjectLink {
   return {

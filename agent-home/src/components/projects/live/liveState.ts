@@ -48,6 +48,8 @@ export interface LiveTask {
   /** 1-based position among the run's steps, when the run lists it. */
   stepIndex: number | null;
   stepTotal: number | null;
+  /** The run the card belongs to, when the board says. */
+  runNo?: number | null;
 }
 
 export type LivePrimary =
@@ -160,10 +162,20 @@ export function liveState(
       startedAt: t.started_at,
       stepIndex: stepOf.get(t.id) ?? null,
       stepTotal: stepOf.has(t.id) ? runCards.length : null,
+      runNo: t.run_no ?? null,
     }));
-  const triage = tasks.filter((t) => t.status === "triage").length;
-  // Start already approved this run's cards (Task mode): triage is a queue.
-  const approved = open?.auto_approve === true;
+  const triageTasks = tasks.filter((t) => t.status === "triage");
+  const triage = triageTasks.length;
+  // Triage that is a queue, not a wait for a person: Start already approved
+  // this run's cards (Task mode), or — outside a manual project — the run
+  // moves its own step cards to Ready as the steps before them finish.
+  const queued =
+    open?.auto_approve === true
+      ? triage
+      : project.autonomy !== "manual"
+        ? triageTasks.filter((t) => stepOf.has(t.id)).length
+        : 0;
+  const awaiting = triage - queued;
   const blocked = tasks.filter((t) => t.status === "blocked").length;
   const inlineRunning =
     !!open && open.status === "running" && inputs.inlineActive === true;
@@ -283,17 +295,19 @@ export function liveState(
   if (busy) {
     const next = detail?.awaiting_continue
       ? `review the checkpoint${checkpoint ? ` “${checkpoint}”` : ""}, then continue run ${open.run_no}.`
-      : triage > 0 && approved
-        ? `nothing right now. ${plural(triage, "step")} queued; ${triage === 1 ? "it starts" : "they start"} on ${triage === 1 ? "its" : "their"} own as work frees up.`
-        : triage > 0
-          ? `${plural(triage, "card")} wait${triage === 1 ? "s" : ""} in Triage for your approval.`
+      : awaiting > 0
+        ? `${plural(awaiting, "card")} wait${awaiting === 1 ? "s" : ""} in Triage for your approval.`
+        : queued > 0
+          ? `nothing right now. ${plural(queued, "step")} queued; ${queued === 1 ? "it starts" : "they start"} on ${queued === 1 ? "its" : "their"} own as work frees up.`
           : "nothing right now. You'll be told when the agent needs you.";
     return make("working", next, { kind: "stop_all", runNo: open.run_no }, true);
   }
 
   if (detail?.stalled === true) {
     const next =
-      triage > 0 && !approved
+      // A stalled run moved nothing on its own, so its step cards still
+      // sitting in Triage do need a person — unless Start approved them.
+      triage > 0 && open.auto_approve !== true
         ? `approve ${plural(triage, "card")} waiting in Triage so work can continue.`
         : blocked > 0
           ? `unblock ${plural(blocked, "card")} so work can continue.`

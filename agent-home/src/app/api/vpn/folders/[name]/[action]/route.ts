@@ -1,5 +1,5 @@
 /**
- * POST /api/vpn/folders/{name}/{test|disconnect} — run as the bridged
+ * POST /api/vpn/folders/{name}/{test|disconnect|sync} — run as the bridged
  * principal. A failed test is a 200 whose `status.last_check.ok` is false
  * (and `status.error` set); only bad input / unknown names are HTTP errors.
  */
@@ -16,7 +16,7 @@ export async function POST(_req: Request, { params }: RouteParams): Promise<Next
     return NextResponse.json({ error: "unauthenticated" }, { status: 401 });
   }
   const { name, action } = await params;
-  if (action !== "test" && action !== "disconnect") {
+  if (action !== "test" && action !== "disconnect" && action !== "sync") {
     return NextResponse.json({ error: "not_found" }, { status: 404 });
   }
   try {

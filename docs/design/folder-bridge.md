@@ -16,9 +16,11 @@ rather than a new service — see "Why extend app-mcp" below.
 
 ## What it is not
 
-- Not a file upload/sync feature. The bytes never leave the user's machine
-  except when a specific `readFile`/`searchFiles` MCP call asks for them,
-  and only for files inside a folder the user explicitly approved.
+- Not a file upload/sync feature by default. The bytes never leave the
+  user's machine except when a specific `readFile`/`searchFiles` MCP call
+  asks for them, and only for files inside a folder the user explicitly
+  approved — unless the user turns on **Local copy** for a folder (see
+  [Local copy](#local-copy-browser-folders)).
 - Not always-on. Unlike the UI-introspection bridge (`AppMcpBridge`, mounted
   on every agent-home page), Folder Bridge only exists while the user has
   `/files/bridge` open and has pressed **Connect** — both because
@@ -174,6 +176,64 @@ Approval is two-tier, decided in the browser:
   only honoured because the tool is gated — deployments that leave it ungated
   turn it into an unconditional import.
 
+## Local copy (browser folders)
+
+Each browser folder row on `/files/bridge` has a **Local copy** toggle next to
+**Trusted for import**. With it on, the tab mirrors the folder's structure and
+files onto this Aquarium server, so the agent can keep reading the folder after
+the tab closes. Each Aquarium instance keeps its own copies; nothing is shared
+between boxes, and the VPN is not involved.
+
+- **Live first.** While the tab is connected and the folder's permission is
+  granted, every `folder_bridge_*` tool reads the live folder exactly as before.
+  app-mcp falls back to the copy only when the live folder is unavailable: no
+  tab connected, a hub timeout, or the browser answering `unavailable: true`
+  (folder not in this browser / needs re-approval). Results keep their shapes
+  and add `source: "local-copy"` and `copyAsOf` (when the last completed sync
+  started); `folder_bridge_list_folders` lists the copy as a `kind: "browser"`
+  folder with `copyAsOf`. A copy whose first sync never finished says so.
+- **Imports from a copy** always need approval (`needsApproval` →
+  `folder_bridge_import_file_approved`): trust is a tab-session setting. app-mcp
+  has no Storage key, so it asks Hermes —
+  `POST /api/internal/folder-copies/import` (`hermes_cli/folder_copy_api.py`,
+  app-mcp bearer token + loopback, like the network-folder import) — which
+  opens the file under the copy with `vpn_folders.open_inside` (no symlinks)
+  and stores it with `vpn_folders.store_file`.
+- **Where.** `app-mcp/app_mcp/localcopy.py` keeps
+  `<root>/<sha256(user)[:32]>/<folderId>/{meta.json,files/,.staging/}` with
+  `root` = `$STATE_DIRECTORY/folder-copies` (`/var/lib/app-mcp`, from
+  `deploy/app-mcp-ledger.conf`'s `StateDirectory=app-mcp`) else
+  `$HERMES_HOME/app-mcp/folder-copies`. Hermes finds the same root
+  (`folder_bridge.local_copy_root` in config.yaml overrides it). `meta.json`
+  holds the setting and sync state (label, `intervalHours`, `lastSyncAt`,
+  counts, `lastResult`, `lastError`), so it survives reloads and restarts;
+  browser folder ids are per browser, so a copy belongs to one browser's folder.
+  A copy whose folder this browser no longer has is listed under the folders
+  with a **Delete copy** button.
+- **Catch-up.** Per folder, every `intervalHours` (default 24, 1-720; no
+  box-wide default). Browser folders only catch up while `/files/bridge` is
+  open and connected: on connect and every minute the page asks the server
+  for its copies (`status`) and syncs those that are due; an overdue catch-up
+  starts as soon as the page is opened. Turning the copy on starts the first
+  copy right away; **Sync now** catches up at once.
+- **Delta.** The browser drives the sync over its folder WebSocket
+  (`agent-home/src/lib/folder-bridge/localCopy.ts`): `begin` returns the copy's
+  manifest (path → size + lastModified ms); the tab walks the folder, then
+  sends `remove` (files and folders gone at the source — deletions are
+  mirrored), `mkdirs`, the added/changed files as binary chunk frames (4-byte
+  header length + JSON header + up to 1 MiB; resumable via the server's
+  `received` offset; staged as `.part` then renamed, mtime set from
+  lastModified), and `commit` with the counts the page shows
+  ("+4 added, 1 changed, 0 removed"). It reuses the WebSocket rather than
+  `POST /api/files/import` because that route registers each upload as a
+  Files asset; a copy is a mirror, not a set of imports.
+- **No size limit.** A full disk (or any write error) stops the sync; the
+  error is kept in `meta.json` and shown on the folder ("Sync stopped: …").
+- **Off deletes.** Turning Local copy off (or removing the folder) asks
+  "Turn off local copy?" and deletes the copy; the original files are not
+  touched. The toggles are `data-appmcp-deny="consent"` so the agent cannot
+  flip them through app-mcp.
+
 ## Network folders (office file shares through a VPN)
 
 A user can also add **network folders** on `/files/bridge`: an SMB path
@@ -199,6 +259,16 @@ the VPN login. A VPN entry is only the network connection; `hermes vpn
 migrate-shares [--dry-run]` turns a legacy VPN's own share into a network
 folder and strips the share and routes from the VPN.
 
+Sharing: a folder is private to the person who added it (`private:<user>`)
+unless an owner or admin picks "Everyone on this Aquarium" (`visibility:
+shared`, `can_share` on the list response). A shared folder needs a shared VPN:
+sharing through the caller's own private VPN needs `share_vpn: true`, which
+shares the VPN too; another person's private VPN is refused. Everyone then sees
+the folder in Files → Bridge ("Shared by …") and Files → Browse, and may test
+and sync it; only the person who added it edits, disconnects or removes it.
+Neither login is ever returned. Files an agent imports from it are still
+owned by the folder's owner.
+
 Visibility: while mounted, any agent on the box may read a network folder
 (box-level, like a VPN's own share), so `folder_bridge_list_folders` lists all
 of them (`kind: "network"`, `trusted` = `trusted_for_import`). Agent calls
@@ -213,3 +283,19 @@ hashes it, streams it to Storage under the folder owner's prefix
 (`file_registry.storage_key`), checks the streamed hash matches, and registers
 a `file_assets` row (`surface=agent_home`, `conversation=<folder name>/<path>`)
 owned by the folder's owner. The result has the browser import's shape.
+
+### Local copy (network folders)
+
+Per folder, "Keep a local copy on this server" (`local_copy`, off by default)
+keeps a copy of the share's folders and files on this Aquarium server, caught
+up every `sync_interval_hours` (default 24, 1–720). Each Aquarium box keeps its
+own copy and schedule; nothing is coordinated between boxes.
+
+| Piece | Where / how |
+|---|---|
+| Settings | `local_copy`, `sync_interval_hours` on the `smb-folder` credential (validated in `credential_store.py`). Turning it off, changing the share, or deleting the folder deletes the copy (`sdrop`); the UI asks first. |
+| Copy | root helper `sync` / `sstatus` / `sdrop <folder_slug>`: `rsync` from the mount to `/opt/data/vpn-copies/net-<slug>` with `--delete` (deletions mirrored), `--delay-updates` (a changed file appears only once complete), `--no-links` (symlinks skipped), `--one-file-system`, root-owned `0550/0440` with the mount group. Each run is its own systemd unit (`hermes-vpn-sync-net-<slug>`), so a long first copy isn't bound by helper timeouts. State (synced time, file count, bytes, added/changed/removed, error) is in `/opt/data/vpn-copies/.state/net-<slug>.json`. No size limit; a full disk fails the run and the row shows the error. |
+| Schedule | `vpn_folders.sync_loop` (started with the VPN reconnect loop in `web_server.py`) checks every 60 s. A folder is due when it has never synced or its last sync + interval has passed. It never connects or disconnects a VPN: if the folder's VPN is down it records "Waiting for the VPN …" and tries again 15 min later, as it does after a failed run. `POST /api/vpn/folders/{name}/sync` (Sync now) starts a run immediately. |
+| Progress & next sync | rsync runs with `--info=progress2 --no-inc-recursive`; the helper saves `progress` (`phase`, `percent`, `files_done`, `files_total`) to the state file at most every 2 s. The first copy uses rsync's percentage of bytes; a catch-up uses files checked, because rsync only transfers the changes and its byte percentage stays near 0. `copy.next_sync_at` comes from the same rule as the scheduler (`next_sync_ts`), including the 15 min retry. The `/files/bridge` row shows a progress bar, "Next sync: <date time>", and a source badge: **Live** (mounted or VPN connected), **Local version · as of <time>**, or **Unavailable**. |
+| Agent side | Local copy first: once a sync has finished, app-mcp's list/search/read/metadata tools read the copy (`APP_MCP_NET_COPY_ROOT`, default `/opt/data/vpn-copies`) without connecting the VPN. `live: true` reads the share instead (the agent uses it only when it needs the latest version), and a copy whose first sync hasn't finished is never used. If the share is unreachable, live reads fall back to the copy too. Results from the copy carry `source: "local_copy"`, `copyAsOf` and a note that newer changes on the share are not included; `folder_bridge_list_folders` shows `localCopy`/`copyAsOf`/`copyPath`. Import still reads the share first and falls back to the copy. The `fortinet-vpn` skill tells agents the same rule, including for terminal reads of `copyPath`. |
+| Files → Browse | Same rule for people: `/api/browse/list`, `/file`, `/save` read the copy once a sync has finished (helper `exists`: `synced_at` set and the copy folder present) without connecting the VPN, and the live share otherwise; `source=live` (the page's **Open live folder**) forces the share and `source=copy` refuses an unfinished first sync with 409. Both roots go through `open_dir_inside` / `open_inside`. Responses carry `source` (`copy`/`live`) and the copy's `synced_at`; the page shows "Local copy · last synced …" or "Live network folder", and previews, downloads, save and attach read the side the folder was listed from (a save from the copy adds `copyAsOf`). |

@@ -1716,6 +1716,12 @@ def _detail_sync(project, principal, *, include_address: bool) -> dict:
         pid = project.id
         outputs = projects_db.get_project_outputs(conn, pid)
         deliveries = projects_db.get_output_deliveries(conn, project_id=pid)
+        run_nos = {
+            row[0]: row[1]
+            for row in conn.execute(
+                "SELECT id, run_no FROM project_runs WHERE project_id = ?", (pid,)
+            ).fetchall()
+        }
         members = projects_db.get_project_members(conn, pid)
         profiles = projects_db.get_project_profiles(conn, pid)
         contacts = projects_db.get_project_contacts(conn, pid)
@@ -1723,6 +1729,8 @@ def _detail_sync(project, principal, *, include_address: bool) -> dict:
 
     deliveries_by_output: dict[str, list[dict]] = {}
     for d in deliveries:
+        # Which run produced it, by number, so the page can say "Run 11's …".
+        d = {**d, "run_no": run_nos.get(d.get("run_id") or "")}
         deliveries_by_output.setdefault(d["output_id"], []).append(d)
     outputs_out = [
         {**o, "deliveries": deliveries_by_output.get(o["id"], [])}
@@ -5074,6 +5082,38 @@ def _checkpoint_wait_payload(conn, bconn, project, run: dict, cards: list[dict])
     }
 
 
+def _run_reports(conn, bconn, runs: list[dict], deliveries: list[dict]) -> dict:
+    """``{run id: report}``: what each run did, readable without opening
+    its cards — the notes it delivered outputs with (newest first), else
+    the hand-off summary of its last finished card."""
+    notes: dict[str, list[str]] = {}
+    for d in sorted(deliveries, key=lambda d: d.get("delivered_at") or 0, reverse=True):
+        note = (d.get("note") or "").strip()
+        if d.get("run_id") and note and note not in notes.get(d["run_id"], []):
+            notes.setdefault(d["run_id"], []).append(note)
+    out: dict = {}
+    for run in runs:
+        if run["id"] in notes:
+            out[run["id"]] = {"text": "\n\n".join(notes[run["id"]]), "source": "delivery"}
+            continue
+        done = []
+        for rc in projects_db.get_run_cards(conn, run["id"]):
+            task = kanban_db.get_task(bconn, rc["task_id"])
+            if task is not None and task.status == "done":
+                done.append(task)
+        summaries = kanban_db.latest_summaries(bconn, [t.id for t in done])
+        done = [t for t in done if summaries.get(t.id)]
+        if done:
+            last = max(done, key=lambda t: t.completed_at or 0)
+            out[run["id"]] = {
+                "text": summaries[last.id].strip(),
+                "source": "card",
+                "task_id": last.id,
+                "card_title": last.title,
+            }
+    return out
+
+
 def _run_payload(
     conn, bconn, run: dict, *, principal, project: projects_db.Project
 ) -> dict:
@@ -5187,6 +5227,12 @@ async def list_runs_route(request: Request) -> dict[str, Any]:
             deliveries = projects_db.get_output_deliveries(
                 conn, project_id=project.id
             )
+            try:
+                with _board_conn(project) as bconn:
+                    reports = _run_reports(conn, bconn, runs, deliveries)
+            except Exception:
+                logger.debug("run reports unavailable for %s", project.slug, exc_info=True)
+                reports = {}
         by_run: dict = {}
         for d in deliveries:
             if d.get("run_id"):
@@ -5196,6 +5242,7 @@ async def list_runs_route(request: Request) -> dict[str, Any]:
         for r in runs:
             r["ref"] = short_refs.run_ref(project_ref, r.get("run_no"))
             r["deliveries"] = by_run.get(r["id"], 0)
+            r["report"] = reports.get(r["id"])
             if r.get("started_at"):
                 end = r.get("ended_at") or int(time.time())
                 r["duration_seconds"] = max(0, end - int(r["started_at"]))
@@ -5355,6 +5402,9 @@ async def get_run_route(request: Request, run_no: int) -> dict[str, Any]:
             with _board_conn(project) as bconn:
                 payload = _run_payload(
                     conn, bconn, run, principal=principal, project=project
+                )
+                payload["report"] = _run_reports(conn, bconn, [run], deliveries).get(
+                    run["id"]
                 )
         payload["deliveries"] = deliveries
         return payload

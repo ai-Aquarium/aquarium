@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  parseSyncHours,
   NetworkFolders,
   buildNetworkFolderInput,
   networkFolderFormError,
@@ -58,6 +59,13 @@ function folder(
     share_domain: null,
     trusted_for_import: true,
     mount_path: "/opt/data/vpn-files/net-tender-documents",
+    local_copy: false,
+    sync_interval_hours: 24,
+    copy: null,
+    shared: false,
+    owner_user_id: "alice",
+    owner_name: "Alice",
+    mine: true,
     ...rest,
     status: {
       vpn_state: "connected",
@@ -91,7 +99,7 @@ type Call = { method: string; url: string; body: unknown };
 type Reply = { status?: number; data: unknown };
 
 function mockApi(
-  state: { folders: NetworkFolderView[]; vpns: VpnView[] },
+  state: { folders: NetworkFolderView[]; vpns: VpnView[]; canShare?: boolean },
   handlers: Record<string, (call: Call) => Reply> = {},
 ) {
   const calls: Call[] = [];
@@ -106,7 +114,7 @@ function mockApi(
       let reply: Reply;
       if (handler) reply = handler(call);
       else if (url === "/api/vpn/folders" && method === "GET") {
-        reply = { data: { folders: state.folders } };
+        reply = { data: { folders: state.folders, can_share: state.canShare ?? false } };
       } else if (url === "/api/vpn") reply = { data: { vpns: state.vpns } };
       else reply = { status: 500, data: { detail: `unmocked ${method} ${url}` } };
       return new Response(JSON.stringify(reply.data), {
@@ -142,6 +150,10 @@ describe("helpers", () => {
     share_password: "",
     share_domain: "",
     trusted_for_import: false,
+    local_copy: false,
+    sync_interval_hours: "24",
+    shared: false,
+    share_vpn: false,
   };
 
   it("accepts a file server outside the VPN's routes (Hermes adds its /32)", () => {
@@ -170,8 +182,11 @@ describe("helpers", () => {
       vpn: "Office files",
       share_path: "//fs01/Projects/Tenders",
       trusted_for_import: false,
+      local_copy: false,
+      sync_interval_hours: 24,
       share_username: null,
       share_domain: null,
+      visibility: "private",
     });
     const own = { ...values, share_username: " alice ", share_domain: "OFFICE" };
     expect(buildNetworkFolderInput(own)).toMatchObject({
@@ -182,6 +197,155 @@ describe("helpers", () => {
     expect(buildNetworkFolderInput({ ...own, share_password: "s3cret" })).toMatchObject({
       share_password: "s3cret",
     });
+  });
+});
+
+const COPY: NonNullable<NetworkFolderView["copy"]> = {
+  path: "/opt/data/vpn-copies/net-tender-documents",
+  available: true,
+  state: "idle",
+  synced_at: "2026-11-30T03:00:00Z",
+  next_sync_at: "2026-12-01T03:00:00Z",
+  progress: null,
+  file_count: 1234,
+  bytes: 3.2 * 1024 ** 3,
+  added: 4,
+  changed: 1,
+  removed: 0,
+  error: null,
+  waiting: null,
+};
+
+describe("NetworkFolders local copy", () => {
+  it("shows what the agent reads, the copy stats and the last delta", async () => {
+    mockApi({
+      folders: [
+        folder({ local_copy: true, copy: COPY }),
+        folder({
+          id: "net-hr", name: "HR", local_copy: true, sync_interval_hours: 6,
+          copy: { ...COPY, waiting: "Waiting for the VPN 'Office files' to connect" },
+          status: { vpn_state: "disconnected", mounted: false },
+        }),
+      ],
+      vpns: [vpn()],
+    });
+    render(<NetworkFolders />);
+    const live = (await screen.findByText("Tender documents")).closest("li")!;
+    expect(within(live).getByText("Local copy")).toBeTruthy();
+    expect(within(live).getByText("Sync now")).toBeTruthy();
+    expect(live.querySelector("[data-agent-reads]")!.textContent).toBe("live share");
+    expect(live.textContent).toContain("1,234 files · 3.2 GB · synced");
+    expect(live.textContent).toContain("every 24 h");
+    expect(live.textContent).toContain("+4 added, 1 changed, 0 removed");
+    const down = screen.getByText("HR").closest("li")!;
+    expect(down.querySelector("[data-agent-reads]")!.textContent).toMatch(/^local copy \(synced/);
+    expect(down.textContent).toContain("Waiting for the VPN 'Office files' to connect");
+    expect(down.textContent).toContain("every 6 h");
+  });
+
+  it("badges each folder live or local version and shows the next sync time", async () => {
+    mockApi({
+      folders: [
+        folder({ local_copy: true, copy: COPY }),
+        folder({
+          id: "net-hr", name: "HR", local_copy: true,
+          copy: COPY, status: { vpn_state: "disconnected", mounted: false },
+        }),
+        folder({
+          id: "net-x", name: "Archive",
+          status: { vpn_state: "disconnected", mounted: false },
+        }),
+      ],
+      vpns: [vpn()],
+    });
+    render(<NetworkFolders />);
+    const live = (await screen.findByText("Tender documents")).closest("li")!;
+    const badge = (name: string) =>
+      screen.getByText(name).closest("li")!.querySelector("[data-folder-source]")!;
+    expect(badge("Tender documents").getAttribute("data-folder-source")).toBe("live");
+    expect(badge("Tender documents").textContent).toBe("Live");
+    expect(badge("HR").getAttribute("data-folder-source")).toBe("copy");
+    expect(badge("HR").textContent).toMatch(/^Local version · as of /);
+    expect(badge("Archive").getAttribute("data-folder-source")).toBe("none");
+    expect(live.querySelector("[data-next-sync]")!.textContent).toMatch(
+      /^Next sync: 2026-12-0[12] \d\d:\d\d/,
+    );
+  });
+
+  it("shows % progress for the first copy and for a catch-up", async () => {
+    mockApi({
+      folders: [
+        folder({
+          local_copy: true,
+          copy: {
+            ...COPY, state: "syncing", available: false, next_sync_at: null,
+            progress: { phase: "initial", percent: 42, files_done: 120, files_total: 300 },
+          },
+        }),
+        folder({
+          id: "net-hr", name: "HR", local_copy: true,
+          copy: {
+            ...COPY, state: "syncing", next_sync_at: null,
+            progress: { phase: "delta", percent: 75, files_done: 900, files_total: 1200 },
+          },
+        }),
+      ],
+      vpns: [vpn()],
+    });
+    render(<NetworkFolders />);
+    const first = (await screen.findByText("Tender documents")).closest("li")!;
+    const bar = within(first).getByRole("progressbar");
+    expect(bar.getAttribute("aria-valuenow")).toBe("42");
+    expect(first.textContent).toContain("First copy · 42% · 120 of 300 files");
+    expect(first.querySelector("[data-next-sync]")!.textContent).toBe(
+      "Next sync: after this sync finishes",
+    );
+    const delta = screen.getByText("HR").closest("li")!;
+    expect(within(delta).getByRole("progressbar").getAttribute("aria-valuenow")).toBe("75");
+    expect(delta.textContent).toContain("Catching up · 75% · 900 of 1,200 files checked");
+  });
+
+  it("Sync now posts …/sync and shows the copy catching up", async () => {
+    const calls = mockApi(
+      { folders: [folder({ local_copy: true, copy: COPY })], vpns: [vpn()] },
+      {
+        "POST /api/vpn/folders/Tender%20documents/sync": () => ({
+          data: folder({ local_copy: true, copy: { ...COPY, state: "syncing" } }),
+        }),
+      },
+    );
+    render(<NetworkFolders />);
+    fireEvent.click(await screen.findByText("Sync now"));
+    await screen.findByText(/Catching up · scanning the share/);
+    expect(calls.some((c) => c.method === "POST" && c.url.endsWith("/sync"))).toBe(true);
+  });
+
+  it("turning local copy off asks before deleting the copy", async () => {
+    const calls = mockApi(
+      { folders: [folder({ local_copy: true, copy: COPY })], vpns: [vpn()] },
+      {
+        "PUT /api/vpn/folders/Tender%20documents": () => ({ data: folder() }),
+        "POST /api/vpn/folders/Tender%20documents/test": () => ({ data: folder() }),
+      },
+    );
+    render(<NetworkFolders />);
+    fireEvent.click(await screen.findByText("Edit"));
+    const box = screen.getByLabelText("Keep a local copy on this server") as HTMLInputElement;
+    expect(box.checked).toBe(true);
+    expect((screen.getByLabelText("Catch up every (hours)") as HTMLInputElement).value).toBe("24");
+    fireEvent.click(box);
+    fireEvent.click(screen.getByText("Save & test"));
+    await screen.findByText("Turn off local copy?");
+    expect(calls.some((c) => c.method === "PUT")).toBe(false);
+    fireEvent.click(screen.getByText("Turn off and delete copy"));
+    await waitFor(() => expect(calls.some((c) => c.method === "PUT")).toBe(true));
+    const put = calls.find((c) => c.method === "PUT")!;
+    expect(put.body).toMatchObject({ local_copy: false });
+  });
+
+  it("validates the catch-up interval", () => {
+    expect(parseSyncHours("24")).toBe(24);
+    for (const bad of ["0", "721", "2.5", "", "x"]) expect(parseSyncHours(bad)).toBeNull();
   });
 });
 
@@ -388,6 +552,9 @@ describe("NetworkFolders", () => {
       share_password: "s3cret",
       share_domain: "OFFICE",
       trusted_for_import: true,
+      local_copy: false,
+      sync_interval_hours: 24,
+      visibility: "private",
     });
     // The row appears without a reload, and the form now just closes.
     expect(screen.getByText("Tender documents", { selector: "span" }).closest("li")).toBeTruthy();
@@ -486,5 +653,62 @@ describe("NetworkFolders", () => {
     );
     render(<NetworkFolders />);
     expect(await screen.findByText("Could not load network folders.")).toBeTruthy();
+  });
+});
+
+describe("NetworkFolders sharing", () => {
+  it("shows who shared a folder and offers no Edit or Remove on it", async () => {
+    mockApi({
+      folders: [
+        folder({ shared: true, mine: false, owner_user_id: "leo", owner_name: "Leo Lau" }),
+      ],
+      vpns: [vpn({ visibility: "shared", owner_user_id: "leo" })],
+    });
+    render(<NetworkFolders />);
+    const row = (await screen.findByText("Tender documents", { selector: "span" })).closest("li")!;
+    expect(within(row).getByText("Shared by Leo Lau")).toBeTruthy();
+    expect(within(row).getByText("Test")).toBeTruthy();
+    expect(within(row).queryByText("Edit")).toBeNull();
+    expect(within(row).queryByText("Remove")).toBeNull();
+  });
+
+  it("hides the sharing choice from people who can't share", async () => {
+    mockApi({ folders: [], vpns: [vpn()] });
+    render(<NetworkFolders />);
+    await openAddForm();
+    expect(screen.queryByLabelText("Who can use it")).toBeNull();
+  });
+
+  it("asks to share a private VPN too, then sends share_vpn", async () => {
+    const saved = folder({ shared: true });
+    const calls = mockApi(
+      { folders: [], vpns: [vpn()], canShare: true },
+      {
+        "POST /api/vpn/folders": () => ({ status: 201, data: saved }),
+        "POST /api/vpn/folders/Tender%20documents/test": () => ({ data: saved }),
+      },
+    );
+    render(<NetworkFolders />);
+    await openAddForm();
+    fill("Name shown to the agent", "Tender documents");
+    fill("SMB path", "\\\\fs01.office.local\\Projects\\Tenders");
+    fill("Who can use it", "shared");
+    fireEvent.click(screen.getByText("Save & test"));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/Also share the VPN/);
+    expect(calls.some((c) => c.method === "POST" && c.url === "/api/vpn/folders")).toBe(false);
+    fireEvent.click(screen.getByLabelText("Also share the VPN"));
+    fireEvent.click(screen.getByText("Save & test"));
+    await screen.findByText(/Test OK:/);
+    const post = calls.find((c) => c.method === "POST" && c.url === "/api/vpn/folders")!;
+    expect(post.body).toMatchObject({ visibility: "shared", share_vpn: true });
+    expect(screen.getByText("Shared with everyone")).toBeTruthy();
+  });
+
+  it("needs no VPN tick when the VPN is already shared", async () => {
+    mockApi({ folders: [], vpns: [vpn({ visibility: "shared" })], canShare: true });
+    render(<NetworkFolders />);
+    await openAddForm();
+    fill("Who can use it", "shared");
+    expect(screen.queryByLabelText("Also share the VPN")).toBeNull();
   });
 });

@@ -1,5 +1,5 @@
 /**
- * GET /api/browse/file?place=&path=[&download=1] — a file's bytes, streamed
+ * GET /api/browse/file?place=&path=[&source=][&download=1] — a file's bytes, streamed
  * through the BFF. The bytes come from a share or a workspace nobody vetted,
  * so the same safety headers as `/api/files/:id/content` decide inline vs
  * download and sandbox them.
@@ -19,14 +19,14 @@ export async function GET(req: Request): Promise<Response> {
   if (!(await getPrincipal())) return unauthenticated();
   const sp = new URL(req.url).searchParams;
   const target = placeAndPath(
-    { place: sp.get("place"), path: sp.get("path") },
+    { place: sp.get("place"), path: sp.get("path"), source: sp.get("source") ?? undefined },
     { pathRequired: true },
   );
   if (!target) return badRequest();
   const download = sp.get("download") === "1";
   try {
     const client = await apiClientForRequest();
-    const upstream = await client.browseFile(target.place, target.path);
+    const upstream = await client.browseFile(target.place, target.path, target.source);
     const out = new Headers();
     for (const name of ["content-type", "content-length"]) {
       const value = upstream.headers.get(name);

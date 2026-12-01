@@ -88,6 +88,19 @@ describe("agentTriageCards", () => {
     );
     expect(agentTriageCards(p, b).map((t) => t.id)).toEqual(["t1", "t2", "t3"]);
   });
+
+  it("drops an open run's own step cards, which the run releases itself, unless the project is manual", () => {
+    const b = board(
+      card({ id: "step", status: "triage", created_by: "admin", run_no: 4 }),
+      card({ id: "orphan", status: "triage", created_by: "admin", run_no: 3 }),
+    );
+    const runs = [run({ run_no: 4, status: "running", ended_at: null }), run({ run_no: 3 })];
+    expect(agentTriageCards(project({ runs }), b).map((t) => t.id)).toEqual(["orphan"]);
+    expect(agentTriageCards(project({ runs, autonomy: "manual" }), b).map((t) => t.id)).toEqual([
+      "step",
+      "orphan",
+    ]);
+  });
 });
 
 describe("nextAction priority", () => {
@@ -222,6 +235,28 @@ describe("nextAction priority", () => {
     expect(h.key).toBe("outputs");
     expect(h.primary.intent).toEqual({ kind: "navigate", tab: "outputs" });
     expect(h.headline).toBe("1 delivered output isn't accepted yet");
+  });
+
+  it("(d) names the run that delivered the output", () => {
+    const delivered = (runNo: number, at: number) => ({
+      id: `d${runNo}`, output_id: "out_1", run_id: `r${runNo}`, run_no: runNo, task_id: null,
+      link_kind: null, link_ref: null, profile: null, label: null, note: null, delivered_at: at,
+    });
+    const out = output({ status: "delivered", delivered_at: NOW, deliveries: [delivered(11, NOW - 60)] });
+    const working = project({ runs: [run({ run_no: 12, status: "running" }), run({ run_no: 11 })], outputs: [out] });
+    const item = needsYouItems({ project: working, board: null, readiness: [], playbook: PB, now: NOW })
+      .find((i) => i.key === "outputs")!;
+    expect(item.title).toBe("Run 11's “4 MOUs in docx” isn't accepted yet");
+    expect(item.detail).toBe("Run 12 is making a newer one — you can wait for it.");
+    expect(item.action.label).toBe("Review Run 11's output");
+
+    const replaced = project({
+      runs: [run({ run_no: 12 }), run({ run_no: 11 })],
+      outputs: [{ ...out, deliveries: [delivered(11, NOW - 60), delivered(12, NOW)] }],
+    });
+    const h = hero(replaced);
+    expect(h.headline).toBe("Run 12's “4 MOUs in docx” isn't accepted yet");
+    expect(h.why).toBe("Replaces Run 11's unaccepted output — accepting Run 12's is enough.");
   });
 
   it("(d) prefers the server's rollup when present", () => {

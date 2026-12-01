@@ -523,7 +523,7 @@ PY
 aq_install_vpn_support() {  # APP: VPN client, SMB mount support, the root VPN helper + sudoers
   local app=$1 extra
   extra="linux-modules-extra-$(uname -r)"
-  apt-get install -y -q openfortivpn cifs-utils
+  apt-get install -y -q openfortivpn cifs-utils rsync
   if apt-cache show "$extra" >/dev/null 2>&1; then
     apt-get install -y -q "$extra"
   else

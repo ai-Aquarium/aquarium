@@ -87,7 +87,7 @@ const RUN = (over: Partial<ProjectRun> = {}): ProjectRun =>
   }) as ProjectRun;
 
 describe("LiveStatusBar (SSR)", () => {
-  it("working with two concurrent tasks: two rows, steps, Stop on each, Stop all", () => {
+  it("working with two concurrent tasks: run badge, two run-named rows, steps, Stop run N", () => {
     const html = renderToStaticMarkup(
       <LiveStatusBar
         project={PROJECT()}
@@ -98,18 +98,20 @@ describe("LiveStatusBar (SSR)", () => {
     expect(html).toContain('data-component="LiveStatusBar"');
     expect(html).toContain('data-state="working"');
     expect(html).toContain("sticky top-0 z-30");
-    expect(html).toContain('data-dot="pulse"');
-    expect(html).toContain("Working");
+    expect(html).toMatch(/data-component="RunBadge" data-run="3" data-tone="live"/);
+    expect(html).toContain("Working now");
     // Clock-dependent text waits for hydration (React #418).
-    expect(html).toContain("Run 3 · 2 tasks running</span>");
+    expect(html).toContain(">2 tasks running</span>");
     expect(html).not.toContain("min ago");
     expect(html).toContain("<b>1 of 3</b> steps done");
     expect(html.match(/data-component="LiveTaskRow"/g)).toHaveLength(2);
     expect(html).toContain("Draft MOU · Mr Chan");
-    expect(html).toContain("step 2 of 3 · worker on default</div>");
+    expect(html).toContain("Run 3</b> · step 2 of 3 · worker on default</div>");
+    expect(html.match(/data-component="RowRun"/g)).toHaveLength(2);
     expect(html).toContain('href="/projects/mou/cards/t1"');
     expect(html.match(/■ Stop</g)).toHaveLength(2);
-    expect(html).toContain("■ Stop all");
+    expect(html).toContain("■ Stop run 3");
+    expect(html).not.toContain("Stop all");
     expect(html).toContain("md:grid-cols-2");
     expect(html).toContain("Next for you:");
     // No reasoning yet: the row says so instead of an empty box.
@@ -126,9 +128,10 @@ describe("LiveStatusBar (SSR)", () => {
     );
     expect(html).toContain('data-state="stalled"');
     expect(html).toContain("Stalled");
-    expect(html).toContain("Run 3 · nothing is running");
+    expect(html).toMatch(/data-component="RunBadge" data-run="3" data-tone="danger"/);
+    expect(html).toContain(">nothing is running</span>");
     expect(html).toContain("■ Close run 3");
-    expect(html).not.toContain("■ Stop all");
+    expect(html).not.toContain("■ Stop run");
     expect(html).toContain("approve 1 card waiting in Triage");
     expect(html).not.toContain('data-component="LiveTaskRow"');
   });

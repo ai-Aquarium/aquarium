@@ -16,6 +16,7 @@ import {
 import { parkedText } from "@/components/projects/live/liveState";
 import { unwrapRunEnvelope } from "@/components/projects/envelopes";
 import { useRunLive } from "@/components/projects/useRunLive";
+import { RunReport } from "@/components/projects/execution/RunReport";
 import { useRunActivity } from "@/components/projects/useRunActivity";
 import { LiveActivity } from "@/components/chat/LiveActivity";
 import { BusyRegion } from "@/components/ui/BusyRegion";
@@ -570,6 +571,7 @@ export function RunView({
                     />
                     <div>
                       <ActionButton
+                        data-appmcp-hint="Re-run the waiting card with my answer"
                         busy={waitAction.busy}
                         pendingLabel="Re-running…"
                         onClick={() => answerWait(nextAction.answerTaskId!)}
@@ -585,6 +587,7 @@ export function RunView({
                 ) : null}
                 {nextAction.href ? (
                   <Link
+                    data-appmcp-hint="Open the card that needs me"
                     href={nextAction.href}
                     className={`mt-2 inline-flex w-fit items-center rounded-lg px-3 py-1.5 text-xs font-medium ${
                       nextAction.tone === "action"
@@ -606,6 +609,7 @@ export function RunView({
                       {nextAction.heldCards.map((c) => (
                         <li key={c.task_id}>
                           <Link
+                            data-appmcp-hint="Open this card"
                             href={`/projects/${encodeURIComponent(slug)}/cards/${encodeURIComponent(c.task_id)}`}
                             className="underline"
                           >
@@ -643,6 +647,7 @@ export function RunView({
             {run.error ? (
               <p className="mt-1 text-sm text-[var(--color-danger)]">{run.error}</p>
             ) : null}
+            <RunReport report={run.report} />
             {run.score_user != null || run.score_self != null ? (
               <p className="mt-2 text-xs text-[var(--color-muted)]">
                 score:

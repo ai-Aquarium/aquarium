@@ -7,6 +7,7 @@ faked at ``vpn.run_helper``; its real folder commands are covered in
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timezone
 import hashlib
 import os
 from pathlib import Path
@@ -31,6 +32,7 @@ from hermes_cli.dashboard_auth.token_auth import token_auth_middleware
 
 OWNER = Principal(user_id="owner", display="Owner", role="owner")
 ALICE = Principal(user_id="alice", display="Alice", role="member")
+ADMIN = Principal(user_id="leo", display="Leo", role="admin")
 BOB = Principal(user_id="bob", display="Bob", role="member")
 VPN_PAYLOAD = {
     "host": "vpn.example.com",
@@ -49,8 +51,15 @@ VIEW_KEYS = {
     "has_share_password",
     "share_domain",
     "trusted_for_import",
+    "local_copy",
+    "sync_interval_hours",
+    "copy",
     "mount_path",
     "status",
+    "shared",
+    "owner_user_id",
+    "owner_name",
+    "mine",
 }
 
 
@@ -66,6 +75,15 @@ def file_store(tmp_path, monkeypatch):
     return store
 
 
+def _ts(text):
+    return datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
+
+
+def _iso_ago(seconds):
+    then = datetime.now(timezone.utc).timestamp() - seconds
+    return datetime.fromtimestamp(then, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 class FakeHelper:
     def __init__(self) -> None:
         self.calls: List[tuple] = []
@@ -74,6 +92,7 @@ class FakeHelper:
         self.up_state = "connected"
         self.up_error = None
         self.mount_error = None
+        self.copies: Dict[str, Dict[str, Any]] = {}
 
     def __call__(self, command, slug, *, spec=None):
         self.calls.append((command, slug, spec))
@@ -124,7 +143,25 @@ class FakeHelper:
                 "message": "File server reachable, 7 files listed.",
             }
             return doc
+        if command == "sync":
+            if not self.folders.get(slug, {}).get("mounted"):
+                raise vpn.VpnError("Network folder is not mounted")
+            doc = self.copies.setdefault(slug, {"exists": False})
+            doc.update(state="syncing")
+            return {"folder_slug": slug, **doc}
+        if command == "sstatus":
+            return {"folder_slug": slug, "state": "idle", "exists": False,
+                    **self.copies.get(slug, {})}
+        if command == "sdrop":
+            return {"folder_slug": slug, "dropped": self.copies.pop(slug, None) is not None}
         raise AssertionError(command)
+
+    def finish_sync(self, slug, synced_at=None, **extra):
+        if synced_at is None:
+            synced_at = _iso_ago(3600)
+        self.copies[slug] = {"state": "idle", "exists": True, "synced_at": synced_at,
+                             "file_count": 3, "bytes": 14, "added": 3, "changed": 0,
+                             "removed": 0, "error": None, **extra}
 
     def commands(self):
         return [c[0] for c in self.calls]
@@ -342,7 +379,7 @@ def test_vpn_must_be_readable_by_caller(client, file_store, helper):
 def test_other_users_get_404(client, file_store, helper):
     make_folder(client, file_store)
     client.holder["principal"] = BOB
-    assert client.get("/api/vpn/folders").json() == {"folders": []}
+    assert client.get("/api/vpn/folders").json()["folders"] == []
     name = "Tender documents"
     assert client.put(f"/api/vpn/folders/{name}", json=folder_body()).status_code == 404
     assert client.delete(f"/api/vpn/folders/{name}").status_code == 404
@@ -350,7 +387,102 @@ def test_other_users_get_404(client, file_store, helper):
     assert client.post(f"/api/vpn/folders/{name}/disconnect").status_code == 404
     # the owner of the box sees the entry in the store, but not in the Bridge API
     client.holder["principal"] = OWNER
-    assert client.get("/api/vpn/folders").json() == {"folders": []}
+    assert client.get("/api/vpn/folders").json()["folders"] == []
+
+
+def _shared_folder(client, file_store, *, share_vpn=False, vpn_visibility="shared"):
+    put_vpn(file_store, ADMIN, visibility=vpn_visibility)
+    client.holder["principal"] = ADMIN
+    body = folder_body(visibility="shared")
+    if share_vpn:
+        body["share_vpn"] = True
+    return client.post("/api/vpn/folders", json=body)
+
+
+def test_admin_shares_a_folder_with_everyone(client, file_store, helper):
+    r = _shared_folder(client, file_store)
+    assert r.status_code == 201, r.text
+    view = r.json()
+    assert view["shared"] is True and view["mine"] is True
+    assert view["owner_user_id"] == "leo"
+    stored = run(file_store.get(ADMIN, "fortinet", "Tender documents"))
+    assert stored.visibility == "shared"
+    assert client.get("/api/vpn/folders").json()["can_share"] is True
+    for other in (OWNER, BOB):
+        client.holder["principal"] = other
+        r = client.get("/api/vpn/folders")
+        assert r.json()["can_share"] is (other is OWNER)
+        [seen] = r.json()["folders"]
+        assert "s3cret" not in r.text
+        assert seen["name"] == "Tender documents" and seen["mine"] is False
+        assert seen["shared"] is True and seen["owner_name"] == "leo"
+
+
+def test_others_test_and_sync_a_shared_folder_but_cannot_change_it(client, file_store, helper):
+    assert _shared_folder(client, file_store).status_code == 201
+    client.put("/api/vpn/folders/Tender documents",
+               json=folder_body(visibility="shared", local_copy=True))
+    client.holder["principal"] = BOB
+    name = "Tender documents"
+    r = client.post(f"/api/vpn/folders/{name}/test")
+    assert r.status_code == 200 and r.json()["status"]["mounted"] is True
+    assert r.json()["mine"] is False
+    assert client.post(f"/api/vpn/folders/{name}/sync").status_code == 200
+    assert client.put(f"/api/vpn/folders/{name}", json=folder_body()).status_code == 404
+    assert client.delete(f"/api/vpn/folders/{name}").status_code == 404
+    assert client.post(f"/api/vpn/folders/{name}/disconnect").status_code == 404
+    assert run(file_store.get(ADMIN, "fortinet", name)).visibility == "shared"
+
+
+def test_own_folder_wins_over_a_shared_one_with_the_same_name(client, file_store, helper):
+    assert _shared_folder(client, file_store).status_code == 201
+    client.holder["principal"] = BOB
+    put_vpn(file_store, BOB, name="Bob VPN")
+    r = client.post("/api/vpn/folders", json=folder_body(vpn="Bob VPN"))
+    assert r.status_code == 201, r.text
+    folders = client.get("/api/vpn/folders").json()["folders"]
+    assert [(f["owner_user_id"], f["mine"]) for f in folders] == [("bob", True), ("leo", False)]
+    r = client.post("/api/vpn/folders/Tender documents/test")
+    assert r.json()["owner_user_id"] == "bob"
+
+
+def test_members_cannot_share(client, file_store, helper):
+    put_vpn(file_store, ALICE, visibility="shared")
+    r = client.post("/api/vpn/folders", json=folder_body(visibility="shared"))
+    assert r.status_code == 400 and "owner or an admin" in r.json()["detail"]
+    r = client.post("/api/vpn/folders", json=folder_body(visibility="everyone"))
+    assert r.status_code == 400 and "visibility" in r.json()["detail"]
+
+
+def test_sharing_needs_a_shared_vpn_or_share_vpn(client, file_store, helper):
+    r = _shared_folder(client, file_store, vpn_visibility="private:leo")
+    assert r.status_code == 400 and "share it too" in r.json()["detail"]
+    r = client.post("/api/vpn/folders",
+                    json={**folder_body(visibility="shared"), "share_vpn": True})
+    assert r.status_code == 201, r.text
+    vpn_cred = run(file_store.get(ADMIN, "fortinet", "Office files"))
+    assert vpn_cred.visibility == "shared"
+    assert vpn_cred.payload["password"] == "s3cret-vpn"
+
+
+def test_cannot_share_through_someone_elses_private_vpn(client, file_store, helper):
+    put_vpn(file_store, BOB, name="Bob private", visibility="private:bob")
+    client.holder["principal"] = OWNER
+    r = client.post("/api/vpn/folders",
+                    json={**folder_body(vpn="Bob private", visibility="shared"), "share_vpn": True})
+    assert r.status_code == 400 and "ask its owner" in r.json()["detail"]
+    assert run(file_store.get(BOB, "fortinet", "Bob private")).visibility == "private:bob"
+
+
+def test_edit_keeps_sharing_unless_changed(client, file_store, helper):
+    assert _shared_folder(client, file_store).status_code == 201
+    name = "Tender documents"
+    r = client.put(f"/api/vpn/folders/{name}", json=folder_body(trusted_for_import=False))
+    assert r.status_code == 200 and r.json()["shared"] is True
+    r = client.put(f"/api/vpn/folders/{name}", json=folder_body(visibility="private"))
+    assert r.status_code == 200 and r.json()["shared"] is False
+    client.holder["principal"] = BOB
+    assert client.get("/api/vpn/folders").json()["folders"] == []
 
 
 def test_edit_keeps_password_and_rename_keeps_id(client, file_store, helper):
@@ -512,7 +644,7 @@ def test_disconnect_and_delete_unmount(client, file_store, helper):
     r = client.delete("/api/vpn/folders/Tender documents")
     assert r.status_code == 200 and r.json() == {"ok": True}
     assert ("umount", "tender-documents", None) in helper.calls
-    assert client.get("/api/vpn/folders").json() == {"folders": []}
+    assert client.get("/api/vpn/folders").json()["folders"] == []
 
 
 def test_generic_delete_of_folder_unmounts(client, file_store, helper):
@@ -521,7 +653,7 @@ def test_generic_delete_of_folder_unmounts(client, file_store, helper):
     assert (
         client.delete("/api/credentials/fortinet/Tender documents").status_code == 200
     )
-    assert helper.calls[-1][:2] == ("umount", "tender-documents")
+    assert ("umount", "tender-documents") in [c[:2] for c in helper.calls[-2:]]
 
 
 def test_deleted_vpn_shows_in_folder_view(client, file_store, helper):
@@ -855,3 +987,149 @@ def test_internal_import_route(internal, file_store, helper, monkeypatch):
         headers=AUTH,
     )
     assert r.status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# Local copy
+# ---------------------------------------------------------------------------
+
+
+
+
+def test_local_copy_settings_default_and_validate(client, file_store, helper):
+    view = make_folder(client, file_store)
+    assert view["local_copy"] is False and view["sync_interval_hours"] == 24
+    assert view["copy"] is None
+    for bad in ({"local_copy": "yes"}, {"sync_interval_hours": 0},
+                {"sync_interval_hours": 721}, {"sync_interval_hours": 2.5},
+                {"sync_interval_hours": True}):
+        r = client.put("/api/vpn/folders/Tender documents", json=bad)
+        assert r.status_code == 400, (bad, r.text)
+    with pytest.raises(CredentialError):
+        validate_payload("smb-folder", {"vpn": "Office files", "share_path": "//fs/x",
+                                        "sync_interval_hours": 0})
+
+
+def test_turning_local_copy_on_syncs_without_touching_the_vpn(client, file_store, helper):
+    make_folder(client, file_store)
+    helper.calls.clear()
+    r = client.put("/api/vpn/folders/Tender documents",
+                   json={"local_copy": True, "sync_interval_hours": 6})
+    assert r.status_code == 200, r.text
+    view = r.json()
+    assert view["local_copy"] is True and view["sync_interval_hours"] == 6
+    assert view["copy"]["waiting"].startswith("Waiting for the VPN")
+    assert "up" not in helper.commands() and "sync" not in helper.commands()
+
+    helper.vpns[vpn.slug_for(run(vpn.find_vpn(ALICE, "Office files")))] = "connected"
+    view = client.post("/api/vpn/folders/Tender documents/sync").json()
+    assert "up" not in helper.commands() and "sync" in helper.commands()
+    assert view["copy"]["state"] == "syncing" and view["copy"]["waiting"] is None
+    slug = view["id"].removeprefix("net-")
+    helper.finish_sync(slug)
+    view = client.get("/api/vpn/folders").json()["folders"][0]
+    assert view["copy"]["available"] is True and view["copy"]["file_count"] == 3
+    assert view["copy"]["path"] == f"/opt/data/vpn-copies/net-{slug}"
+    assert _ts(view["copy"]["next_sync_at"]) - _ts(view["copy"]["synced_at"]) == 6 * 3600
+
+
+def test_sync_now_needs_local_copy(client, file_store, helper):
+    make_folder(client, file_store)
+    r = client.post("/api/vpn/folders/Tender documents/sync")
+    assert r.status_code == 400 and "local copy" in r.text
+
+
+def test_turning_off_or_changing_share_or_deleting_drops_the_copy(client, file_store, helper):
+    make_folder(client, file_store, local_copy=True)
+    slug = client.get("/api/vpn/folders").json()["folders"][0]["id"].removeprefix("net-")
+    helper.finish_sync(slug)
+    client.put("/api/vpn/folders/Tender documents", json={"sync_interval_hours": 48})
+    assert slug in helper.copies  # interval change keeps the copy
+    client.put("/api/vpn/folders/Tender documents", json={"share_path": "//fs02/other"})
+    assert slug not in helper.copies
+    helper.finish_sync(slug)
+    view = client.put("/api/vpn/folders/Tender documents", json={"local_copy": False}).json()
+    assert slug not in helper.copies and view["copy"] is None
+    client.put("/api/vpn/folders/Tender documents", json={"local_copy": True})
+    helper.finish_sync(slug)
+    client.delete("/api/vpn/folders/Tender documents")
+    assert slug not in helper.copies
+
+
+def test_sync_due_schedule():
+    cred = type("C", (), {"payload": {"local_copy": True, "sync_interval_hours": 24}})()
+    now = _ts("2026-11-30T12:00:00Z")
+    due = vpn_folders.sync_due
+    assert due(cred, {}, {}, now)  # never synced
+    assert not due(cred, {"state": "syncing"}, {}, now)
+    assert not due(cred, {"synced_at": "2026-11-30T00:00:00Z"}, {}, now)
+    assert due(cred, {"synced_at": "2026-11-29T11:00:00Z"}, {}, now)
+    # a failed / waiting attempt is retried every 15 minutes, not every tick
+    entry = {"copy_attempt": "2026-11-30T11:50:00Z"}
+    assert not due(cred, {"synced_at": "2026-11-29T11:00:00Z"}, entry, now)
+    assert due(cred, {}, {"copy_attempt": "2026-11-30T11:40:00Z"}, now)
+    off = type("C", (), {"payload": {"local_copy": False}})()
+    assert not due(off, {}, {}, now)
+
+
+def test_next_sync_time_follows_the_schedule():
+    cred = type("C", (), {"payload": {"local_copy": True, "sync_interval_hours": 24}})()
+    nxt = vpn_folders.next_sync_ts
+    assert nxt(cred, {}, {}) == 0.0  # never synced: next tick
+    assert nxt(cred, {"state": "syncing"}, {}) is None
+    synced = {"synced_at": "2026-11-30T00:00:00Z"}
+    assert nxt(cred, synced, {}) == _ts("2026-12-01T00:00:00Z")
+    failed = {"copy_attempt": "2026-12-01T00:05:00Z"}
+    assert nxt(cred, synced, failed) == _ts("2026-12-01T00:20:00Z")
+
+
+def test_copy_view_shows_progress_only_while_syncing():
+    cred = type("C", (), {"payload": {"local_copy": True, "sync_interval_hours": 24}})()
+    progress = {"phase": "delta", "percent": 75, "files_done": 75, "files_total": 100}
+    view = vpn_folders.copy_view(cred, "x", {"state": "syncing", "progress": progress}, {})
+    assert view["progress"] == progress and view["next_sync_at"] is None
+    odd = {"phase": "?", "percent": 250, "files_done": True, "files_total": -1}
+    assert vpn_folders.copy_view(cred, "x", {"state": "syncing", "progress": odd}, {})[
+        "progress"] == {"phase": "initial", "percent": 100, "files_done": None,
+                        "files_total": None}
+    idle = vpn_folders.copy_view(cred, "x", {"state": "idle", "progress": progress}, {})
+    assert idle["progress"] is None and idle["next_sync_at"]
+
+
+def test_sync_tick_only_syncs_due_folders_on_connected_vpns(file_store, helper):
+    put_vpn(file_store, ALICE)
+    due = _folder(file_store, "Due", local_copy=True, sync_interval_hours=24)
+    fresh = _folder(file_store, "Fresh", local_copy=True, sync_interval_hours=24)
+    _folder(file_store, "Off")
+    due_slug, fresh_slug = (vpn_folders.folder_slug_for(c) for c in (due, fresh))
+    now = datetime.now(timezone.utc).timestamp()
+    fresh_at = datetime.fromtimestamp(now - 3600, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    helper.finish_sync(fresh_slug, synced_at=fresh_at)
+    assert run(vpn_folders.sync_tick(now=now)) == []  # VPN down: wait, don't connect
+    assert "up" not in helper.commands()
+    assert "Waiting for the VPN" in vpn_folders._entry(due_slug)["copy_waiting"]
+    helper.vpns[vpn.slug_for(run(vpn.find_vpn(ALICE, "Office files")))] = "connected"
+    assert run(vpn_folders.sync_tick(now=now)) == []  # retry backoff
+    assert run(vpn_folders.sync_tick(now=now + 16 * 60)) == [due_slug]
+    assert helper.copies[due_slug]["state"] == "syncing"
+    assert run(vpn_folders.sync_tick(now=now + 32 * 60)) == []  # still running
+
+
+def test_agent_import_falls_back_to_the_copy(file_store, helper, tmp_path, monkeypatch):
+    monkeypatch.setattr(vpn_folders, "COPY_ROOT", str(tmp_path / "vpn-copies"))
+    put_vpn(file_store, ALICE)
+    cred = _folder(file_store, "Copied", local_copy=True, trusted_for_import=True)
+    slug = vpn_folders.folder_slug_for(cred)
+    helper.finish_sync(slug)
+    synced_at = helper.copies[slug]["synced_at"]
+    copy = Path(vpn_folders.copy_path(slug))
+    copy.mkdir(parents=True)
+    (copy / "q.txt").write_bytes(b"quarterly")
+    helper.up_state = "error"  # the share is unreachable
+    fid = vpn_folders.folder_id(slug)
+    view = run(vpn_folders.internal_view(cred))
+    assert view["copy"] == {"path": str(copy), "synced_at": synced_at}
+    storage, registry = FakeStorage(), FakeRegistry()
+    result = run(vpn_folders.import_file(fid, "q.txt", approved=False,
+                                         storage=storage, registry=registry))
+    assert result["ok"] is True and result["copyAsOf"] == synced_at, result

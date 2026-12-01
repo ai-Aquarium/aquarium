@@ -300,12 +300,21 @@ describe("lastLines / progressSegments", () => {
 
   it("calls triage cards of a run Start approved a queue, not a wait for approval", () => {
     const board = BOARD(CARD({ id: "t1" }), CARD({ id: "d", status: "triage" }));
-    const asks = liveState(PROJECT(), board, { run: RUN() });
+    const asks = liveState(PROJECT({ autonomy: "manual" }), board, { run: RUN() });
     expect(asks.nextForYou).toMatch(/wait.* in Triage for your approval/);
     const approved = liveState(PROJECT({ runs: [BRIEF({ auto_approve: true })] }), board, { run: RUN() });
     expect(approved.kind).toBe("working");
     expect(approved.nextForYou).toMatch(/nothing right now\. 1 step queued/);
     expect(approved.nextForYou).not.toMatch(/approval/);
+  });
+
+  it("calls a supervised run's own step cards in Triage a queue, but not the agent's new cards", () => {
+    const board = BOARD(CARD({ id: "t1" }), CARD({ id: "d", status: "triage" }));
+    const queued = liveState(PROJECT({ autonomy: "supervised" }), board, { run: RUN() });
+    expect(queued.nextForYou).toMatch(/nothing right now\. 1 step queued/);
+    const extra = BOARD(CARD({ id: "t1" }), CARD({ id: "d", status: "triage" }), CARD({ id: "new", status: "triage" }));
+    const asks = liveState(PROJECT({ autonomy: "supervised" }), extra, { run: RUN() });
+    expect(asks.nextForYou).toBe("1 card waits in Triage for your approval.");
   });
 
   it("never asks to approve the queue of a stalled auto-approved run", () => {

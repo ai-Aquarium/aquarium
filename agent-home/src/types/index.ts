@@ -1532,7 +1532,51 @@ export interface NetworkFolderView {
   share_domain: string | null;
   trusted_for_import: boolean;
   mount_path: string;
+  /** Keep a copy of the share on this Aquarium server, caught up every
+   *  `sync_interval_hours`; agents read it while the share is unreachable. */
+  local_copy: boolean;
+  sync_interval_hours: number;
+  copy: NetworkFolderCopy | null;
   status: NetworkFolderStatus;
+  /** Shared with everyone on this Aquarium (only the owner can edit it). */
+  shared: boolean;
+  owner_user_id: string;
+  owner_name: string;
+  /** The caller added this folder (Edit / Disconnect / Remove are theirs). */
+  mine: boolean;
+}
+
+/**
+ * A running local-copy sync. `initial` = the first copy (percent of bytes
+ * copied); `delta` = a catch-up (percent of files checked). `percent` is
+ * null while rsync is still listing the share.
+ */
+export interface NetworkFolderSyncProgress {
+  phase: "initial" | "delta";
+  percent: number | null;
+  files_done: number | null;
+  files_total: number | null;
+}
+
+/** A network folder's local copy (null while `local_copy` is off). */
+export interface NetworkFolderCopy {
+  path: string;
+  /** A finished sync exists, so agents can fall back to it. */
+  available: boolean;
+  state: "idle" | "syncing" | "error";
+  synced_at: string | null;
+  /** When the scheduler next catches the copy up; null while a sync runs. */
+  next_sync_at: string | null;
+  /** How far the running sync is; null when no sync is running. */
+  progress: NetworkFolderSyncProgress | null;
+  file_count: number | null;
+  bytes: number | null;
+  added: number | null;
+  changed: number | null;
+  removed: number | null;
+  error: string | null;
+  /** Why the next sync is on hold, e.g. waiting for the VPN. */
+  waiting: string | null;
 }
 
 /** Body of POST /api/vpn/folders and PUT /api/vpn/folders/{name}. On PUT an
@@ -1545,6 +1589,12 @@ export interface NetworkFolderInput {
   share_password?: string;
   share_domain?: string | null;
   trusted_for_import?: boolean;
+  local_copy?: boolean;
+  sync_interval_hours?: number;
+  /** "shared" needs an owner/admin and a shared VPN; omitted keeps it. */
+  visibility?: "private" | "shared";
+  /** With "shared": also share the caller's private VPN. */
+  share_vpn?: boolean;
 }
 
 /**
@@ -2412,6 +2462,8 @@ export interface ProjectDelivery {
   id: string;
   output_id: string;
   run_id: string | null;
+  /** The producing run's number (detail read); absent on older servers. */
+  run_no?: number | null;
   task_id: string | null;
   link_kind: string | null;
   link_ref: string | null;
@@ -2475,6 +2527,15 @@ export interface ProjectLink {
 }
 
 /** The last N runs as one-line rows. */
+/** What a run did, readable without opening its cards: the note its
+ * output was delivered with, else its last finished card's summary. */
+export interface ProjectRunReport {
+  text: string;
+  source: "delivery" | "card";
+  task_id?: string;
+  card_title?: string | null;
+}
+
 export interface ProjectRunBrief {
   run_no: number;
   /** `P12-R3` — the project's ref plus `run_no`. */
@@ -2487,6 +2548,7 @@ export interface ProjectRunBrief {
   outcome: string | null;
   /** The run's own short write-up, once it ends. */
   summary?: string | null;
+  report?: ProjectRunReport | null;
   error?: string | null;
   score_user: number | null;
   /** The playbook version the run executed (the list returns full rows). */
@@ -2625,6 +2687,7 @@ export interface ProjectRun {
   trace_id: string | null;
   outcome: string | null;
   summary: string | null;
+  report?: ProjectRunReport | null;
   retro: string | null;
   retro_at: number | null;
   score_self: number | null;
@@ -4374,6 +4437,20 @@ export interface GoogleClientSaveResult {
 
 // -- Files → Browse ---------------------------------------------------------
 
+/** Which side of a network folder Browse reads: `auto` = its local copy once
+ *  a sync has finished, else the live share; `live` / `copy` force one. */
+export type BrowseSource = "auto" | "live" | "copy";
+
+/** A network folder's local copy as Browse shows it (never its path). */
+export interface BrowseCopy {
+  /** A sync has finished, so Browse reads the copy by default. */
+  available: boolean;
+  state: "idle" | "syncing" | "error";
+  /** When the last finished sync started; null until one has finished. */
+  synced_at: string | null;
+  progress: NetworkFolderSyncProgress | null;
+}
+
 /** A server-side place the caller may browse (`/api/browse/places`). */
 export interface BrowsePlace {
   /** `net-<slug>` for a network folder, `workspace` for the caller's own. */
@@ -4386,6 +4463,8 @@ export interface BrowsePlace {
   trusted_for_import?: boolean;
   mounted?: boolean;
   error?: string | null;
+  /** Null/absent while the folder keeps no local copy. */
+  copy?: BrowseCopy | null;
 }
 
 /** One entry of a folder listing; `path` is relative to the place. */
@@ -4402,6 +4481,9 @@ export interface BrowseListing {
   path: string;
   entries: BrowseEntry[];
   truncated: boolean;
+  /** Where this listing was read: the workspace, the live share or its local copy. */
+  source?: "workspace" | "live" | "copy";
+  copy?: BrowseCopy | null;
 }
 
 /** `POST /api/browse/save` — the file copied into the caller's Files. */

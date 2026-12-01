@@ -46,6 +46,7 @@ import websockets
 from mcp.server.fastmcp import FastMCP
 from mcp.server.lowlevel.server import request_ctx
 
+from . import localcopy as lc
 from . import netfolders as nf
 from .guard import is_user_only, looks_destructive, looks_sensitive
 from .help import help_for
@@ -69,6 +70,9 @@ hub = Hub(timeout=COMMAND_TIMEOUT)
 folder_hub = Hub(timeout=FOLDER_COMMAND_TIMEOUT)
 mcp = FastMCP("app", host="127.0.0.1", port=MCP_PORT)
 hermes = nf.HermesClient()
+copies = lc.CopyStore(lc.copy_root())
+# Local-copy sync chunks are up to 1 MiB of file bytes plus a small header.
+WS_MAX_MESSAGE = 4 * 1024 * 1024
 ledger = CoverageLedger(ledger_path())
 
 SAFE_ACTIONS = {"click", "type", "select", "focus", "read", "scroll", "navigate", "snapshot"}
@@ -131,12 +135,19 @@ async def _ws_handler(conn: websockets.ServerConnection) -> None:
     log.info("app-mcp: session attached (path=%s user=%s)", parsed.path, user)
     try:
         async for raw in conn:
+            if isinstance(raw, bytes):
+                if target is folder_hub:
+                    await _copy_chunk(conn, user, raw)
+                continue
             try:
                 msg = json.loads(raw)
             except (TypeError, ValueError):
                 continue
             kind = msg.get("type")
-            if kind == "state":
+            if kind == "copy" and target is folder_hub:
+                reply = await asyncio.to_thread(copies.handle, user, msg)
+                await conn.send(json.dumps({"type": "copyResult", "id": msg.get("id"), **reply}))
+            elif kind == "state":
                 target.update_state(conn, msg.get("path"), msg.get("element"))
             elif kind == "progress":
                 target.note_progress(conn, msg.get("id"), msg.get("sent"), msg.get("total"))
@@ -145,6 +156,11 @@ async def _ws_handler(conn: websockets.ServerConnection) -> None:
     finally:
         target.detach(conn)
         log.info("app-mcp: session detached (path=%s user=%s)", parsed.path, user)
+
+
+async def _copy_chunk(conn: Any, user: str, frame: bytes) -> None:
+    msg_id, reply = await asyncio.to_thread(copies.handle_chunk, user, frame)
+    await conn.send(json.dumps({"type": "copyResult", "id": msg_id, **reply}))
 
 
 # ---------------------------------------------------------------------------
@@ -403,13 +419,54 @@ NOT_CONNECTED_HINT = (
 
 
 async def _folder_command(command: dict[str, Any]) -> dict[str, Any]:
+    result = await _folder_command_raw(command)
+    return _public(result)
+
+
+def _public(result: dict[str, Any]) -> dict[str, Any]:
+    """Drop the internal `unavailable` marker before a result reaches the agent."""
+    return {k: v for k, v in result.items() if k != "unavailable"}
+
+
+async def _folder_command_raw(command: dict[str, Any]) -> dict[str, Any]:
     user = _caller()
     if not folder_hub.is_connected(user):
-        return {"ok": False, "detail": NOT_CONNECTED_HINT}
+        return {"ok": False, "detail": NOT_CONNECTED_HINT, "unavailable": True}
     try:
         return await folder_hub.send_command(command, user)
     except HubError as err:
+        return {"ok": False, "detail": str(err), "unavailable": True}
+
+
+async def _live_or_copy(folder_id: str, command: dict[str, Any], serve: Any, *args: Any) -> dict[str, Any]:
+    """The live browser folder first; its local copy only when the live
+    folder is unavailable (tab closed, folder not in this browser, permission
+    lapsed)."""
+    result = await _folder_command_raw(command)
+    if result.get("ok") or not result.get("unavailable"):
+        return _public(result)
+    found = copies.get(_caller(), folder_id)
+    if found is None:
+        return _public(result)
+    if found.synced_at is None:
+        return lc.not_synced(found)
+    try:
+        return await asyncio.to_thread(serve, found, *args)
+    except (nf.NetFolderError, lc.CopyError) as err:
         return {"ok": False, "detail": str(err)}
+    except OSError as err:
+        return {"ok": False, "detail": f"Local copy error: {err.strerror or err}"}
+
+
+async def _live_folder_ids() -> set[str]:
+    """Browser folder ids the live tab can read right now."""
+    if not folder_hub.is_connected(_caller()):
+        return set()
+    result = await _folder_command({"type": "listFolders"})
+    return {
+        f.get("id") for f in result.get("folders") or []
+        if isinstance(f, dict) and f.get("permission") == "granted"
+    }
 
 
 async def _network_folders() -> tuple[list[dict[str, Any]], str | None]:
@@ -422,11 +479,19 @@ async def _network_folders() -> tuple[list[dict[str, Any]], str | None]:
         return [], str(err)
 
 
-async def _net_call(folder_id: str, fn: Any, *args: Any) -> dict[str, Any]:
-    """Run one filesystem op on a mounted network folder (mounting it first)."""
+async def _net_call(folder_id: str, fn: Any, *args: Any, live: bool = False) -> dict[str, Any]:
+    """Run one filesystem op on a network folder: its finished local copy
+    first (unless ``live``), else the mounted share (mounting it first), else
+    the copy while the share is unreachable."""
     try:
-        root = await nf.ensure_root(hermes, folder_id)
-        return await asyncio.to_thread(fn, root, folder_id, *args)
+        first = None if live else await nf.copy_first_root(hermes, folder_id)
+        if first is not None:
+            root, copy_as_of = first
+            result = await asyncio.to_thread(fn, root, folder_id, *args)
+            return nf.mark_copy(result, copy_as_of, first=True)
+        root, copy_as_of = await nf.open_root(hermes, folder_id)
+        result = await asyncio.to_thread(fn, root, folder_id, *args)
+        return nf.mark_copy(result, copy_as_of)
     except nf.NetFolderError as err:
         return {"ok": False, "detail": str(err)}
     except OSError as err:
@@ -455,6 +520,29 @@ async def folder_bridge_state() -> dict[str, Any]:
     return summary
 
 
+def _with_copies(browser: dict[str, Any], found: list[lc.Copy]) -> dict[str, Any]:
+    """Add local copies to the live folder list: a live folder gets a
+    ``localCopy`` note, a folder the tab can't serve is listed from its copy."""
+    if not found:
+        return browser
+    live = [f for f in browser.get("folders") or [] if isinstance(f, dict)] if browser.get("ok") else []
+    by_id = {c.folder_id: c for c in found}
+    folders = []
+    for record in live:
+        copy = by_id.pop(record.get("id"), None)
+        if copy is not None and record.get("permission") != "granted" and copy.synced_at:
+            record = lc.folder_record(copy)
+        elif copy is not None:
+            record = {**record, "localCopy": {"copyAsOf": lc.iso(copy.synced_at),
+                                              "intervalHours": copy.view()["intervalHours"]}}
+        folders.append(record)
+    folders.extend(lc.folder_record(c) for c in by_id.values() if c.synced_at)
+    out: dict[str, Any] = {"ok": True, "folders": folders}
+    if not browser.get("ok"):
+        out["browser"] = browser.get("detail")
+    return out
+
+
 @mcp.tool()
 async def folder_bridge_list_folders() -> dict[str, Any]:
     """List every folder the agent can use: the folders the user approved in
@@ -466,19 +554,27 @@ async def folder_bridge_list_folders() -> dict[str, Any]:
     tools. Browse a network folder one directory at a time with
     folder_bridge_list_directory, one call after another: never walk a whole
     share (or run `find`/`ls -R` on its mount) and never list in parallel —
-    it jams the VPN link. Totals of big shares are unknown."""
+    it jams the VPN link. Totals of big shares are unknown. A network folder
+    with `copyAsOf` keeps a local copy on this server (at `copyPath`): the
+    folder_bridge_* tools read that copy first, and live=true reads the share
+    when the latest version is needed. A browser folder
+    with a local copy on this server (`source: "local-copy"`, `copyAsOf`) is
+    still listed while the tab is closed; the folder_bridge_* tools then read
+    the copy, and their results say `copyAsOf` (tell the user the files are
+    as of that time)."""
     network, net_error = await _network_folders()
     browser: dict[str, Any] = {"ok": False, "detail": NOT_CONNECTED_HINT}
     if folder_hub.is_connected(_caller()):
         browser = await _folder_command({"type": "listFolders"})
+    browser = _with_copies(browser, copies.list(_caller()))
     if not network and not net_error:
         return browser
     out: dict[str, Any] = {
         "ok": True,
         "folders": list(browser.get("folders") or []) + network,
     }
-    if not browser.get("ok"):
-        out["browser"] = browser.get("detail")
+    if not browser.get("ok") or browser.get("browser"):
+        out["browser"] = browser.get("browser") or browser.get("detail")
     if net_error:
         out["network_error"] = net_error
     return out
@@ -486,14 +582,19 @@ async def folder_bridge_list_folders() -> dict[str, Any]:
 
 @mcp.tool()
 async def folder_bridge_list_directory(
-    folder_id: str, path: str | None = None
+    folder_id: str, path: str | None = None, live: bool = False
 ) -> dict[str, Any]:
     """List the contents of a directory inside one approved folder.
-    `path` is relative to the folder root (omit or "" for the root)."""
+    `path` is relative to the folder root (omit or "" for the root).
+    `live` (network folders only): read the share itself even when the
+    folder keeps a local copy; by default a finished local copy is read
+    first. Use live=true only when the latest version is needed."""
     if nf.is_net_id(folder_id):
-        return await _net_call(folder_id, nf.list_directory, path or "")
-    return await _folder_command(
-        {"type": "listDirectory", "folderId": folder_id, "path": path or ""}
+        return await _net_call(folder_id, nf.list_directory, path or "", live=live)
+    return await _live_or_copy(
+        folder_id,
+        {"type": "listDirectory", "folderId": folder_id, "path": path or ""},
+        lc.list_directory, path or "",
     )
 
 
@@ -503,6 +604,7 @@ async def folder_bridge_search_files(
     query: str,
     extensions: list[str] | None = None,
     limit: int = 50,
+    live: bool = False,
 ) -> dict[str, Any]:
     """Search by file or folder name (case-insensitive substring, or a
     `*`/`?` glob such as "*.pdf"; a query containing `/` is matched against
@@ -510,11 +612,32 @@ async def folder_bridge_search_files(
     where feasible, across one or more approved folders. `folder_ids` from
     folder_bridge_list_folders; `extensions` optionally narrows to file
     types (e.g. [".md", ".pdf", ".txt"]). Browser and network (`net-…`)
-    folder ids may be mixed."""
+    folder ids may be mixed.
+    `live` (network folders only): read the share itself even when the
+    folder keeps a local copy; by default a finished local copy is read
+    first. Use live=true only when the latest version is needed."""
     net_ids = [f for f in folder_ids if nf.is_net_id(f)]
     browser_ids = [f for f in folder_ids if not nf.is_net_id(f)]
     matches: list[dict[str, Any]] = []
     problems: list[str] = []
+    copy_ids: list[lc.Copy] = []
+    with_copy = [c for c in (copies.get(_caller(), f) for f in browser_ids) if c is not None]
+    if with_copy:
+        live = await _live_folder_ids()
+        copy_ids = [c for c in with_copy if c.folder_id not in live]
+        skip = {c.folder_id for c in copy_ids}
+        browser_ids = [f for f in browser_ids if f not in skip]
+    for found in copy_ids:
+        if len(matches) >= limit:
+            break
+        if found.synced_at is None:
+            problems.append(lc.not_synced(found)["detail"])
+            continue
+        try:
+            matches.extend(await asyncio.to_thread(
+                lc.search, found, query, extensions or [], limit - len(matches)))
+        except OSError as err:
+            problems.append(f"{found.label}: {err}")
     if browser_ids:
         result = await _folder_command(
             {
@@ -525,7 +648,7 @@ async def folder_bridge_search_files(
                 "limit": limit,
             }
         )
-        if not net_ids:
+        if not net_ids and not copy_ids:
             return result
         if result.get("ok"):
             matches.extend(result.get("matches") or [])
@@ -544,11 +667,15 @@ async def folder_bridge_search_files(
             problems.append(f"{fid}: unknown network folder")
             continue
         try:
-            root = await nf.ensure_root(hermes, fid)
+            first = None if live else await nf.copy_first_root(hermes, fid)
+            root, copy_as_of = first or await nf.open_root(hermes, fid)
             found = await asyncio.to_thread(
                 nf.search_folder, root, fid, labels[fid], query, extensions or [],
                 limit - len(matches),
             )
+            if copy_as_of:
+                found = [{**m, "copyAsOf": copy_as_of} for m in found]
+                problems.append(nf.copy_note(labels[fid], copy_as_of, first=first is not None))
         except (nf.NetFolderError, OSError) as err:
             problems.append(f"{labels[fid]}: {err}")
             continue
@@ -563,24 +690,29 @@ async def folder_bridge_search_files(
 
 @mcp.tool()
 async def folder_bridge_read_file(
-    folder_id: str, path: str, max_bytes: int = 200_000
+    folder_id: str, path: str, max_bytes: int = 200_000, live: bool = False
 ) -> dict[str, Any]:
     """Read a UTF-8 text file's content from an approved folder (capped at
     max_bytes). Binary files (PDF, .numbers/.xlsx, images, ...) are refused
     with `binary: true` — use folder_bridge_import_file for those, which
     copies the bytes intact into Files instead of decoding them. This is a
     read of the user's own local files — Hermes recommends gating this tool
-    behind approvals.tools so the user sees and approves each read in chat."""
+    behind approvals.tools so the user sees and approves each read in chat.
+    `live` (network folders only): read the share itself even when the
+    folder keeps a local copy; by default a finished local copy is read
+    first. Use live=true only when the latest version is needed."""
     if nf.is_net_id(folder_id):
-        return await _net_call(folder_id, nf.read_file, path, max_bytes)
-    return await _folder_command(
+        return await _net_call(folder_id, nf.read_file, path, max_bytes, live=live)
+    return await _live_or_copy(
+        folder_id,
         {
             "type": "readFile",
             "folderId": folder_id,
             "path": path,
             "encoding": "utf-8",
             "maxBytes": max_bytes,
-        }
+        },
+        lc.read_file, path, max_bytes,
     )
 
 
@@ -592,9 +724,29 @@ async def _import_file(folder_id: str, path: str, *, approved: bool) -> dict[str
             return await hermes.import_file(folder_id, path, approved)
         except nf.NetFolderError as err:
             return {"ok": False, "detail": str(err)}
-    return await _folder_command(
+    result = await _folder_command_raw(
         {"type": "importFile", "folderId": folder_id, "path": path, "approved": approved}
     )
+    if result.get("ok") or not result.get("unavailable"):
+        return _public(result)
+    user = _caller()
+    found = copies.get(user, folder_id)
+    if found is None:
+        return _public(result)
+    if found.synced_at is None:
+        return lc.not_synced(found)
+    if not approved:
+        return {"ok": False, "needsApproval": True, "detail": lc.NEEDS_APPROVAL}
+    # Hermes (which holds the Storage credentials) reads the copy and stores it.
+    try:
+        reply = await hermes._request(
+            "POST", "/api/internal/folder-copies/import",
+            json={"user": user, "folderId": folder_id, "path": path, "label": found.label},
+            timeout=3600.0,
+        )
+    except nf.NetFolderError as err:
+        return {"ok": False, "detail": str(err)}
+    return lc.stamp(found, dict(reply))
 
 
 @mcp.tool()
@@ -620,13 +772,20 @@ async def folder_bridge_import_file_approved(folder_id: str, path: str) -> dict[
 
 
 @mcp.tool()
-async def folder_bridge_get_file_metadata(folder_id: str, path: str) -> dict[str, Any]:
+async def folder_bridge_get_file_metadata(
+    folder_id: str, path: str, live: bool = False
+) -> dict[str, Any]:
     """Get a file's size, last-modified time and path without reading its
-    content."""
+    content.
+    `live` (network folders only): read the share itself even when the
+    folder keeps a local copy; by default a finished local copy is read
+    first. Use live=true only when the latest version is needed."""
     if nf.is_net_id(folder_id):
-        return await _net_call(folder_id, nf.file_metadata, path)
-    return await _folder_command(
-        {"type": "getFileMetadata", "folderId": folder_id, "path": path}
+        return await _net_call(folder_id, nf.file_metadata, path, live=live)
+    return await _live_or_copy(
+        folder_id,
+        {"type": "getFileMetadata", "folderId": folder_id, "path": path},
+        lc.file_metadata, path,
     )
 
 
@@ -652,7 +811,7 @@ async def _main() -> None:
             "until Hermes connects and creates it.",
             path,
         )
-    async with websockets.serve(_ws_handler, "127.0.0.1", WS_PORT):
+    async with websockets.serve(_ws_handler, "127.0.0.1", WS_PORT, max_size=WS_MAX_MESSAGE):
         log.info("app-mcp: WS hub on 127.0.0.1:%s, MCP on 127.0.0.1:%s/mcp", WS_PORT, MCP_PORT)
         await _serve_mcp()
 

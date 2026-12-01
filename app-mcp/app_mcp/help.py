@@ -157,7 +157,11 @@ HELP: dict[str, str] = {
         "folder any time to revoke its access, or Disconnect to end the "
         "session entirely. Access is read-only and limited to the folders you "
         "explicitly approved here — closing this page ends the agent's access "
-        "until you reopen it."
+        "until you reopen it, except for folders with Local copy on: those are "
+        "copied to this Aquarium server and the agent reads the copy while the "
+        "tab is closed. The copy catches up with changes every few hours (24 by "
+        "default, set per folder) while this page is open and connected; Sync "
+        "now catches up at once, and turning Local copy off deletes the copy."
     ),
     "/activity": (
         "Activity shows what the agent has been doing as traces; open one to "

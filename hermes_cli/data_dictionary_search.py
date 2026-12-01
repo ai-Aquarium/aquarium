@@ -27,7 +27,7 @@ import json
 import logging
 import math
 import re
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
 from hermes_cli import data_dictionary as dd
 from hermes_cli import site_sources as ss
@@ -502,6 +502,34 @@ async def reindex_quiet(source: dd.Source, *, db: Any = None) -> None:
         await reindex(source, db=db)
     except Exception:  # noqa: BLE001
         logger.warning("dictionary re-index failed for source %s", source.id, exc_info=True)
+
+
+async def known_identifiers(source: Any, *, db: Any = None) -> Set[str]:
+    """Names the dictionary/catalog knows for ``source`` — every index key.
+
+    ``catalog_column`` keys (``table.column``) contribute their column and
+    table parts too. Empty when nothing is indexed, so the identifier check
+    stays silent on an undocumented source instead of warning on everything.
+    Uses :func:`dd._Conn` (not the index ``_Conn``) so a read-only lookup
+    never triggers index-table setup.
+    """
+    async with dd._Conn(db) as conn:
+        ref = await dd._source_row_id(conn, source)
+        if ref is None or not await conn.fetchval(
+            "SELECT to_regclass('public.data_dictionary_index')"
+        ):
+            return set()
+        rows = await conn.fetch(
+            "SELECT kind, key FROM public.data_dictionary_index WHERE source_id = $1::uuid",
+            str(ref["id"]),
+        )
+    names = set()
+    for row in rows:
+        names.add(row["key"])
+        if row["kind"] == "catalog_column":
+            table, _, col = row["key"].rpartition(".")
+            names.update((table, col))
+    return {n for n in names if n}
 
 
 async def sync_catalog_index(

@@ -468,8 +468,8 @@ describe("RunView waiting-on-you inline answer", () => {
     });
 
   it("answers the waiting card in place — the run page posts to the card's unblock route", async () => {
-    const fetchMock = vi.fn(
-      async (url: string) =>
+    const fetchMock = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(
+      async (url) =>
         ({
           ok: true,
           json: async () => ({ id: "t_intake", status: "ready" }),
