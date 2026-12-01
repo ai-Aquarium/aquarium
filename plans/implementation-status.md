@@ -7,12 +7,17 @@ Tracking file for in-flight feature work. Update as phases land.
 Plan: `plans/2026-12-01-auto-ontology-adoption.md`
 Status: **proposed** — updated 2026-12-01
 
-| Phase | Scope | Status |
-|-------|-------|--------|
-| 1 | catalog-level embeddings in `data_dictionary_index` (`catalog_table`/`catalog_column` kinds) + 3-arm `rank_tables` + `check_answerable` action | pending |
-| 2 | `study` distinct_ratio + date_format; `suggest_joins` embedding-shortlist → LLM → join-verified `propose_dictionary` joins | pending |
-| 3 | `data_source_queries` log; query-history mining → `metrics`/`examples` proposals; `query` unknown-names warning | pending |
-| 4 | non-goals: ReAct answering agent, term families (deferred), Ossie/MCP/Vault/KumoRFM; lightweight eval harness folded into phase 3 | n/a |
+Impl plan: `plans/2026-12-01-auto-ontology-impl.md`
+
+| PR | Scope | Status |
+|----|-------|--------|
+| 1 | catalog embedding index (`catalog_table`/`catalog_column` kinds) + 3-arm `rank_tables` w/ join paths + `check_answerable` action | pending |
+| 2 | `study` distinct_ratio + date_format; `suggest_joins` (catalog shortlist → local reranker/LLM fallback → ≥0.9 containment → confidence-tiered `propose_dictionary`) — depends on PR 1 | pending |
+| 3 | `data_source_queries` log in `run_query` + `query` unknown-names warning — parallel with PR 2 | pending |
+| 4 | query-history mining → `metrics`/`examples` (`origin: query_history`, `hermes data-dictionary mine` CLI) — depends on PR 3 | pending |
+| 5 | eval harness (optional, deferred until PR 3 log has data) | deferred |
+
+Open decisions flagged in the impl doc: auto-emit lands in draft vs. straight to approved; reranker as a route on the existing embedding service vs. separate; index CHECK-constraint migration path.
 
 ## Fleet page: per-box layout switch, only where a fleet is configured
 
