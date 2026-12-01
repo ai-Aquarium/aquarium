@@ -246,7 +246,7 @@ describe("NetworkFolders local copy", () => {
   it("badges each folder live or local version and shows the next sync time", async () => {
     mockApi({
       folders: [
-        folder({ local_copy: true, copy: COPY }),
+        folder({ local_copy: true, copy: { ...COPY, next_sync_at: new Date(Date.now() + 86_400_000).toISOString() } }),
         folder({
           id: "net-hr", name: "HR", local_copy: true,
           copy: COPY, status: { vpn_state: "disconnected", mounted: false },
@@ -268,7 +268,7 @@ describe("NetworkFolders local copy", () => {
     expect(badge("HR").textContent).toMatch(/^Local version · as of /);
     expect(badge("Archive").getAttribute("data-folder-source")).toBe("none");
     expect(live.querySelector("[data-next-sync]")!.textContent).toMatch(
-      /^Next sync: 2026-12-0[12] \d\d:\d\d/,
+      /^Next sync: \d{4}-\d\d-\d\d \d\d:\d\d/,
     );
   });
 
