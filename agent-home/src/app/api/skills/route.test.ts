@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { GET as getContent, PUT as putContent } from "@/app/api/skills/content/route";
 import { GET as getDetails } from "@/app/api/skills/details/route";
+import { GET as browse } from "@/app/api/skills/hub/browse/route";
 import { POST as install } from "@/app/api/skills/hub/install/route";
 import { GET as preview } from "@/app/api/skills/hub/preview/route";
 import { GET as scan } from "@/app/api/skills/hub/scan/route";
@@ -32,6 +33,7 @@ const client = {
   skillDetails: vi.fn(),
   updateSkillContent: vi.fn(),
   skillHubSources: vi.fn(),
+  skillHubBrowse: vi.fn(),
   skillHubSearch: vi.fn(),
   skillHubPreview: vi.fn(),
   skillHubScan: vi.fn(),
@@ -77,6 +79,7 @@ const CALLS: Array<[string, () => Promise<Response>]> = [
 const BROWSE: Array<[string, () => Promise<Response>, keyof typeof client]> = [
   ["GET hub sources", () => sources(get("/api/skills/hub/sources")), "skillHubSources"],
   ["GET hub search", () => search(get("/api/skills/hub/search?q=linear")), "skillHubSearch"],
+  ["GET hub browse", () => browse(get("/api/skills/hub/browse?q=linear&offset=20")), "skillHubBrowse"],
   ["GET hub preview", () => preview(get("/api/skills/hub/preview?identifier=a")), "skillHubPreview"],
   ["GET hub scan", () => scan(get("/api/skills/hub/scan?identifier=a")), "skillHubScan"],
 ];

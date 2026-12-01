@@ -113,6 +113,7 @@ import type {
   ProfilesResponse,
   SkillHubPreview,
   SkillHubScan,
+  SkillHubBrowseResponse,
   SkillHubSearchResponse,
   SkillHubSourcesResponse,
   SkillDetails,
@@ -634,6 +635,10 @@ export class HermesApiClient {
     return this.request(
       `/api/skills/hub/search?q=${encodeURIComponent(q)}&source=all&limit=${limit}`,
     );
+  }
+
+  async skillHubBrowse(params: URLSearchParams): Promise<SkillHubBrowseResponse> {
+    return this.request(`/api/skills/hub/browse?${params}`);
   }
 
   async skillHubPreview(identifier: string): Promise<SkillHubPreview> {

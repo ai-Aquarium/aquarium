@@ -3828,6 +3828,64 @@ class HermesIndexSource(SkillSource):
         scored.sort(key=lambda x: (x[0], x[1]))
         return [self._to_meta(s) for _, _, s in scored[:limit]]
 
+    _TRUST_RANK = {"builtin": 0, "trusted": 1}
+
+    def browse(
+        self, query: str = "", source: str = "all", offset: int = 0, limit: int = 20
+    ) -> dict:
+        """One page of the index: ``{"results", "total", "source_counts"}``.
+
+        An empty query lists every skill, builtin and trusted first. A query
+        ranks matches like :meth:`search`, trust breaking ties. ``source_counts``
+        counts the matches per source before ``source`` narrows them, so a
+        filter can show how many each source has.
+        """
+        skills = self._ensure_loaded().get("skills", [])
+        q = query.strip().lower()
+        ranked: List[Tuple[int, int, int, dict]] = []
+        for i, s in enumerate(skills):
+            score = 0
+            if q:
+                name = str(s.get("name", "")).lower()
+                provider = str((s.get("extra") or {}).get("provider", "")).lower()
+                haystack = " ".join([
+                    name,
+                    str(s.get("description", "")).lower(),
+                    " ".join(str(t).lower() for t in s.get("tags", [])),
+                    str(s.get("identifier", "")).lower(),
+                    provider,
+                ])
+                if q not in haystack:
+                    continue
+                if name == q:
+                    score = 0
+                elif name.startswith(q):
+                    score = 1
+                elif provider == q:
+                    score = 2
+                elif q in name.split() or q in provider.split():
+                    score = 3
+                elif q in name:
+                    score = 4
+                else:
+                    score = 5
+            trust = self._TRUST_RANK.get(s.get("trust_level", "community"), 2)
+            ranked.append((score, trust, i, s))
+        counts: Dict[str, int] = {}
+        for *_, s in ranked:
+            src = s.get("source") or "hermes-index"
+            counts[src] = counts.get(src, 0) + 1
+        if source and source != "all":
+            ranked = [r for r in ranked if (r[3].get("source") or "hermes-index") == source]
+        ranked.sort(key=lambda r: (r[0], r[1], r[2]))
+        start = max(offset, 0)
+        page = ranked[start:start + max(limit, 0)]
+        return {
+            "results": [self._to_meta(s) for *_, s in page],
+            "total": len(ranked),
+            "source_counts": counts,
+        }
+
     def fetch(self, identifier: str) -> Optional[SkillBundle]:
         """Fetch a skill using the resolved path from the index.
 

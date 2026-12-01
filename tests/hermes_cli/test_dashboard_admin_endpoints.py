@@ -549,6 +549,46 @@ class TestSkillsHubSourcesEndpoint:
         assert isinstance(body["installed"], dict)
 
 
+class TestSkillsHubBrowseEndpoint:
+    @pytest.fixture(autouse=True)
+    def _setup(self, _isolate_hermes_home, monkeypatch):
+        from tools.skills_hub import HermesIndexSource
+
+        self.client, _ = _client()
+        skills = [
+            {"name": f"c{i}", "identifier": f"clawhub/c{i}", "source": "clawhub"}
+            for i in range(30)
+        ] + [
+            {"name": "linear", "identifier": "official/linear", "source": "official",
+             "trust_level": "builtin"},
+            {"name": "gh-linear", "identifier": "github/o/r/gh-linear", "source": "github",
+             "trust_level": "trusted"},
+        ]
+        idx = HermesIndexSource(auth=None)
+        idx._index, idx._loaded = {"skills": skills}, True
+        monkeypatch.setattr("tools.skills_hub.create_source_router", lambda: [idx])
+
+    def test_lists_every_skill_trusted_first_with_total(self):
+        body = self.client.get("/api/skills/hub/browse?limit=5").json()
+        assert body["total"] == 32
+        assert [r["name"] for r in body["results"][:2]] == ["linear", "gh-linear"]
+        assert len(body["results"]) == 5
+        assert body["source_counts"] == {"clawhub": 30, "official": 1, "github": 1}
+        assert body["source_labels"]["official"] == "Official (Nous)"
+
+    def test_pages_and_filters_by_source(self):
+        body = self.client.get("/api/skills/hub/browse?source=clawhub&offset=25&limit=10").json()
+        assert body["total"] == 30
+        assert [r["name"] for r in body["results"]] == [f"c{i}" for i in range(25, 30)]
+        # Counts stay per source so the filter can show the other sources too.
+        assert body["source_counts"]["official"] == 1
+
+    def test_query_ranks_matches(self):
+        body = self.client.get("/api/skills/hub/browse?q=linear").json()
+        assert body["total"] == 2
+        assert body["results"][0]["identifier"] == "official/linear"
+
+
 class TestSkillsHubPreviewEndpoint:
     @pytest.fixture(autouse=True)
     def _setup(self, _isolate_hermes_home):

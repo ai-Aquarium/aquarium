@@ -133,7 +133,7 @@ describe("agent-home BFF route roles", () => {
       if (!key.includes(" /api/skills")) continue;
       const lab = /\/api\/skills\/(usage|versions|improve|create)/.test(key);
       const view = /^GET \/api\/skills(\/content|\/library)?$/.test(key);
-      const browse = /^GET \/api\/skills\/hub\/(sources|search|preview|scan)$/.test(key);
+      const browse = /^GET \/api\/skills\/hub\/(sources|search|browse|preview|scan)$/.test(key);
       // Which skills an Agent Profile has is owner/admin-only, like Agent Profiles.
       const profileSkills = /^POST \/api\/skills\/library\//.test(key);
       expect(role, key).toBe(
