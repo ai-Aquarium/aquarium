@@ -362,3 +362,85 @@ def test_listed_tables_keep_their_schema_for_study_choices(shop):
     tables = run(Schemas({"path": str(shop)}).list_tables())
     assert tables and {t["schema"] for t in tables} == {"main"}
     assert "schema" not in run(de.SqliteAdapter({"path": str(shop)}).list_tables())[0]
+
+
+# -- query log ------------------------------------------------------------------
+
+
+def test_run_query_records_the_query_log(shop, monkeypatch):
+    logged = []
+
+    async def log_query(source, principal, sql, **kw):
+        logged.append((source, principal.user_id, sql, kw))
+
+    monkeypatch.setattr(dd, "log_query", log_query)
+    adapter = de.SqliteAdapter({"path": str(shop)})
+    out = run(
+        de.run_query(
+            "app",
+            adapter,
+            ALICE,
+            "SELECT COUNT(*) AS n FROM orders",
+            dictionary_version=4,
+        )
+    )
+    assert out["row_count"] == 1
+    [(source, who, sql, kw)] = logged
+    assert (source, who, sql) == ("app", "alice", "SELECT COUNT(*) AS n FROM orders")
+    assert (kw["ok"], kw["rows"], kw["dictionary_version"]) == (True, 1, 4)
+    assert kw["ms"] >= 0
+    with pytest.raises(de.EngineError):
+        run(de.run_query("site:shop", adapter, ALICE, "DELETE FROM orders"))
+    assert (logged[1][0], logged[1][3]["ok"], logged[1][3]["rows"]) == (
+        "site:shop",
+        False,
+        0,
+    )
+
+
+def test_run_query_survives_a_broken_query_log(shop, monkeypatch):
+    async def boom(*_a, **_k):
+        raise RuntimeError("query log down")
+
+    monkeypatch.setattr(dd, "log_query", boom)
+    adapter = de.SqliteAdapter({"path": str(shop)})
+    assert run(de.run_query("app", adapter, ALICE, "SELECT 1"))["row_count"] == 1
+    with pytest.raises(de.EngineError):
+        run(de.run_query("app", adapter, ALICE, "DELETE FROM orders"))
+
+
+# -- identifier grounding ---------------------------------------------------------
+
+
+def test_validate_identifiers_flags_names_the_dictionary_doesnt_know():
+    known = {"orders", "customers", "usmixmarkt_passed_auction"}
+    out = de.validate_identifiers(
+        "SELECT * FROM usmixmarktpassdauction a JOIN orders o ON o.cid = a.id", known
+    )
+    assert out == [
+        {"name": "usmixmarktpassdauction", "suggestions": ["usmixmarkt_passed_auction"]}
+    ]
+    assert (
+        de.validate_identifiers(
+            "SELECT * FROM orders o JOIN customers c ON c.id = o.cid", known
+        )
+        == []
+    )
+    assert (
+        de.validate_identifiers("SELECT * FROM schema.orders, dbo.customers", known)
+        == []
+    )
+    assert de.validate_identifiers('SELECT * FROM "orders"', known) == []
+
+
+def test_validate_identifiers_skips_ctes_strings_comments_and_functions():
+    sql = (
+        "WITH recent AS (SELECT * FROM orders) "
+        "SELECT 'join ghost' FROM recent r, generate_series(1, 3) g "
+        "-- from ghost\n"
+        "WHERE g.x = r.x"
+    )
+    assert de.validate_identifiers(sql, {"orders"}) == []
+    out = de.validate_identifiers("SELECT * FROM zzz", {"orders"})
+    assert out == [{"name": "zzz", "suggestions": []}]
+    assert de.validate_identifiers("SELECT * FROM anything", set()) == []

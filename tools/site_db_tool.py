@@ -14,7 +14,7 @@ Service-gated: it only appears when the app database is configured.
 from __future__ import annotations
 
 import json
-from typing import Any, Mapping
+from typing import Any, Mapping, Optional
 
 from tools.registry import registry
 
@@ -62,7 +62,9 @@ SCHEMA = {
         "app, and databases connected in Settings (SQL Server, PostgreSQL, MySQL, SQLite) with ref "
         "<engine>:<connection>; describe / query also take source= (site slug, app, ref or id) "
         "instead of site=, and query takes params {name: value} for :name placeholders — put "
-        "values in params, never paste them into sql. Admins and everyone a connection is shared "
+        "values in params, never paste them into sql. Results may add unknown_names: table "
+        "names the dictionary doesn't know, each with the closest real names — a warning to "
+        "check the SQL, the query still ran. Admins and everyone a connection is shared "
         "with read it through its owner's saved read-only login. "
         "Data dictionary (source = site slug, app, connection ref or source id): dictionary — the "
         "approved meaning of each table, its grain, joins, metrics and examples; read it before "
@@ -138,8 +140,11 @@ def _result(**data: Any) -> str:
     return json.dumps({"success": True, **data}, ensure_ascii=False, default=str)
 
 
-def _error(message: str) -> str:
-    return json.dumps({"success": False, "error": message}, ensure_ascii=False)
+def _error(message: str, **extra: Any) -> str:
+    return json.dumps(
+        {"success": False, "error": message, **{k: v for k, v in extra.items() if v}},
+        ensure_ascii=False,
+    )
 
 
 def _principal():
@@ -423,6 +428,58 @@ async def _study_on_demand(source: Any, principal: Any, entity: str, *, values: 
     }
 
 
+async def _unknown_names(source: Any, sql: str, engine: str) -> list:
+    """Table refs in ``sql`` the dictionary/catalog doesn't know — a warning, never a block."""
+    import logging
+
+    from hermes_cli import data_dictionary_search as dds
+    from hermes_cli import data_engines as de
+
+    try:
+        names = await dds.known_identifiers(source)
+        return de.validate_identifiers(sql, names, engine)
+    except Exception:  # noqa: BLE001 - a grounding hint never breaks a query
+        logging.getLogger(__name__).debug("identifier check failed", exc_info=True)
+        return []
+
+
+async def _query_json(
+    source: Any,
+    adapter: Any,
+    principal: Any,
+    args: Mapping[str, Any],
+    *,
+    max_rows: Any,
+    dictionary_version: Any = None,
+    base: Optional[Mapping[str, Any]] = None,
+    **extra: Any,
+) -> str:
+    """One SELECT through ``run_query``; ``unknown_names`` rides on the result and on errors."""
+    from hermes_cli import data_engines as de
+    from hermes_cli import site_sources as ss
+
+    sql = str(args.get("sql") or "")
+    try:
+        result = await de.run_query(
+            source,
+            adapter,
+            principal,
+            sql,
+            args.get("params"),
+            max_rows=max_rows,
+            dictionary_version=dictionary_version,
+            **extra,
+        )
+    except ss.SiteError as exc:
+        return _error(
+            str(exc), unknown_names=await _unknown_names(source, sql, adapter.engine)
+        )
+    unknown = await _unknown_names(source, sql, adapter.engine)
+    if unknown:
+        result["unknown_names"] = unknown
+    return _result(**dict(base or {}), **result)
+
+
 async def _source_action(action: str, principal: Any, args: Mapping[str, Any]) -> str:
     """describe / query against any data source through its engine adapter."""
     from hermes_cli import data_dictionary as dd
@@ -445,12 +502,15 @@ async def _source_action(action: str, principal: Any, args: Mapping[str, Any]) -
         )
     found = await dd.dictionary(source)
     approved = found.get("approved")
-    result = await de.run_query(
-        source, adapter, principal, str(args.get("sql") or ""), args.get("params"),
+    return await _query_json(
+        source,
+        adapter,
+        principal,
+        args,
         max_rows=args.get("max_rows") or de.MAX_ROWS,
         dictionary_version=approved and approved["version"],
+        base={"source": view},
     )
-    return _result(source=view, **result)
 
 
 async def site_db_tool(args: Mapping[str, Any], **_kw: Any) -> str:
@@ -484,11 +544,14 @@ async def site_db_tool(args: Mapping[str, Any], **_kw: Any) -> str:
         if action == "app_query":
             from hermes_cli import data_engines as de
 
-            return _result(**await de.run_query(
-                "app", de.AppAdapter(principal), principal, str(args.get("sql") or ""),
-                args.get("params"), max_rows=args.get("max_rows") or ss.MAX_QUERY_ROWS,
+            return await _query_json(
+                "app",
+                de.AppAdapter(principal),
+                principal,
+                args,
+                max_rows=args.get("max_rows") or ss.MAX_QUERY_ROWS,
                 areas=args.get("areas") or None,
-            ))
+            )
         if action in ("dictionary", "check_answerable", "study", "propose_dictionary"):
             return await _dictionary_action(action, principal, args)
         if action == "list_sources":
@@ -531,11 +594,14 @@ async def site_db_tool(args: Mapping[str, Any], **_kw: Any) -> str:
                     site=site.slug,
                     tables=_annotate_described(await adapter.find_tables(q, names), matches),
                 )
-            result = await de.run_query(
-                f"site:{site.slug}", adapter, principal, str(args.get("sql") or ""),
-                args.get("params"), max_rows=args.get("max_rows") or ss.MAX_QUERY_ROWS,
+            return await _query_json(
+                f"site:{site.slug}",
+                adapter,
+                principal,
+                args,
+                max_rows=args.get("max_rows") or ss.MAX_QUERY_ROWS,
+                base={"site": site.slug},
             )
-            return _result(site=site.slug, **result)
         if action == "refresh":
             run = await ss.start_refresh(
                 site, trigger="agent", entities=args.get("entities") or None, mode=args.get("mode")

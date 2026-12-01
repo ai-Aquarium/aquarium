@@ -12,6 +12,8 @@ import uuid
 import pytest
 
 import hermes_cli.data_dictionary as dd
+import hermes_cli.data_dictionary_search as dds
+import hermes_cli.data_engines as de
 import hermes_cli.site_sources as ss
 from hermes_cli.access import Principal
 
@@ -295,3 +297,70 @@ def test_settings_connections_become_private_sources_with_drift(env, monkeypatch
 
     assert run(dd.delete_connection_source(profile, "mssql", "alice", "erp")) is True
     assert run(dd.get_source(erp["id"])) is None
+
+
+def _logged(source_id):
+    async def go():
+        import asyncpg
+
+        conn = await asyncpg.connect(DSN)
+        try:
+            return await conn.fetch(
+                "SELECT principal, sql, ok, rows, dictionary_version FROM "
+                "public.data_source_queries WHERE source_id = $1::uuid "
+                "ORDER BY created_at, id",
+                source_id,
+            )
+        finally:
+            await conn.close()
+
+    return [dict(r) for r in run(go())]
+
+
+def test_every_query_is_logged(env, monkeypatch, tmp_path):
+    """run_query records Sources and the "app"/"site:<slug>" labels alike."""
+    import sqlite3
+
+    from hermes_cli import db_connections
+
+    profile, site = env
+    db_file = tmp_path / "q.db"
+    conn = sqlite3.connect(db_file)
+    conn.execute("CREATE TABLE t (n int)")
+    conn.close()
+    monkeypatch.setattr(db_connections, "sqlite_roots", lambda: [tmp_path.resolve()])
+    adapter = de.SqliteAdapter({"path": str(db_file)})
+
+    src = run(dd.get_source(sources(ALICE, profile)["site"]["id"]))
+    app_id = sources(BOSS, profile)["app"]["id"]
+    run(
+        de.run_query(
+            src, adapter, ALICE, "SELECT COUNT(*) AS n FROM t", dictionary_version=3
+        )
+    )
+    run(de.run_query(f"site:{site.slug}", adapter, ALICE, "SELECT 2 AS m"))
+    run(de.run_query("app", adapter, BOSS, "SELECT 3 AS k"))
+    with pytest.raises(de.EngineError):
+        run(de.run_query(src, adapter, ALICE, "DELETE FROM t"))
+
+    site_rows = _logged(src.id)
+    assert [(r["ok"], r["sql"], r["principal"]) for r in site_rows] == [
+        (True, "SELECT COUNT(*) AS n FROM t", "alice"),
+        (True, "SELECT 2 AS m", "alice"),
+        (False, None, "alice"),
+    ]
+    assert site_rows[0]["rows"] == 1 and site_rows[0]["dictionary_version"] == 3
+    assert [r["sql"] for r in _logged(app_id)] == ["SELECT 3 AS k"]
+
+
+def test_known_identifiers_come_from_the_index(env):
+    profile, site = env
+    source = run(dd.get_source(sources(ALICE, profile)["site"]["id"]))
+    assert run(dds.known_identifiers(source)) == set()  # nothing indexed: stay silent
+    run(dd.propose(source, tables={"orders": ORDERS}, by="alice"))
+    run(dd.approve(source, 1, by="alice"))
+    names = run(dds.known_identifiers(source))
+    assert "orders" in names
+    assert run(dds.known_identifiers(f"site:{site.slug}")) == names
+    out = de.validate_identifiers("SELECT * FROM ordrs o JOIN orders x ON true", names)
+    assert out == [{"name": "ordrs", "suggestions": ["orders"]}]

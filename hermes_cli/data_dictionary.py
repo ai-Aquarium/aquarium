@@ -89,8 +89,22 @@ CREATE UNIQUE INDEX IF NOT EXISTS data_dictionary_one_draft
     ON public.data_dictionary_versions (source_id) WHERE status = 'draft';
 CREATE UNIQUE INDEX IF NOT EXISTS data_dictionary_one_approved
     ON public.data_dictionary_versions (source_id) WHERE status = 'approved';
+CREATE TABLE IF NOT EXISTS public.data_source_queries (
+    id uuid PRIMARY KEY,
+    source_id uuid NOT NULL REFERENCES public.data_sources (id) ON DELETE CASCADE,
+    profile text NOT NULL,
+    principal text NOT NULL DEFAULT '',
+    sql text,
+    ok boolean NOT NULL,
+    ms integer NOT NULL DEFAULT 0,
+    rows integer NOT NULL DEFAULT 0,
+    dictionary_version integer,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS data_source_queries_source_ok
+    ON public.data_source_queries (source_id, ok, created_at);
 REVOKE ALL ON public.data_sources, public.data_source_grants,
-    public.data_dictionary_versions FROM PUBLIC;
+    public.data_dictionary_versions, public.data_source_queries FROM PUBLIC;
 """
 
 #: For installs that created the tables before the columns existed
@@ -123,7 +137,12 @@ CREATE UNIQUE INDEX IF NOT EXISTS data_sources_one_connection
     WHERE kind = 'connection';
 """
 
-_TABLES = ("data_sources", "data_source_grants", "data_dictionary_versions")
+_TABLES = (
+    "data_sources",
+    "data_source_grants",
+    "data_dictionary_versions",
+    "data_source_queries",
+)
 _ready: set = set()
 
 
@@ -1098,3 +1117,78 @@ async def revoke_grant(source_id: str, user_id: str, *, db: Any = None) -> bool:
             source_id, str(user_id or ""),
         )
     return not result.endswith(" 0")
+
+
+# -- query log -----------------------------------------------------------------
+
+#: Days of query history kept for mining (lazy-pruned on write).
+QUERY_LOG_KEEP_DAYS = 90
+#: One insert in this many also prunes rows past QUERY_LOG_KEEP_DAYS.
+_QUERY_LOG_PRUNE_EVERY = 50
+_QUERY_LOG_SQL_CHARS = 8000
+
+
+async def _source_row_id(conn: Any, source: Any) -> Optional[Mapping[str, Any]]:
+    """The ``data_sources`` row behind a Source or a ``run_query`` label
+    (``app``, ``site:<slug>``) — ``{id, profile}``, or None when unresolvable."""
+    sid = getattr(source, "id", None)
+    if sid is not None:
+        return await conn.fetchrow(
+            "SELECT id, profile FROM public.data_sources WHERE id = $1::uuid", str(sid)
+        )
+    label = str(source or "")
+    if label == "app":
+        return await conn.fetchrow(
+            "SELECT id, profile FROM public.data_sources WHERE kind = 'app' AND profile = $1",
+            ss.current_profile(),
+        )
+    if label.startswith("site:"):
+        return await conn.fetchrow(
+            "SELECT ds.id, ds.profile FROM public.data_sources ds "
+            "JOIN public.site_sources s ON s.id = ds.site_id WHERE s.slug = $1",
+            label[5:],
+        )
+    return None
+
+
+async def log_query(
+    source: Any,
+    principal: Any,
+    sql: str,
+    *,
+    ok: bool,
+    ms: int,
+    rows: int = 0,
+    dictionary_version: Optional[int] = None,
+    db: Any = None,
+) -> None:
+    """Append one query to ``data_source_queries`` — the mining substrate
+    (auto-ontology plan, PR 3). Best effort: callers wrap it so logging can
+    never break a query. The SQL text is kept only for successful queries —
+    every row keeps who ran it, on which source, how long and how it ended.
+    """
+    async with _Conn(db) as conn:
+        ref = await _source_row_id(conn, source)
+        if ref is None:
+            return
+        ident = uuid.uuid4()
+        await conn.execute(
+            "INSERT INTO public.data_source_queries "
+            "(id, source_id, profile, principal, sql, ok, ms, rows, dictionary_version) "
+            "VALUES ($1, $2::uuid, $3, $4, $5, $6, $7, $8, $9)",
+            ident,
+            str(ref["id"]),
+            ref["profile"],
+            getattr(principal, "user_id", None) or str(principal or ""),
+            str(sql or "")[:_QUERY_LOG_SQL_CHARS] if ok else None,
+            bool(ok),
+            max(0, int(ms)),
+            max(0, int(rows or 0)),
+            int(dictionary_version) if dictionary_version else None,
+        )
+        if ident.int % _QUERY_LOG_PRUNE_EVERY == 0:
+            await conn.execute(
+                "DELETE FROM public.data_source_queries "
+                "WHERE created_at < now() - make_interval(days => $1)",
+                QUERY_LOG_KEEP_DAYS,
+            )
