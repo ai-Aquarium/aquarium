@@ -198,6 +198,42 @@ def test_outputs_deliver_a_shared_workdir_file(env, tmp_path, capsys, monkeypatc
     assert rows[0]["link_ref"] == str(ref)
 
 
+def test_outputs_deliver_records_a_relative_file_as_its_full_path(
+    env, tmp_path, capsys, monkeypatch
+):
+    """A card that delivers ``delivered/x.xlsx`` from its working folder gets
+    the file's full path recorded, so the Outputs page can open it later."""
+    from hermes_cli import projects_db
+
+    run, _capsys = env
+    slug = _create(run, capsys, tmp_path)
+    with projects_db.connect_closing() as conn:
+        project = projects_db.get_project(conn, slug)
+        oid = projects_db.get_project_outputs(conn, project.id)[0]["id"]
+
+    home = tmp_path / "kanban-home"
+    work = home / "auction-work/120226"
+    (work / "delivered").mkdir(parents=True)
+    (work / "delivered/run13.xlsx").write_bytes(b"workbook")
+    monkeypatch.setenv("HERMES_KANBAN_HOME", str(home))
+    monkeypatch.chdir(work)
+
+    assert run("outputs", slug, "deliver", oid, "--ref", "delivered/run13.xlsx") == 0
+    with projects_db.connect_closing() as conn:
+        rows = projects_db.get_output_deliveries(conn, output_id=oid)
+    assert rows[0]["link_kind"] == "workspace"
+    assert rows[0]["link_ref"] == str(work / "delivered/run13.xlsx")
+
+
+def test_absolute_ref_leaves_urls_and_missing_files_alone(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "a.md").write_text("x")
+    assert projects_cli._absolute_ref("a.md") == str(tmp_path / "a.md")
+    assert projects_cli._absolute_ref("https://docs.example/d/1") == "https://docs.example/d/1"
+    assert projects_cli._absolute_ref("/abs/b.md") == "/abs/b.md"
+    assert projects_cli._absolute_ref("missing/c.md") == "missing/c.md"
+
+
 def test_guidance_add_says_next_run(env, tmp_path, capsys):
     run, _capsys = env
     slug = _create(run, capsys, tmp_path)

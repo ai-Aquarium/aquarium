@@ -135,6 +135,17 @@ def _fail(resp) -> int:
     return 1
 
 
+def _absolute_ref(ref: str) -> str:
+    """A delivery ref naming a local file relative to the caller's working
+    directory (``delivered/x.xlsx``) as its full path: the server has no
+    working directory, so a relative path could never be opened later.
+    URLs, absolute paths and refs that name no local file pass unchanged."""
+    if "://" in ref or os.path.isabs(ref):
+        return ref
+    path = os.path.expanduser(ref)
+    return os.path.abspath(path) if os.path.exists(path) else ref
+
+
 def _print_json(obj: Any) -> None:
     print(json.dumps(obj, indent=2, default=str))
 
@@ -737,7 +748,7 @@ def _cmd_outputs(api: _Api, args) -> int:
                 file=sys.stderr,
             )
             return 2
-        body = {"link_ref": args.ref}
+        body = {"link_ref": _absolute_ref(args.ref)}
         if args.note:
             body["note"] = args.note
         # Run inside a kanban worker, the delivery belongs to that card (and
