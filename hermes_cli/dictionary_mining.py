@@ -567,6 +567,9 @@ def register_dictionary_subparser(subparsers: argparse._SubParsersAction) -> Non
         help="heuristic names only; skip the auxiliary-model labeling",
     )
     mine.set_defaults(func=data_dictionary_command)
+    from hermes_cli import dictionary_eval
+
+    dictionary_eval.register_eval_subparsers(sub)
 
 
 __all__ = [

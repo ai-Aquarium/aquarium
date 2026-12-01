@@ -103,8 +103,18 @@ CREATE TABLE IF NOT EXISTS public.data_source_queries (
 );
 CREATE INDEX IF NOT EXISTS data_source_queries_source_ok
     ON public.data_source_queries (source_id, ok, created_at);
+CREATE TABLE IF NOT EXISTS public.eval_questions (
+    id uuid PRIMARY KEY,
+    source_id uuid NOT NULL REFERENCES public.data_sources (id) ON DELETE CASCADE,
+    question text NOT NULL,
+    expected text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS eval_questions_source
+    ON public.eval_questions (source_id, created_at);
 REVOKE ALL ON public.data_sources, public.data_source_grants,
-    public.data_dictionary_versions, public.data_source_queries FROM PUBLIC;
+    public.data_dictionary_versions, public.data_source_queries,
+    public.eval_questions FROM PUBLIC;
 """
 
 #: For installs that created the tables before the columns existed
@@ -142,6 +152,7 @@ _TABLES = (
     "data_source_grants",
     "data_dictionary_versions",
     "data_source_queries",
+    "eval_questions",
 )
 _ready: set = set()
 

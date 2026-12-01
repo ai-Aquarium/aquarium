@@ -15,7 +15,7 @@ Impl plan: `plans/2026-12-01-auto-ontology-impl.md`
 | 2 | `study` distinct_ratio + date_format; `suggest_joins` (catalog shortlist → local reranker/LLM fallback → ≥0.9 containment → confidence-tiered `propose_dictionary`) — depends on PR 1 | merged (#1213) |
 | 3 | `data_source_queries` log in `run_query` + `query` unknown-names warning — parallel with PR 2 | merged (#1212) |
 | 4 | query-history mining → `metrics`/`examples` (`origin: query_history`, `hermes data-dictionary mine` CLI) — depends on PR 3 | in PR (#1214) |
-| 5 | eval harness (optional, deferred until PR 3 log has data) | deferred |
+| 5 | eval harness: `eval_questions` + `hermes data-dictionary eval`/`eval-seed` — per-question with/without-dictionary accuracy delta (`auxiliary.dictionary_eval`) | in PR (#1217) |
 
 Decisions (2026-12-01): high-confidence proposals go straight to `approved` (`approved_by: auto:suggest_joins`, revertible via version restore); reranker is a `/rerank` route on the existing local embedding service; index CHECK widened via constraint replace (same pattern as `data_sources.kind`).
 
