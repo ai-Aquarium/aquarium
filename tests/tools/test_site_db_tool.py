@@ -423,6 +423,42 @@ def test_dictionary_search_and_describe_ranking(fake_registry, monkeypatch):
     assert call("stranger", "member", action="describe", site="shop", q="refund").get("success") is False
 
 
+def test_check_answerable_reports_coverage_and_matches(fake_registry, monkeypatch):
+    from hermes_cli import data_dictionary as dd
+    from hermes_cli import data_dictionary_search as dds
+    from tests.hermes_cli.test_data_dictionary_search import big_dictionary
+
+    app = dd.Source(id="s1", kind="app", profile="default", name="Aquarium data")
+    entries = big_dictionary()
+
+    async def sync_sources(profile, **_kw):
+        return [app]
+
+    async def resolve_access(source, principal, **_kw):
+        return "read" if principal.user_id == "reader" else None
+
+    async def dictionary(source, *, draft=False, **_kw):
+        return {"approved": {"version": 3, "entries": entries}}
+
+    async def catalog(source, q, **_kw):
+        return [{"name": "stripe_sessions", "kind": "catalog_table"}]
+
+    monkeypatch.setattr(dd, "sync_sources", sync_sources)
+    monkeypatch.setattr(dd, "resolve_access", resolve_access)
+    monkeypatch.setattr(dd, "dictionary", dictionary)
+    monkeypatch.setattr(dds, "get_embedder", lambda: None)
+    monkeypatch.setattr(dds, "catalog_rank", catalog)
+
+    out = call("reader", "member", action="check_answerable", source="app", q="refund orders")
+    assert out["coverage"] == "covered"
+    names = {m["name"]: m for m in out["matches"]}
+    assert names["refunds"]["described"] is True and names["refunds"]["joins"]
+    assert names["stripe_sessions"]["described"] is False
+    assert "q=" in call("reader", "member", action="check_answerable", source="app")["error"]
+    assert "shared with you" in call(
+        "stranger", "member", action="check_answerable", source="app", q="x")["error"]
+
+
 def test_study_reads_named_tables_else_chosen_schemas_undescribed_first():
     found = [{"name": "dbo.a", "schema": "dbo"}, {"name": "dbo.b", "schema": "dbo"},
              {"name": "hr.c", "schema": "hr"}]

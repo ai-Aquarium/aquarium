@@ -11,7 +11,7 @@ Impl plan: `plans/2026-12-01-auto-ontology-impl.md`
 
 | PR | Scope | Status |
 |----|-------|--------|
-| 1 | catalog embedding index (`catalog_table`/`catalog_column` kinds) + 3-arm `rank_tables` w/ join paths + `check_answerable` action | pending |
+| 1 | catalog embedding index (`catalog_table`/`catalog_column` kinds) + catalog arm in `search()`/`answerable` + `check_answerable` action + `described`/`joins` flags on describe/dictionary/source=all results | in PR |
 | 2 | `study` distinct_ratio + date_format; `suggest_joins` (catalog shortlist → local reranker/LLM fallback → ≥0.9 containment → confidence-tiered `propose_dictionary`) — depends on PR 1 | pending |
 | 3 | `data_source_queries` log in `run_query` + `query` unknown-names warning — parallel with PR 2 | pending |
 | 4 | query-history mining → `metrics`/`examples` (`origin: query_history`, `hermes data-dictionary mine` CLI) — depends on PR 3 | pending |

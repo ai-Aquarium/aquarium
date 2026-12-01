@@ -33,6 +33,7 @@ ACTIONS = (
     "app_describe",
     "app_query",
     "dictionary",
+    "check_answerable",
     "study",
     "propose_dictionary",
     "list_sources",
@@ -66,8 +67,11 @@ SCHEMA = {
         "Data dictionary (source = site slug, app, connection ref or source id): dictionary — the "
         "approved meaning of each table, its grain, joins, metrics and examples; read it before "
         "writing SQL (q? the question — a large dictionary returns only the top_k? best-matching "
-        "entries, or without q an index of table names; entity? one table's entry; source=all "
-        "with q finds the matching tables in every source you can read); study (source, schemas? entities?) — structure and samples of the undescribed tables "
+        "entries plus catalog hits flagging undescribed tables, or without q an index of table "
+        "names; entity? one table's entry; source=all with q finds the matching tables in every "
+        "source you can read); check_answerable (source, q) — a cheap pre-flight: whether the "
+        "question's tables are described (coverage covered|partially|none) with each match's "
+        "joins; call it before spending study/query calls; study (source, schemas? entities?) — structure and samples of the undescribed tables "
         "first (a big source: the schemas its owner chose, or schemas=/entities= table names) plus which are undescribed; "
         "propose_dictionary (source, tables: {table: {meaning, row, grain, columns: {col: text}, "
         "joins: [{to, on}], metrics: [{name, definition, sql}], examples: [{question, sql}]}}, "
@@ -210,30 +214,44 @@ async def _dict_source(principal: Any, ref: Any, *, need: str = "read"):
 
 
 async def _ranked_tables(principal: Any, site: Any, q: str) -> list:
-    """The site's tables its dictionary ranks highest for ``q`` (if the person may read it)."""
+    """The site's tables its dictionary+catalog rank highest for ``q`` (meta form)."""
     import logging
 
     from hermes_cli import data_dictionary_search as dds
 
     try:
         source, _access, _site = await _dict_source(principal, site.slug)
-        return await dds.rank_tables(source, q)
+        return await dds.rank_tables(source, q, meta=True)
     except Exception:  # noqa: BLE001 - describe still answers from keywords
         logging.getLogger(__name__).debug("no dictionary ranking for describe", exc_info=True)
         return []
 
 
 async def _ranked_source_tables(source: Any, q: str) -> list:
-    """``source``'s tables its approved dictionary ranks highest for ``q``."""
+    """``source``'s tables its dictionary+catalog rank highest for ``q`` (meta form)."""
     import logging
 
     from hermes_cli import data_dictionary_search as dds
 
     try:
-        return await dds.rank_tables(source, q)
+        return await dds.rank_tables(source, q, meta=True)
     except Exception:  # noqa: BLE001 - describe still answers from keywords
         logging.getLogger(__name__).debug("no dictionary ranking for describe", exc_info=True)
         return []
+
+
+def _annotate_described(tables: list, matches: list) -> list:
+    """Mark each adapter table dict with the match's ``described`` flag + joins."""
+    by_name = {m["name"]: m for m in matches or []}
+    for table in tables:
+        match = by_name.get(table.get("name") or table.get("table"))
+        if match is not None:
+            table["described"] = match["described"]
+            if match.get("joins"):
+                table["joins"] = match["joins"]
+            if match.get("matched_columns"):
+                table["matched_columns"] = match["matched_columns"]
+    return tables
 
 
 async def _dictionary_action(action: str, principal: Any, args: Mapping[str, Any]) -> str:
@@ -243,13 +261,19 @@ async def _dictionary_action(action: str, principal: Any, args: Mapping[str, Any
 
     from hermes_cli import data_dictionary_search as dds
 
-    need = "read" if action == "dictionary" else "propose"
+    need = "read" if action in ("dictionary", "check_answerable") else "propose"
     if action == "dictionary" and str(args.get("source") or "").strip() == "all":
         return _result(matches=await dds.search_all(
             principal, ss.current_profile(), str(args.get("q") or "")))
     source, access, site = await _dict_source(principal, args.get("source"), need=need)
     found = await dd.dictionary(source, draft=dd.allows(access, "propose"))
     approved = found["approved"]
+    if action == "check_answerable":
+        q = str(args.get("q") or "").strip()
+        if not q:
+            raise ss.SiteError("check_answerable needs q= (the question)")
+        return _result(source=source.view(access), **await dds.answerable(
+            source, approved, q, top_k=int(args.get("top_k") or dds.TOP_K)))
     if action == "dictionary":
         entity = str(args.get("entity") or "").strip()
         described = ((approved or {}).get("entries") or {}).get("tables") or {}
@@ -259,6 +283,12 @@ async def _dictionary_action(action: str, principal: Any, args: Mapping[str, Any
             **({} if undescribed else await dds.lookup(
                 source, approved, q=args.get("q"), entity=entity or None,
                 top_k=int(args.get("top_k") or dds.TOP_K)))}}
+        if approved and out["approved"].get("search", {}).get("catalog"):
+            described_tables = ((approved.get("entries") or {}).get("tables") or {})
+            out["approved"]["search"]["catalog"] = [
+                {"described": hit["name"] in described_tables, **hit}
+                for hit in out["approved"]["search"]["catalog"]
+            ]
         if approved and "index" in out["approved"]:
             out["note"] = ("This dictionary is large: call dictionary again with q= (the question) "
                            "or entity= to read the entries you need.")
@@ -407,8 +437,12 @@ async def _source_action(action: str, principal: Any, args: Mapping[str, Any]) -
         if args.get("entity"):
             return _result(source=view, table=await adapter.describe_table(str(args["entity"])))
         q = args.get("q") or None
-        names = await _ranked_source_tables(source, q) if q else None
-        return _result(source=view, tables=await adapter.find_tables(q, names))
+        matches = await _ranked_source_tables(source, q) if q else None
+        names = [m["name"] for m in matches] if matches else None
+        return _result(
+            source=view,
+            tables=_annotate_described(await adapter.find_tables(q, names), matches),
+        )
     found = await dd.dictionary(source)
     approved = found.get("approved")
     result = await de.run_query(
@@ -455,7 +489,7 @@ async def site_db_tool(args: Mapping[str, Any], **_kw: Any) -> str:
                 args.get("params"), max_rows=args.get("max_rows") or ss.MAX_QUERY_ROWS,
                 areas=args.get("areas") or None,
             ))
-        if action in ("dictionary", "study", "propose_dictionary"):
+        if action in ("dictionary", "check_answerable", "study", "propose_dictionary"):
             return await _dictionary_action(action, principal, args)
         if action == "list_sources":
             from hermes_cli import data_dictionary as dd
@@ -491,8 +525,12 @@ async def site_db_tool(args: Mapping[str, Any], **_kw: Any) -> str:
                 return _result(site=site.slug, table=await adapter.describe_table(str(args["entity"])))
             if action == "describe":
                 q = args.get("q") or None
-                names = await _ranked_tables(principal, site, q) if q else None
-                return _result(site=site.slug, tables=await adapter.find_tables(q, names))
+                matches = await _ranked_tables(principal, site, q) if q else None
+                names = [m["name"] for m in matches] if matches else None
+                return _result(
+                    site=site.slug,
+                    tables=_annotate_described(await adapter.find_tables(q, names), matches),
+                )
             result = await de.run_query(
                 f"site:{site.slug}", adapter, principal, str(args.get("sql") or ""),
                 args.get("params"), max_rows=args.get("max_rows") or ss.MAX_QUERY_ROWS,

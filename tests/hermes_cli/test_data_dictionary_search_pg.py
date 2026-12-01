@@ -179,3 +179,35 @@ def test_overlapping_reindexes_end_on_the_approved_version(search_env):
     approved, body, state = run(go())
     assert state["version"] == approved["version"]
     assert body == dds.table_text("refunds", approved["entries"]["tables"]["refunds"])[:dds.EMBED_CHARS]
+
+
+def test_catalog_index_surfaces_undescribed_tables(search_env):
+    profile, _site = search_env
+    app = app_source(profile)
+    approve_big(app)
+    run(dd.check_source(app))
+    catalog = {k: r for (k, _key), r in run(rows(app)).items() if k.startswith("catalog_")}
+    assert catalog and all(r["has_vec"] and r["embedding_model"] == "hashing:64"
+                           for r in catalog.values())
+    approved = run(dd.dictionary(app))["approved"]
+    described = set((approved["entries"] or {}).get("tables") or {})
+    hits = run(dds.catalog_rank(app, "sessions"))
+    assert hits  # app schema has tables the big_dictionary() entries don't describe
+    undescribed = [h for h in hits if h["name"] not in described]
+    assert undescribed, f"expected catalog hits outside the dictionary: {hits}"
+    out = run(dds.answerable(app, approved, "stripe checkout sessions"))
+    assert out["coverage"] in ("covered", "partially")
+    assert all("described" in m for m in out["matches"])
+
+
+def test_catalog_index_drops_removed_tables(search_env):
+    profile, _site = search_env
+    app = app_source(profile)
+    run(dd.check_source(app))
+    before = run(dds.sync_catalog_index(app, {"ghost_table": {"a", "b"}}))
+    assert before["catalog_rows"] == 3  # 1 catalog_table + 2 catalog_column rows
+    keys = {(k, key) for (k, key) in run(rows(app)) if k.startswith("catalog_")}
+    assert ("catalog_table", "ghost_table") in keys
+    run(dd.check_source(app))  # real schema re-syncs; ghost rows removed
+    after = {(k, key) for (k, key) in run(rows(app)) if k.startswith("catalog_")}
+    assert ("catalog_table", "ghost_table") not in after
