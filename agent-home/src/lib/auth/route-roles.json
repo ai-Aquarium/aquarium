@@ -416,6 +416,7 @@
   "POST /api/skills/versions/activate": "skill:lab",
   "GET /api/skills/hub/sources": "signed-in",
   "GET /api/skills/hub/search": "signed-in",
+  "GET /api/skills/hub/browse": "signed-in",
   "GET /api/skills/hub/preview": "signed-in",
   "GET /api/skills/hub/scan": "signed-in",
   "POST /api/skills/hub/install": "skill:manage",

@@ -293,6 +293,7 @@ function HubFilters({ page, source, onSource }: { page: HubPage; source: string;
       type="button"
       aria-pressed={source === id}
       data-source={id}
+      data-appmcp-hint="Show only skills from this hub source"
       onClick={() => onSource(id)}
       className="min-h-8 rounded-full border border-[var(--color-border)] px-3 text-xs text-[var(--color-muted)] aria-pressed:border-[var(--color-accent)] aria-pressed:text-[var(--color-fg)]"
     >
@@ -322,6 +323,7 @@ function HubPager({ page, shown, onPage }: { page: HubPage; shown: number; onPag
           type="button"
           className={secondaryButtonClass}
           disabled={page.offset === 0}
+          data-appmcp-hint="Show the previous page of hub skills"
           onClick={() => onPage(Math.max(0, page.offset - PAGE_SIZE))}
         >
           Previous
@@ -330,6 +332,7 @@ function HubPager({ page, shown, onPage }: { page: HubPage; shown: number; onPag
           type="button"
           className={secondaryButtonClass}
           disabled={last >= page.total}
+          data-appmcp-hint="Show the next page of hub skills"
           onClick={() => onPage(page.offset + PAGE_SIZE)}
         >
           Next
