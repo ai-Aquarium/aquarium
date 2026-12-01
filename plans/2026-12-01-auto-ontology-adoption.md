@@ -98,7 +98,7 @@ Their pipeline has two halves we partially or fully lack.
 | Value grounding (distinct values, formats, uniqueness) | `study` returns distinct+common values but not uniqueness ratio or date formats | Partial adopt (cheap additions) |
 | Term families (schema copies) | No equivalent; multi-tenant copies exist in some sites | Defer — only if a real source needs it |
 | ReAct text-to-SQL agent, `submit` gate, KumoRFM, Ossie YAML, MCP server, eval leaderboard | — | Non-goals (see below) |
-| RERANK model for bridge tables | No reranker in stack | Skip — our dictionary is smaller; RRF fusion suffices |
+| RERANK model for bridge tables | No reranker in stack | Partial adopt — small local reranker as a scoring stage in `suggest_joins` (LLM fallback); no new cloud role |
 
 ## Proposed changes
 
@@ -134,13 +134,18 @@ entries. Adopt exactly that:
   (cheap SQL/rules additions to the existing column profile).
 - New `propose_joins` step inside `study` (opt-in, `suggest_joins?`): for
   columns named like keys with no declared FK — embed column name+type text →
-  cosine shortlist across the source's catalog → LLM pick (only if a `propose`
-  path already exists) → **confirm by joining the two columns' distinct values
-  and requiring ≥1 matching row** — emit as `propose_dictionary` `joins`
-  entries with `origin: study` for owner approval. The join-returns-a-row gate
-  is the part that makes this trustworthy; copy it verbatim in spirit.
-- Default-join selection stays human: proposed joins land in the draft, owner
-  approves one.
+  cosine shortlist across the source's catalog → **reranker orders the
+  shortlist** (small local model, same service pattern as the memory embedder;
+  LLM pick is the fallback when it isn't deployed) → **confirm by containment:
+  the column's sampled distinct values must be ≥0.9 present in the candidate
+  column's values** (this mirrors auto-ontology's "keys whose values hold the
+  column's" check — strictly stronger than "the join returns a row") → emit as
+  `propose_dictionary` `joins` entries with `origin: study`.
+- **Confidence tiers, unattended by default**: proposals where containment
+  ≥0.9 AND reranker/LLM agree on top-1 auto-emit into the draft as
+  high-confidence; anything weaker queues for owner review. Design goal is
+  unattended correctness — human approval is the last resort for ambiguous
+  cases, not the routine path.
 
 ### Phase 3 — query log + metric mining + grounding
 
@@ -184,7 +189,7 @@ Yes, adopt it — and it's nearly free because the plumbing exists:
 | Embed tables+columns at ingest | Same `data_dictionary_index` pgvector table, new `catalog_*` kinds, same `memory.embedding` embedder, same changed-only re-embed keyed on `schema_fingerprint` |
 | Embed terms for retrieval | Already have it (entry embeddings + RRF) |
 | Embedding shortlist → semantic FKs | Same embedder → column-description vectors → shortlist for `suggest_joins` |
-| `RERANK` model for bridge tables | Skip — no reranker in our stack; shortlist+LLM+join-confirmation is enough at our scale |
+| `RERANK` model for bridge tables | Adopt at reduced scope — a small local reranker (bge-reranker-class, same service pattern as the memory embedder) scores `suggest_joins` shortlists; deterministic ranking earns its keep in the unattended pipeline where LLM picks vary and per-call cost adds up |
 
 No new dependency: pgvector column type already exists in the Supabase project
 (`data_dictionary_index` uses it; `_vector_schema` checks `pg_extension`).
@@ -208,6 +213,9 @@ No new dependency: pgvector column type already exists in the Supabase project
 - Phase 1: `dictionary q=` on a partially-described source returns an
   undescribed-but-relevant table; `check_answerable` agrees.
 - Phase 2: on a source with real undeclared FKs, `suggest_joins` proposals
-  appear in the draft and every emitted join is join-verified.
+  appear in the draft and every emitted join passes the containment check
+  (≥0.9 of sampled distinct values present in the candidate column); the
+  pipeline emits high-confidence joins without owner action when the reranker
+  is absent (LLM fallback path).
 - Phase 3: mined `metrics`/`examples` reach owner approval; `unknown_names`
   catches a deliberately mistyped table in a `query` call.
