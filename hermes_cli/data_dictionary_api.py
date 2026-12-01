@@ -101,7 +101,7 @@ async def propose(source_id: str, request: Request):
     principal, source, _a = await _source_for(request, source_id, "propose")
     body = await _body(request)
     origin = str(body.get("origin") or "edit")
-    if origin in ("design", "restore"):
+    if origin in ("design", "restore", "query_history"):
         raise HTTPException(400, "origin must be edit, chat, feedback, study or schema_check")
     return await _run(dd.propose(
         source,

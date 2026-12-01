@@ -1871,6 +1871,18 @@ DEFAULT_CONFIG = {
             "timeout": 30,
             "extra_body": {},
         },
+        # mine_queries — one call per `hermes data-dictionary mine` run that
+        # labels clustered logged queries with metric names, definitions and
+        # example questions (hermes_cli/dictionary_mining.py). Heuristic
+        # labels stand when no model answers; pin a cheap model.
+        "mine_queries": {
+            "provider": "auto",
+            "model": "",
+            "base_url": "",
+            "api_key": "",
+            "timeout": 30,
+            "extra_body": {},
+        },
     },
     
     "display": {

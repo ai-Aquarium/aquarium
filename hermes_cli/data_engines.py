@@ -348,7 +348,7 @@ def bind_named(
 # -- identifier grounding ------------------------------------------------------
 
 _IDENT = r"[A-Za-z_][A-Za-z0-9_$#@]*"
-_TOKEN_RE = re.compile(rf"{_IDENT}(?:\.{_IDENT})*|[(),;]")
+_TOKEN_RE = re.compile(rf"{_IDENT}(?:\.{_IDENT})*|[(),;*]")
 _WORD_RE = re.compile(_IDENT)
 _QUALIFIED_RE = re.compile(rf"{_IDENT}(?:\.{_IDENT})*")
 _REF_AFTER = frozenset(("from", "join"))

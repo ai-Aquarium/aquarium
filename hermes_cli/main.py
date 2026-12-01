@@ -3232,6 +3232,7 @@ _AUX_TASKS: list[tuple[str, str, str]] = [
     ("profile_describer", "Profile describer", "auto profile descriptions"),
     ("curator", "Curator", "skill-usage review pass"),
     ("suggest_joins", "Join suggester", "dictionary join picks"),
+    ("mine_queries", "Query mining", "dictionary metric/example labels"),
 ]
 
 
@@ -12299,7 +12300,7 @@ _BUILTIN_SUBCOMMANDS = frozenset(
         "computer-use",
         "changes", "config", "cron", "curator", "dashboard", "serve", "debug", "doctor",
         "incomings",
-        "compression", "datastore", "db", "dump", "fallback", "gateway", "goal", "hooks", "import", "insights",
+        "compression", "data-dictionary", "datastore", "db", "dump", "fallback", "gateway", "goal", "hooks", "import", "insights",
         "promotion",
         "gui", "desktop", "kanban", "login", "logout", "logs", "lsp", "mcp", "memory", "migrate", "moa",
         "journey", "memory-graph", "learning",
@@ -13255,6 +13256,11 @@ def main():
     from hermes_cli.db_migrate import register_db_subparser
 
     register_db_subparser(subparsers)
+
+    # data-dictionary command — query-log mining (`hermes data-dictionary mine`)
+    from hermes_cli.dictionary_mining import register_dictionary_subparser
+
+    register_dictionary_subparser(subparsers)
 
     # =========================================================================
     # login command  (parser built in hermes_cli/subcommands/login.py)
