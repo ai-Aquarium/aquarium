@@ -31,7 +31,7 @@ logger = logging.getLogger(__name__)
 
 LEVELS = ("read", "propose", "manage")
 GRANTS = ("read", "propose")
-ORIGINS = ("edit", "chat", "feedback", "study", "schema_check", "design", "restore")
+ORIGINS = ("edit", "chat", "feedback", "study", "schema_check", "design", "restore", "query_history")
 APP_SOURCE_NAME = "Aquarium data"
 
 # Table/column names as the engine spells them (``orders``, ``dbo.Orders``).
