@@ -329,8 +329,16 @@ class GoogleDriveReader:
             except DriveError:
                 complete = False
                 continue
+            counts: Dict[str, int] = {}
             for child in children:
-                rel = f"{prefix}{child.name}"
+                counts[child.name] = counts.get(child.name, 0) + 1
+            for child in children:
+                name = child.name
+                if counts[name] > 1:
+                    # Drive allows same-named siblings; the id keeps each its own document.
+                    stem, dot, ext = name.rpartition(".")
+                    name = f"{stem} ({child.id}).{ext}" if dot and stem else f"{name} ({child.id})"
+                rel = f"{prefix}{name}"
                 if child.mime_type == FOLDER_MIME:
                     if child.id not in seen and not skip(rel, True):
                         seen.add(child.id)
