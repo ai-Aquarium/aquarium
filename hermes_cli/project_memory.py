@@ -42,7 +42,12 @@ def _kanban_task_project(environ: Mapping[str, str]) -> Optional[str]:
 
 
 def _parent_sessions(session_id: str) -> list[str]:
-    """The sessions ``session_id`` continues (compression forks a new id)."""
+    """The sessions ``session_id`` continues after compression.
+
+    Only a compression continuation inherits its parent's project: a /branch
+    or a subagent is a new conversation, and filing it under the parent's
+    project would let that project's creator read it.
+    """
     try:
         from hermes_state import SessionDB
 
@@ -56,6 +61,8 @@ def _parent_sessions(session_id: str) -> list[str]:
             row = db.get_session(current) or {}
             parent = row.get("parent_session_id")
             if not parent or parent in parents:
+                break
+            if (db.get_session(parent) or {}).get("end_reason") != "compression":
                 break
             parents.append(parent)
             current = parent
