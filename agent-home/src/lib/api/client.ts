@@ -2002,19 +2002,29 @@ export class HermesApiClient {
   async memoryProjection(
     limit?: number,
     owners?: string[],
+    signals?: boolean,
   ): Promise<MemoryProjection> {
     const p = new URLSearchParams();
     if (limit != null) p.set("limit", String(limit));
     if (owners?.length) p.set("owners", owners.join(","));
+    if (signals) p.set("signals", "true");
     const qs = p.size ? `?${p.toString()}` : "";
     return this.request(`/api/memory/explorer/projection${qs}`);
   }
 
   /** Place a typed query on the map. The text is never persisted upstream. */
-  async memoryQuery(text: string, owners?: string[]): Promise<MemoryQueryPlacement> {
+  async memoryQuery(
+    text: string,
+    owners?: string[],
+    signals?: boolean,
+  ): Promise<MemoryQueryPlacement> {
     return this.request("/api/memory/explorer/projection/query", {
       method: "POST",
-      json: owners?.length ? { text, owners } : { text },
+      json: {
+        text,
+        ...(owners?.length ? { owners } : {}),
+        ...(signals ? { signals: true } : {}),
+      },
     });
   }
 
