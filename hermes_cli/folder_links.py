@@ -779,17 +779,14 @@ async def sync_link(rag, principal, link: FolderLink, *, limit: int = DEFAULT_PA
         ):
             result["unchanged"] += 1
             continue
-        if read_text is None:
-            # A type no extractor reads: counted, but it never spends the pass budget.
+        if read_text is None or size > MAX_FILE_BYTES:
+            # Unreadable types and oversized files never spend the pass budget.
             result["skipped"] += 1
             continue
         if read >= limit:
             stopped_early = True
             continue
         read += 1
-        if size > MAX_FILE_BYTES:
-            result["skipped"] += 1
-            continue
         try:
             text, skip_reason = await read_text()
         except Exception as exc:  # noqa: BLE001 - an unreadable file never ends the pass

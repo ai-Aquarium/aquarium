@@ -274,14 +274,14 @@ class _FakeDrive:
         from hermes_cli.rag_drive import DriveFile
 
         out = []
-        for rel, (modified, _text) in sorted(self.files.items()):
+        for rel, (modified, text) in sorted(self.files.items()):
             parts = rel.split("/")
             if any(skip("/".join(parts[: i + 1]), True) for i in range(len(parts) - 1)):
                 continue
             if skip(rel, False):
                 continue
             out.append((rel, DriveFile(id=rel, name=parts[-1], mime_type="text/plain",
-                                       modified_time=modified, size=10)))
+                                       modified_time=modified, size=len(text))))
         return out, True
 
     def download(self, file):
@@ -440,22 +440,36 @@ async def test_unreadable_types_do_not_spend_the_pass_budget(postgres_dsn: str, 
     assert (result["added"], result["skipped"], result["complete"]) == (2, 5, True)
 
 
+@pytest.mark.asyncio
+async def test_oversized_files_do_not_spend_the_pass_budget(postgres_dsn: str, drive, monkeypatch) -> None:  # noqa: F811
+    rag = await _fresh(postgres_dsn)
+    monkeypatch.setattr(folder_links, "MAX_FILE_BYTES", 40)
+    drive.files.update({f"big{i:02}.md": ("2026-12-01T10:00:00Z", "x" * 50) for i in range(5)})
+    link = await folder_links.create_link(
+        rag, MEMBER, source_kind="drive", source_id="mia@example.com:F1", skip_patterns=["Archive/"]
+    )
+    result = await folder_links.sync_link(rag, MEMBER, link, limit=2)
+    assert (result["added"], result["skipped"], result["complete"]) == (2, 5, True)
+
+
 def test_same_named_drive_siblings_get_distinct_paths() -> None:
     from hermes_cli.rag_drive import GoogleDriveReader
 
     reader = GoogleDriveReader({"refresh_token": "r", "client_id": "c", "client_secret": "s"})
     pages = {"F1": [
-        {"id": "a1", "name": "notes.md", "mimeType": "text/plain", "modifiedTime": "", "size": "1"},
-        {"id": "a2", "name": "notes.md", "mimeType": "text/plain", "modifiedTime": "", "size": "1"},
+        {"id": "a1", "name": "notes.md", "mimeType": "text/plain", "createdTime": "2026-02-01"},
+        {"id": "a2", "name": "notes.md", "mimeType": "text/plain", "createdTime": "2026-01-01"},
         {"id": "b", "name": "brief.md", "mimeType": "text/plain", "modifiedTime": "", "size": "1"},
     ]}
     reader._children = lambda folder: iter(  # type: ignore[method-assign]
         __import__("hermes_cli.rag_drive", fromlist=["DriveFile"]).DriveFile(
-            id=e["id"], name=e["name"], mime_type=e["mimeType"], modified_time="", size=1
+            id=e["id"], name=e["name"], mime_type=e["mimeType"], modified_time="", size=1,
+            created_time=e.get("createdTime", ""),
         ) for e in pages[folder]
     )
     listed, complete = reader.list_folder("F1")
-    assert complete and [rel for rel, _ in listed] == ["brief.md", "notes (a1).md", "notes (a2).md"]
+    # The older namesake keeps the plain name, so adding a1 never renamed a2's document.
+    assert complete and [rel for rel, _ in listed] == ["brief.md", "notes (a1).md", "notes.md"]
 
     pages["F1"] += [
         {"id": "x1", "name": "Archive", "mimeType": "application/vnd.google-apps.folder"},
@@ -465,4 +479,4 @@ def test_same_named_drive_siblings_get_distinct_paths() -> None:
     listed, _ = reader.list_folder(
         "F1", skip=lambda rel, is_dir: folder_links.skipped_by(rel, is_dir, ["Archive/", "brief.md"])
     )
-    assert [rel for rel, _ in listed] == ["notes (a1).md", "notes (a2).md"]
+    assert [rel for rel, _ in listed] == ["notes (a1).md", "notes.md"]
