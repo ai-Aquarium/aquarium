@@ -2524,6 +2524,11 @@ def _default_spawn_inline(
     if refused:
         return {"session_id": None, "error": refused}
     session_id = f"proj-run-{run.get('run_no')}-{uuid.uuid4().hex[:8]}"
+    # Recorded before the session starts, so the session's memory provider can
+    # tell at start-up which project it works in (FG-39).
+    if run.get("id"):
+        with projects_db.connect_closing() as conn:
+            projects_db.update_project_run(conn, run["id"], session_id=session_id)
     key = run_activity.run_key(project.id, int(run.get("run_no") or 0))
     run_activity.begin(key)
     run_activity.publish_reasoning(

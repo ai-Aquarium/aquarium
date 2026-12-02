@@ -209,6 +209,15 @@ WRITE_SCHEMA = {
                 "type": "string",
                 "description": "Optional category (default 'fact').",
             },
+            "scope": {
+                "type": "string",
+                "enum": ["project", "personal"],
+                "description": (
+                    "Only matters in a project session, where 'project' is the "
+                    "default and files the fact under the project. Use "
+                    "'personal' for a fact about the user themselves."
+                ),
+            },
         },
         "required": ["content"],
     },
@@ -268,6 +277,7 @@ class SupabasePgvectorMemoryProvider(MemoryProvider):
         self._recall = dict(RECALL_DEFAULTS)
         self._rag_settings = dict(RAG_DEFAULTS)
         self._rag: Optional[RagStore] = None
+        self._project = None
 
     @property
     def name(self) -> str:
@@ -338,6 +348,9 @@ class SupabasePgvectorMemoryProvider(MemoryProvider):
     def initialize(self, session_id: str, **kwargs) -> None:
         self._session_id = session_id or ""
         self._principal = self._resolve_principal(kwargs)
+        from hermes_cli.project_memory import resolve_session_project
+
+        self._project = resolve_session_project(self._session_id or None)
         self._task_session = bool(kwargs.get("task")) or ":task:" in str(
             kwargs.get("gateway_session_key") or ""
         )
@@ -358,7 +371,7 @@ class SupabasePgvectorMemoryProvider(MemoryProvider):
             )
             self._task_discovery = TaskDiscoveryEngine.from_config(
                 registry,
-                LiveMemoryIntentSignals(self._store),
+                LiveMemoryIntentSignals(self._store, project=self._project),
                 config=config,
                 proposal_sink=self._capture_task_proposal,
                 change_recorder=change_log,
@@ -550,6 +563,7 @@ class SupabasePgvectorMemoryProvider(MemoryProvider):
                 topic=args.get("topic") or None,
                 visibility=args.get("visibility") or None,
                 source_session=self._session_id or None,
+                **self._write_project(args),
                 dedup_threshold=float(
                     self._recall.get("dedup_threshold", 0.97)
                 ),
@@ -559,6 +573,12 @@ class SupabasePgvectorMemoryProvider(MemoryProvider):
             {"stored": record.as_dict()},
             ensure_ascii=False,
         )
+
+    def _write_project(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        """The ``project`` a write is filed under (FG-39); empty when personal."""
+        if self._project is None or str(args.get("scope") or "project") == "personal":
+            return {}
+        return {"project": self._project}
 
     def _handle_rag_search(self, args: Dict[str, Any]) -> str:
         assert self._principal is not None

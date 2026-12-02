@@ -321,6 +321,7 @@ class RagStore:
                 RAG_DOCUMENTS_TABLE,
                 grant_item_kind=GRANT_ITEM_KIND,
                 role_elevation=self.role_reads,
+                project_scope=True,
             )
             # A grant on the *document* reaches its chunks: the grant clause
             # correlates on `document_id`, so sharing a document shares exactly
@@ -331,6 +332,7 @@ class RagStore:
                 grant_item_kind=GRANT_ITEM_KIND,
                 id_column="document_id",
                 role_elevation=self.role_reads,
+                project_scope=True,
             )
         finally:
             if own:
@@ -602,6 +604,7 @@ class RagStore:
             grant_item_kind=GRANT_ITEM_KIND,
             id_column=f"{RAG_CHUNKS_TABLE}.document_id",
             role_elevation=self.role_reads,
+            project_scope=True,
             owner_column=f"{RAG_CHUNKS_TABLE}.owner_user_id",
         )
         clauses.append(predicate.sql)
@@ -820,6 +823,7 @@ class RagStore:
             grant_item_kind=GRANT_ITEM_KIND,
             id_column=f"{RAG_DOCUMENTS_TABLE}.id",
             role_elevation=self.role_reads,
+            project_scope=True,
         )
         clauses.append(predicate.sql)
         params.extend(predicate.params)

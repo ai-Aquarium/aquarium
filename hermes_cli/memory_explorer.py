@@ -139,6 +139,7 @@ async def get_summary(request: Request, mode: Optional[str] = None):
             grant_item_kind="memory",
             id_column="memories.id",
             role_elevation=store.role_reads,
+            project_scope=True,
         )
         psql = predicate.sql
         pparams = predicate.params
@@ -242,6 +243,7 @@ async def get_summary(request: Request, mode: Optional[str] = None):
                 grant_item_kind="document",
                 id_column="rag_documents.id",
                 role_elevation=store.role_reads,
+                project_scope=True,
             )
             total_documents = await conn.fetchval(
                 f"SELECT COUNT(*) FROM rag_documents WHERE {doc_pred.sql}",
@@ -257,6 +259,7 @@ async def get_summary(request: Request, mode: Optional[str] = None):
                 grant_item_kind="document",
                 id_column="rag_chunks.document_id",
                 role_elevation=store.role_reads,
+                project_scope=True,
             )
             total_chunks = await conn.fetchval(
                 f"SELECT COUNT(*) FROM rag_chunks WHERE {chunk_pred.sql}",
@@ -454,6 +457,7 @@ async def _rows_without_query(
         grant_item_kind="memory",
         id_column="memories.id",
         role_elevation=store.role_reads,
+        project_scope=True,
     )
     clauses.append(predicate.sql)
     params.extend(predicate.params)
@@ -575,6 +579,7 @@ async def _rows_chunks(
         grant_item_kind="document",
         id_column="rag_chunks.document_id",
         role_elevation=store.role_reads,
+        project_scope=True,
         owner_column="rag_chunks.owner_user_id",
     )
     clauses.append(predicate.sql)
@@ -752,6 +757,7 @@ async def get_projection(
             grant_item_kind="memory",
             id_column="p.id",
             role_elevation=store.role_reads,
+            project_scope=True,
             owner_column="p.owner_user_id",
         )
         where_sql = predicate.sql
@@ -1014,6 +1020,7 @@ async def post_projection_query(request: Request, mode: Optional[str] = None):
             grant_item_kind="memory",
             id_column=f"{PROJECTION_TABLE}.id",
             role_elevation=store.role_reads,
+            project_scope=True,
         )
 
         # Load projection points for nearest-neighbor computation.
@@ -1156,6 +1163,7 @@ async def get_documents(request: Request, mode: Optional[str] = None):
             grant_item_kind="document",
             id_column="rag_documents.id",
             role_elevation=store.role_reads,
+            project_scope=True,
         )
 
         # The file_assets join is guarded so a box without the table still

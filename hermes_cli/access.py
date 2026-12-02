@@ -195,6 +195,52 @@ def normalize_visibility(visibility: str) -> str:
 
 
 # ---------------------------------------------------------------------------
+# FG-39 — project scope: ``project:<project_id>[:<creator_user_id>]``
+# ---------------------------------------------------------------------------
+
+_PROJECT_PREFIX = "project:"
+_VALID_PROJECT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+
+
+def project_visibility(project_id: str, creator_user_id: str | None = None) -> str:
+    """Return the visibility tag of a memory written inside a project.
+
+    The creator is carried in the tag itself, so one read predicate serves the
+    memory, projection and chunk tables without a lookup table to keep in sync.
+    A project with no recorded creator yields ``project:<id>``, which only its
+    writer and the instance admins read.
+    """
+    if not _VALID_PROJECT_ID.fullmatch(project_id or ""):
+        raise ValueError(f"Invalid project id {project_id!r}")
+    if creator_user_id:
+        if not _VALID_USER_ID.fullmatch(creator_user_id):
+            raise ValueError(f"Invalid creator user id {creator_user_id!r}")
+        return f"{_PROJECT_PREFIX}{project_id}:{creator_user_id}"
+    return f"{_PROJECT_PREFIX}{project_id}"
+
+
+def parse_project_visibility(visibility: object) -> tuple[str, str | None] | None:
+    """Return ``(project_id, creator_user_id)`` from a project tag, else ``None``."""
+    if not isinstance(visibility, str) or not visibility.startswith(_PROJECT_PREFIX):
+        return None
+    project_id, _, creator = visibility[len(_PROJECT_PREFIX):].partition(":")
+    if not project_id:
+        return None
+    return project_id, creator or None
+
+
+def _project_read_sql(column: str, owner_column: str, reader_expr: str) -> str:
+    """A ``project:`` row is readable by its writer and by the project's creator."""
+    after_id = f"position(':' in substr({column}, {len(_PROJECT_PREFIX) + 1}))"
+    creator = f"substr({column}, {len(_PROJECT_PREFIX) + 1} + {after_id})"
+    return (
+        f"({column} LIKE '{_PROJECT_PREFIX}%' AND ("
+        f"{owner_column} = {reader_expr} "
+        f"OR ({after_id} > 0 AND {creator} = {reader_expr})))"
+    )
+
+
+# ---------------------------------------------------------------------------
 # C2 — per-item grants (FG-19): cross-user assignment as a per-row grant
 # ---------------------------------------------------------------------------
 
@@ -433,6 +479,7 @@ def scope_filter(
     role_elevation: bool = False,
     owner_column: str = "owner_user_id",
     personal: bool = False,
+    project_scope: bool = False,
 ) -> ScopePredicate:
     """Return the read-visibility predicate for ``principal`` (contract C2).
 
@@ -459,6 +506,10 @@ def scope_filter(
     ``personal`` is the "Whose data" default view (FG-38): the reader's own
     rows, shared rows and rows granted to them, as for a member, with neither
     the owner bypass nor role elevation. It only ever narrows.
+
+    ``project_scope`` (FG-39) adds ``project:`` rows: readable by their writer
+    and the project's creator, and by an instance admin outside the personal
+    view. Only tables whose writers tag projects opt in.
     """
     if not _VALID_COLUMN.fullmatch(column):
         raise ValueError(f"Invalid column name for scope_filter: {column!r}")
@@ -488,14 +539,25 @@ def scope_filter(
         if not _VALID_COLUMN.fullmatch(owner_column):
             raise ValueError(f"Invalid owner_column for scope_filter: {owner_column!r}")
         id_placeholder = f"${start_index + len(params)}"
-        clauses.append(
-            _elevated_read_sql(
-                owner_column,
-                reader_id_expr=id_placeholder,
-                reader_rank_sql=str(role_rank(principal.role)),
-            )
+        elevated = _elevated_read_sql(
+            owner_column,
+            reader_id_expr=id_placeholder,
+            reader_rank_sql=str(role_rank(principal.role)),
         )
+        if project_scope:
+            # A project row has its own readers; outranking its writer is not one.
+            elevated = f"({column} NOT LIKE '{_PROJECT_PREFIX}%' AND {elevated})"
+        clauses.append(elevated)
         params = (*params, principal.user_id)
+    if project_scope:
+        if not _VALID_COLUMN.fullmatch(owner_column):
+            raise ValueError(f"Invalid owner_column for scope_filter: {owner_column!r}")
+        if principal.role == "admin" and not personal:
+            clauses.append(f"{column} LIKE '{_PROJECT_PREFIX}%'")
+        else:
+            reader = f"${start_index + len(params)}"
+            clauses.append(_project_read_sql(column, owner_column, reader))
+            params = (*params, principal.user_id)
     sql = "(" + " OR ".join(clauses) + ")"
     return ScopePredicate(sql, params)
 
@@ -533,6 +595,8 @@ def reads_by_elevation(
     if not isinstance(owner_user_id, str) or owner_user_id == principal.user_id:
         return False
     if row.get("visibility") == SHARED:
+        return False
+    if parse_project_visibility(row.get("visibility")) is not None:
         return False
     return reads_role_below(principal.role, owner_role)
 
@@ -801,6 +865,7 @@ async def apply_scope_rls(
     id_column: str = "id",
     role_elevation: bool = False,
     owner_column: str = "owner_user_id",
+    project_scope: bool = False,
 ) -> None:
     """Enforce contract-C2 visibility on ``table`` via Postgres RLS.
 
@@ -825,6 +890,8 @@ async def apply_scope_rls(
     :func:`bind_elevated_reads`. Installing the policy therefore does not by
     itself grant anyone anything; a connection that never binds the GUC reads
     exactly what plain C2 allows. Two gates, both of which must be deliberate.
+
+    ``project_scope`` (FG-39) mirrors :func:`scope_filter`'s project clause.
     """
     if not _VALID_COLUMN.fullmatch(table):
         raise ValueError(f"Invalid table name: {table!r}")
@@ -854,9 +921,26 @@ async def apply_scope_rls(
                 f"current_setting('{_GUC_ROLE}', true)"
             ),
         )
+        not_project = (
+            f"visibility NOT LIKE '{_PROJECT_PREFIX}%' AND " if project_scope else ""
+        )
         elevation_clause = (
             "\n                OR (current_setting"
-            f"('{_GUC_ELEVATION}', true) = '{_ELEVATION_ON}' AND {elevated})"
+            f"('{_GUC_ELEVATION}', true) = '{_ELEVATION_ON}' AND {not_project}{elevated})"
+        )
+    project_clause = ""
+    if project_scope:
+        if not _VALID_BARE_COLUMN.fullmatch(owner_column):
+            raise ValueError(f"Invalid owner_column: {owner_column!r}")
+        project_clause = (
+            f"\n                OR (current_setting('{_GUC_ROLE}', true) = 'admin' "
+            f"AND visibility LIKE '{_PROJECT_PREFIX}%')"
+            "\n                OR "
+            + _project_read_sql(
+                "visibility",
+                f"{table}.{owner_column}",
+                f"current_setting('{_GUC_ID}', true)",
+            )
         )
     await connection.execute(
         f"""
@@ -868,7 +952,7 @@ async def apply_scope_rls(
             USING (
                 current_setting('{_GUC_ROLE}', true) = 'owner'
                 OR visibility = 'shared'
-                OR visibility = 'private:' || current_setting('{_GUC_ID}', true){grant_clause}{elevation_clause}
+                OR visibility = 'private:' || current_setting('{_GUC_ID}', true){grant_clause}{elevation_clause}{project_clause}
             );
         """
     )
