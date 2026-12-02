@@ -2,7 +2,7 @@
 
 A *folder link* joins one folder the linker can read to either one project or
 the linker's own memory. Each pass walks the folder, ingests new and changed
-files as RAG documents (``source_kind='folder'``, ``source_ref='<link>:<path>'``),
+files as RAG documents (``source_kind='folder'``, ``source_ref='<link>:<path or cloud item id>'``),
 and marks documents whose file has gone with ``source_removed_at`` instead of
 deleting them. A file that comes back clears its mark.
 
@@ -32,6 +32,7 @@ import fnmatch
 import json
 import logging
 import os
+import re
 import stat
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -42,7 +43,7 @@ logger = logging.getLogger(__name__)
 
 LINKS_TABLE = "rag_folder_links"
 SOURCE_KIND = "folder"
-KINDS = ("network", "box", "browser")
+KINDS = ("network", "box", "browser", "drive")
 DEFAULT_INTERVAL_HOURS = 24
 DEFAULT_PASS_LIMIT = 200
 #: PDF/DOCX are extracted in memory; past this a file is counted as skipped.
@@ -334,8 +335,70 @@ def _browser_copy(principal, folder_id: str) -> Tuple[Optional[str], Dict[str, A
     return files, meta if isinstance(meta, dict) else {}
 
 
+DRIVE_CREDENTIALS_SUBPATH = "google-workspace/credentials"
+
+
+def _drive_reader(account: str):
+    from hermes_cli.rag_drive import GoogleDriveReader, credential_path
+    from hermes_constants import get_hermes_home
+
+    return GoogleDriveReader.from_file(
+        credential_path(Path(get_hermes_home()) / DRIVE_CREDENTIALS_SUBPATH, account)
+    )
+
+
+async def drive_accounts(principal) -> List[str]:
+    """Connected Google accounts the caller may link folders from.
+
+    Admins may use any connected account; anyone else only an account the
+    owner assigned to them in Settings › Accounts (its mailbox or calendar).
+    That map is owner-written, so a member can't claim an account by naming
+    one of their own credential records after it.
+    """
+    from hermes_cli.rag_drive import discover_accounts
+    from hermes_constants import get_hermes_home
+
+    available = discover_accounts(Path(get_hermes_home()) / DRIVE_CREDENTIALS_SUBPATH)
+    if _is_admin(principal):
+        return available
+    from hermes_cli.account_owners import settings_owner
+
+    def _assigned(account: str) -> bool:
+        return principal.user_id in (
+            settings_owner("email", account), settings_owner("calendar", account)
+        )
+
+    return [a for a in available if await asyncio.to_thread(_assigned, a)]
+
+
+_DRIVE_URL_ID = re.compile(r"/folders/([A-Za-z0-9_-]+)")
+
+
+def parse_drive_source(source_id: str) -> Tuple[str, str]:
+    """``(account, folder id)`` from ``<account>:<folder id or folder URL>``."""
+    account, sep, folder = (source_id or "").partition(":")
+    folder = folder.strip()
+    match = _DRIVE_URL_ID.search(folder)
+    if match:
+        folder = match.group(1)
+    if not sep or "@" not in account or not re.fullmatch(r"[A-Za-z0-9_-]+", folder or "-!"):
+        raise FolderLinkError("A Drive folder is <account>:<folder id or folder link>.")
+    return account.strip().lower(), folder
+
+
 async def _check_source(principal, kind: str, source_id: str, project) -> Tuple[str, str]:
     """``(source_id, label)`` when the caller can read the folder."""
+    if kind == "drive":
+        from hermes_cli.rag_drive import DriveError
+
+        account, folder_id = parse_drive_source(source_id)
+        if account not in [a.lower() for a in await drive_accounts(principal)]:
+            raise FolderLinkError(f"No connected Google account '{account}' you can use.")
+        try:
+            folder = await asyncio.to_thread(lambda: _drive_reader(account).folder(folder_id))
+        except DriveError as exc:
+            raise FolderLinkError(f"Can't open that Drive folder: {exc}") from exc
+        return f"{account}:{folder_id}", folder.name or folder_id
     if kind == "browser":
         files, meta = await asyncio.to_thread(_browser_copy, principal, source_id)
         if files is None:
@@ -365,6 +428,8 @@ async def resolve_root(principal, link: FolderLink) -> Tuple[Optional[str], Opti
     ``version`` is when the readable tree last changed (a copy's sync time);
     None for a source that has no version, which the link's interval paces.
     """
+    if link.source_kind == "drive":
+        return None, None, ""  # listed remotely by _drive_entries; synced on its interval
     if link.source_kind == "network":
         from hermes_cli import vpn_folders
 
@@ -454,10 +519,69 @@ def _mtime(st: os.stat_result) -> datetime:
     return datetime.fromtimestamp(int(st.st_mtime), tz=timezone.utc)
 
 
+def extractable(rel: str) -> bool:
+    """Whether the box extractors read this file type at all (decided before any download)."""
+    from hermes_cli.rag_files import TEXT_SUFFIXES
+
+    suffix = Path(rel).suffix.lower()
+    return suffix in TEXT_SUFFIXES or suffix in (".pdf", ".docx")
+
+
+def _local_reader(root: str, rel: str):
+    if not extractable(rel):
+        return None
+
+    async def read() -> Tuple[str, Optional[str]]:
+        from hermes_cli.rag_files import extract_text_from_bytes
+
+        data = await asyncio.to_thread(Path(root, rel).read_bytes)
+        return extract_text_from_bytes(rel, data)
+
+    return read
+
+
+async def _drive_entries(principal, link: FolderLink):
+    """``(entries, complete, why_not)`` for a Drive folder link."""
+    from hermes_cli.rag_drive import DriveError, _parse_timestamp
+
+    account, folder_id = parse_drive_source(link.source_id)
+    if account not in [a.lower() for a in await drive_accounts(principal)]:
+        return [], False, f"The Google account {account} is no longer connected for you."
+    try:
+        reader = await asyncio.to_thread(_drive_reader, account)
+        listed, complete = await asyncio.to_thread(
+            reader.list_folder, folder_id, skip=lambda rel, is_dir: skipped_by(rel, is_dir, link.skip_patterns)
+        )
+    except DriveError as exc:
+        return [], False, f"Can't read the Drive folder: {exc}"
+
+    def _reader(rel: str, file):
+        from hermes_cli.rag_drive import EXPORTABLE_GOOGLE_MIMES
+
+        if file.mime_type not in EXPORTABLE_GOOGLE_MIMES and not extractable(rel):
+            return None
+
+        async def read() -> Tuple[str, Optional[str]]:
+            from hermes_cli.rag_files import extract_text_from_bytes
+
+            data, exported = await asyncio.to_thread(reader.download, file)
+            if exported:
+                return data.decode("utf-8", errors="replace"), None
+            return extract_text_from_bytes(rel, data)
+
+        return read
+
+    entries = [
+        # Keyed on the Drive id: paths can repeat and shift, the id never does.
+        (rel, f.id, _parse_timestamp(f.modified_time), f.size or 0, _reader(rel, f))
+        for rel, f in listed
+    ]
+    return entries, complete, ""
+
+
 async def sync_link(rag, principal, link: FolderLink, *, limit: int = DEFAULT_PASS_LIMIT) -> Dict[str, Any]:
     """One pass over one link; records and returns its result."""
     from hermes_cli.project_memory import resolve_project
-    from hermes_cli.rag_files import extract_text_from_bytes
 
     result: Dict[str, Any] = {
         "added": 0, "changed": 0, "unchanged": 0, "removed": 0, "restored": 0,
@@ -470,17 +594,24 @@ async def sync_link(rag, principal, link: FolderLink, *, limit: int = DEFAULT_PA
             result["error"] = "The project was deleted; the folder no longer syncs."
             await _record(rag, link, None, result)
             return result
-    root, version, why_not = await resolve_root(principal, link)
-    if root is None:
+    if link.source_kind == "drive":
+        entries, walk_complete, why_not = await _drive_entries(principal, link)
+        version = None
+    else:
+        root, version, why_not = await resolve_root(principal, link)
+        entries, walk_complete = [], False
+        if root is not None:
+            files, walk_complete = await asyncio.to_thread(walk_files, root, link.skip_patterns)
+            entries = [(rel, rel, _mtime(st), st.st_size, _local_reader(root, rel)) for rel, st in files]
+    if why_not:
         result["error"] = why_not
         await _record(rag, link, None, result)
         return result
 
-    files, walk_complete = await asyncio.to_thread(walk_files, root, link.skip_patterns)
     prefix = f"{link.id}:"
     async with _conn(rag) as conn:
         rows = await conn.fetch(
-            "SELECT source_ref, source_modified_at, embedding_model, source_removed_at "
+            "SELECT source_ref, title, source_modified_at, embedding_model, source_removed_at "
             "FROM rag_documents WHERE folder_link_id = $1::uuid",
             link.id,
         )
@@ -488,31 +619,31 @@ async def sync_link(rag, principal, link: FolderLink, *, limit: int = DEFAULT_PA
     seen: List[str] = []
     read = 0
     stopped_early = False
-    for rel, st in files:
-        ref = prefix + rel
+    for rel, key, modified, size, read_text in entries:
+        ref = prefix + key
         seen.append(ref)
         doc = known.get(ref)
-        modified = _mtime(st)
         if (
             doc is not None
             and doc["source_modified_at"] == modified
             and doc["embedding_model"] == rag.model_id
+            and doc["title"] == rel  # a renamed parent folder moves the path, not the mtime
         ):
             result["unchanged"] += 1
+            continue
+        if read_text is None or size > MAX_FILE_BYTES:
+            # Unreadable types and oversized files never spend the pass budget.
+            result["skipped"] += 1
             continue
         if read >= limit:
             stopped_early = True
             continue
         read += 1
-        if st.st_size > MAX_FILE_BYTES:
-            result["skipped"] += 1
-            continue
         try:
-            data = await asyncio.to_thread(Path(root, rel).read_bytes)
-        except OSError as exc:
+            text, skip_reason = await read_text()
+        except Exception as exc:  # noqa: BLE001 - an unreadable file never ends the pass
             result["failures"].append(f"{rel}: {exc}")
             continue
-        text, skip_reason = extract_text_from_bytes(rel, data)
         if skip_reason:
             result["skipped"] += 1
             continue

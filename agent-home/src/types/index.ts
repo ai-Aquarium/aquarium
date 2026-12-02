@@ -1095,7 +1095,7 @@ export interface MemoryProjectionPoint {
 export interface FolderLink {
   id: string;
   owner_user_id: string;
-  source_kind: "network" | "box" | "browser";
+  source_kind: "network" | "box" | "browser" | "drive";
   source_id: string;
   label: string;
   project_id: string | null;
@@ -1119,6 +1119,8 @@ export interface FolderLink {
 export interface FolderLinkSources {
   network: { id: string; label: string }[];
   browser: { id: string; label: string }[];
+  /** Connected Google accounts the caller may link Drive folders from. */
+  drive?: string[];
   workspace: string;
 }
 

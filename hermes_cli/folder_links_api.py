@@ -89,7 +89,17 @@ async def get_sources(request: Request):
     browser = await asyncio.to_thread(_browser_copies, principal.user_id)
     from hermes_cli.browse_api import workspace_root
 
-    return {"network": network, "browser": browser, "workspace": str(workspace_root(principal.user_id))}
+    try:
+        drive = await folder_links.drive_accounts(principal)
+    except Exception:  # noqa: BLE001 - no Google accounts on this box
+        logger.debug("folder sources: Drive accounts unavailable", exc_info=True)
+        drive = []
+    return {
+        "network": network,
+        "browser": browser,
+        "drive": drive,
+        "workspace": str(workspace_root(principal.user_id)),
+    }
 
 
 @router.post("")

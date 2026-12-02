@@ -65,6 +65,7 @@ DOWNLOADABLE_MIMES = {
 #: Drive query: every file the account can open, excluding folders and the bin.
 #: ``mimeType != folder`` rather than an allowlist, so a new text type does not
 #: need a code change to be noticed — it is skipped at extraction, with a reason.
+FOLDER_MIME = "application/vnd.google-apps.folder"
 LIST_QUERY = "trashed = false and mimeType != 'application/vnd.google-apps.folder'"
 
 #: A hard ceiling on bytes fetched per file. A 200 MB export would be embedded
@@ -267,6 +268,88 @@ class GoogleDriveReader:
             page_token = str(payload.get("nextPageToken", ""))
             if not page_token:
                 return
+
+    # -- one folder (FG-40 folder links) --------------------------------------
+
+    def folder(self, folder_id: str) -> DriveFile:
+        """The folder itself; :class:`DriveError` when it is not a readable folder."""
+        entry = json.loads(self._get(
+            f"{DRIVE_FILES_URL}/{urllib.parse.quote(folder_id, safe='')}",
+            {"fields": "id,name,mimeType,modifiedTime", "supportsAllDrives": "true"},
+        ))
+        if entry.get("mimeType") != FOLDER_MIME:
+            raise DriveError(f"{entry.get('name') or folder_id} is not a folder")
+        return DriveFile(
+            id=str(entry.get("id", "")), name=str(entry.get("name", "")),
+            mime_type=FOLDER_MIME, modified_time=str(entry.get("modifiedTime", "")),
+        )
+
+    def _children(self, folder_id: str) -> Iterator[DriveFile]:
+        page_token = ""
+        while True:
+            params = {
+                "q": f"'{folder_id}' in parents and trashed = false",
+                "pageSize": "1000",
+                "fields": _FILE_FIELDS,
+                "includeItemsFromAllDrives": "true",
+                "supportsAllDrives": "true",
+            }
+            if page_token:
+                params["pageToken"] = page_token
+            payload = json.loads(self._get(DRIVE_FILES_URL, params))
+            for entry in payload.get("files", []):
+                size = entry.get("size")
+                yield DriveFile(
+                    id=str(entry.get("id", "")), name=str(entry.get("name", "")),
+                    mime_type=str(entry.get("mimeType", "")),
+                    modified_time=str(entry.get("modifiedTime", "")),
+                    size=int(size) if size is not None else None,
+                    web_view_link=str(entry.get("webViewLink", "")),
+                )
+            page_token = str(payload.get("nextPageToken", ""))
+            if not page_token:
+                return
+
+    def list_folder(
+        self, folder_id: str, *, skip: Callable[[str, bool], bool] = lambda _r, _d: False
+    ) -> "tuple[List[tuple[str, DriveFile]], bool]":
+        """Every file under ``folder_id`` and all its subfolders, by relative path.
+
+        The flag is False when a subfolder could not be listed, so a caller
+        never takes a partial listing for the whole folder.
+        """
+        out: List[tuple] = []
+        complete = True
+        pending = [("", folder_id)]
+        seen = {folder_id}
+        while pending:
+            prefix, current = pending.pop()
+            try:
+                children = list(self._children(current))
+            except DriveError:
+                complete = False
+                continue
+            for child in children:
+                # Paths may repeat (Drive allows same-named siblings); callers key on the id.
+                rel = f"{prefix}{child.name}"
+                if child.mime_type == FOLDER_MIME:
+                    if child.id not in seen and not skip(rel, True):
+                        seen.add(child.id)
+                        pending.append((rel + "/", child.id))
+                elif not skip(rel, False):
+                    out.append((rel, child))
+        return sorted(out, key=lambda item: (item[0], item[1].id)), complete
+
+    def download(self, file: DriveFile) -> "tuple[bytes, bool]":
+        """``(bytes, exported)``: Google-native files export as text, others download."""
+        if file.mime_type in EXPORTABLE_GOOGLE_MIMES:
+            return self._get(
+                f"{DRIVE_FILES_URL}/{file.id}/export",
+                {"mimeType": EXPORTABLE_GOOGLE_MIMES[file.mime_type]},
+            ), True
+        return self._get(
+            f"{DRIVE_FILES_URL}/{file.id}", {"alt": "media", "supportsAllDrives": "true"}
+        ), False
 
     def extract_text(self, file: DriveFile) -> str:
         if file.size is not None and file.size > MAX_FILE_BYTES:
