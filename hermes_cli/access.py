@@ -539,13 +539,15 @@ def scope_filter(
         if not _VALID_COLUMN.fullmatch(owner_column):
             raise ValueError(f"Invalid owner_column for scope_filter: {owner_column!r}")
         id_placeholder = f"${start_index + len(params)}"
-        clauses.append(
-            _elevated_read_sql(
-                owner_column,
-                reader_id_expr=id_placeholder,
-                reader_rank_sql=str(role_rank(principal.role)),
-            )
+        elevated = _elevated_read_sql(
+            owner_column,
+            reader_id_expr=id_placeholder,
+            reader_rank_sql=str(role_rank(principal.role)),
         )
+        if project_scope:
+            # A project row has its own readers; outranking its writer is not one.
+            elevated = f"({column} NOT LIKE '{_PROJECT_PREFIX}%' AND {elevated})"
+        clauses.append(elevated)
         params = (*params, principal.user_id)
     if project_scope:
         if not _VALID_COLUMN.fullmatch(owner_column):
@@ -919,9 +921,12 @@ async def apply_scope_rls(
                 f"current_setting('{_GUC_ROLE}', true)"
             ),
         )
+        not_project = (
+            f"visibility NOT LIKE '{_PROJECT_PREFIX}%' AND " if project_scope else ""
+        )
         elevation_clause = (
             "\n                OR (current_setting"
-            f"('{_GUC_ELEVATION}', true) = '{_ELEVATION_ON}' AND {elevated})"
+            f"('{_GUC_ELEVATION}', true) = '{_ELEVATION_ON}' AND {not_project}{elevated})"
         )
     project_clause = ""
     if project_scope:
