@@ -90,7 +90,11 @@ export const APP_URLS: Record<string, AppUrls> = {
   },
   memory: {
     pages: [{ path: "/memory" }],
-    apis: [{ path: "/api/memory/projection" }, { path: "/api/memory/query" }],
+    apis: [
+      { path: "/api/memory/projection" },
+      { path: "/api/memory/query" },
+      { path: "/api/memory/projects" },
+    ],
   },
   projects: {
     pages: [{ path: "/projects", exact: true }, { path: "/projects/new" }],
