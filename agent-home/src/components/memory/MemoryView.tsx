@@ -191,7 +191,16 @@ export function MemoryView({
         );
         if (!res.ok) return;
         const data: { projects: MemoryMapProject[] } = await res.json();
-        if (!cancelled) setMapProjects(data.projects ?? []);
+        if (cancelled) return;
+        const projects = data.projects ?? [];
+        setMapProjects(projects);
+        // A project gone from the picker (another "Whose data") is no scope.
+        setMapScope((scope) =>
+          scope.startsWith("project:") &&
+          !projects.some((p) => `project:${p.id}` === scope)
+            ? "personal"
+            : scope,
+        );
       } catch {
         // The picker keeps "My memories" and "Everything".
       }
