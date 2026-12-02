@@ -1001,8 +1001,13 @@ class PgvectorMemoryStore:
         record_use: bool = False,
         session_id: Optional[str] = None,
         connection: Optional["asyncpg.Connection"] = None,
+        project_id: Optional[str] = None,
     ) -> List[MemoryRecord]:
         """Return the ``top_k`` rows most similar to ``query_text``.
+
+        With ``project_id`` (FG-39 P2: a session inside that project) the
+        project's own matches come first, and the rest of what the caller may
+        read fills the remaining places.
 
         Results are scoped to what ``principal`` may read (contract C2): a
         non-owner sees ``shared`` rows plus its own ``private`` rows; the owner
@@ -1055,22 +1060,12 @@ class PgvectorMemoryStore:
         params.extend(predicate.params)
 
         where = " AND ".join(clauses)
-        # The owner's role comes from `principals`, not from the row: a role
-        # change has to take effect on the next read rather than being frozen
-        # into every row that user ever wrote.
-        sql = f"""
-            SELECT {MEMORY_TABLE}.id, owner_user_id, visibility, kind, text,
-                   topic, source_session, {MEMORY_TABLE}.created_at,
-                   project_id,
-                   1 - (embedding <=> $1) AS score,
-                   (SELECT pr.role FROM principals pr
-                     WHERE pr.user_id = {MEMORY_TABLE}.owner_user_id)
-                       AS owner_role
-            FROM {MEMORY_TABLE}
-            WHERE {where}
-            ORDER BY embedding <=> $1
-            LIMIT {top_k}
-        """
+        sql = self._query_sql(where, top_k)
+        project_sql = (
+            self._query_sql(f"{where} AND project_id = ${len(params) + 1}", top_k)
+            if project_id
+            else None
+        )
 
         own = connection is None
         conn = connection or await self._connect()
@@ -1083,25 +1078,18 @@ class PgvectorMemoryStore:
                 # policy to see them.
                 await bind_principal(conn, principal)
                 await bind_elevated_reads(conn, self._role_reads)
-                rows = await conn.fetch(sql, *params)
-                records = [
-                    _row_to_record(
-                        row,
-                        elevated=reads_by_elevation(
+                records = self._records(principal, await conn.fetch(sql, *params), min_score)
+                if project_sql is not None:
+                    records = project_first(
+                        self._records(
                             principal,
-                            row,
-                            owner_role=row["owner_role"],
+                            await conn.fetch(project_sql, *params, project_id),
+                            min_score,
                         ),
+                        records,
+                        top_k,
+                        key=lambda record: record.id,
                     )
-                    for row in rows
-                ]
-                floor = float(min_score)
-                if floor > 0.0:
-                    records = [
-                        record
-                        for record in records
-                        if record.score is not None and record.score >= floor
-                    ]
                 if record_use and records:
                     await self._record_use(
                         conn, [record.id for record in records]
@@ -1117,6 +1105,47 @@ class PgvectorMemoryStore:
         finally:
             if own:
                 await conn.close()
+
+    @staticmethod
+    def _query_sql(where: str, top_k: int) -> str:
+        # The owner's role comes from `principals`, not from the row: a role
+        # change has to take effect on the next read rather than being frozen
+        # into every row that user ever wrote.
+        return f"""
+            SELECT {MEMORY_TABLE}.id, owner_user_id, visibility, kind, text,
+                   topic, source_session, {MEMORY_TABLE}.created_at,
+                   project_id,
+                   1 - (embedding <=> $1) AS score,
+                   (SELECT pr.role FROM principals pr
+                     WHERE pr.user_id = {MEMORY_TABLE}.owner_user_id)
+                       AS owner_role
+            FROM {MEMORY_TABLE}
+            WHERE {where}
+            ORDER BY embedding <=> $1
+            LIMIT {top_k}
+        """
+
+    @staticmethod
+    def _records(principal: Principal, rows, min_score: float) -> List[MemoryRecord]:
+        records = [
+            _row_to_record(
+                row,
+                elevated=reads_by_elevation(
+                    principal,
+                    row,
+                    owner_role=row["owner_role"],
+                ),
+            )
+            for row in rows
+        ]
+        floor = float(min_score)
+        if floor > 0.0:
+            records = [
+                record
+                for record in records
+                if record.score is not None and record.score >= floor
+            ]
+        return records
 
     async def _audit_elevated(
         self,
@@ -1321,6 +1350,12 @@ class PgvectorMemoryStore:
             "WHERE id = ANY($1::uuid[])",
             list(memory_ids),
         )
+
+
+def project_first(project_hits: list, hits: list, top_k: int, *, key: Callable) -> list:
+    """FG-39 P2: a project's own matches, then the rest, ``top_k`` in all."""
+    seen = {key(hit) for hit in project_hits}
+    return (list(project_hits) + [hit for hit in hits if key(hit) not in seen])[:top_k]
 
 
 def _row_to_record(

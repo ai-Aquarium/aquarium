@@ -473,6 +473,7 @@ class SupabasePgvectorMemoryProvider(MemoryProvider):
                     min_score=float(self._recall.get("min_score", 0.35)),
                     record_use=True,
                     session_id=self._session_id or None,
+                    **self._recall_project(),
                 )
             )
         except Exception:
@@ -543,6 +544,7 @@ class SupabasePgvectorMemoryProvider(MemoryProvider):
                 kind=args.get("kind") or None,
                 topic=args.get("topic") or None,
                 session_id=self._session_id or None,
+                **self._recall_project(),
             )
         )
         return json.dumps(
@@ -574,6 +576,11 @@ class SupabasePgvectorMemoryProvider(MemoryProvider):
             ensure_ascii=False,
         )
 
+    def _recall_project(self) -> Dict[str, Any]:
+        """Inside a project, recall ranks its memories first (FG-39 P2)."""
+        project = getattr(self, "_project", None)
+        return {"project_id": project.id} if project is not None else {}
+
     def _write_project(self, args: Dict[str, Any]) -> Dict[str, Any]:
         """The ``project`` a write is filed under (FG-39); empty when personal."""
         if self._project is None:
@@ -601,6 +608,7 @@ class SupabasePgvectorMemoryProvider(MemoryProvider):
                 ),
                 min_score=float(self._rag_settings.get("min_score", 0.35)),
                 source_kind=args.get("source_kind") or None,
+                **self._recall_project(),
             )
         )
         return json.dumps(

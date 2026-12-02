@@ -223,12 +223,16 @@ def cmd_rag_search(args: argparse.Namespace) -> None:
     rag, principals = _stores(args)
 
     async def run():
+        from hermes_cli.project_memory import current_session_project
+
         principal = await _principal(principals, args.acting_as)
+        project = current_session_project()
         return await rag.search(
             principal,
             args.query,
             top_k=int(args.top_k),
             source_kind=args.source_kind,
+            project_id=project.id if project is not None else None,
         )
 
     hits = asyncio.run(run())

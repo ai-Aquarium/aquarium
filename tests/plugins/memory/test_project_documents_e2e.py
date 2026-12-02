@@ -79,3 +79,25 @@ async def test_personal_document_read_in_a_project_stays_personal(
     assert await _doc_scope(rag, first.document_id) == (
         private("mia"), None, {private("mia")},
     )
+
+
+@pytest.mark.asyncio
+async def test_inside_a_project_its_documents_rank_first(
+    postgres_dsn: str,  # noqa: F811
+) -> None:
+    rag = await _fresh(postgres_dsn)
+    await rag.ingest(
+        MEMBER, source_kind="file", source_ref="a1", title="Tender", text=TENDER
+    )
+    project_doc = await rag.ingest(
+        MEMBER, source_kind="file", source_ref="a2", title="Site notes",
+        text="Site walk notes: the envelope goes to the northern district office.",
+        project=PROJECT,
+    )
+    query = "Tender 2026-0418 sealed envelope"
+    outside = await rag.search(MEMBER, query, top_k=1, min_score=0.0)
+    assert outside[0].document_id != project_doc.document_id
+
+    inside = await rag.search(MEMBER, query, top_k=3, min_score=0.0, project_id="p1")
+    assert inside[0].document_id == project_doc.document_id
+    assert any(hit.document_id != project_doc.document_id for hit in inside)
