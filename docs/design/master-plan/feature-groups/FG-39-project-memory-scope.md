@@ -47,7 +47,7 @@ Leo's box, 2026-12-02 (`app_prod`):
 2. **The tag says where it belongs; visibility says who reads it.** They are
    separate columns. `project_id IS NULL` is personal memory, unchanged.
 3. **The project's creator and the instance admins read project memory.** New
-   visibility value `project:<project_id>`, readable by the person who wrote
+   visibility value `project:<project_id>:<creator_user_id>`, readable by the person who wrote
    the row, the project's creator (`projects.owner_user_id`) and instance
    `admin`/`owner`. Other project members do not read it. Ownership is
    unchanged: `owner_user_id` is still the person whose session wrote it
@@ -72,13 +72,6 @@ CREATE INDEX ON rag_documents (project_id) WHERE project_id IS NOT NULL;
 
 ALTER TABLE memories      ADD COLUMN project_deleted_name TEXT NULL;
 ALTER TABLE rag_documents ADD COLUMN project_deleted_name TEXT NULL;
-
--- Mirror of each project's creator, maintained by projects_api.
-CREATE TABLE project_audience (
-  project_id TEXT PRIMARY KEY,
-  user_id    TEXT NOT NULL,
-  name       TEXT NOT NULL DEFAULT ''
-);
 ```
 
 - `project_id` is `projects.id` from the SQLite `projects.db`. There is no
@@ -88,10 +81,12 @@ CREATE TABLE project_audience (
   `rag_chunks` gets no column.
 - `memory_projection` gets no column either. The map reads the tag through
   its existing joins to `memories` and `rag_documents`.
-- `project_audience` exists because RLS in Postgres cannot read
-  `projects.db`. `projects_api` writes a project's row when the project is
-  created or its owner changes, and resyncs every project when the router
-  starts. The authority stays in `projects.db`; the mirror only grants reads.
+- The creator is carried in the visibility tag itself,
+  `project:<project_id>:<creator_user_id>`, so one predicate serves the
+  memory, projection and chunk tables, and Postgres RLS needs no lookup into
+  `projects.db` and no mirror table to keep in sync. A project's creator is
+  set when it is created and never changes. A project with no recorded creator
+  yields `project:<project_id>`, read by its writers and the instance admins.
 - `project_deleted_name` is set when the project is deleted (§Project
   lifecycle). The rows keep their `project_id`, so they can still be shown as
   "from deleted project <name>".
@@ -100,14 +95,15 @@ CREATE TABLE project_audience (
 
 One clause is added to the existing predicate:
 
-- `visibility = 'project:' || P` is readable when I wrote the row, or
-  `project_audience` names me as P's creator, or I am an instance `admin`
+- a `project:<P>:<creator>` row is readable when I wrote the row, or I am
+  `<creator>`, or I am an instance `admin`
   (instance `owner` keeps its bypass). It is not audited: these are a
   project's rows, not a person's private data.
 
 Everything else is unchanged. A `private:<me>` row tagged with a project stays
-readable by me only. Changing a project's creator moves the audience row, so
-the next read (not the next session) follows it.
+readable by me only. Tables opt in to the clause (`scope_filter(...,
+project_scope=True)` and the matching RLS policy); only the memory, projection
+and RAG tables do.
 
 ## Write path: which session belongs to a project
 
@@ -123,14 +119,14 @@ The `supabase_pgvector` provider resolves the session's project once, at
 
 When resolved:
 
-- `memory_write` stores `project_id = P`, `visibility = 'project:P'` by
+- `memory_write` stores `project_id = P` and P's project visibility by
   default. One optional argument, `scope: "project" | "personal"`, lets the
   agent store a fact about the person (for example a preference) as personal.
   The argument is in the schema of every session, so the schema does not
   change with the session's project.
 - Intent signals written by `task_registry` for that session carry the tag.
 - Files become project documents (`rag_documents.project_id = P`,
-  `visibility = 'project:P'`) when they are ingested by a project session
+  P's project visibility) when they are ingested by a project session
   (uploaded in the project chat, linked on its Files panel, or read by the
   agent during a project run or chat), and when they come from a Drive
   folder linked to the project, including its later syncs.
@@ -199,7 +195,8 @@ prints the counts.
 | # | Scope | Depends on |
 |---|---|---|
 | P0 | This document | — |
-| P1 | Store and write path: columns, `project_audience` + its sync, the C2 clause, session → project resolution, `memory_write(scope=)`, tagged intent signals and ingestion, the backfill command | P0 approved |
+| P1 | Memories: columns, the C2 clause + RLS, session → project resolution, `memory_write(scope=)`, tagged intent signals, deleted-project marking | P0 approved |
+| P1b | Documents and backfill: `rag_documents` columns, ingestion tagging (project sessions, linked Drive folders, the personal-file pointer), `hermes memory scope backfill` | P1 |
 | P2 | Recall: the table above for `memory_query`, auto-recall and `rag_search` | P1 |
 | P3 | `agent-home`: `scope=` on the explorer endpoints, the Scope picker, the project Memories panel map, Move actions, delete-confirmation counts | P1 |
 
@@ -215,7 +212,7 @@ P2 and P3 can be built in parallel.
   tagged row; a personal chat writes an untagged one.
 - Prompt-cache invariant: the system prompt and tool schema are identical for a
   project session and a personal session.
-- Map: `scope=project:P` returns only P's points, with the same coordinates as
+- Map: the project filter returns only P's points, with the same coordinates as
   `scope=all`.
 
 ## Owner answers (Yan, 2026-12-02)
