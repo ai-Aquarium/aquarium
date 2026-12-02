@@ -76,26 +76,53 @@ Autonomous-with-review:
 
 ## The UI this mockup explores
 
-One page per goal — the "Goal Atlas":
+One page per goal — the "Goal Atlas". v2 is **graph-first** (per user feedback):
 
 1. Header — goal title, score ring, MEASURABLE + eval-source pills.
-2. "Needs your decision" — suggested edges with evidence + Activate/Decline.
-3. "What moves this goal" — ranked table mixing playbook/skill/data/project
-   rows, edge badges (Observed/Suggested/Locked), confidence bars, evidence
-   stats (runs, avg metric Δ, human score).
-4. Right rail — goal tree with rollup scores; evidence counters; legend.
-5. "Learned this week" — promoted skills, newly auto-linked data.
+2. **Measurements strip** — one score ring (weighted mean of all metrics)
+   plus per-metric rows: raw value vs target, direction (↑ at_least /
+   ↓ at_most), source/cadence, PRIMARY chip, NEEDS TARGET state for
+   unmeasured metrics (`goal_asks` monitor path). Answers "multiple
+   measurements → one rolled-up score, never multiple rings".
+3. **ATLAS correlation graph** — node-edge canvas: goal hub → projects →
+   skills (solid = observed, dashed = suggested, grey = locked/grant);
+   data nodes on a bottom rail; Δ labels on edges. Shows *why* an edge is
+   suggested: goal→skill dashed skips a hop that goal→project→skill
+   observed edges make explicit.
+4. **Goal tree** (graphical) — hierarchical nodes with score chips and a
+   dashed purple ghost "+ suggested sub-goal" under an un-decomposed leaf.
+5. **Needs your decision** — now five suggestion types with TYPE chips:
+   NEW SUB-GOAL / NEW METRIC (purple — structural), LINK PROJECT /
+   BIND PLAYBOOK / ADOPT INPUT (amber — edges). Covers the three gap
+   cases: no goal↔project link, insufficient measurements, no sub-goal
+   breakdown.
+6. "Learned this week" — promoted skills, newly auto-linked data.
+
+### Metric model grounding (verified in `hermes_cli/goals.py`)
+
+- `goal_metrics` supports N named metrics per goal; `primary_metric`
+  column names the headline; score = weighted mean of
+  `progress_fraction` × 100 (`score_from_metrics`, gts.py).
+- Directions: `at_least` / `at_most` — both normalize to 0–1 progress.
+- States: unmeasured (`target NULL` → monitor asks via `goal_asks`),
+  stale (cadence missed), achieved (`metrics_all_achieved` → goal done).
+- Who sets what: eval method + targets = user-owned (agent refused,
+  audited); metric *values* are agent-recordable (`advance_metric`,
+  `set_metric_value` under writable goal) or `source_query`-refreshed.
+- UI gap: `/graph` is read-only, `/settings` has entity-goal text only —
+  no metric-management UI exists in agent-home; today it's chat/CLI.
 
 ## Deliverables so far
 
 - **Figma** (editable layers, dark agent-home visual language):
   file `E8EJT3ndMEpircPB0z08nR` "Aquarium — Goal Atlas mockup",
-  https://www.figma.com/design/E8EJT3ndMEpircPB0z08nR — page node `2:2`,
-  1280×962, verified by screenshot.
-- **Canva** (AI-generated interpretation): design `DAHclCjs-3Q`,
-  https://canva.link/w3y6hrfj3tyjty3 — dark dashboard mockup verified via
-  PDF export (first `website`-format attempt, `DAHclOjVu78`, rendered
-  blank — superseded).
+  https://www.figma.com/design/E8EJT3ndMEpircPB0z08nR — v1 list-first
+  (node `2:2`) + v2 graph-first (node `7:2`, 1280×1256) side by side,
+  verified by screenshot.
+- **Canva** (AI-generated interpretation): v1 `DAHclCjs-3Q`
+  (https://canva.link/w3y6hrfj3tyjty3), v2 graph-first `DAHcl5wGoCY`
+  (https://canva.link/zxxil4bepijwha8) — verified via PDF export (first
+  `website`-format attempt, `DAHclOjVu78`, rendered blank — superseded).
 
 ## Implementation notes / gotchas found
 
@@ -115,4 +142,10 @@ One page per goal — the "Goal Atlas":
    mockup layout; needs-you surfacing for suggested edges via the existing
    NeedsYouPanel.
 4. Authority gates: Activate/Decline endpoints enforce the same session-less
-   refusal as outputs accept / playbook activate.
+   refusal as outputs accept / playbook activate. NEW SUB-GOAL activation
+   routes through the agent's sub-goal create path (inside an authorized
+   parent); NEW METRIC activation writes `goal_metrics` + `primary_metric`
+   as a human act, same gate as the locked eval method.
+5. Suggestion generators beyond edges: coverage-gap detector (sub-goal with
+   no bound projects; goal with no children but unparented tasks; goal with
+   <N measurable metrics) → NEW SUB-GOAL / NEW METRIC / LINK PROJECT rows.
