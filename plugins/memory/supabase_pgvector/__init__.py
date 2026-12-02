@@ -114,7 +114,7 @@ def _format_recall(records: List[MemoryRecord], max_chars: int) -> str:
             label = f"{label}, {record.provenance}"
         line = f"- ({label}) {record.text}"
         if used + len(line) > max_chars:
-            break
+            continue
         lines.append(line)
         used += len(line) + 1
     if not lines:

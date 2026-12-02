@@ -204,3 +204,10 @@ def test_recall_settings_default_and_override() -> None:
     assert tuned["auto"] is False
     # Unspecified keys keep their defaults rather than vanishing.
     assert tuned["max_chars"] == RECALL_DEFAULTS["max_chars"]
+
+
+def test_an_over_budget_memory_does_not_drop_shorter_ones() -> None:
+    from plugins.memory.supabase_pgvector import _format_recall
+
+    block = _format_recall([_record("x" * 500), _record("the gate code is 1234")], 100)
+    assert "the gate code is 1234" in block and "x" * 500 not in block
