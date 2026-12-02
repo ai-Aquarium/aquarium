@@ -158,6 +158,12 @@ library-rendered** — v3 was graph-first + tree-scoped:
   `create-upload-url`, `insert_fill` over the region, opacity-0'd the
   ~60 legacy layers. The Figma `9:2` frame remains the canonical
   editable version for implementation.
+- **Canva v4** `DAHcmKEwKes` (https://www.canva.com/d/WlloTCyPJrUYefX) — level-scoped
+  page placed as a single PIL-rendered full-bleed image (pixel-faithful
+  to the Figma `17:2` spec); user cannot open Figma so Canva is the
+  viewing surface. Gotcha: `create-design` for this brief produced a
+  portrait `unknown`-type canvas (374×794) — `resize-design` to a
+  custom 1920×1080 copy fixed the page size before `insert_fill`.
 
 ## Implementation notes / gotchas found
 
