@@ -540,6 +540,77 @@ def cmd_rag_backfill_files(args: argparse.Namespace) -> None:
     print()
 
 
+def cmd_rag_folders(args: argparse.Namespace) -> None:
+    """``hermes memory rag folders <list|link|unlink|sync>`` (FG-40)."""
+    from hermes_cli import folder_links
+
+    rag, principals = _stores(args)
+    action = getattr(args, "folders_command", None) or "list"
+
+    async def run():
+        principal = await _principal(principals, args.acting_as)
+        await rag.initialize()
+        if action == "list":
+            return await folder_links.list_links(rag, principal, every_owner=args.all)
+        if action == "link":
+            kind, source = next(
+                (k, v) for k, v in (
+                    ("network", args.network), ("box", args.box), ("browser", args.browser)
+                ) if v
+            )
+            return [await folder_links.create_link(
+                rag, principal, source_kind=kind, source_id=source,
+                project_ref=args.project, skip_patterns=args.skip or (),
+                interval_hours=args.interval_hours,
+            )]
+        if action == "unlink":
+            return [await folder_links.unlink(rag, principal, args.link_id)]
+        if args.due:
+            return await folder_links.sync_due(rag, principals, limit=args.limit)
+        if not args.link_ids:
+            raise SystemExit("Name a link id, or pass --due.")
+        done = []
+        for link_id in args.link_ids:
+            link = await folder_links.get_link(rag, principal, link_id)
+            owner = await _principal(principals, link.owner_user_id)
+            done.append((link, await folder_links.sync_link(rag, owner, link, limit=args.limit)))
+        return done
+
+    try:
+        out = asyncio.run(run())
+    except folder_links.FolderLinkError as exc:
+        raise SystemExit(str(exc)) from exc
+    print()
+    if action in ("list", "link", "unlink"):
+        if not out:
+            print("  No folder links.")
+        for link in out:
+            target = f"project {link.project_id}" if link.project_id else "own memory"
+            verb = {"link": "linked", "unlink": "unlinked"}.get(action, "")
+            print(f"  {link.id}  {link.source_kind:<8} {link.label}  →  {target}  {verb}".rstrip())
+            if action == "list" and link.last_result:
+                print(f"      last pass {link.last_run_at:%Y-%m-%d %H:%M}: {_folder_result(link.last_result)}")
+    else:
+        if not out:
+            print("  No folder link was due.")
+        for link, result in out:
+            print(f"  {link.label}: {_folder_result(result)}")
+    print()
+
+
+def _folder_result(result: dict) -> str:
+    if result.get("error"):
+        return result["error"]
+    counts = ", ".join(
+        f"{result.get(k, 0)} {k}"
+        for k in ("added", "changed", "unchanged", "removed", "restored", "skipped")
+        if result.get(k)
+    ) or "nothing to do"
+    failures = len(result.get("failures") or [])
+    tail = "" if result.get("complete") else " (more next pass)"
+    return counts + (f", {failures} failed" if failures else "") + tail
+
+
 def cmd_memory_rag(args: argparse.Namespace) -> None:
     """Dispatch ``hermes memory rag <ingest-drive|search|documents|...>``."""
     action = getattr(args, "rag_command", None)
@@ -552,13 +623,14 @@ def cmd_memory_rag(args: argparse.Namespace) -> None:
         "share": cmd_rag_share,
         "remember-file": cmd_rag_remember_file,
         "backfill-files": cmd_rag_backfill_files,
+        "folders": cmd_rag_folders,
     }
     handler = handlers.get(action or "")
     if handler is None:
         print(
             "Usage: hermes memory rag "
             "<ingest-drive|ingest-files|search|documents|forget|share"
-            "|remember-file|backfill-files>",
+            "|remember-file|backfill-files|folders>",
             file=sys.stderr,
         )
         raise SystemExit(2)
@@ -712,6 +784,49 @@ def register_rag_subparser(memory_sub: argparse._SubParsersAction) -> None:
         help="Re-ingest even if the file is already remembered",
     )
     _add_project_args(remember)
+
+    folders = actions.add_parser(
+        "folders",
+        help="Folders kept in memory, for a project or your own memory (FG-40)",
+        description=(
+            "Link a network (VPN), browser (Folder Bridge local copy) or box "
+            "folder to a project or to your "
+            "own memory. Each pass adds new and changed files as documents and "
+            "marks removed files instead of deleting them."
+        ),
+    )
+    folder_actions = folders.add_subparsers(dest="folders_command")
+    folders_list = folder_actions.add_parser("list", help="Your folder links")
+    folders_list.add_argument(
+        "--all", action="store_true", help="Every person's links (owner/admin only)"
+    )
+    folders_link = folder_actions.add_parser("link", help="Link a folder")
+    source = folders_link.add_mutually_exclusive_group(required=True)
+    source.add_argument("--network", help="Network folder id (net-<slug>)")
+    source.add_argument("--box", help="Folder on this box (in your workspace or the project's folders)")
+    source.add_argument(
+        "--browser", help="Folder Bridge folder id (f…) with Local copy on"
+    )
+    folders_link.add_argument(
+        "--project", default=None, help="Project id or slug (default: your own memory)"
+    )
+    folders_link.add_argument(
+        "--skip", action="append", help="Pattern to skip, e.g. '*.tmp' or 'Archive/' (repeatable)"
+    )
+    folders_link.add_argument(
+        "--interval-hours", type=int, default=24,
+        help="Box folders: hours between passes (default 24)",
+    )
+    folders_unlink = folder_actions.add_parser(
+        "unlink", help="Stop syncing a folder (its documents stay)"
+    )
+    folders_unlink.add_argument("link_id")
+    folders_sync = folder_actions.add_parser("sync", help="Run a pass now")
+    folders_sync.add_argument("link_ids", nargs="*")
+    folders_sync.add_argument("--due", action="store_true", help="Every link that is due")
+    folders_sync.add_argument(
+        "--limit", type=int, default=200, help="Max files read per link (default 200)"
+    )
 
     backfill = actions.add_parser(
         "backfill-files",

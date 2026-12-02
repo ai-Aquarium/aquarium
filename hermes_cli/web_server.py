@@ -351,10 +351,21 @@ async def _lifespan_services(app: "FastAPI"):
     except Exception:  # noqa: BLE001 - never block the dashboard on it
         _log.debug("local copy sync loop not started", exc_info=True)
 
+    # Folders linked to a project or someone's memory follow their syncs (FG-40).
+    folder_links_task = None
+    try:
+        from hermes_cli import folder_links as folder_links_mod
+
+        folder_links_task = asyncio.create_task(folder_links_mod.sync_loop(sites_stop))
+    except Exception:  # noqa: BLE001 - never block the dashboard on it
+        _log.debug("folder link loop not started", exc_info=True)
+
     try:
         yield
     finally:
         sites_stop.set()
+        if folder_links_task is not None:
+            folder_links_task.cancel()
         if vpn_task is not None:
             vpn_task.cancel()
         if copy_task is not None:
@@ -425,6 +436,7 @@ app = FastAPI(
 # Memory-provider OAuth connect routes live in the memory layer, not here.
 from hermes_cli.memory_oauth import router as _memory_oauth_router  # noqa: E402
 from hermes_cli.memory_explorer import router as _memory_explorer_router  # noqa: E402
+from hermes_cli.folder_links_api import router as _folder_links_router  # noqa: E402
 from hermes_cli.files_api import router as _files_router  # noqa: E402
 from hermes_cli.incomings_api import router as _incomings_router  # noqa: E402
 from hermes_cli.todos_api import router as _todos_router  # noqa: E402
@@ -477,6 +489,7 @@ from hermes_cli.secret_links_api import router as _secret_links_router  # noqa: 
 app.include_router(_memory_oauth_router)
 app.include_router(_secret_links_router)
 app.include_router(_memory_explorer_router)
+app.include_router(_folder_links_router)
 app.include_router(_files_router)
 app.include_router(_incomings_router)
 app.include_router(_todos_router)

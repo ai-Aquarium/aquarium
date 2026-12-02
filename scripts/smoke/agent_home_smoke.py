@@ -206,7 +206,7 @@ APP_URLS: Mapping[str, Tuple[Tuple[Tuple[str, bool], ...], Tuple[Tuple[str, bool
     "memory": (
         (("/memory", False),),
         (("/api/memory/projection", False), ("/api/memory/query", False), ("/api/memory/projects", False),
-         ("/api/memory/memories", False)),
+         ("/api/memory/memories", False), ("/api/memory/folder-links", False)),
     ),
     "projects": ((("/projects", True), ("/projects/new", False)), ()),
     "files": ((("/files", False),), (("/api/browse", False),)),

@@ -1,0 +1,640 @@
+"""Folder links: a folder kept in memory, for a project or the linker (FG-40).
+
+A *folder link* joins one folder the linker can read to either one project or
+the linker's own memory. Each pass walks the folder, ingests new and changed
+files as RAG documents (``source_kind='folder'``, ``source_ref='<link>:<path>'``),
+and marks documents whose file has gone with ``source_removed_at`` instead of
+deleting them. A file that comes back clears its mark.
+
+Folder kinds (``source_kind`` of the link), one :func:`resolve_root` branch each:
+
+* ``network`` — a VPN network folder (``net-<slug>``). Read from its finished
+  local copy, else from the live share when it is already mounted; a pass never
+  connects a VPN. Its version is the copy's ``synced_at``, so a pass follows
+  each copy sync (scheduled or "Sync now").
+* ``box`` — a folder on this box inside the linker's workspace or, for a
+  project link, inside one of the project's folders. It has no sync of its own,
+  so the link's ``interval_hours`` paces it.
+
+* ``browser`` — a Folder Bridge folder on the linker's own computer (``f…``),
+  read only from its local copy on this box, and never while that copy is
+  syncing. Its version is the copy's ``lastSyncAt``. Only the person whose
+  browser made the copy can link it.
+
+Design doc: ``docs/design/master-plan/feature-groups/FG-40-folder-sources.md``.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import fnmatch
+import json
+import logging
+import os
+import stat
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+logger = logging.getLogger(__name__)
+
+LINKS_TABLE = "rag_folder_links"
+SOURCE_KIND = "folder"
+KINDS = ("network", "box", "browser")
+DEFAULT_INTERVAL_HOURS = 24
+DEFAULT_PASS_LIMIT = 200
+#: PDF/DOCX are extracted in memory; past this a file is counted as skipped.
+MAX_FILE_BYTES = 25 * 1024 * 1024
+TICK_SECONDS = 300.0
+#: Always skipped, whatever the link's own patterns say.
+ALWAYS_SKIP = (".*", "~$*", "Thumbs.db", "desktop.ini")
+
+_SCHEMA_SQL = f"""
+CREATE TABLE IF NOT EXISTS {LINKS_TABLE} (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    owner_user_id TEXT NOT NULL,
+    source_kind TEXT NOT NULL,
+    source_id TEXT NOT NULL,
+    label TEXT NOT NULL,
+    project_id TEXT,
+    skip_patterns TEXT[] NOT NULL DEFAULT '{{}}',
+    interval_hours INTEGER NOT NULL DEFAULT {DEFAULT_INTERVAL_HOURS},
+    last_version DOUBLE PRECISION,
+    last_run_at TIMESTAMPTZ,
+    last_result JSONB,
+    sync_requested_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    unlinked_at TIMESTAMPTZ
+);
+CREATE UNIQUE INDEX IF NOT EXISTS {LINKS_TABLE}_active_idx
+    ON {LINKS_TABLE} (owner_user_id, source_kind, source_id, COALESCE(project_id, ''))
+    WHERE unlinked_at IS NULL;
+"""
+
+_DOCUMENT_COLUMNS_SQL = """
+ALTER TABLE rag_documents ADD COLUMN IF NOT EXISTS folder_link_id UUID;
+ALTER TABLE rag_documents ADD COLUMN IF NOT EXISTS source_removed_at TIMESTAMPTZ;
+CREATE INDEX IF NOT EXISTS rag_documents_folder_link_idx
+    ON rag_documents (folder_link_id) WHERE folder_link_id IS NOT NULL;
+"""
+
+
+class FolderLinkError(Exception):
+    """A link that cannot be made, found or synced, worded for the person."""
+
+
+@dataclass
+class FolderLink:
+    id: str
+    owner_user_id: str
+    source_kind: str
+    source_id: str
+    label: str
+    project_id: Optional[str]
+    skip_patterns: List[str] = field(default_factory=list)
+    interval_hours: int = DEFAULT_INTERVAL_HOURS
+    last_version: Optional[float] = None
+    last_run_at: Optional[datetime] = None
+    last_result: Optional[Dict[str, Any]] = None
+    sync_requested_at: Optional[datetime] = None
+    unlinked_at: Optional[datetime] = None
+
+    @classmethod
+    def from_row(cls, row) -> "FolderLink":
+        result = row["last_result"]
+        if isinstance(result, str):
+            result = json.loads(result)
+        return cls(
+            id=str(row["id"]),
+            owner_user_id=row["owner_user_id"],
+            source_kind=row["source_kind"],
+            source_id=row["source_id"],
+            label=row["label"],
+            project_id=row["project_id"],
+            skip_patterns=list(row["skip_patterns"] or []),
+            interval_hours=int(row["interval_hours"]),
+            last_version=row["last_version"],
+            last_run_at=row["last_run_at"],
+            last_result=result,
+            sync_requested_at=row["sync_requested_at"],
+            unlinked_at=row["unlinked_at"],
+        )
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "id": self.id,
+            "owner_user_id": self.owner_user_id,
+            "source_kind": self.source_kind,
+            "source_id": self.source_id,
+            "label": self.label,
+            "project_id": self.project_id,
+            "skip_patterns": self.skip_patterns,
+            "interval_hours": self.interval_hours,
+            "last_run_at": self.last_run_at.isoformat() if self.last_run_at else None,
+            "last_result": self.last_result,
+            "sync_requested": self.sync_requested_at is not None,
+        }
+
+
+# ---------------------------------------------------------------------------
+# Storage (beside rag_documents, on the RAG store's connection)
+# ---------------------------------------------------------------------------
+
+
+@contextlib.asynccontextmanager
+async def _conn(rag):
+    conn = await rag._connect()
+    try:
+        await conn.execute(_SCHEMA_SQL)
+        if await conn.fetchval("SELECT to_regclass(current_schema() || '.rag_documents')"):
+            await conn.execute(_DOCUMENT_COLUMNS_SQL)
+        yield conn
+    finally:
+        await conn.close()
+
+
+_COLUMNS = (
+    "id, owner_user_id, source_kind, source_id, label, project_id, skip_patterns, "
+    "interval_hours, last_version, last_run_at, last_result, sync_requested_at, unlinked_at"
+)
+
+
+async def list_links(rag, principal, *, every_owner: bool = False) -> List[FolderLink]:
+    """The caller's active links; ``every_owner`` (instance admins) lists all."""
+    async with _conn(rag) as conn:
+        if every_owner and _is_admin(principal):
+            rows = await conn.fetch(
+                f"SELECT {_COLUMNS} FROM {LINKS_TABLE} WHERE unlinked_at IS NULL "
+                f"ORDER BY created_at"
+            )
+        else:
+            rows = await conn.fetch(
+                f"SELECT {_COLUMNS} FROM {LINKS_TABLE} WHERE unlinked_at IS NULL "
+                f"AND owner_user_id = $1 ORDER BY created_at",
+                principal.user_id,
+            )
+    return [FolderLink.from_row(r) for r in rows]
+
+
+async def get_link(rag, principal, link_id: str) -> FolderLink:
+    """One active link the caller may manage (its linker or an instance admin)."""
+    from hermes_cli.access import is_uuid
+
+    if not is_uuid(link_id):
+        raise FolderLinkError("No such folder link.")
+    async with _conn(rag) as conn:
+        row = await conn.fetchrow(
+            f"SELECT {_COLUMNS} FROM {LINKS_TABLE} WHERE id = $1::uuid "
+            f"AND unlinked_at IS NULL",
+            link_id,
+        )
+    if row is None or (row["owner_user_id"] != principal.user_id and not _is_admin(principal)):
+        raise FolderLinkError("No such folder link.")
+    return FolderLink.from_row(row)
+
+
+async def create_link(
+    rag,
+    principal,
+    *,
+    source_kind: str,
+    source_id: str,
+    project_ref: Optional[str] = None,
+    skip_patterns: Sequence[str] = (),
+    interval_hours: int = DEFAULT_INTERVAL_HOURS,
+) -> FolderLink:
+    """Link a folder the caller can read to a project or their own memory.
+
+    A project link also needs the caller to act in the project (owner, lead
+    or member), since its documents become project documents.
+    """
+    if source_kind not in KINDS:
+        raise FolderLinkError(f"Folder kind must be one of: {', '.join(KINDS)}.")
+    if not 1 <= int(interval_hours) <= 720:
+        raise FolderLinkError("interval_hours must be between 1 and 720.")
+    project = _project_for_link(principal, project_ref) if project_ref else None
+    source_id, label = await _check_source(principal, source_kind, source_id, project)
+    patterns = [p.strip() for p in skip_patterns if p and p.strip()]
+    async with _conn(rag) as conn:
+        try:
+            row = await conn.fetchrow(
+                f"INSERT INTO {LINKS_TABLE} (owner_user_id, source_kind, source_id, label, "
+                f"project_id, skip_patterns, interval_hours, sync_requested_at) "
+                f"VALUES ($1, $2, $3, $4, $5, $6, $7, NOW()) RETURNING {_COLUMNS}",
+                principal.user_id,
+                source_kind,
+                source_id,
+                label,
+                project.id if project is not None else None,
+                patterns,
+                int(interval_hours),
+            )
+        except Exception as exc:  # unique index: the same folder, same target
+            if "unique" in str(exc).lower() or "duplicate" in str(exc).lower():
+                raise FolderLinkError("That folder is already linked there.") from exc
+            raise
+    return FolderLink.from_row(row)
+
+
+async def unlink(rag, principal, link_id: str) -> FolderLink:
+    """Stop syncing; the link's documents stay, with their scope (FG-40 §7)."""
+    link = await get_link(rag, principal, link_id)
+    async with _conn(rag) as conn:
+        await conn.execute(
+            f"UPDATE {LINKS_TABLE} SET unlinked_at = NOW() WHERE id = $1::uuid", link.id
+        )
+    return link
+
+
+async def request_sync(rag, principal, link_id: str) -> FolderLink:
+    """"Sync now": the next pass takes this link whatever its schedule."""
+    link = await get_link(rag, principal, link_id)
+    async with _conn(rag) as conn:
+        await conn.execute(
+            f"UPDATE {LINKS_TABLE} SET sync_requested_at = NOW() WHERE id = $1::uuid",
+            link.id,
+        )
+    return link
+
+
+# ---------------------------------------------------------------------------
+# Sources
+# ---------------------------------------------------------------------------
+
+
+def _is_admin(principal) -> bool:
+    return bool(getattr(principal, "is_owner", False)) or getattr(principal, "role", "") in (
+        "owner",
+        "admin",
+    )
+
+
+def _project_for_link(principal, ref: str):
+    """The project a link files under, when the caller may act in it."""
+    from hermes_cli import projects_api
+    from hermes_cli.project_memory import _scope
+
+    try:
+        ctx = projects_api._load_ctx_sync(ref, principal.user_id)
+    except Exception as exc:  # noqa: BLE001 - no projects store on this box
+        raise FolderLinkError(f"No project '{ref}'.") from exc
+    if ctx is None or not projects_api._can_member_act(ctx[0], ctx[1], principal):
+        raise FolderLinkError(f"No project '{ref}' you can file documents under.")
+    return _scope(ctx[0])
+
+
+def _project_folders(project_id: str) -> List[str]:
+    from hermes_cli import projects_db
+
+    with projects_db.connect_closing() as conn:
+        project = projects_db.get_project(conn, project_id)
+    return [f.path for f in getattr(project, "folders", None) or []] if project else []
+
+
+def _inside(path: str, roots: Sequence[str]) -> bool:
+    for root in roots:
+        real = os.path.realpath(root)
+        if path == real or path.startswith(real.rstrip(os.sep) + os.sep):
+            return True
+    return False
+
+
+def _box_roots(principal, project_id: Optional[str]) -> List[str]:
+    from hermes_cli.browse_api import workspace_root
+
+    roots = [str(workspace_root(principal.user_id))]
+    if project_id:
+        roots.extend(_project_folders(project_id))
+    return roots
+
+
+async def _network_folder(principal, source_id: str):
+    from hermes_cli import vpn_folders
+
+    for cred in await vpn_folders.readable_folders(principal):
+        if vpn_folders.folder_id(vpn_folders.folder_slug_for(cred)) == source_id:
+            return cred
+    return None
+
+
+def _browser_copy(principal, folder_id: str) -> Tuple[Optional[str], Dict[str, Any]]:
+    """``(files dir, meta)`` of the caller's own local copy of a browser folder."""
+    from hermes_cli import folder_copy_api, vpn
+
+    try:
+        files = folder_copy_api.copy_files_dir(principal.user_id, folder_id)
+    except vpn.VpnError:
+        return None, {}
+    try:
+        meta = json.loads((Path(files).parent / "meta.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        meta = {}
+    return files, meta if isinstance(meta, dict) else {}
+
+
+async def _check_source(principal, kind: str, source_id: str, project) -> Tuple[str, str]:
+    """``(source_id, label)`` when the caller can read the folder."""
+    if kind == "browser":
+        files, meta = await asyncio.to_thread(_browser_copy, principal, source_id)
+        if files is None:
+            raise FolderLinkError(
+                f"No local copy of browser folder '{source_id}'. Turn on Local copy "
+                "for it on the Folder Bridge page first."
+            )
+        return source_id, str(meta.get("label") or source_id)
+    if kind == "network":
+        cred = await _network_folder(principal, source_id)
+        if cred is None:
+            raise FolderLinkError(f"No network folder '{source_id}' you can read.")
+        return source_id, cred.name
+    path = os.path.realpath(os.path.expanduser(source_id))
+    if not os.path.isdir(path):
+        raise FolderLinkError(f"'{source_id}' is not a folder on this box.")
+    if not _inside(path, _box_roots(principal, project.id if project is not None else None)):
+        raise FolderLinkError(
+            "A box folder must be inside your workspace or one of the project's folders."
+        )
+    return path, os.path.basename(path) or path
+
+
+async def resolve_root(principal, link: FolderLink) -> Tuple[Optional[str], Optional[float], str]:
+    """``(root, version, why_not)`` for one pass; ``root`` None when unreachable.
+
+    ``version`` is when the readable tree last changed (a copy's sync time);
+    None for a source that has no version, which the link's interval paces.
+    """
+    if link.source_kind == "network":
+        from hermes_cli import vpn_folders
+
+        cred = await _network_folder(principal, link.source_id)
+        if cred is None:
+            return None, None, "The network folder is gone or no longer shared with you."
+        slug = vpn_folders.folder_slug_for(cred)
+        copy = await vpn_folders.copy_of(cred)
+        if copy and copy.get("available") and os.path.isdir(vpn_folders.copy_path(slug)):
+            return vpn_folders.copy_path(slug), vpn_folders._ts(copy.get("synced_at")), ""
+        view = await vpn_folders.view_of(cred)
+        if view.get("status", {}).get("mounted"):
+            return view["mount_path"], None, ""
+        return None, None, "The network folder has no local copy and is not connected."
+    if link.source_kind == "browser":
+        files, meta = await asyncio.to_thread(_browser_copy, principal, link.source_id)
+        if files is None:
+            return None, None, "The browser folder's local copy is gone."
+        if meta.get("syncStartedAt"):
+            return None, None, "The browser folder's local copy is syncing."
+        synced = meta.get("lastSyncAt")
+        if not synced:
+            return None, None, "The browser folder's local copy has not finished a sync."
+        return files, float(synced), ""
+    if link.source_kind == "box":
+        path = os.path.realpath(link.source_id)
+        if not os.path.isdir(path) or not _inside(path, _box_roots(principal, link.project_id)):
+            return None, None, "The folder is gone or no longer inside an allowed place."
+        return path, None, ""
+    return None, None, f"Unknown folder kind '{link.source_kind}'."
+
+
+# ---------------------------------------------------------------------------
+# The ingest pass
+# ---------------------------------------------------------------------------
+
+
+def skipped_by(rel: str, is_dir: bool, patterns: Sequence[str]) -> bool:
+    """Gitignore-style: ``name``, ``dir/`` (folders only) or a path glob."""
+    name = rel.rsplit("/", 1)[-1]
+    for pattern in (*ALWAYS_SKIP, *patterns):
+        if pattern.endswith("/"):
+            if is_dir and (fnmatch.fnmatch(name, pattern[:-1]) or fnmatch.fnmatch(rel, pattern[:-1])):
+                return True
+            continue
+        if fnmatch.fnmatch(name, pattern) or ("/" in pattern and fnmatch.fnmatch(rel, pattern)):
+            return True
+    return False
+
+
+def walk_files(root: str, patterns: Sequence[str]) -> Tuple[List[Tuple[str, os.stat_result]], bool]:
+    """Every regular file under ``root`` as ``(relative path, stat)``; symlinks skipped.
+
+    The second value is False when part of the tree could not be read, so the
+    caller does not mistake an unreadable folder for deleted files.
+    """
+    found: List[Tuple[str, os.stat_result]] = []
+    complete = True
+
+    def onerror(_exc: OSError) -> None:
+        nonlocal complete
+        complete = False
+
+    for dirpath, dirnames, filenames in os.walk(root, onerror=onerror, followlinks=False):
+        rel_dir = os.path.relpath(dirpath, root)
+        rel_dir = "" if rel_dir == "." else rel_dir.replace(os.sep, "/")
+        dirnames[:] = sorted(
+            d for d in dirnames
+            if not os.path.islink(os.path.join(dirpath, d))
+            and not skipped_by(f"{rel_dir}/{d}".lstrip("/"), True, patterns)
+        )
+        for name in sorted(filenames):
+            rel = f"{rel_dir}/{name}".lstrip("/")
+            if skipped_by(rel, False, patterns):
+                continue
+            try:
+                st = os.lstat(os.path.join(dirpath, name))
+            except OSError:
+                complete = False
+                continue
+            if stat.S_ISREG(st.st_mode):
+                found.append((rel, st))
+    return found, complete
+
+
+def _mtime(st: os.stat_result) -> datetime:
+    return datetime.fromtimestamp(int(st.st_mtime), tz=timezone.utc)
+
+
+async def sync_link(rag, principal, link: FolderLink, *, limit: int = DEFAULT_PASS_LIMIT) -> Dict[str, Any]:
+    """One pass over one link; records and returns its result."""
+    from hermes_cli.project_memory import resolve_project
+    from hermes_cli.rag_files import extract_text_from_bytes
+
+    result: Dict[str, Any] = {
+        "added": 0, "changed": 0, "unchanged": 0, "removed": 0, "restored": 0,
+        "skipped": 0, "failures": [], "complete": False, "error": None,
+    }
+    project = None
+    if link.project_id:
+        project = await asyncio.to_thread(resolve_project, link.project_id)
+        if project is None:
+            result["error"] = "The project was deleted; the folder no longer syncs."
+            await _record(rag, link, None, result)
+            return result
+    root, version, why_not = await resolve_root(principal, link)
+    if root is None:
+        result["error"] = why_not
+        await _record(rag, link, None, result)
+        return result
+
+    files, walk_complete = await asyncio.to_thread(walk_files, root, link.skip_patterns)
+    prefix = f"{link.id}:"
+    async with _conn(rag) as conn:
+        rows = await conn.fetch(
+            "SELECT source_ref, source_modified_at, embedding_model, source_removed_at "
+            "FROM rag_documents WHERE folder_link_id = $1::uuid",
+            link.id,
+        )
+    known = {r["source_ref"]: r for r in rows}
+    seen: List[str] = []
+    read = 0
+    stopped_early = False
+    for rel, st in files:
+        ref = prefix + rel
+        seen.append(ref)
+        doc = known.get(ref)
+        modified = _mtime(st)
+        if (
+            doc is not None
+            and doc["source_modified_at"] == modified
+            and doc["embedding_model"] == rag.model_id
+        ):
+            result["unchanged"] += 1
+            continue
+        if read >= limit:
+            stopped_early = True
+            continue
+        read += 1
+        if st.st_size > MAX_FILE_BYTES:
+            result["skipped"] += 1
+            continue
+        try:
+            data = await asyncio.to_thread(Path(root, rel).read_bytes)
+        except OSError as exc:
+            result["failures"].append(f"{rel}: {exc}")
+            continue
+        text, skip_reason = extract_text_from_bytes(rel, data)
+        if skip_reason:
+            result["skipped"] += 1
+            continue
+        try:
+            ingested = await rag.ingest(
+                principal,
+                source_kind=SOURCE_KIND,
+                source_ref=ref,
+                title=rel,
+                text=text,
+                source_modified_at=modified,
+                **({"project": project} if project is not None else {}),
+            )
+        except Exception as exc:  # noqa: BLE001 - one file never ends the pass
+            result["failures"].append(f"{rel}: {exc}")
+            continue
+        if ingested.document_id is None:
+            result["skipped"] += 1
+            continue
+        async with _conn(rag) as conn:
+            await conn.execute(
+                "UPDATE rag_documents SET folder_link_id = $1::uuid, "
+                "source_modified_at = $3 WHERE id = $2::uuid",
+                link.id,
+                ingested.document_id,
+                modified,
+            )
+        if ingested.skipped:
+            result["unchanged"] += 1
+        elif doc is None:
+            result["added"] += 1
+        else:
+            result["changed"] += 1
+
+    result["complete"] = walk_complete and not stopped_early
+    async with _conn(rag) as conn:
+        restored = await conn.execute(
+            "UPDATE rag_documents SET source_removed_at = NULL WHERE folder_link_id = $1::uuid "
+            "AND source_removed_at IS NOT NULL AND source_ref = ANY($2::text[])",
+            link.id,
+            seen,
+        )
+        result["restored"] = int(str(restored).rsplit(" ", 1)[-1])
+        if result["complete"]:
+            removed = await conn.execute(
+                "UPDATE rag_documents SET source_removed_at = NOW() "
+                "WHERE folder_link_id = $1::uuid AND source_removed_at IS NULL "
+                "AND NOT (source_ref = ANY($2::text[]))",
+                link.id,
+                seen,
+            )
+            result["removed"] = int(str(removed).rsplit(" ", 1)[-1])
+    result["failures"] = result["failures"][:10]
+    await _record(rag, link, version if result["complete"] else link.last_version, result)
+    return result
+
+
+async def _record(rag, link: FolderLink, version: Optional[float], result: Dict[str, Any]) -> None:
+    async with _conn(rag) as conn:
+        await conn.execute(
+            f"UPDATE {LINKS_TABLE} SET last_version = $2, last_run_at = NOW(), "
+            f"last_result = $3::jsonb, sync_requested_at = NULL WHERE id = $1::uuid",
+            link.id,
+            version,
+            json.dumps(result),
+        )
+
+
+def is_due(link: FolderLink, version: Optional[float], now: datetime) -> bool:
+    """Requested, unfinished, a newer copy, or (no version) its interval passed."""
+    if link.sync_requested_at is not None or link.last_run_at is None:
+        return True
+    if link.last_result and not link.last_result.get("complete") and not link.last_result.get("error"):
+        return True
+    if version is not None:
+        return link.last_version is None or version > link.last_version
+    return (now - link.last_run_at).total_seconds() >= link.interval_hours * 3600
+
+
+async def sync_due(rag, principals, *, limit: int = DEFAULT_PASS_LIMIT) -> List[Tuple[FolderLink, Dict[str, Any]]]:
+    """Run every due link once, each as its linker."""
+    async with _conn(rag) as conn:
+        rows = await conn.fetch(
+            f"SELECT {_COLUMNS} FROM {LINKS_TABLE} WHERE unlinked_at IS NULL ORDER BY created_at"
+        )
+    done = []
+    now = datetime.now(timezone.utc)
+    for link in (FolderLink.from_row(r) for r in rows):
+        try:
+            principal = await principals.get(link.owner_user_id)
+            if principal is None:
+                continue
+            _root, version, _why = await resolve_root(principal, link)
+            if not is_due(link, version, now):
+                continue
+            done.append((link, await sync_link(rag, principal, link, limit=limit)))
+        except Exception:  # noqa: BLE001 - one link never stops the others
+            logger.exception("folder link %s: pass failed", link.id)
+    return done
+
+
+async def sync_loop(stop: asyncio.Event, *, interval: float = TICK_SECONDS) -> None:
+    """Run :func:`sync_due` until ``stop`` is set (web-server lifespan)."""
+    while not stop.is_set():
+        try:
+            rag, principals = _default_stores()
+            await rag.initialize()
+            for link, result in await sync_due(rag, principals):
+                logger.info("folder link %s (%s): %s", link.id, link.label, result)
+        except Exception:  # noqa: BLE001
+            logger.debug("folder link pass skipped", exc_info=True)
+        with contextlib.suppress(asyncio.TimeoutError):
+            await asyncio.wait_for(stop.wait(), timeout=interval)
+
+
+def _default_stores():
+    from hermes_cli.access import PrincipalStore
+    from hermes_cli.config import load_config
+    from hermes_cli.datastore import get_store
+    from plugins.memory.supabase_pgvector.rag import RagStore
+    from plugins.memory.supabase_pgvector.store import PgvectorMemoryStore
+
+    config = load_config() or {}
+    app_store = get_store("supabase-app", config=config)
+    return RagStore(PgvectorMemoryStore(app_store, config=config)), PrincipalStore(app_store)

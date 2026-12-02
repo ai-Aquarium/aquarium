@@ -1,5 +1,6 @@
 import { MemoryHeaderActions } from "@/components/memory/MemoryHeaderActions";
 import { MobileShell } from "@/components/MobileShell";
+import { LinkedFolders } from "@/components/memory/LinkedFolders";
 import { MemoryView } from "@/components/memory/MemoryView";
 import { getT } from "@/i18n/server";
 import { HermesApiError } from "@/lib/api/client";
@@ -85,12 +86,15 @@ export default async function Page({
           Couldn&apos;t load memory ({error}).
         </div>
       ) : (
-        <MemoryView
-          whose={whose}
-          summary={summary}
-          initialRows={first}
-          documentId={documentId}
-        />
+        <>
+          <MemoryView
+            whose={whose}
+            summary={summary}
+            initialRows={first}
+            documentId={documentId}
+          />
+          <LinkedFolders />
+        </>
       )}
     </MobileShell>
   );

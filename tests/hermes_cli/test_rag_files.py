@@ -361,3 +361,19 @@ def test_the_cli_exposes_ingest_files_with_its_defaults() -> None:
     assert args.source_kind == "local"
     assert args.no_recursive is False
     assert not hasattr(args, "shared")
+
+
+def test_folders_subcommand_parses_a_link() -> None:
+    import argparse
+
+    parser = argparse.ArgumentParser()
+    memory = parser.add_subparsers(dest="memory_command")
+    register_rag_subparser(memory)
+    args = parser.parse_args(
+        ["rag", "--as", "mia", "folders", "link", "--box", "/w/tender",
+         "--project", "hkia", "--skip", "*.tmp", "--skip", "Archive/"]
+    )
+    assert (args.rag_command, args.folders_command, args.box, args.project) == (
+        "folders", "link", "/w/tender", "hkia"
+    )
+    assert args.skip == ["*.tmp", "Archive/"]
