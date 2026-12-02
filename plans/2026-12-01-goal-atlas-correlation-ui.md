@@ -246,6 +246,9 @@ fanning out to its working set. No parent column, no sub-goal column.
 
 ## Build plan (if approved)
 
+**Detailed PR breakdown: `plans/2026-12-02-goal-atlas-impl.md` — 7 PRs.**
+The numbered list below is the condensed version of that plan.
+
 1. `goal_correlations` rollup table + on-run-close/daily writer (Tier 1).
 2. Outcome-attribution scorer + suggestion writer (Tier 2) behind a digest
    cadence; reuse `profile_skill_suggestions` LLM-score seam.
