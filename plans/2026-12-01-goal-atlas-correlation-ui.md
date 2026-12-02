@@ -134,6 +134,13 @@ tree-scoped**, per user feedback rounds:
   PDF export. `DAHclOjVu78` (website format) rendered blank and
   `DAHcl2Axkyw` (over-long v3 brief) exported a broken placeholder —
   both superseded; tight single-screen briefs work, exhaustive ones break.
+  **v3 graph panel fixed post-hoc**: Canva AI had composited a baked
+  raster graph under misaligned live overlays (doubled/overlapped
+  labels). Repaired via an `edit-design` transaction: rendered the panel
+  locally (PIL, matching the Figma `9:2` spec), uploaded via
+  `create-upload-url`, `insert_fill` over the region, opacity-0'd the
+  ~60 legacy layers. The Figma `9:2` frame remains the canonical
+  editable version for implementation.
 
 ## Implementation notes / gotchas found
 
