@@ -365,24 +365,45 @@ async def test_oversized_files_do_not_spend_the_pass_budget(postgres_dsn: str, d
     assert (result["added"], result["skipped"], result["complete"]) == (2, 5, True)
 
 
+@pytest.mark.asyncio
+async def test_same_named_drive_files_stay_separate_documents(postgres_dsn: str, drive, monkeypatch) -> None:  # noqa: F811
+    from hermes_cli.rag_drive import DriveFile
+
+    rag = await _fresh(postgres_dsn)
+    drive.files.update({"n1": ("2026-12-01T10:00:00Z", "first copy"), "n2": ("2026-12-01T10:00:00Z", "second copy")})
+    ids = ["n1", "n2"]
+    monkeypatch.setattr(drive, "list_folder", lambda folder_id, *, skip: ([
+        ("notes.md", DriveFile(id=i, name="notes.md", mime_type="text/plain",
+                               modified_time=drive.files[i][0], size=10)) for i in ids
+    ], True))
+    link = await folder_links.create_link(rag, MEMBER, source_kind="drive", source_id="mia@example.com:F1")
+    assert (await folder_links.sync_link(rag, MEMBER, link))["added"] == 2
+    ids.remove("n1")
+    await folder_links.sync_link(rag, MEMBER, link)
+    docs = await _docs(rag, link.id)
+    assert docs["n1"]["source_removed_at"] is not None
+    assert docs["n2"]["source_removed_at"] is None
+
+
 def test_same_named_drive_siblings_get_distinct_paths() -> None:
     from hermes_cli.rag_drive import GoogleDriveReader
 
     reader = GoogleDriveReader({"refresh_token": "r", "client_id": "c", "client_secret": "s"})
     pages = {"F1": [
-        {"id": "a1", "name": "notes.md", "mimeType": "text/plain", "createdTime": "2026-02-01"},
-        {"id": "a2", "name": "notes.md", "mimeType": "text/plain", "createdTime": "2026-01-01"},
+        {"id": "a1", "name": "notes.md", "mimeType": "text/plain"},
+        {"id": "a2", "name": "notes.md", "mimeType": "text/plain"},
         {"id": "b", "name": "brief.md", "mimeType": "text/plain", "modifiedTime": "", "size": "1"},
     ]}
     reader._children = lambda folder: iter(  # type: ignore[method-assign]
         __import__("hermes_cli.rag_drive", fromlist=["DriveFile"]).DriveFile(
             id=e["id"], name=e["name"], mime_type=e["mimeType"], modified_time="", size=1,
-            created_time=e.get("createdTime", ""),
         ) for e in pages[folder]
     )
     listed, complete = reader.list_folder("F1")
-    # The older namesake keeps the plain name, so adding a1 never renamed a2's document.
-    assert complete and [rel for rel, _ in listed] == ["brief.md", "notes (a1).md", "notes.md"]
+    # Both namesakes are listed under their own path; sync keys each on its Drive id.
+    assert complete and [(rel, f.id) for rel, f in listed] == [
+        ("brief.md", "b"), ("notes.md", "a1"), ("notes.md", "a2")
+    ]
 
     pages["F1"] += [
         {"id": "x1", "name": "Archive", "mimeType": "application/vnd.google-apps.folder"},
@@ -392,4 +413,4 @@ def test_same_named_drive_siblings_get_distinct_paths() -> None:
     listed, _ = reader.list_folder(
         "F1", skip=lambda rel, is_dir: folder_links.skipped_by(rel, is_dir, ["Archive/", "brief.md"])
     )
-    assert [rel for rel, _ in listed] == ["notes (a1).md", "notes.md"]
+    assert [f.id for _, f in listed] == ["a1", "a2"]
