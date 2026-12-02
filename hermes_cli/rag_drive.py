@@ -320,10 +320,10 @@ class GoogleDriveReader:
         """
         out: List[tuple] = []
         complete = True
-        pending = [("", folder_id)]
+        pending = [("", "", folder_id)]  # (unique prefix, as-named prefix, id)
         seen = {folder_id}
         while pending:
-            prefix, current = pending.pop()
+            prefix, named_prefix, current = pending.pop()
             try:
                 children = list(self._children(current))
             except DriveError:
@@ -339,11 +339,13 @@ class GoogleDriveReader:
                     stem, dot, ext = name.rpartition(".")
                     name = f"{stem} ({child.id}).{ext}" if dot and stem else f"{name} ({child.id})"
                 rel = f"{prefix}{name}"
+                # Skip patterns see the names as the user sees them, not the id-suffixed ones.
+                named = f"{named_prefix}{child.name}"
                 if child.mime_type == FOLDER_MIME:
-                    if child.id not in seen and not skip(rel, True):
+                    if child.id not in seen and not skip(named, True):
                         seen.add(child.id)
-                        pending.append((rel + "/", child.id))
-                elif not skip(rel, False):
+                        pending.append((rel + "/", named + "/", child.id))
+                elif not skip(named, False):
                     out.append((rel, child))
         return sorted(out, key=lambda item: item[0]), complete
 

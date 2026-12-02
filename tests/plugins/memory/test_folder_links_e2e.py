@@ -456,3 +456,13 @@ def test_same_named_drive_siblings_get_distinct_paths() -> None:
     )
     listed, complete = reader.list_folder("F1")
     assert complete and [rel for rel, _ in listed] == ["brief.md", "notes (a1).md", "notes (a2).md"]
+
+    pages["F1"] += [
+        {"id": "x1", "name": "Archive", "mimeType": "application/vnd.google-apps.folder"},
+        {"id": "x2", "name": "Archive", "mimeType": "application/vnd.google-apps.folder"},
+    ]
+    pages["x1"] = pages["x2"] = [{"id": "o", "name": "old.md", "mimeType": "text/plain"}]
+    listed, _ = reader.list_folder(
+        "F1", skip=lambda rel, is_dir: folder_links.skipped_by(rel, is_dir, ["Archive/", "brief.md"])
+    )
+    assert [rel for rel, _ in listed] == ["notes (a1).md", "notes (a2).md"]
