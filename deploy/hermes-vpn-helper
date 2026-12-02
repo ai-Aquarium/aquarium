@@ -1751,6 +1751,11 @@ def copy_totals(path):
     return count, total
 
 
+def _has_entries(path):
+    with os.scandir(path) as it:
+        return any(True for _ in it)
+
+
 def rsync_argv(cp, *, initial=False):
     """A catch-up sync stages files in ``.~tmp~`` and swaps them in together so
     a finished copy never shows a half-applied update. A first copy isn't used
@@ -1837,12 +1842,17 @@ def run_rsync(argv, on_progress, *, timeout):
         return code, "\n".join(lines), err.read().decode("utf-8", "replace")
 
 
-def sync_progress(initial, percent, to_check, total):
+def sync_progress(initial, percent, to_check, total, resumed=False):
     """First copy: rsync's byte percentage. Catch-up: rsync only transfers the
-    changes, so its byte percentage stays near 0 — use files checked instead."""
+    changes, so its byte percentage stays near 0 — use files checked instead.
+    A resumed first copy skips the files an earlier run kept, which its byte
+    percentage leaves out — use whichever of the two is further along."""
     done = total - to_check if total is not None and to_check is not None else None
+    by_files = int(done * 100 / total) if done is not None and total else None
     if not initial:
-        percent = int(done * 100 / total) if done is not None and total else None
+        percent = by_files
+    elif resumed and by_files is not None:
+        percent = max(percent or 0, by_files)
     return {"phase": "initial" if initial else "delta", "percent": percent,
             "files_done": done, "files_total": total}
 
@@ -1883,10 +1893,11 @@ def cmd_syncrun(folder_slug):
             save_copy_state(cp, state)
             return copy_doc(folder_slug)
         _real_dir(cp["copy"], 0o755)
+        resumed = initial and _has_entries(cp["copy"])
         saved = [0.0]
 
         def on_progress(percent, to_check, total):
-            progress = sync_progress(initial, percent, to_check, total)
+            progress = sync_progress(initial, percent, to_check, total, resumed)
             if progress != state["progress"] and time.monotonic() - saved[0] >= PROGRESS_EVERY:
                 state["progress"] = progress
                 save_copy_state(cp, state)
