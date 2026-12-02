@@ -10,7 +10,8 @@ import pytest
 
 from hermes_cli.access import Principal, Role, bind_principal, private
 from hermes_cli.project_memory import ProjectScope
-from plugins.memory.supabase_pgvector.store import MEMORY_TABLE
+from hermes_cli.datastore import get_store
+from plugins.memory.supabase_pgvector.store import MEMORY_TABLE, PgvectorMemoryStore
 from tests.plugins.memory.test_supabase_pgvector_e2e import (  # noqa: F401
     _reset,
     _store,
@@ -120,3 +121,47 @@ async def test_deleted_project_memory_is_kept_and_marked(postgres_dsn: str) -> N
         await conn.close()
     assert marked == "HKIA tender"
     assert await _texts(store, BOB) == {"tender memory deadline friday"}
+
+
+@pytest.mark.asyncio
+async def test_role_elevation_does_not_reach_project_rows(postgres_dsn: str) -> None:  # noqa: F811
+    await _reset(postgres_dsn)
+    store = PgvectorMemoryStore(
+        get_store("supabase-app", "dev", config={"datastore": {"supabase_app": {"dsn": postgres_dsn}}}),
+        role_reads=True,
+    )
+    await store.initialize()
+    viewer = Principal(user_id="vic", display="Vic", role="viewer")
+    conn = await store._connect()
+    try:
+        for p in (viewer, CAROL, BOB):
+            await conn.execute(
+                "INSERT INTO principals (user_id, display, role) VALUES ($1, $2, $3) "
+                "ON CONFLICT DO NOTHING",
+                p.user_id, p.display, p.role,
+            )
+    finally:
+        await conn.close()
+    await store.write(viewer, "tender memory from a viewer", project=TENDER)
+    await store.write(viewer, "personal memory of a viewer", visibility="private")
+    # Carol outranks the viewer: she reads the viewer's personal row by
+    # elevation, but not the project row.
+    seen = {r.text for r in await store.query(CAROL, "memory viewer", top_k=50)}
+    assert seen == {"personal memory of a viewer"}
+    assert "tender memory from a viewer" in await _texts(store, BOB)
+
+
+@pytest.mark.asyncio
+async def test_dedup_keeps_the_requested_project(postgres_dsn: str) -> None:  # noqa: F811
+    await _reset(postgres_dsn)
+    store = _store(postgres_dsn)
+    await store.initialize()
+    personal = await store.write(ALICE, "same words", visibility="private", dedup_threshold=0.97)
+    in_project = await store.write(
+        ALICE, "same words", visibility="private", project=TENDER, dedup_threshold=0.97
+    )
+    assert in_project.id != personal.id and in_project.project_id == "p1"
+    again = await store.write(
+        ALICE, "same words", visibility="private", project=TENDER, dedup_threshold=0.97
+    )
+    assert again.id == in_project.id

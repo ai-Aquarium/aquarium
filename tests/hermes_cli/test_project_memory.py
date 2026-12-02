@@ -85,3 +85,19 @@ def test_kanban_card_wins(projects, monkeypatch) -> None:
     scope = project_memory.resolve_session_project("any")
     assert scope is not None and scope.id == pid and scope.creator_user_id is None
     assert scope.visibility == f"project:{pid}"
+
+
+def test_compressed_continuation_keeps_its_project(projects, monkeypatch) -> None:
+    with projects_db.connect_closing() as conn:
+        pid = projects_db.create_project(conn, name="Chat project")
+        conn.execute(
+            "INSERT INTO project_chat_prepares (project_id, session_id, snapshot_at) "
+            "VALUES (?, 'original', ?)",
+            (pid, time.time()),
+        )
+        conn.commit()
+    monkeypatch.setattr(
+        project_memory, "_parent_sessions",
+        lambda sid: ["original"] if sid == "continuation" else [],
+    )
+    assert project_memory.resolve_session_project("continuation").id == pid
