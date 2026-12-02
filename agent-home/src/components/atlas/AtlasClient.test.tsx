@@ -5,9 +5,10 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const replaceMock = vi.hoisted(() => vi.fn());
+const refreshMock = vi.hoisted(() => vi.fn());
 
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ replace: replaceMock, push: vi.fn(), refresh: vi.fn() }),
+  useRouter: () => ({ replace: replaceMock, push: vi.fn(), refresh: refreshMock }),
 }));
 
 import { AtlasClient } from "@/components/atlas/AtlasClient";
@@ -16,6 +17,8 @@ import type { GoalAtlasEdge, GoalAtlasPayload } from "@/types";
 afterEach(() => {
   cleanup();
   replaceMock.mockClear();
+  refreshMock.mockClear();
+  vi.restoreAllMocks();
 });
 
 function edge(over: Partial<GoalAtlasEdge>): GoalAtlasEdge {
@@ -139,6 +142,65 @@ const SUGGESTIONS = [
   },
 ];
 
+const VERSIONS = [
+  {
+    version: 2,
+    scope: "goal:sub",
+    actor: "leo",
+    at: "2026-12-05T10:00:00+00:00",
+    score: 42,
+    added: 2,
+    removed: 0,
+    changed: 1,
+    restored_from: null,
+    current: true,
+  },
+  {
+    version: 1,
+    scope: "goal:sub",
+    actor: "leo",
+    at: "2026-12-04T10:00:00+00:00",
+    score: 40,
+    added: 3,
+    removed: 1,
+    changed: 0,
+    restored_from: null,
+    current: false,
+  },
+];
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+/** A `GET …/atlas/versions/{v}` row — v1's snapshot predates `neg-skill`
+ * and still carries `old-project` (both edges the tests diff against live). */
+function versionDetail(over: Record<string, unknown> = {}) {
+  return {
+    goal_id: "sub",
+    version: 1,
+    scope: "goal:sub",
+    actor: "leo",
+    at: "2026-12-04T10:00:00+00:00",
+    snapshot: {
+      goal: { id: "sub", title: "Sourcing cost", score: 40, primary_metric: "unit cost" },
+      metrics: [],
+      edges: {
+        projects: [edge({ ref: "old-project" })],
+        skills: [],
+        data: [],
+        agents: [],
+        playbooks: [],
+      },
+    },
+    delta: { added: [], removed: [], changed: [] },
+    ...over,
+  };
+}
+
 describe("AtlasClient", () => {
   it("renders the hero: title, MEASURABLE pill, source chip and metric state badges", () => {
     render(<AtlasClient payload={payload()} />);
@@ -238,13 +300,138 @@ describe("AtlasClient", () => {
     expect(within(matched as HTMLElement).getByText("S3")).toBeTruthy();
   });
 
-  it("renders the agents rail live and the versions stub", () => {
+  it("renders the agents rail live and the versions rail empty state", () => {
     render(<AtlasClient payload={payload()} />);
     const agents = screen.getByRole("region", { name: "Agents on this goal" });
     expect(within(agents).getByText("growth")).toBeTruthy();
     expect(within(agents).getByText("Δ +2.1")).toBeTruthy();
     const versions = screen.getByRole("region", { name: "Graph versions" });
-    expect(within(versions).getByText(/PR7/)).toBeTruthy();
+    expect(within(versions).getByText(/No versions yet/)).toBeTruthy();
+  });
+
+  it("renders live version rows: vN, delta summary, actor, current", () => {
+    render(<AtlasClient payload={payload({ versions: VERSIONS })} />);
+    const rail = screen.getByRole("region", { name: "Graph versions" });
+    const rows = rail.querySelectorAll('[data-component="AtlasVersionRow"]');
+    expect(rows).toHaveLength(2);
+    const [v2, v1] = rows;
+    // Newest first; the newest carries CURRENT, the older one gets restore.
+    expect(v2.textContent).toContain("v2");
+    expect(v2.textContent).toContain("+2 −0 · Δ1");
+    expect(v2.textContent).toContain("current");
+    expect(v2.textContent).toContain("leo");
+    expect(within(v2 as HTMLElement).queryByRole("button", { name: "restore" })).toBeNull();
+    expect(v1.textContent).toContain("v1");
+    expect(v1.textContent).toContain("+3 −1 · Δ0");
+    expect(within(v1 as HTMLElement).getByRole("button", { name: "restore" })).toBeTruthy();
+    // The toolbar picker lists every version plus the latest-live option.
+    const select = screen.getByRole("combobox", { name: "Graph version" });
+    expect(within(select).getAllByRole("option")).toHaveLength(3);
+  });
+
+  it("view swaps the canvas to the fetched snapshot, read-only, and back", async () => {
+    const detail = versionDetail();
+    const spy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(jsonResponse(detail));
+    render(
+      <AtlasClient payload={payload({ versions: VERSIONS, suggestions: SUGGESTIONS })} />,
+    );
+
+    const rail = screen.getByRole("region", { name: "Graph versions" });
+    const v1 = rail.querySelector('[data-version="1"]') as HTMLElement;
+    fireEvent.click(within(v1).getByRole("button", { name: "view" }));
+
+    // The banner arrives once the BFF GET resolves; decisions are suppressed
+    // (a recorded snapshot takes none) and the canvas draws the snapshot's
+    // edge set, not the live one.
+    expect(await screen.findByText("viewing v1 — read only")).toBeTruthy();
+    expect(spy).toHaveBeenCalledWith("/api/goals/sub/atlas/versions/1");
+    expect(screen.queryByRole("region", { name: "Needs your decision" })).toBeNull();
+    expect(await screen.findByText("old-project")).toBeTruthy();
+    expect(screen.queryByText("supplier-negotiation")).toBeNull();
+    // The version picker reads the open version; Exit view returns to live.
+    fireEvent.click(screen.getByRole("button", { name: "Exit view" }));
+    await waitFor(() =>
+      expect(screen.queryByText(/viewing v\d/)).toBeNull(),
+    );
+    expect(await screen.findByText("supplier-negotiation")).toBeTruthy();
+  });
+
+  it("⇄ on a rail row overlays the since-vN delta on the live canvas", async () => {
+    // v1's snapshot lacks `neg-skill` (added since) and has `old-project`
+    // (removed since) — the client diffs snapshot vs the live payload edges.
+    const detail = versionDetail();
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse(detail));
+    render(<AtlasClient payload={payload({ versions: VERSIONS })} />);
+
+    const rail = screen.getByRole("region", { name: "Graph versions" });
+    const v1 = rail.querySelector('[data-version="1"]') as HTMLElement;
+    fireEvent.click(within(v1).getByRole("button", { name: "⇄" }));
+
+    expect(
+      await screen.findByText("⇄ since v1 — overlaid on the live graph"),
+    ).toBeTruthy();
+    // The NEW tag lands on the skill node added since v1 (the canvas lays
+    // out asynchronously under ELK — wait for the node) …
+    await waitFor(() => {
+      const skill = document.querySelector(
+        '[data-component="AtlasResourceNode"][data-ref="neg-skill"]',
+      );
+      expect(skill).not.toBeNull();
+      expect(within(skill as HTMLElement).getByText("NEW")).toBeTruthy();
+    });
+    // … and the strike-through ghost node marks what v1 had that live lost.
+    expect(await screen.findByText("old-project")).toBeTruthy();
+    // Toggling the same row's ⇄ clears the overlay.
+    fireEvent.click(within(v1).getByRole("button", { name: "⇄" }));
+    await waitFor(() =>
+      expect(screen.queryByText(/⇄ since v\d/)).toBeNull(),
+    );
+  });
+
+  it("toolbar ⇄ Compare overlays the latest version's own stepwise delta", async () => {
+    const detail = versionDetail({
+      delta: {
+        added: [{ kind: "skill", ref: "neg-skill" }],
+        removed: [],
+        changed: [],
+      },
+    });
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse(detail));
+    render(<AtlasClient payload={payload({ versions: VERSIONS })} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "⇄ Compare" }));
+    const banner = await screen.findByText(/⇄ since v2/);
+    fireEvent.click(
+      within(banner.closest('[data-component="AtlasCompareBanner"]') as HTMLElement)
+        .getByRole("button", { name: "Exit compare" }),
+    );
+    await waitFor(() => expect(screen.queryByText(/⇄ since v\d/)).toBeNull());
+  });
+
+  it("restore confirms, POSTs the copy-forward, and refreshes the payload", async () => {
+    const spy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(jsonResponse({ goal_id: "sub", version: 3, restored_from: 1 }));
+    render(<AtlasClient payload={payload({ versions: VERSIONS })} />);
+
+    const rail = screen.getByRole("region", { name: "Graph versions" });
+    const v1 = rail.querySelector('[data-version="1"]') as HTMLElement;
+    fireEvent.click(within(v1).getByRole("button", { name: "restore" }));
+
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.textContent).toContain("Restore v1?");
+    expect(dialog.textContent).toContain("copied forward");
+    fireEvent.click(within(dialog).getAllByRole("button", { name: "restore" })[0]);
+
+    await waitFor(() =>
+      expect(spy).toHaveBeenCalledWith(
+        "/api/goals/sub/atlas/versions/1/restore",
+        expect.objectContaining({ method: "POST" }),
+      ),
+    );
+    await waitFor(() => expect(refreshMock).toHaveBeenCalled());
   });
 
   it("the hierarchy graph mode draws the tree on the React Flow canvas", async () => {

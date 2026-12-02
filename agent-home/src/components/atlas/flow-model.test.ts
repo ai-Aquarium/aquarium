@@ -246,6 +246,49 @@ describe("buildFlowElements", () => {
     const node = nodes.find((n) => n.data.label === "revenue-metrics")!;
     expect(node.data.newInVersion).toBe(14);
   });
+
+  it("annotates the ⇄ overlay: added → NEW, moved fields → Δ, gone → strike ghost", () => {
+    const { nodes, edges } = spec({
+      delta: {
+        added: [{ kind: "skill", ref: "neg-skill" }],
+        removed: [{ kind: "data", ref: "gone-csv" }],
+        changed: [
+          {
+            kind: "project",
+            ref: "supplier-negotiation",
+            field: "run_count",
+            from: 3,
+            to: 8,
+          },
+        ],
+      },
+    });
+    // Added: the node carries `delta: "added"` and its in-edge paints green.
+    const skill = nodes.find((n) => n.id === "res:skills:neg-skill")!;
+    expect(skill.data.delta).toBe("added");
+    expect(edges.find((e) => e.target === skill.id)?.variant).toBe("added");
+    // Changed: the node lists the moved fields for the Δ tag.
+    const project = nodes.find(
+      (n) => n.id === "res:projects:supplier-negotiation",
+    )!;
+    expect(project.data.delta).toBe("changed");
+    expect(project.data.deltaFields).toEqual(["run_count"]);
+    // Removed: a strike-through ghost keeps the column slot — never a real
+    // resource node, and its edge reads as removed.
+    const gone = nodes.find((n) => n.id === "gone:data:gone-csv")!;
+    expect(gone.type).toBe("resourceNode");
+    expect(gone.data.delta).toBe("removed");
+    expect(gone.data.label).toBe("gone-csv");
+    expect(gone.column).toBe("data");
+    expect(edges.find((e) => e.target === gone.id)?.variant).toBe("removed");
+    // Untouched edges stay unannotated.
+    expect(
+      nodes.find((n) => n.id === "res:projects:price-audit")!.data.delta,
+    ).toBeUndefined();
+    // No delta at all ⇒ identical spec, no ghosts.
+    const plain = spec();
+    expect(plain.nodes.some((n) => n.id.startsWith("gone:"))).toBe(false);
+  });
 });
 
 describe("buildHierarchyFlowElements", () => {

@@ -5,7 +5,7 @@ import { useMemo } from "react";
 import { useT } from "@/i18n/client";
 import type { GoalAtlasPayload } from "@/types";
 
-import type { AtlasSuggestion, FilteredEdges } from "./atlas-model";
+import type { AtlasSuggestion, EdgeDelta, FilteredEdges } from "./atlas-model";
 import { FlowCanvas } from "./FlowCanvas";
 import { buildFlowElements, type FlowColumn } from "./flow-model";
 
@@ -26,6 +26,7 @@ export function CorrelationGraph({
   filtered,
   suggestions,
   suggestedOn,
+  delta,
   onGo,
 }: {
   goal: GoalAtlasPayload["goal"];
@@ -35,13 +36,16 @@ export function CorrelationGraph({
   /** Pending edge suggestions — ghost nodes or `S#` badges under their column. */
   suggestions: AtlasSuggestion[];
   suggestedOn: boolean;
+  /** PR7 ⇄ compare overlay — baseline→live edge delta annotations. */
+  delta?: EdgeDelta | null;
   /** Re-scope the atlas to a goal id (suggestion ghosts carry `attach_goal_id`). */
   onGo?: (goalId: string) => void;
 }) {
   const t = useT("goalAtlas");
   const spec = useMemo(
-    () => buildFlowElements({ goal, edges, filtered, suggestions, suggestedOn }),
-    [goal, edges, filtered, suggestions, suggestedOn],
+    () =>
+      buildFlowElements({ goal, edges, filtered, suggestions, suggestedOn, delta }),
+    [goal, edges, filtered, suggestions, suggestedOn, delta],
   );
   const captions = useMemo<Partial<Record<FlowColumn, string>>>(
     () => ({
