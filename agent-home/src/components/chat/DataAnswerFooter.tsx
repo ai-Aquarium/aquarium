@@ -14,6 +14,11 @@ const CHIP =
   "inline-flex min-h-8 items-center rounded-full px-3 py-1 text-xs font-medium focus-visible:outline-2 focus-visible:outline-[var(--color-accent)] disabled:opacity-70";
 
 function focusComposer() {
+  const restore = document.querySelector<HTMLButtonElement>('[data-component="Composer"] [data-action="composer-restore"]');
+  if (restore) {
+    restore.click();
+    return;
+  }
   const box = document.querySelector<HTMLTextAreaElement>('[data-component="Composer"] textarea');
   box?.focus();
 }

@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { SecretRequestModal } from "@/components/chat/SecretRequestModal";
 import { ActionButton } from "@/components/ui/ActionButton";
-import { LockIcon } from "@/components/ui/icons";
+import { ChevronDownIcon, ChevronUpIcon, LockIcon } from "@/components/ui/icons";
 import { useT } from "@/i18n";
 import { useAction } from "@/lib/use-action";
 
@@ -22,6 +22,17 @@ export interface ComposerDraft {
   seq: number;
   /** Add below what is already typed (a quote, a picked option) instead of replacing it. */
   append?: boolean;
+}
+
+/** The person's own Minimize choice, kept per browser. */
+const MINIMIZED_KEY = "aquarium.composer.minimized";
+
+function rememberMinimized(on: boolean) {
+  try {
+    window.localStorage.setItem(MINIMIZED_KEY, on ? "1" : "0");
+  } catch {
+    // Storage blocked (private mode): the choice lasts for this page only.
+  }
 }
 
 /** Smallest limit Settings → Uploads allows: smaller files skip the lookup. */
@@ -127,10 +138,10 @@ function PendingInputs({
  */
 /** The composer card: the input on its own row, the actions on one row below it. */
 const CARD =
-  "rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-2 transition-colors focus-within:border-[var(--color-accent)]";
+  "relative rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-2 transition-colors focus-within:border-[var(--color-accent)]";
 /** The lead chat panel's card sits on the panel's surface, so it takes the page colour. */
 const PANEL_CARD =
-  "rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)] p-1.5 transition-colors focus-within:border-[var(--color-accent)]";
+  "relative rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)] p-1.5 transition-colors focus-within:border-[var(--color-accent)]";
 /**
  * Three lines tall (20px lines + padding), growing to about eight before it
  * scrolls — never past 40% of the visible height above a phone keyboard.
@@ -222,8 +233,21 @@ export function Composer({
   // A handed-over draft replaces the field once per `seq` (state adjusted
   // during render), then the field takes focus.
   const [draftSeen, setDraftSeen] = useState<number | undefined>(undefined);
+  // Minimized by hand (kept per browser), or on its own while the agent
+  // replies to a prompt sent from here, until the reply ends or it is opened.
+  const [pinnedMinimized, setPinnedMinimized] = useState(false);
+  const [justSent, setJustSent] = useState(false);
+  const [autoMinimized, setAutoMinimized] = useState(false);
+  const [turnSeen, setTurnSeen] = useState(sending);
+  if (turnSeen !== sending) {
+    setTurnSeen(sending);
+    setAutoMinimized(sending && justSent);
+    setJustSent(false);
+  }
   if (draft && draft.seq !== draftSeen) {
     setDraftSeen(draft.seq);
+    setPinnedMinimized(false);
+    setAutoMinimized(false);
     setText(draft.append && text.trim() ? `${text.trimEnd()}\n\n${draft.text}` : draft.text);
   }
   useEffect(() => {
@@ -258,6 +282,17 @@ export function Composer({
       insertAt: secretWarning.start,
     });
   }
+
+  useEffect(() => {
+    if (initialText) return;
+    queueMicrotask(() => {
+      try {
+        if (window.localStorage.getItem(MINIMIZED_KEY) === "1") setPinnedMinimized(true);
+      } catch {
+        // Storage blocked: start open.
+      }
+    });
+  }, [initialText]);
 
   // A file sent here from Files → Browse ("Ask the agent about this file").
   // Read after mount (sessionStorage is browser-only, so not in the initial
@@ -312,6 +347,34 @@ export function Composer({
     !uploading &&
     (sending ? text.trim() !== "" : text.trim() !== "" || attachments.length > 0);
 
+  const minimized =
+    !secretWarning &&
+    !secretBox &&
+    !oversizeFiles &&
+    !uploadError &&
+    (pinnedMinimized || (autoMinimized && sending && text === "" && attachments.length === 0));
+  const focusAfterExpand = useRef<string | null>(null);
+  function expand(typed = "") {
+    setPinnedMinimized(false);
+    rememberMinimized(false);
+    setAutoMinimized(false);
+    if (typed) setText((cur) => cur + typed);
+    focusAfterExpand.current = typed;
+  }
+  function minimize() {
+    setMenuOpen(false);
+    setPinnedMinimized(true);
+    rememberMinimized(true);
+  }
+  useEffect(() => {
+    if (minimized || focusAfterExpand.current === null) return;
+    focusAfterExpand.current = null;
+    const el = textRef.current;
+    if (!el) return;
+    el.focus();
+    el.setSelectionRange(el.value.length, el.value.length);
+  }, [minimized]);
+
   // Close the mode menu on Escape or a press outside it.
   useEffect(() => {
     if (!menuOpen) return;
@@ -364,11 +427,13 @@ export function Composer({
       return;
     }
     setAttachments([]);
+    setJustSent(true);
     handoffRef.current = true;
     void Promise.resolve(onSend(sent, sentAttachments))
       .then(restore, () => restore(false))
       .finally(() => {
         handoffRef.current = false;
+        setJustSent(false);
       });
   }
 
@@ -430,6 +495,23 @@ export function Composer({
       if (fileRef.current) fileRef.current.value = "";
     }
   }
+
+  const stopButton = (
+  <ActionButton
+    key="stop"
+    onAction={() => onStop?.()}
+    busy={stopping}
+    busyLabel="Stopping…"
+    aria-label={stopping ? "Stopping the agent" : "Stop the agent"}
+    title={stopping ? "Stopping the agent" : "Stop the agent"}
+    className={`ml-auto flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-red-600 text-sm font-semibold text-white disabled:opacity-60 ${actionHeight} ${
+      narrow ? "px-3" : "px-4 max-sm:min-w-11 max-sm:px-3"
+    }`}
+  >
+    <span aria-hidden="true" className="h-3 w-3 rounded-[3px] bg-white" />
+    <span className={narrow ? "sr-only" : "max-sm:sr-only"}>Stop</span>
+  </ActionButton>
+  );
 
   return (
     <div
@@ -556,6 +638,51 @@ export function Composer({
         one row below it — the same layout idle and working, so the box never
         jumps when the agent starts or stops.
       */}
+      {minimized ? (
+        <div
+          data-component="ComposerCard"
+          data-panel-card={narrow || undefined}
+          data-minimized="true"
+          className={`${narrow ? PANEL_CARD : CARD} flex items-center gap-2 !rounded-full !py-1 pl-3`}
+        >
+          {sending ? (
+            <span aria-hidden="true" className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-[var(--color-accent)]" />
+          ) : null}
+          <button
+            type="button"
+            data-action="composer-bar"
+            title="Open the message box"
+            onClick={() => expand()}
+            onKeyDown={(e) => {
+              if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+                e.preventDefault();
+                expand(e.key);
+              }
+            }}
+            className={`min-w-0 flex-1 truncate py-1.5 text-left text-sm ${text.trim() ? "text-[var(--color-fg)]" : "text-[var(--color-muted)]"}`}
+          >
+            {text.trim()
+              ? text
+              : sending
+                ? narrow
+                  ? "Replying… tap to steer"
+                  : "Agent is replying… · tap to steer or queue a follow-up"
+                : "Message your agent…"}
+          </button>
+          {sending ? stopButton : null}
+          <button
+            type="button"
+            data-action="composer-restore"
+            aria-label="Expand the message box"
+            title="Show the full message box"
+            onClick={() => expand()}
+            className={`flex shrink-0 items-center gap-1 rounded-full border border-[var(--color-border)] px-2.5 text-xs text-[var(--color-muted)] hover:text-[var(--color-fg)] ${narrow ? "h-9" : "h-9 max-sm:h-11 max-sm:min-w-11 max-sm:justify-center"}`}
+          >
+            <ChevronUpIcon size={14} />
+            <span className={narrow ? "sr-only" : "max-sm:sr-only"}>Expand</span>
+          </button>
+        </div>
+      ) : (
       <div
         data-component="ComposerCard"
         data-panel-card={narrow || undefined}
@@ -578,7 +705,7 @@ export function Composer({
               : "Message your agent… (Shift+Enter for a new line)"
           }
           data-tall={tall || undefined}
-          className={TEXTAREA}
+          className={`${TEXTAREA} ${narrow ? "pr-10" : "pr-28 max-sm:pr-12"}`}
         />
         <div data-component="ComposerActions" className="mt-1 flex items-center gap-2">
           {storageEnabled ? (
@@ -625,20 +752,7 @@ export function Composer({
           </span>
           {sending ? (
             <>
-              <ActionButton
-                key="stop"
-                onAction={() => onStop?.()}
-                busy={stopping}
-                busyLabel="Stopping…"
-                aria-label={stopping ? "Stopping the agent" : "Stop the agent"}
-                title={stopping ? "Stopping the agent" : "Stop the agent"}
-                className={`ml-auto flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-red-600 text-sm font-semibold text-white disabled:opacity-60 ${actionHeight} ${
-                  narrow ? "px-3" : "px-4 max-sm:min-w-11 max-sm:px-3"
-                }`}
-              >
-                <span aria-hidden="true" className="h-3 w-3 rounded-[3px] bg-white" />
-                <span className={narrow ? "sr-only" : "max-sm:sr-only"}>Stop</span>
-              </ActionButton>
+              {stopButton}
               <div ref={splitRef} data-component="SendSplit" className="relative flex shrink-0">
                 <ActionButton
                   key="send-mode"
@@ -716,7 +830,19 @@ export function Composer({
             </ActionButton>
           )}
         </div>
+        <button
+          type="button"
+          data-action="composer-minimize"
+          aria-label="Minimize the message box"
+          title="Shrink the message box to read more — your text is kept"
+          onClick={minimize}
+          className="absolute right-1.5 top-1.5 flex h-7 items-center gap-1 rounded-full border border-[var(--color-border)] bg-[var(--color-surface)] px-2 text-xs text-[var(--color-muted)] hover:text-[var(--color-fg)] max-sm:h-8 max-sm:w-8 max-sm:justify-center max-sm:px-0"
+        >
+          <ChevronDownIcon size={14} />
+          <span className={narrow ? "sr-only" : "max-sm:sr-only"}>Minimize</span>
+        </button>
       </div>
+      )}
     </div>
   );
 }

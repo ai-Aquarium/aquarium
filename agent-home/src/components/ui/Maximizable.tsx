@@ -67,6 +67,18 @@ const FOCUSABLE =
 /** Maximized panels, oldest first: only the last one answers Esc and Tab. */
 const openStack: string[] = [];
 
+/** Set by `handOffMaximized`: the next panel takes over the open one's Back entry. */
+let backHandoff = false;
+
+/**
+ * Call just before closing one `closeOnBack` panel and opening another (e.g.
+ * Previous/Next reply): the new panel reuses the history entry instead of the
+ * first one going Back and the second pushing a fresh one.
+ */
+export function handOffMaximized() {
+  backHandoff = true;
+}
+
 /** Scroll offsets of scrolled elements inside `root`, to restore after a layout change. */
 function scrollOffsets(root: HTMLElement | null): Map<HTMLElement, number> {
   const saved = new Map<HTMLElement, number>();
@@ -97,6 +109,9 @@ export function Maximizable({
   defaultMaximized = false,
   onMaximizedChange,
   component = "Maximizable",
+  minimizeLabel,
+  minimizeTitle,
+  closeOnBack = false,
   ...rest
 }: {
   /** Shown in the maximized header strip; also the dialog's accessible name. */
@@ -115,6 +130,12 @@ export function Maximizable({
   defaultMaximized?: boolean;
   onMaximizedChange?(maximized: boolean): void;
   component?: string;
+  /** The strip's button text (default "⤡ Minimize"), e.g. "⤡ Restore". */
+  minimizeLabel?: string;
+  /** The strip button's tooltip (default "Minimize (Esc)"). */
+  minimizeTitle?: string;
+  /** Maximizing adds a history entry, so the browser's Back button minimizes. */
+  closeOnBack?: boolean;
 } & Omit<HTMLAttributes<HTMLElement>, "title" | "children" | "className">) {
   const t = useT("common");
   const id = useId();
@@ -241,6 +262,33 @@ export function Maximizable({
     };
   }, [id, maximized, setMaximized]);
 
+  const setMaximizedRef = useRef(setMaximized);
+  useEffect(() => {
+    setMaximizedRef.current = setMaximized;
+  }, [setMaximized]);
+
+  useEffect(() => {
+    if (!maximized || !closeOnBack) return;
+    const entry = { ...(window.history.state ?? {}), aquariumMaximized: id };
+    if (backHandoff) {
+      backHandoff = false;
+      window.history.replaceState(entry, "");
+    } else {
+      window.history.pushState(entry, "");
+    }
+    let popped = false;
+    const onPop = () => {
+      popped = true;
+      setMaximizedRef.current(false);
+    };
+    window.addEventListener("popstate", onPop);
+    return () => {
+      window.removeEventListener("popstate", onPop);
+      if (popped || backHandoff) return;
+      if (window.history.state?.aquariumMaximized === id) window.history.back();
+    };
+  }, [closeOnBack, id, maximized]);
+
   const ctx = useMemo(
     () => ({ maximized, setMaximized, toggle, title }),
     [maximized, setMaximized, toggle, title],
@@ -282,11 +330,11 @@ export function Maximizable({
                 type="button"
                 data-action="minimize"
                 aria-label={t("minimizeNamed", { name: title })}
-                title={t("minimizeHint")}
+                title={minimizeTitle ?? t("minimizeHint")}
                 onClick={() => setMaximized(false)}
                 className={maximizeButtonClass}
               >
-                {t("minimize")}
+                {minimizeLabel ?? t("minimize")}
               </button>
             </div>
           ) : null}
@@ -312,9 +360,13 @@ export function Maximizable({
  *  (the strip's "⤡ Minimize" replaces it). */
 export function MaximizeToggle({
   className = maximizeButtonClass,
+  children,
+  ...rest
 }: {
   className?: string;
-}) {
+  /** Replaces the "⤢ Maximize" text (e.g. an icon); the accessible name stays. */
+  children?: ReactNode;
+} & Omit<HTMLAttributes<HTMLButtonElement>, "className" | "children" | "onClick">) {
   const t = useT("common");
   const ctx = useContext(MaximizableContext);
   const toggleRef = useContext(ToggleRefContext);
@@ -322,15 +374,16 @@ export function MaximizeToggle({
   if (ctx.maximized) return null;
   return (
     <button
+      {...rest}
       ref={toggleRef}
       type="button"
       data-action="maximize"
-      aria-label={t("maximizeNamed", { name: ctx.title })}
-      title={t("maximizeHint")}
+      aria-label={rest["aria-label"] ?? t("maximizeNamed", { name: ctx.title })}
+      title={rest.title ?? t("maximizeHint")}
       onClick={() => ctx.setMaximized(true)}
       className={className}
     >
-      {t("maximize")}
+      {children ?? t("maximize")}
     </button>
   );
 }

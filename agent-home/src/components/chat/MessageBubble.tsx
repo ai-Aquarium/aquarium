@@ -1,6 +1,7 @@
 "use client";
 
 import { memo, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 
 import { ChatFile } from "@/components/chat/ChatFile";
 import { ChatMedia } from "@/components/chat/ChatMedia";
@@ -8,6 +9,8 @@ import { DataAnswerFooter } from "@/components/chat/DataAnswerFooter";
 import { OptionCards } from "@/components/chat/OptionCards";
 import { ProjectCard } from "@/components/chat/ProjectCard";
 import { RichText } from "@/components/chat/RichText";
+import { ChevronLeftIcon, ChevronRightIcon, CopyIcon, MaximizeIcon } from "@/components/ui/icons";
+import { handOffMaximized, Maximizable, MaximizeToggle, useMaximizable } from "@/components/ui/Maximizable";
 import { splitDataAnswer } from "@/lib/chat/data-answer";
 import { splitOptionCards } from "@/lib/chat/option-cards";
 import { splitProjectCards } from "@/lib/chat/project-card";
@@ -155,8 +158,15 @@ const ROW_STYLE: CSSProperties = {
   containIntrinsicSize: "auto 120px",
 };
 
-/** Copies the reply's text; visible on hover/focus (always, subtly, on touch). */
-function CopyButton({ text }: { text: string }) {
+/** Hover/focus-only reply tools (always shown, subtly, on touch screens). */
+const TOOL =
+  "flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--color-muted)] opacity-0 transition-opacity hover:bg-[var(--color-surface-2)] hover:text-[var(--color-fg)] focus-visible:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-60";
+/** Buttons in the maximized reply's toolbar. */
+const READER_BUTTON =
+  "inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-xs text-[var(--color-muted)] hover:text-[var(--color-fg)] disabled:opacity-40 disabled:hover:text-[var(--color-muted)]";
+
+/** Copies the reply's text. */
+function CopyButton({ text, inReader = false }: { text: string; inReader?: boolean }) {
   const [copied, setCopied] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(
@@ -180,13 +190,80 @@ function CopyButton({ text }: { text: string }) {
       type="button"
       data-component="CopyReply"
       aria-label="Copy reply"
+      title={copied ? "Copied" : "Copy reply"}
       onClick={copy}
-      className="shrink-0 self-end rounded-md px-1.5 py-0.5 text-xs text-[var(--color-muted)] opacity-0 transition-opacity hover:text-[var(--color-fg)] focus-visible:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-60"
+      className={inReader ? READER_BUTTON : `${TOOL} w-auto px-1.5 text-xs`}
     >
+      {inReader ? <CopyIcon size={14} /> : null}
       {copied ? "Copied" : "Copy"}
     </button>
   );
 }
+
+/** The agent's other replies in the same thread, nearest first in each direction. */
+function neighbourReply(from: Element | null, step: -1 | 1): HTMLButtonElement | null {
+  const list = from?.parentElement;
+  if (!from || !list) return null;
+  const rows = Array.from(list.querySelectorAll<HTMLElement>(':scope > [data-reply-reader="true"]'));
+  const at = rows.indexOf(from as HTMLElement);
+  const next = at < 0 ? null : rows[at + step];
+  return next?.querySelector<HTMLButtonElement>(':scope [data-action="maximize"][data-reply-toggle]') ?? null;
+}
+
+/** Previous / Next / Copy above a maximized reply (below it on a phone). */
+function ReaderToolbar({ text }: { text: string }) {
+  const { setMaximized } = useMaximizable();
+  const barRef = useRef<HTMLDivElement | null>(null);
+  const [has, setHas] = useState({ prev: false, next: false });
+  const row = () => barRef.current?.closest('[data-reply-reader="true"]') ?? null;
+  useEffect(() => {
+    queueMicrotask(() =>
+      setHas({ prev: neighbourReply(row(), -1) !== null, next: neighbourReply(row(), 1) !== null }),
+    );
+  }, []);
+  const go = (step: -1 | 1) => {
+    const target = neighbourReply(row(), step);
+    if (!target) return;
+    handOffMaximized();
+    setMaximized(false);
+    requestAnimationFrame(() => target.click());
+  };
+  return (
+    <div
+      ref={barRef}
+      data-component="ReplyReaderToolbar"
+      className="mx-auto flex w-full max-w-[760px] shrink-0 items-center gap-2 pb-2 max-sm:order-last max-sm:border-t max-sm:border-[var(--color-border)] max-sm:pt-2 max-sm:pb-0"
+    >
+      <button type="button" disabled={!has.prev} onClick={() => go(-1)} title="Read the agent's previous reply" className={READER_BUTTON}>
+        <ChevronLeftIcon size={14} />
+        Previous reply
+      </button>
+      <button type="button" disabled={!has.next} onClick={() => go(1)} title="Read the agent's next reply" className={READER_BUTTON}>
+        Next reply
+        <ChevronRightIcon size={14} />
+      </button>
+      <span className="flex-1" />
+      {text !== "" ? <CopyButton text={text} inReader /> : null}
+    </div>
+  );
+}
+
+/** Dims the chat behind a maximized reply on wide screens; a click restores. */
+function ReaderScrim({ onClose }: { onClose(): void }) {
+  return createPortal(
+    <div
+      aria-hidden="true"
+      data-component="ReplyReaderScrim"
+      onClick={onClose}
+      className="fixed inset-0 z-[64] hidden bg-black/50 lg:block"
+    />,
+    document.body,
+  );
+}
+
+/** Centred card with a margin on wide screens; full screen on phones and tablets. */
+const READER_FRAME =
+  "lg:inset-x-[max(2rem,calc((100vw-72rem)/2))] lg:inset-y-6 lg:h-auto lg:rounded-2xl lg:border lg:border-t-[3px] lg:border-[var(--color-border)] lg:border-t-[var(--color-accent)] lg:shadow-2xl";
 
 function CompactionDivider() {
   return (
@@ -221,7 +298,9 @@ export const MessageBubble = memo(function MessageBubble({
 }) {
   // A maximized panel inside the row must escape it: content-visibility
   // containment would make the row its containing block and clip it.
-  const [maximized, setMaximized] = useState(false);
+  const [sqlMaximized, setSqlMaximized] = useState(false);
+  const [readerOpen, setReaderOpen] = useState(false);
+  const maximized = sqlMaximized || readerOpen;
   const isUser = message.role === "user";
   const split = splitCompactionContent(message.content ?? "");
   const data = isUser ? null : splitDataAnswer(split.display);
@@ -239,53 +318,108 @@ export const MessageBubble = memo(function MessageBubble({
     return split.hadCompaction ? <CompactionDivider /> : null;
   }
 
+  const assistantBody = (big: boolean) => (
+    <>
+      {reasoning !== "" ? (
+        <details className="mb-2 text-xs text-[var(--color-muted)]">
+          <summary className="cursor-pointer select-none">Reasoning</summary>
+          <div className="mt-1 whitespace-pre-wrap">{reasoning}</div>
+        </details>
+      ) : null}
+      {content !== "" ? <RichText content={content} /> : null}
+      {options.length > 0 ? <OptionCards options={options} /> : null}
+      {projectCards.map((card) => (
+        <ProjectCard key={card.slug} card={card} />
+      ))}
+      {dataAnswer && !big ? <DataAnswerFooter answer={dataAnswer} onMaximizedChange={setSqlMaximized} /> : null}
+    </>
+  );
+
+  const bubbleClass = `max-w-[85%] break-words rounded-2xl px-3 py-2 text-sm ${
+    isUser && fromOther
+      ? "whitespace-pre-wrap border border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-fg)]"
+      : isUser
+        ? "whitespace-pre-wrap bg-[var(--color-accent)] text-[var(--color-accent-fg)]"
+        : "bg-[var(--color-surface-2)] text-[var(--color-fg)]"
+  }`;
+
+  if (isUser) {
+    return (
+      <>
+        {split.hadCompaction ? <CompactionDivider /> : null}
+        <div
+          data-component="MessageBubble"
+          data-msg-index={msgIndex}
+          data-role={message.role}
+          data-sent-while-working={message.sentWhileWorking ? "true" : undefined}
+          data-from-other={fromOther ? "true" : undefined}
+          style={ROW_STYLE}
+          className={`group flex gap-1 ${fromOther ? "justify-start" : "justify-end"}`}
+        >
+          <div data-bubble="" className={bubbleClass}>
+            {message.sentWhileWorking ? (
+              <div className="mb-0.5 text-[11px] font-medium opacity-80">Sent while working</div>
+            ) : null}
+            <UserContent content={content} highlightTerm={highlightTerm} remoteImages={!fromOther} />
+          </div>
+        </div>
+      </>
+    );
+  }
+
   return (
     <>
       {split.hadCompaction ? <CompactionDivider /> : null}
-      <div
-        data-component="MessageBubble"
+      {readerOpen ? <ReaderScrim onClose={() => setReaderOpen(false)} /> : null}
+      <Maximizable
+        title="Agent reply"
+        component="MessageBubble"
         data-msg-index={msgIndex}
         data-role={message.role}
-        data-sent-while-working={isUser && message.sentWhileWorking ? "true" : undefined}
-        data-from-other={isUser && fromOther ? "true" : undefined}
+        data-reply-reader="true"
         style={maximized ? undefined : ROW_STYLE}
-        className={`group flex gap-1 ${isUser && !fromOther ? "justify-end" : "justify-start"}`}
+        maximized={readerOpen}
+        onMaximizedChange={setReaderOpen}
+        closeOnBack
+        minimizeLabel="⤡ Restore"
+        minimizeTitle="Back to the chat (Esc)"
+        className="group flex justify-start gap-1"
+        maximizedClassName={READER_FRAME}
+        bodyClassName="w-full"
       >
-        <div
-          className={`max-w-[85%] break-words rounded-2xl px-3 py-2 text-sm ${
-            isUser && fromOther
-              ? "whitespace-pre-wrap border border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-fg)]"
-              : isUser
-                ? "whitespace-pre-wrap bg-[var(--color-accent)] text-[var(--color-accent-fg)]"
-                : "bg-[var(--color-surface-2)] text-[var(--color-fg)]"
-          }`}
-        >
-          {isUser ? (
+        {({ maximized: open }) =>
+          open ? (
             <>
-              {message.sentWhileWorking ? (
-                <div className="mb-0.5 text-[11px] font-medium opacity-80">Sent while working</div>
-              ) : null}
-              <UserContent content={content} highlightTerm={highlightTerm} remoteImages={!fromOther} />
+              <ReaderToolbar text={content} />
+              <div
+                data-component="ReplyReaderBody"
+                tabIndex={0}
+                aria-label="Agent reply"
+                className="min-h-0 flex-1 overflow-y-auto"
+              >
+                <div className="mx-auto w-full max-w-[760px] break-words py-2 text-base leading-7 [&_td]:align-top">
+                  {assistantBody(true)}
+                </div>
+              </div>
             </>
           ) : (
             <>
-              {reasoning !== "" ? (
-                <details className="mb-2 text-xs text-[var(--color-muted)]">
-                  <summary className="cursor-pointer select-none">Reasoning</summary>
-                  <div className="mt-1 whitespace-pre-wrap">{reasoning}</div>
-                </details>
-              ) : null}
-              {content !== "" ? <RichText content={content} /> : null}
-              {options.length > 0 ? <OptionCards options={options} /> : null}
-              {projectCards.map((card) => (
-                <ProjectCard key={card.slug} card={card} />
-              ))}
-              {dataAnswer ? <DataAnswerFooter answer={dataAnswer} onMaximizedChange={setMaximized} /> : null}
+              <div data-bubble="" className={bubbleClass}>{assistantBody(false)}</div>
+              <div data-component="ReplyTools" className="sticky top-1 flex shrink-0 flex-col items-center gap-0.5 self-start">
+                <MaximizeToggle
+                  data-reply-toggle=""
+                  aria-label="Maximize reply"
+                  title="Maximize this reply to read it (Esc to restore)"
+                  className={TOOL}
+                >
+                  <MaximizeIcon size={14} />
+                </MaximizeToggle>
+                {content !== "" ? <CopyButton text={content} /> : null}
+              </div>
             </>
-          )}
-        </div>
-        {!isUser && content !== "" ? <CopyButton text={content} /> : null}
-      </div>
+          )
+        }
+      </Maximizable>
     </>
   );
 });
