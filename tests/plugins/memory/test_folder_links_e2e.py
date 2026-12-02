@@ -209,3 +209,48 @@ async def test_browser_folder_follows_its_local_copy(  # noqa: F811
     (base / "files" / "nda.md").unlink()
     busy = await folder_links.sync_link(rag, MEMBER, link)
     assert busy["error"] and busy["removed"] == 0
+
+
+@pytest.mark.asyncio
+async def test_folder_links_api_links_lists_syncs_and_unlinks(  # noqa: F811
+    postgres_dsn: str, workspace, monkeypatch
+) -> None:
+    import asyncio
+
+    import httpx
+
+    from hermes_cli import folder_links_api, web_server
+
+    rag = await _fresh(postgres_dsn)
+
+    class _Principals:
+        async def get(self, user_id):
+            return MEMBER if user_id == MEMBER.user_id else None
+
+    async def _as_member(request, *, allow_as=False):
+        return MEMBER
+
+    monkeypatch.setattr(folder_links, "_default_stores", lambda: (rag, _Principals()))
+    monkeypatch.setattr(web_server, "_comms_resolve_principal", _as_member)
+    transport = httpx.ASGITransport(app=web_server.app)
+    headers = {web_server._SESSION_HEADER_NAME: web_server._SESSION_TOKEN}
+    async with httpx.AsyncClient(transport=transport, base_url="http://t", headers=headers) as c:
+        bad = await c.post("/api/memory/folder-links", json={"source_kind": "box", "source_id": "/etc"})
+        assert bad.status_code == 422
+        made = await c.post(
+            "/api/memory/folder-links",
+            json={"source_kind": "box", "source_id": str(workspace), "skip_patterns": ["*.tmp", "Archive/"]},
+        )
+        assert made.status_code == 200, made.text
+        link_id = made.json()["id"]
+        listed = (await c.get("/api/memory/folder-links?project=personal")).json()["links"]
+        assert [link["id"] for link in listed] == [link_id]
+        assert (await c.get("/api/memory/folder-links?project=p1")).json()["links"] == []
+
+        assert (await c.post(f"/api/memory/folder-links/{link_id}/sync")).json()["syncing"] is True
+        await asyncio.wait_for(folder_links_api._running[link_id], timeout=30)
+        assert set(await _docs(rag, link_id)) == {"brief.md", "sub/pricing.txt"}
+
+        assert (await c.delete(f"/api/memory/folder-links/{link_id}")).status_code == 200
+        assert (await c.get("/api/memory/folder-links")).json()["links"] == []
+        assert (await c.delete("/api/memory/folder-links/nope")).status_code == 404

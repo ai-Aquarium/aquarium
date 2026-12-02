@@ -177,6 +177,12 @@ SIGNED_IN = {
     "GET /api/memory/explorer/projection",
     "POST /api/memory/explorer/projection/query",
     "GET /api/memory/explorer/projects",
+    # folder_links_api: the caller's own folder links (FG-40); rules in folder_links
+    "GET /api/memory/folder-links",
+    "GET /api/memory/folder-links/sources",
+    "POST /api/memory/folder-links",
+    "DELETE /api/memory/folder-links/{link_id}",
+    "POST /api/memory/folder-links/{link_id}/sync",
     "POST /api/memory/explorer/memories/{memory_id}/move",
     "GET /api/memory/explorer/documents",
     # files_api: file registry rows scoped to the caller

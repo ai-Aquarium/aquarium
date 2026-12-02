@@ -436,6 +436,7 @@ app = FastAPI(
 # Memory-provider OAuth connect routes live in the memory layer, not here.
 from hermes_cli.memory_oauth import router as _memory_oauth_router  # noqa: E402
 from hermes_cli.memory_explorer import router as _memory_explorer_router  # noqa: E402
+from hermes_cli.folder_links_api import router as _folder_links_router  # noqa: E402
 from hermes_cli.files_api import router as _files_router  # noqa: E402
 from hermes_cli.incomings_api import router as _incomings_router  # noqa: E402
 from hermes_cli.todos_api import router as _todos_router  # noqa: E402
@@ -488,6 +489,7 @@ from hermes_cli.secret_links_api import router as _secret_links_router  # noqa: 
 app.include_router(_memory_oauth_router)
 app.include_router(_secret_links_router)
 app.include_router(_memory_explorer_router)
+app.include_router(_folder_links_router)
 app.include_router(_files_router)
 app.include_router(_incomings_router)
 app.include_router(_todos_router)

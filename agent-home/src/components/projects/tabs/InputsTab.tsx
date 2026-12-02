@@ -1,5 +1,6 @@
 "use client";
 
+import { LinkedFolders } from "@/components/memory/LinkedFolders";
 import { groupInputLinks, inputCount } from "@/components/projects/inputs/inputKinds";
 import { FilesPanel } from "@/components/projects/panels/FilesPanel";
 import { MemoriesPanel } from "@/components/projects/panels/MemoriesPanel";
@@ -30,6 +31,7 @@ export function InputsTab({ project, callerUserId }: ProjectTabProps) {
         </div>
       ) : null}
       <FilesPanel project={project} archived={archived} callerUserId={callerUserId} />
+      <LinkedFolders projectId={project.id} archived={archived} />
       <MemoriesPanel
         project={project}
         archived={archived}

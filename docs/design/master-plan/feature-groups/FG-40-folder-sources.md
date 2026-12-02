@@ -1,6 +1,6 @@
 # FG-40 — Folder sources: link a folder to a project or to your own memory
 
-**Wave:** P14 · **Owner agent:** _unassigned_ · **Status:** F1–F2 built; F3 planned (plan approved by Yan 2026-12-02, answers in §Owner answers)
+**Wave:** P14 · **Owner agent:** _unassigned_ · **Status:** F1–F3 built (plan approved by Yan 2026-12-02, answers in §Owner answers)
 
 A person links a folder they can already read to a project, or to their own
 memory. From then on the folder's files are kept in memory as documents: new

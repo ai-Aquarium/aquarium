@@ -1091,6 +1091,37 @@ export interface MemoryProjectionPoint {
   movable?: boolean;
 }
 
+/** FG-40: a folder kept in memory, for a project or the linker. */
+export interface FolderLink {
+  id: string;
+  owner_user_id: string;
+  source_kind: "network" | "box" | "browser";
+  source_id: string;
+  label: string;
+  project_id: string | null;
+  skip_patterns: string[];
+  interval_hours: number;
+  last_run_at: string | null;
+  last_result: {
+    added?: number;
+    changed?: number;
+    unchanged?: number;
+    removed?: number;
+    restored?: number;
+    skipped?: number;
+    failures?: string[];
+    complete?: boolean;
+    error?: string | null;
+  } | null;
+  sync_requested: boolean;
+}
+
+export interface FolderLinkSources {
+  network: { id: string; label: string }[];
+  browser: { id: string; label: string }[];
+  workspace: string;
+}
+
 /** The `/api/memory/explorer/projection` response. */
 export interface MemoryProjection {
   algorithm: string | null; // "pca" | "umap" | null when never fitted

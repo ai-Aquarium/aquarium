@@ -82,6 +82,8 @@ import type {
   MemberOkResponse,
   MemberRoleResponse,
   MembersResponse,
+  FolderLink,
+  FolderLinkSources,
   MemoryDocumentsResponse,
   ModelInfo,
   OffsiteBackupStatus,
@@ -2048,6 +2050,33 @@ export class HermesApiClient {
     return this.request(`/api/memory/explorer/memories/${encodeURIComponent(id)}/move`, {
       method: "POST",
       json: body,
+    });
+  }
+
+  /** FG-40: the caller's folder links (`project=<id>` or `personal`). */
+  async folderLinks(project?: string): Promise<{ links: FolderLink[] }> {
+    const qs = project ? `?project=${encodeURIComponent(project)}` : "";
+    return this.request(`/api/memory/folder-links${qs}`);
+  }
+
+  /** FG-40: folders the caller could link. */
+  async folderLinkSources(): Promise<FolderLinkSources> {
+    return this.request("/api/memory/folder-links/sources");
+  }
+
+  async createFolderLink(body: Record<string, unknown>): Promise<FolderLink> {
+    return this.request("/api/memory/folder-links", { method: "POST", json: body });
+  }
+
+  async deleteFolderLink(id: string): Promise<{ id: string; unlinked: boolean }> {
+    return this.request(`/api/memory/folder-links/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+  }
+
+  async syncFolderLink(id: string): Promise<{ id: string; syncing: boolean }> {
+    return this.request(`/api/memory/folder-links/${encodeURIComponent(id)}/sync`, {
+      method: "POST",
     });
   }
 
