@@ -1,6 +1,6 @@
 # FG-40 — Folder sources: link a folder to a project or to your own memory
 
-**Wave:** P14 · **Owner agent:** _unassigned_ · **Status:** F1–F4 built (plan approved by Yan 2026-12-02, answers in §Owner answers)
+**Wave:** P14 · **Owner agent:** _unassigned_ · **Status:** F1–F5 built (plan approved by Yan 2026-12-02, answers in §Owner answers)
 
 A person links a folder they can already read to a project, or to their own
 memory. From then on the folder's files are kept in memory as documents: new
@@ -159,10 +159,26 @@ and reduced to its id). It reuses the Workspace MCP credential files that
 - **Schedule:** no copy version, so the link's interval (24 h default) plus
   Sync now. Whole-account `ingest-drive` is unchanged.
 
+## F5 — OneDrive / SharePoint folders (built)
+
+Kind `onedrive`, `source_id` = `drives/<drive id>/items/<item id>`; a sharing
+link is resolved through Graph `/shares/u!<link>/driveItem`. It uses the
+existing app-only Microsoft Graph credentials (`MSGRAPH_TENANT_ID`,
+`MSGRAPH_CLIENT_ID`, `MSGRAPH_CLIENT_SECRET`).
+
+- **Permission:** the Microsoft app needs the **`Files.Read.All` application
+  permission** with tenant-admin consent (it covers OneDrive and SharePoint
+  document libraries). Without it Graph answers 401/403 and the link says so.
+- **Read access:** app-only permission reads every library in the tenant, so
+  only instance admins/owner may link or sync these folders.
+- **Walk:** `/drives/<d>/items/<i>/children` recursively, skip patterns on
+  relative paths; a subfolder that fails makes the pass partial.
+- **Download:** each file's short-lived `@microsoft.graph.downloadUrl`, fetched
+  without the Graph token, then the box-file extractors.
+- **Schedule:** the link's interval plus Sync now.
+
 ## Out of scope
 
-- OneDrive / SharePoint (a later kind; it also needs file-read permission on
-  the Microsoft app).
 - Writing back to a folder; any change to how folders are mounted or copied.
 - Image/OCR and spreadsheet extraction.
 

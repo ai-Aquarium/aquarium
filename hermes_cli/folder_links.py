@@ -43,7 +43,7 @@ logger = logging.getLogger(__name__)
 
 LINKS_TABLE = "rag_folder_links"
 SOURCE_KIND = "folder"
-KINDS = ("network", "box", "browser", "drive")
+KINDS = ("network", "box", "browser", "drive", "onedrive")
 DEFAULT_INTERVAL_HOURS = 24
 DEFAULT_PASS_LIMIT = 200
 #: PDF/DOCX are extracted in memory; past this a file is counted as skipped.
@@ -383,8 +383,88 @@ def parse_drive_source(source_id: str) -> Tuple[str, str]:
     return account.strip().lower(), folder
 
 
+_GRAPH_ITEM = re.compile(r"^drives/([A-Za-z0-9!_.-]+)/items/([A-Za-z0-9!_.-]+)$")
+
+
+def _graph_client():
+    from tools.microsoft_graph_client import MicrosoftGraphClient
+
+    return MicrosoftGraphClient.from_env()
+
+
+def onedrive_available(principal) -> bool:
+    """Admins on a box with Microsoft Graph app credentials.
+
+    The Graph app reads with application permissions (``Files.Read.All``),
+    i.e. every OneDrive and SharePoint library in the tenant, so only admins
+    may choose folders through it.
+    """
+    if not _is_admin(principal):
+        return False
+    try:
+        from tools.microsoft_graph_auth import GraphCredentials
+
+        GraphCredentials.from_env()
+    except Exception:  # noqa: BLE001 - not configured
+        return False
+    return True
+
+
+def _graph_error(exc: Exception) -> str:
+    status = getattr(exc, "status_code", None)
+    if status in (401, 403):
+        return (
+            "the Microsoft app may not read files; an admin must grant it the "
+            "Files.Read.All application permission"
+        )
+    if status == 404:
+        return "not found"
+    return str(exc) or type(exc).__name__
+
+
+async def _onedrive_folder(source_id: str) -> Tuple[str, str]:
+    """``(drives/<d>/items/<i>, name)`` for a sharing link or an item path."""
+    import base64
+
+    ref = (source_id or "").strip().strip("/")
+    client = _graph_client()
+    if ref.startswith("http"):
+        token = base64.urlsafe_b64encode(ref.encode()).decode().rstrip("=")
+        item = await client.get_json(
+            f"/shares/u!{token}/driveItem", params={"$select": "id,name,folder,parentReference"}
+        )
+    elif _GRAPH_ITEM.match(ref):
+        item = await client.get_json(f"/{ref}", params={"$select": "id,name,folder,parentReference"})
+    else:
+        raise FolderLinkError(
+            "A OneDrive/SharePoint folder is a sharing link or drives/<drive id>/items/<item id>."
+        )
+    if not isinstance(item, dict) or "folder" not in item:
+        raise FolderLinkError("That OneDrive/SharePoint item is not a folder.")
+    drive_id = str((item.get("parentReference") or {}).get("driveId") or "")
+    if not drive_id:
+        match = _GRAPH_ITEM.match(ref)
+        drive_id = match.group(1) if match else ""
+    if not drive_id:
+        raise FolderLinkError("Can't tell which drive that folder is in.")
+    return f"drives/{drive_id}/items/{item.get('id')}", str(item.get("name") or "")
+
+
 async def _check_source(principal, kind: str, source_id: str, project) -> Tuple[str, str]:
     """``(source_id, label)`` when the caller can read the folder."""
+    if kind == "onedrive":
+        if not onedrive_available(principal):
+            raise FolderLinkError(
+                "Only admins can link OneDrive/SharePoint folders, and only once "
+                "the Microsoft app is connected."
+            )
+        try:
+            ref, name = await _onedrive_folder(source_id)
+        except FolderLinkError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - Graph errors become a reason
+            raise FolderLinkError(f"Can't open that folder: {_graph_error(exc)}") from exc
+        return ref, name or ref
     if kind == "drive":
         from hermes_cli.rag_drive import DriveError
 
@@ -425,7 +505,7 @@ async def resolve_root(principal, link: FolderLink) -> Tuple[Optional[str], Opti
     ``version`` is when the readable tree last changed (a copy's sync time);
     None for a source that has no version, which the link's interval paces.
     """
-    if link.source_kind == "drive":
+    if link.source_kind in ("drive", "onedrive"):
         return None, None, ""  # listed remotely by _drive_entries; synced on its interval
     if link.source_kind == "network":
         from hermes_cli import vpn_folders
@@ -558,6 +638,73 @@ async def _drive_entries(principal, link: FolderLink):
     return entries, complete, ""
 
 
+async def _onedrive_entries(principal, link: FolderLink):
+    """``(entries, complete, why_not)`` for a OneDrive/SharePoint folder link."""
+    from hermes_cli.rag_drive import _parse_timestamp
+
+    if not onedrive_available(principal):
+        return [], False, "Only admins can sync OneDrive/SharePoint folders, with the Microsoft app connected."
+    match = _GRAPH_ITEM.match(link.source_id)
+    if not match:
+        return [], False, "The folder reference is not drives/<drive>/items/<item>."
+    drive_id, root_id = match.groups()
+    client = _graph_client()
+    select = {"$select": "id,name,folder,file,size,lastModifiedDateTime", "$top": "200"}
+    entries: List[Tuple[str, Any, int, Any]] = []
+    complete = True
+    pending = [("", root_id)]
+    try:
+        while pending:
+            prefix, item_id = pending.pop()
+            try:
+                children = await client.collect_paginated(
+                    f"/drives/{drive_id}/items/{item_id}/children", params=select
+                )
+            except Exception:  # noqa: BLE001 - a subfolder that fails makes the pass partial
+                if not prefix:
+                    raise
+                complete = False
+                continue
+            for child in children:
+                rel = f"{prefix}{child.get('name', '')}"
+                if "folder" in child:
+                    if not skipped_by(rel, True, link.skip_patterns):
+                        pending.append((rel + "/", str(child.get("id"))))
+                elif "file" in child and not skipped_by(rel, False, link.skip_patterns):
+                    entries.append((
+                        rel,
+                        _parse_timestamp(str(child.get("lastModifiedDateTime") or "")),
+                        int(child.get("size") or 0),
+                        _onedrive_reader(client, drive_id, str(child.get("id")), rel),
+                    ))
+    except Exception as exc:  # noqa: BLE001
+        return [], False, f"Can't read the folder: {_graph_error(exc)}"
+    entries.sort(key=lambda entry: entry[0])
+    return entries, complete, ""
+
+
+def _onedrive_reader(client, drive_id: str, item_id: str, rel: str):
+    async def read() -> Tuple[str, Optional[str]]:
+        import httpx
+
+        from hermes_cli.rag_files import extract_text_from_bytes
+
+        item = await client.get_json(
+            f"/drives/{drive_id}/items/{item_id}",
+            params={"$select": "id,@microsoft.graph.downloadUrl"},
+        )
+        url = str((item or {}).get("@microsoft.graph.downloadUrl") or "")
+        if not url:
+            raise OSError("no download link")
+        # A pre-authenticated, short-lived URL: no Graph token is sent with it.
+        async with httpx.AsyncClient(timeout=120.0, follow_redirects=True) as http:
+            response = await http.get(url)
+            response.raise_for_status()
+        return extract_text_from_bytes(rel, response.content[: MAX_FILE_BYTES + 1])
+
+    return read
+
+
 async def sync_link(rag, principal, link: FolderLink, *, limit: int = DEFAULT_PASS_LIMIT) -> Dict[str, Any]:
     """One pass over one link; records and returns its result."""
     from hermes_cli.project_memory import resolve_project
@@ -573,8 +720,9 @@ async def sync_link(rag, principal, link: FolderLink, *, limit: int = DEFAULT_PA
             result["error"] = "The project was deleted; the folder no longer syncs."
             await _record(rag, link, None, result)
             return result
-    if link.source_kind == "drive":
-        entries, walk_complete, why_not = await _drive_entries(principal, link)
+    if link.source_kind in ("drive", "onedrive"):
+        list_entries = _drive_entries if link.source_kind == "drive" else _onedrive_entries
+        entries, walk_complete, why_not = await list_entries(principal, link)
         version = None
     else:
         root, version, why_not = await resolve_root(principal, link)

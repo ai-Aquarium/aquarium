@@ -292,7 +292,7 @@ A folder the person can read — network (VPN), browser (Folder Bridge) or box �
 
 | FG | Title | Wave | Primary reuse anchors |
 |----|-------|------|-----------------------|
-| [40](./feature-groups/FG-40-folder-sources.md) | Folder sources: one `FolderSource` interface, `rag_folder_links`, ingest after each source's sync | **P14** — F1–F4 built (plan approved by Yan 2026-12-02) | `vpn_folders`, `folder_copy_api`, `browse_api`, `RagStore.ingest`, FG-39 project scope |
+| [40](./feature-groups/FG-40-folder-sources.md) | Folder sources: one `FolderSource` interface, `rag_folder_links`, ingest after each source's sync | **P14** — F1–F5 built (plan approved by Yan 2026-12-02) | `vpn_folders`, `folder_copy_api`, `browse_api`, `RagStore.ingest`, FG-39 project scope |
 
 ---
 
