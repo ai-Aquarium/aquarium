@@ -141,6 +141,7 @@ ALTER TABLE {MEMORY_TABLE}
 _PROJECT_COLUMNS_SQL = f"""
 ALTER TABLE {MEMORY_TABLE} ADD COLUMN IF NOT EXISTS project_id TEXT;
 ALTER TABLE {MEMORY_TABLE} ADD COLUMN IF NOT EXISTS project_deleted_name TEXT;
+ALTER TABLE {MEMORY_TABLE} ADD COLUMN IF NOT EXISTS opted_out_project TEXT;
 CREATE INDEX IF NOT EXISTS {MEMORY_TABLE}_project_idx
     ON {MEMORY_TABLE} (project_id) WHERE project_id IS NOT NULL;
 """
@@ -716,6 +717,7 @@ class PgvectorMemoryStore:
         dedup_threshold: float = 0.0,
         connection: Optional["asyncpg.Connection"] = None,
         project: Optional["ProjectScope"] = None,
+        opted_out_project: Optional[str] = None,
     ) -> MemoryRecord:
         """Persist one memory row owned by ``principal`` and return it.
 
@@ -762,8 +764,9 @@ class PgvectorMemoryStore:
                 f"""
                 INSERT INTO {MEMORY_TABLE}
                     (owner_user_id, visibility, kind, text, embedding,
-                     embedding_model, topic, source_session, project_id)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+                     embedding_model, topic, source_session, project_id,
+                     opted_out_project)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
                 RETURNING id, owner_user_id, visibility, kind, text, topic,
                           source_session, created_at, project_id
                 """,
@@ -776,6 +779,7 @@ class PgvectorMemoryStore:
                 topic,
                 source_session,
                 project.id if project is not None else None,
+                opted_out_project,
             )
             return _row_to_record(row)
         finally:
@@ -880,6 +884,61 @@ class PgvectorMemoryStore:
                 project_name or project_id,
             )
             return int(str(status).rsplit(" ", 1)[-1])
+        finally:
+            if own:
+                await conn.close()
+
+    async def backfill_project(
+        self,
+        project: "ProjectScope",
+        session_ids: List[str],
+        *,
+        apply: bool = False,
+        connection: Optional["asyncpg.Connection"] = None,
+    ) -> dict:
+        """File the untagged memories of ``session_ids`` under ``project`` (FG-39).
+
+        A private row takes the project's visibility (its creator and the
+        instance admins will read it); a shared row keeps ``shared`` and only
+        gains the tag. Without ``apply`` nothing changes: the counts are what
+        would change. The map's copy of the visibility is updated with them.
+        """
+        own = connection is None
+        conn = connection or await self._connect()
+        try:
+            if not own:
+                await self._prepare_connection(conn)
+            if not session_ids or not await self._table_exists(conn):
+                return {"memories": 0, "private": 0}
+            await conn.execute(_PROJECT_COLUMNS_SQL)
+            # A memory the writer kept personal inside the project stays so.
+            where = (
+                "project_id IS NULL AND opted_out_project IS NULL "
+                "AND source_session = ANY($1::text[])"
+            )
+            counts = await conn.fetchrow(
+                f"SELECT COUNT(*) AS n, "
+                f"COUNT(*) FILTER (WHERE visibility LIKE 'private:%') AS private_n "
+                f"FROM {MEMORY_TABLE} WHERE {where}",
+                session_ids,
+            )
+            if apply and counts["n"]:
+                async with conn.transaction():
+                    await conn.execute(
+                        f"UPDATE {MEMORY_TABLE} SET project_id = $2, "
+                        f"visibility = CASE WHEN visibility LIKE 'private:%' "
+                        f"THEN $3 ELSE visibility END WHERE {where}",
+                        session_ids,
+                        project.id,
+                        project.visibility,
+                    )
+                    await conn.execute(
+                        f"UPDATE {PROJECTION_TABLE} p SET visibility = m.visibility "
+                        f"FROM {MEMORY_TABLE} m WHERE p.id = m.id "
+                        f"AND m.project_id = $1 AND p.visibility <> m.visibility",
+                        project.id,
+                    )
+            return {"memories": int(counts["n"]), "private": int(counts["private_n"])}
         finally:
             if own:
                 await conn.close()

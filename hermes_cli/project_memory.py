@@ -92,6 +92,90 @@ def _recorded_project(conn, session_id: str) -> Optional[str]:
     return None
 
 
+def _scope(project) -> ProjectScope:
+    return ProjectScope(
+        id=project.id,
+        creator_user_id=getattr(project, "owner_user_id", None) or None,
+        name=project.name or project.slug,
+    )
+
+
+def resolve_project(ref: str) -> Optional[ProjectScope]:
+    """The project named by id or slug, or ``None`` when there is none."""
+    from hermes_cli import projects_db
+
+    if not ref or not projects_db.projects_db_path().exists():
+        return None
+    with projects_db.connect_closing() as conn:
+        project = projects_db.get_project(conn, ref)
+    return _scope(project) if project is not None else None
+
+
+def project_session_ids(project_id: str) -> list[str]:
+    """Every session recorded as working in the project: runs and project chats."""
+    from hermes_cli import projects_db
+
+    if not projects_db.projects_db_path().exists():
+        return []
+    with projects_db.connect_closing() as conn:
+        rows = conn.execute(
+            "SELECT session_id FROM project_runs WHERE project_id = ? "
+            "AND session_id IS NOT NULL "
+            "UNION SELECT session_id FROM project_chat_prepares WHERE project_id = ?",
+            (project_id, project_id),
+        ).fetchall()
+    sessions = {row[0] for row in rows if row[0]}
+    return sorted(sessions | _compression_continuations(sessions))
+
+
+def _compression_continuations(session_ids: set[str]) -> set[str]:
+    """Every session continuing one of ``session_ids`` after compression."""
+    if not session_ids:
+        return set()
+    try:
+        from hermes_state import SessionDB
+
+        db = SessionDB(read_only=True)
+    except Exception:
+        return set()
+    found: set[str] = set()
+    try:
+        frontier = set(session_ids)
+        for _ in range(100):
+            if not frontier:
+                break
+            marks = ",".join("?" for _ in frontier)
+            with db._lock:
+                rows = db._conn.execute(
+                    "SELECT child.id FROM sessions parent "
+                    "JOIN sessions child ON child.parent_session_id = parent.id "
+                    f"WHERE parent.id IN ({marks}) AND parent.end_reason = 'compression' "
+                    "AND json_extract(COALESCE(child.model_config, '{}'), '$._branched_from') IS NULL "
+                    "AND json_extract(COALESCE(child.model_config, '{}'), '$._delegate_from') IS NULL "
+                    "AND COALESCE(child.source, '') != 'tool'",
+                    tuple(frontier),
+                ).fetchall()
+            frontier = {row[0] for row in rows} - found - session_ids
+            found |= frontier
+    except Exception:
+        return found
+    finally:
+        db.close()
+    return found
+
+
+def current_session_project(
+    environ: Optional[Mapping[str, str]] = None,
+) -> Optional[ProjectScope]:
+    """The project of the agent session this process runs under, if any.
+
+    A command the agent runs from its terminal inherits ``HERMES_SESSION_ID``
+    (and, on a kanban worker, ``HERMES_KANBAN_TASK``) from the session.
+    """
+    env = os.environ if environ is None else environ
+    return resolve_session_project(env.get("HERMES_SESSION_ID") or None, environ=env)
+
+
 def resolve_session_project(
     session_id: Optional[str],
     *,
@@ -115,13 +199,7 @@ def resolve_session_project(
             if not project_id:
                 return None
             project = projects_db.get_project(conn, project_id)
-        if project is None:
-            return None
-        return ProjectScope(
-            id=project.id,
-            creator_user_id=getattr(project, "owner_user_id", None) or None,
-            name=project.name or project.slug,
-        )
+        return _scope(project) if project is not None else None
     except Exception:
         logger.debug("could not resolve the project of session %s", session_id, exc_info=True)
         return None

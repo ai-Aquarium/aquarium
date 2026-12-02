@@ -50,6 +50,7 @@ def test_project_session_writes_to_the_project_unless_personal() -> None:
     )
     assert store.writes[0]["project"] is TENDER
     assert "project" not in store.writes[1]
+    assert store.writes[1]["opted_out_project"] == "p1"
 
 
 def test_personal_session_writes_carry_no_project() -> None:

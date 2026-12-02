@@ -2122,9 +2122,13 @@ async def _keep_project_memory(project) -> None:
         from hermes_cli.datastore import get_store
         from plugins.memory.supabase_pgvector.store import PgvectorMemoryStore
 
+        from plugins.memory.supabase_pgvector.rag import RagStore
+
         config = load_config() or {}
         store = PgvectorMemoryStore(get_store("supabase-app", config=config), config=config)
-        await store.mark_project_deleted(project.id, project.name or project.slug)
+        name = project.name or project.slug
+        await store.mark_project_deleted(project.id, name)
+        await RagStore(store).mark_project_deleted(project.id, name)
     except Exception:
         logger.warning(
             "could not mark the memories of deleted project %s", project.slug,

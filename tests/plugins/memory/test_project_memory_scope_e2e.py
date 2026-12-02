@@ -165,3 +165,30 @@ async def test_dedup_keeps_the_requested_project(postgres_dsn: str) -> None:  # 
         ALICE, "same words", visibility="private", project=TENDER, dedup_threshold=0.97
     )
     assert again.id == in_project.id
+
+
+@pytest.mark.asyncio
+async def test_backfill_files_one_projects_sessions(postgres_dsn: str) -> None:  # noqa: F811
+    await _reset(postgres_dsn)
+    store = _store(postgres_dsn)
+    await store.initialize()
+    await store.write(ALICE, "tender memory old private", source_session="s1")
+    await store.write(ALICE, "tender memory old shared", source_session="s1", visibility="shared")
+    await store.write(ALICE, "tender memory elsewhere", source_session="s2")
+    await store.write(
+        ALICE, "tender memory kept personal", source_session="s1", opted_out_project="p1"
+    )
+
+    assert await store.backfill_project(TENDER, ["s1"]) == {"memories": 2, "private": 1}
+    assert await _texts(store, BOB) == {"tender memory old shared"}
+
+    assert await store.backfill_project(TENDER, ["s1"], apply=True) == {
+        "memories": 2,
+        "private": 1,
+    }
+    assert await _texts(store, BOB) == {
+        "tender memory old private",
+        "tender memory old shared",
+    }
+    assert await store.backfill_project(TENDER, ["s1"]) == {"memories": 0, "private": 0}
+    assert "tender memory elsewhere" not in await _texts(store, BOB)

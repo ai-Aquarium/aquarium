@@ -576,8 +576,11 @@ class SupabasePgvectorMemoryProvider(MemoryProvider):
 
     def _write_project(self, args: Dict[str, Any]) -> Dict[str, Any]:
         """The ``project`` a write is filed under (FG-39); empty when personal."""
-        if self._project is None or str(args.get("scope") or "project") == "personal":
+        if self._project is None:
             return {}
+        if str(args.get("scope") or "project") == "personal":
+            # Remembered, so a later backfill of the project leaves it personal.
+            return {"opted_out_project": self._project.id}
         return {"project": self._project}
 
     def _handle_rag_search(self, args: Dict[str, Any]) -> str:

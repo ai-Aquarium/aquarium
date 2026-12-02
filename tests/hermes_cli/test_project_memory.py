@@ -75,6 +75,9 @@ def test_project_run_and_chat_sessions_resolve(projects) -> None:
         assert scope.name == "HKIA tender"
     assert project_memory.resolve_session_project("personal-session") is None
     assert project_memory.resolve_session_project(None) is None
+    assert project_memory.project_session_ids(pid) == ["chat-session", "run-session"]
+    assert project_memory.resolve_project("hkia-tender").id == pid
+    assert project_memory.current_session_project({"HERMES_SESSION_ID": "run-session"}).id == pid
 
 
 def test_kanban_card_wins(projects, monkeypatch) -> None:
@@ -101,3 +104,15 @@ def test_compressed_continuation_keeps_its_project(projects, monkeypatch) -> Non
         lambda sid: ["original"] if sid == "continuation" else [],
     )
     assert project_memory.resolve_session_project("continuation").id == pid
+
+
+def test_ingest_project_flags(projects, monkeypatch) -> None:
+    import argparse
+
+    from hermes_cli import rag_cmd
+
+    monkeypatch.setenv("HERMES_SESSION_ID", "nobody")
+    assert rag_cmd._project_for(argparse.Namespace(personal=True, project="x")) is None
+    with pytest.raises(SystemExit):
+        rag_cmd._project_for(argparse.Namespace(personal=False, project="missing"))
+    assert rag_cmd._project_for(argparse.Namespace(personal=False, project=None)) is None
