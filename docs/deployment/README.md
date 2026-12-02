@@ -6,7 +6,7 @@
 > *named* `hermes-systest` (every `--deployment` argument below), but the
 > Alibaba cn-hongkong box of that name was decommissioned at the 2026-08-20
 > cutover. The box inventory, services, timers and checks below were
-> re-verified on the Hetzner box on 2026-11-17; the history paragraphs
+> re-verified on the Hetzner box on 2026-12-02; the history paragraphs
 > describe how each piece came to be and are kept as history.
 
 Written for an agent or engineer picking this up cold, with no session history.
@@ -14,7 +14,7 @@ It states what exists, what is verified, what is *not*, and where the detail
 lives. The per-topic documents are authoritative for procedure; this file is
 authoritative for **what is currently true of the live box**.
 
-Last verified: 2026-11-17, application at `2c31ad70e` (what the box runs; the
+Last verified: 2026-12-02, application at `b649ee6d2` (what the box runs; the
 repo moves ahead of it — the box is deployed by whoever merges, not by this
 document).
 
@@ -79,7 +79,8 @@ Paths, and which of them are reproducible:
 /opt/data/backups                 per-deploy and manual snapshots — NOT a backup system, see below
 /usr/local/sbin/                  root-owned helpers, installed by hand (see "Root-owned copies")
 /etc/sudoers.d/                   hermes-vpn, hermes-tools, hermes-backup, hermes-security-check,
-                                  aquarium-apps, aquarium-upgrade — reviewed copies in deploy/sudoers.d
+                                  aquarium-apps, aquarium-upgrade, aquarium-fleet — reviewed copies
+                                  in deploy/sudoers.d
 /opt/data/vpn-files/              network-folder mounts (0755 root; each mount owned by hermes)
 /run/hermes-vpn/<slug>/           per-VPN / per-folder runtime state (state.json), tmpfs
 ```
@@ -99,7 +100,7 @@ cannot be scoped to a subdirectory.
 
 ## What runs
 
-16 enabled long-running services, all as `hermes` — which was untrue for a
+17 enabled long-running services, all as `hermes` — which was untrue for a
 day, see below:
 
 ```
@@ -107,11 +108,13 @@ hermes-gateway        hermes-dashboard      hermes-digest        hermes-escalati
 hermes-wa-bridge-personal    hermes-wa-bridge-connectar   hermes-wa-batcher    hermes-wa-triage
 hermes-email-poller   hermes-email-batcher  hermes-email-triage  hermes-embed
 hermes-calendar-poller       hermes-calendar-triage       hermes-seminar-outreach
+hermes-storytellar
 agent-home            (the phone PWA — note the name, see below)
 ```
 
 Also on the box but outside the `hermes-*`/`agent-home*` globs: `app-mcp`, the
-web server `caddy`, and per-app `aquarium-app@<name>` units (FG-33). VPN
+web server `caddy`, the FG-33 app egress proxy `aquarium-app-egress-proxy`
+(see Known gaps) and per-app `aquarium-app@<name>` units (FG-33). VPN
 tunnels run as transient `hermes-vpn-<slug>` units created by the VPN helper
 and exist only while connected.
 
@@ -173,7 +176,7 @@ the tell. It is an npm **workspace** of the root `package.json` — install and
 build from the repo root (`npm ci && npm run build --workspace agent-home`), never
 from inside `agent-home/`, which would create a second unhoisted dep tree.
 
-Five `hermes-*` timers, plus two FG-33 app timers:
+Six `hermes-*` timers, plus two FG-33 app timers:
 
 ```
 hermes-drift-check.timer         Mondays 09:00   four checks, reports only on drift
@@ -181,9 +184,13 @@ hermes-secret-backup.timer       daily 04:30     encrypted credential backup, pu
 hermes-memory-projection.timer   daily 03:00     refits the memory explorer's 2-D map
 hermes-review-pass.timer         Mondays 08:00   the learning loop's review moment
 hermes-rag-ingest.timer          daily           document ingest for retrieval
+hermes-appmcp-hint-sweep.timer   daily 06:30     app-mcp hint-gap sweep (below)
 aquarium-apps-watch.timer        every 5 min     per-app CPU/limits watch (FG-33)
 aquarium-apps-copies-prune.timer daily           drops app DB copies unused 90 days
 ```
+
+Folder links (FG-40) need no timer: the dashboard's own lifespan loop checks
+them every 5 minutes, beside the network-folder copy loop.
 
 All times are box-local (UTC on the Hetzner box), with a randomized delay.
 
@@ -198,6 +205,7 @@ box that runs app-mcp (and removes them again if that upgrade rolls back).
 `install -Dm644 deploy/app-mcp-ledger.conf /etc/systemd/system/app-mcp.service.d/50-coverage-ledger.conf`,
 `install -m644 deploy/hermes-appmcp-hint-sweep.{service,timer} /etc/systemd/system/`,
 then `systemctl daemon-reload && systemctl restart app-mcp && systemctl enable --now hermes-appmcp-hint-sweep.timer`.
+This box has had them installed since 2026-11.
 
 The review pass is the clock for FG-29/FG-30/FG-31: it generates the monthly
 profile suggestion, alerts on sibling-goal conflicts and delivers the weekly
@@ -268,10 +276,10 @@ root-owned `state-secrets.env` (itself in the backup) and the private age key.
 ## What is verified, and what is not
 
 Verified on the live box, not in a fixture. The list below is cumulative; the
-lines re-checked at this verification (2026-11-17, `2c31ad70e`, Hetzner box)
+lines re-checked at this verification (2026-12-02, `b649ee6d2`, Hetzner box)
 are marked ✔:
 
-- ✔ 16 enabled long-running units — the 15 `hermes-*` above plus `agent-home` —
+- ✔ 17 enabled long-running units — the 16 `hermes-*` above plus `agent-home` —
   all `active`, and `systemctl show -p User` reads `hermes` for **every one of
   them**. `agent-home` runs from the main checkout with `ProtectSystem=strict`,
   `ProtectHome=yes`.
@@ -280,11 +288,13 @@ are marked ✔:
   in that order, with `User=hermes` and `SuccessExitStatus=0 1`; its last run
   ended `Result=success`.
 - ✔ The installed deploy script is byte-identical to `deploy/hermes-deploy.sh`.
-- ✔ `deploy OK (2c31ad70e)`; every root-owned helper in `/usr/local/sbin`
-  matches its reviewed copy in `deploy/` (the VPN helper and `aquarium` were
-  installed by hand after that deploy, as it reported).
+- ✔ `deploy OK (b649ee6d2)`, with agent-home built in `.next-build` and swapped
+  in at restart; every root-owned helper in `/usr/local/sbin` and every
+  `/etc/sudoers.d` rule matches its reviewed copy in `deploy/`.
+  `deploy/sudoers.d/hermes-wa-bridge` and `hermes-wa-bridge-add` are not
+  installed (adding a WhatsApp bridge from Settings is not enabled here).
 - ✔ `backup_secrets.py verify`: "Offsite backup on hermes-systest is current".
-- ✔ Interpreter Python 3.12.3, `age` 1.1.1.
+- ✔ Interpreter Python 3.12.3, `age` 1.1.1, Ubuntu 24.04.4.
 - ✔ `datastore show` reports `app_prod` and `app_dev` claimed by
   `/opt/data/hermes-home-staging`.
 - The state key cannot push. **Not true now:** the box's clone is 3 capture
@@ -361,16 +371,27 @@ compares, "we have backups" is a belief. Do this periodically, not once.
 
 ## Known gaps, stated plainly
 
-Open at the 2026-11-17 verification:
+Open at the 2026-12-02 verification:
 
-- **`deploy_state.py check` reports drift that nobody has captured:** a
+- **`deploy_state.py check` reports 171 findings nobody has captured.** Most
+  are `config.yaml` keys set from Settings or chat since the last capture
+  (`agent.max_turns`, `agent_home.nav.roles.*`, …). The rest: a
   `hermes-tools-umask.conf` drop-in on every `hermes-*` unit and `agent-home`,
-  `agent-home.service.d/fg33-apps.conf`, a changed `hermes-gateway.service`,
-  and a new `APP_MCP_HERMES_TOKEN` secret. All came from merged features
-  (terminal-as-`hermes-tools`, FG-33 apps, app MCP); the fix is a capture plus
-  an off-box commit, not removal.
-- **The state clone has 3 unpushed captures.** Finish them off-box as described
-  below.
+  `agent-home.service.d/fg33-apps.conf`, `hermes-gateway.service.d/20-database-url.conf`,
+  changed `hermes-gateway.service` and `agent-home.service`, and a new
+  `APP_MCP_HERMES_TOKEN` secret. All came from merged features or owner
+  settings; the fix is a capture plus an off-box commit, not removal.
+- **`hermes-embed.service` lags its reviewed copy.** The installed unit has no
+  `--rerank-model` and `MemoryMax=3G`; `deploy/hermes-embed.service` loads
+  `bge-reranker-v2-m3` too and needs `MemoryMax=6G`. The deploy does not
+  install unit files, so `/rerank` is merged but not live here until someone
+  installs the unit (`install -m644 deploy/hermes-embed.service /etc/systemd/system/`,
+  `daemon-reload`, restart) and captures.
+- **`aquarium-app-egress-proxy` does not start.** It is enabled but fails at
+  start-up; the private operations notes have the cause and the fix. Nothing
+  depends on it until a local app runs.
+- **The state clone has 3 unpushed captures** (model, fallback and app-MCP
+  changes), unchanged since 2026-11-17. Finish them off-box as described below.
 - **Untracked files in the checkout** (`agent-home/public/canva-tmp-*`,
   `agent-home/public/icanlearn-p01.png`, `agent-home/src/app/api/screenshot/`,
   `app-mcp/app-mcp.env`, `cuhk-t2026*`). The env file is expected; the rest are
@@ -417,7 +438,7 @@ Open at the 2026-11-17 verification:
   and 2026-08-16. Finish it off-box (`format-patch origin/main..main` → apply in
   a session clone → push → `reset --hard origin/main` on the box once the trees
   match) and confirm `git log origin/main..main` on the box is empty. It was
-  empty at this verification.
+  not empty at this verification: the 3 captures above are still waiting.
 
 ## If you change anything on the box
 
@@ -496,16 +517,25 @@ ssh root@<prod-host> '/opt/data/deploy-hermes.sh develop'
 5. Rebuilds the dashboard bundle (`web/`) only when `web/` changed.
 6. Rebuilds the agent-home bundle only when `agent-home/` or `package-lock.json`
    changed — a `next build` with full TypeScript type checking, which is
-   stricter than vitest's esbuild.
-7. Fixes ownership and restarts all enabled `hermes-*` services + `agent-home`.
-8. Verifies every unit is `active`, then prints
+   stricter than vitest's esbuild. It builds into `agent-home/.next-build`,
+   beside the live `.next`, so the running server never serves a half-built
+   bundle (that broke pages mid-deploy until 2026-12-02).
+7. Locks Supabase `pg_net` away from app logins (`deploy/hermes-lock-pg-net`;
+   a failure only warns).
+8. Fixes ownership and restarts all enabled `hermes-*` services. `agent-home`
+   is stopped, the staged bundle is moved over `.next`, and it is started
+   again; without a staged build the old bundle stays.
+9. Verifies every unit is `active`, then prints
    `deploy OK (<sha>)  backup: /opt/data/backups/deploy-<ts>` or exits 1.
-9. Runs `deploy_state.py handover` (reports this document's staleness, never
+10. Runs `deploy_state.py handover` (reports this document's staleness, never
    blocks).
-10. Compares each **root-owned copy** with the revision it just deployed and
+11. Compares each **root-owned copy** with the revision it just deployed and
     prints a `... STALE` line with the exact `install` command for any that
     differ (below).
-11. Prints `DEPLOY TOOL STALE` if the running deploy script differs from
+12. Installs `deploy/aquarium.py` over `/usr/local/sbin/aquarium` when they
+    differ (the one root-owned copy the deploy keeps in sync itself), and says
+    `AQUARIUM ADMIN COMMAND MISSING` if it is absent.
+13. Prints `DEPLOY TOOL STALE` if the running deploy script differs from
     `deploy/hermes-deploy.sh`. **The deploy tool does not deploy itself**, and
     it is reported rather than self-applied: a script that overwrites itself
     while bash is still reading it is its own class of bug.
@@ -521,10 +551,12 @@ or `-m 440` for sudoers rules), after copying the old file into
 
 ```
 /usr/local/sbin/hermes-vpn-helper       deploy/hermes-vpn-helper       VPN tunnels, network folders, host routes
-/usr/local/sbin/aquarium                deploy/aquarium.py             admin command, upgrades
+/usr/local/sbin/aquarium                deploy/aquarium.py             admin command, upgrades (synced by the deploy)
+/usr/local/sbin/hermes-wa-bridge-add    deploy/hermes-wa-bridge-add    add a WhatsApp bridge from Settings
 /usr/local/sbin/hermes-tools-exec, hermes-tools-cli, hermes-security-check
 /usr/local/sbin/aquarium-app-helper, aquarium-app-egress, aquarium-app@ units
 /etc/sudoers.d/*                        deploy/sudoers.d/*
+/etc/systemd/system/hermes-*.service    deploy/hermes-*.service        unit files: install, daemon-reload, capture
 /opt/data/deploy-hermes.sh              deploy/hermes-deploy.sh
 ```
 
