@@ -169,6 +169,7 @@ export function ReplyReader({
   const toolsRef = useRef<HTMLDivElement | null>(null);
   const liveOpen = useRef<{ thread: Element; before: number } | null>(null);
   const onOpenChange = (next: boolean) => {
+    if (next && interrupt) return;
     if (live) {
       const thread = next ? threadOf(toolsRef.current?.closest("[data-maximizable]") ?? null) : null;
       liveOpen.current = thread

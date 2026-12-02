@@ -108,6 +108,8 @@ describe("MessageBubble reply reader", () => {
     expect(screen.queryByRole("dialog")).not.toBeNull();
     view.rerender(live(true));
     expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /maximize reply/i }));
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("steps from the last finished reply to the live one", async () => {
