@@ -340,3 +340,32 @@ def test_parse_drive_source_accepts_ids_and_links() -> None:
     assert folder_links.parse_drive_source(
         "m@x.io:https://drive.google.com/drive/u/0/folders/XYZ123"
     ) == ("m@x.io", "XYZ123")
+
+
+@pytest.mark.asyncio
+async def test_unreadable_types_do_not_spend_the_pass_budget(postgres_dsn: str, drive) -> None:  # noqa: F811
+    rag = await _fresh(postgres_dsn)
+    drive.files.update({f"img{i:02}.png": ("2026-12-01T10:00:00Z", "x") for i in range(5)})
+    link = await folder_links.create_link(
+        rag, MEMBER, source_kind="drive", source_id="mia@example.com:F1", skip_patterns=["Archive/"]
+    )
+    result = await folder_links.sync_link(rag, MEMBER, link, limit=2)
+    assert (result["added"], result["skipped"], result["complete"]) == (2, 5, True)
+
+
+def test_same_named_drive_siblings_get_distinct_paths() -> None:
+    from hermes_cli.rag_drive import GoogleDriveReader
+
+    reader = GoogleDriveReader({"refresh_token": "r", "client_id": "c", "client_secret": "s"})
+    pages = {"F1": [
+        {"id": "a1", "name": "notes.md", "mimeType": "text/plain", "modifiedTime": "", "size": "1"},
+        {"id": "a2", "name": "notes.md", "mimeType": "text/plain", "modifiedTime": "", "size": "1"},
+        {"id": "b", "name": "brief.md", "mimeType": "text/plain", "modifiedTime": "", "size": "1"},
+    ]}
+    reader._children = lambda folder: iter(  # type: ignore[method-assign]
+        __import__("hermes_cli.rag_drive", fromlist=["DriveFile"]).DriveFile(
+            id=e["id"], name=e["name"], mime_type=e["mimeType"], modified_time="", size=1
+        ) for e in pages[folder]
+    )
+    listed, complete = reader.list_folder("F1")
+    assert complete and [rel for rel, _ in listed] == ["brief.md", "notes (a1).md", "notes (a2).md"]

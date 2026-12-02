@@ -519,7 +519,18 @@ def _mtime(st: os.stat_result) -> datetime:
     return datetime.fromtimestamp(int(st.st_mtime), tz=timezone.utc)
 
 
+def extractable(rel: str) -> bool:
+    """Whether the box extractors read this file type at all (decided before any download)."""
+    from hermes_cli.rag_files import TEXT_SUFFIXES
+
+    suffix = Path(rel).suffix.lower()
+    return suffix in TEXT_SUFFIXES or suffix in (".pdf", ".docx")
+
+
 def _local_reader(root: str, rel: str):
+    if not extractable(rel):
+        return None
+
     async def read() -> Tuple[str, Optional[str]]:
         from hermes_cli.rag_files import extract_text_from_bytes
 
@@ -545,6 +556,11 @@ async def _drive_entries(principal, link: FolderLink):
         return [], False, f"Can't read the Drive folder: {exc}"
 
     def _reader(rel: str, file):
+        from hermes_cli.rag_drive import EXPORTABLE_GOOGLE_MIMES
+
+        if file.mime_type not in EXPORTABLE_GOOGLE_MIMES and not extractable(rel):
+            return None
+
         async def read() -> Tuple[str, Optional[str]]:
             from hermes_cli.rag_files import extract_text_from_bytes
 
@@ -611,6 +627,10 @@ async def sync_link(rag, principal, link: FolderLink, *, limit: int = DEFAULT_PA
             and doc["embedding_model"] == rag.model_id
         ):
             result["unchanged"] += 1
+            continue
+        if read_text is None:
+            # A type no extractor reads: counted, but it never spends the pass budget.
+            result["skipped"] += 1
             continue
         if read >= limit:
             stopped_early = True
