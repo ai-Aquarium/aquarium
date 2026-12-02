@@ -44,6 +44,9 @@ class _Registry:
     async def initialize(self) -> None:
         return None
 
+    async def list_goals(self, *_args: object, **_kwargs: object) -> list:
+        return []
+
 
 class _Tree:
     registry = _Registry()
