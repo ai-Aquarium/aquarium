@@ -176,6 +176,7 @@ SIGNED_IN = {
     "GET /api/memory/explorer/rows",
     "GET /api/memory/explorer/projection",
     "POST /api/memory/explorer/projection/query",
+    "GET /api/memory/explorer/projects",
     "GET /api/memory/explorer/documents",
     # files_api: file registry rows scoped to the caller
     "GET /api/browse/places",
