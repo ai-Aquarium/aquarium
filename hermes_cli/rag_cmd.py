@@ -553,7 +553,11 @@ def cmd_rag_folders(args: argparse.Namespace) -> None:
         if action == "list":
             return await folder_links.list_links(rag, principal, every_owner=args.all)
         if action == "link":
-            kind, source = ("network", args.network) if args.network else ("box", args.box)
+            kind, source = next(
+                (k, v) for k, v in (
+                    ("network", args.network), ("box", args.box), ("browser", args.browser)
+                ) if v
+            )
             return [await folder_links.create_link(
                 rag, principal, source_kind=kind, source_id=source,
                 project_ref=args.project, skip_patterns=args.skip or (),
@@ -785,7 +789,8 @@ def register_rag_subparser(memory_sub: argparse._SubParsersAction) -> None:
         "folders",
         help="Folders kept in memory, for a project or your own memory (FG-40)",
         description=(
-            "Link a network (VPN) folder or a box folder to a project or to your "
+            "Link a network (VPN), browser (Folder Bridge local copy) or box "
+            "folder to a project or to your "
             "own memory. Each pass adds new and changed files as documents and "
             "marks removed files instead of deleting them."
         ),
@@ -799,6 +804,9 @@ def register_rag_subparser(memory_sub: argparse._SubParsersAction) -> None:
     source = folders_link.add_mutually_exclusive_group(required=True)
     source.add_argument("--network", help="Network folder id (net-<slug>)")
     source.add_argument("--box", help="Folder on this box (in your workspace or the project's folders)")
+    source.add_argument(
+        "--browser", help="Folder Bridge folder id (f…) with Local copy on"
+    )
     folders_link.add_argument(
         "--project", default=None, help="Project id or slug (default: your own memory)"
     )

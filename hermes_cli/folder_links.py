@@ -16,7 +16,10 @@ Folder kinds (``source_kind`` of the link), one :func:`resolve_root` branch each
   project link, inside one of the project's folders. It has no sync of its own,
   so the link's ``interval_hours`` paces it.
 
-Browser folders (Folder Bridge local copies) are FG-40 F2.
+* ``browser`` — a Folder Bridge folder on the linker's own computer (``f…``),
+  read only from its local copy on this box, and never while that copy is
+  syncing. Its version is the copy's ``lastSyncAt``. Only the person whose
+  browser made the copy can link it.
 
 Design doc: ``docs/design/master-plan/feature-groups/FG-40-folder-sources.md``.
 """
@@ -39,7 +42,7 @@ logger = logging.getLogger(__name__)
 
 LINKS_TABLE = "rag_folder_links"
 SOURCE_KIND = "folder"
-KINDS = ("network", "box")
+KINDS = ("network", "box", "browser")
 DEFAULT_INTERVAL_HOURS = 24
 DEFAULT_PASS_LIMIT = 200
 #: PDF/DOCX are extracted in memory; past this a file is counted as skipped.
@@ -316,8 +319,31 @@ async def _network_folder(principal, source_id: str):
     return None
 
 
+def _browser_copy(principal, folder_id: str) -> Tuple[Optional[str], Dict[str, Any]]:
+    """``(files dir, meta)`` of the caller's own local copy of a browser folder."""
+    from hermes_cli import folder_copy_api, vpn
+
+    try:
+        files = folder_copy_api.copy_files_dir(principal.user_id, folder_id)
+    except vpn.VpnError:
+        return None, {}
+    try:
+        meta = json.loads((Path(files).parent / "meta.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        meta = {}
+    return files, meta if isinstance(meta, dict) else {}
+
+
 async def _check_source(principal, kind: str, source_id: str, project) -> Tuple[str, str]:
     """``(source_id, label)`` when the caller can read the folder."""
+    if kind == "browser":
+        files, meta = await asyncio.to_thread(_browser_copy, principal, source_id)
+        if files is None:
+            raise FolderLinkError(
+                f"No local copy of browser folder '{source_id}'. Turn on Local copy "
+                "for it on the Folder Bridge page first."
+            )
+        return source_id, str(meta.get("label") or source_id)
     if kind == "network":
         cred = await _network_folder(principal, source_id)
         if cred is None:
@@ -353,6 +379,16 @@ async def resolve_root(principal, link: FolderLink) -> Tuple[Optional[str], Opti
         if view.get("status", {}).get("mounted"):
             return view["mount_path"], None, ""
         return None, None, "The network folder has no local copy and is not connected."
+    if link.source_kind == "browser":
+        files, meta = await asyncio.to_thread(_browser_copy, principal, link.source_id)
+        if files is None:
+            return None, None, "The browser folder's local copy is gone."
+        if meta.get("syncStartedAt"):
+            return None, None, "The browser folder's local copy is syncing."
+        synced = meta.get("lastSyncAt")
+        if not synced:
+            return None, None, "The browser folder's local copy has not finished a sync."
+        return files, float(synced), ""
     if link.source_kind == "box":
         path = os.path.realpath(link.source_id)
         if not os.path.isdir(path) or not _inside(path, _box_roots(principal, link.project_id)):

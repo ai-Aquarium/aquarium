@@ -166,3 +166,46 @@ def test_due_rules() -> None:
     assert not folder_links.is_due(FolderLink(**{**base, "last_version": 2.0}), 2.0, now)
     errored = {**base, "last_result": {"complete": False, "error": "unreachable"}}
     assert not folder_links.is_due(FolderLink(**errored), None, now)
+
+
+def _browser_copy(root, user: str, folder_id: str, meta: dict):
+    import hashlib
+    import json
+
+    base = root / hashlib.sha256(user.encode()).hexdigest()[:32] / folder_id
+    (base / "files").mkdir(parents=True)
+    (base / "meta.json").write_text(json.dumps({"folderId": folder_id, **meta}))
+    return base
+
+
+@pytest.mark.asyncio
+async def test_browser_folder_follows_its_local_copy(  # noqa: F811
+    postgres_dsn: str, tmp_path, monkeypatch
+) -> None:
+    import json
+
+    from hermes_cli import folder_copy_api
+
+    root = tmp_path / "copies"
+    monkeypatch.setattr(folder_copy_api, "copy_root", lambda: root)
+    base = _browser_copy(root, "mia", "fabc", {"label": "Contracts", "lastSyncAt": 100.0})
+    (base / "files" / "nda.md").write_text("The NDA lasts two years.")
+    rag = await _fresh(postgres_dsn)
+
+    with pytest.raises(FolderLinkError):
+        await folder_links.create_link(rag, MEMBER, source_kind="browser", source_id="fnone")
+    link = await folder_links.create_link(rag, MEMBER, source_kind="browser", source_id="fabc")
+    assert link.label == "Contracts"
+    first = await folder_links.sync_link(rag, MEMBER, link)
+    assert first["added"] == 1
+    link = await folder_links.get_link(rag, MEMBER, link.id)
+    now = datetime.now(timezone.utc)
+    assert not folder_links.is_due(link, 100.0, now)
+    assert folder_links.is_due(link, 200.0, now)
+
+    # Mid-sync the copy is not read, so nothing is mistaken for removed.
+    meta = json.loads((base / "meta.json").read_text())
+    (base / "meta.json").write_text(json.dumps({**meta, "syncStartedAt": 150.0}))
+    (base / "files" / "nda.md").unlink()
+    busy = await folder_links.sync_link(rag, MEMBER, link)
+    assert busy["error"] and busy["removed"] == 0
