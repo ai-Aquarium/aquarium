@@ -680,16 +680,21 @@ async def _rows_chunks(
 # V2: Projection map
 # ---------------------------------------------------------------------------
 
-async def _point_project_sql(conn, id_column: str) -> str:
+async def _point_project_sql(conn, id_column: str, visibility_column: str) -> str:
     """SQL for the project a map point is filed under (FG-39), NULL for none.
 
     Read from the memory or document row, not the visibility: a project
-    memory kept ``shared`` is still the project's.
+    memory kept ``shared`` is still the project's. A point whose row is gone
+    (a re-ingested file, until the next fit) falls back to its project tag.
     """
     from plugins.memory.supabase_pgvector.rag import RAG_CHUNKS_TABLE, RAG_DOCUMENTS_TABLE
     from plugins.memory.supabase_pgvector.store import MEMORY_TABLE
 
     memory = f"(SELECT m.project_id FROM {MEMORY_TABLE} m WHERE m.id = {id_column})"
+    tagged = (
+        f"(CASE WHEN {visibility_column} LIKE 'project:%' "
+        f"THEN split_part({visibility_column}, ':', 2) END)"
+    )
     documents_filed = await conn.fetchval(
         "SELECT 1 FROM information_schema.columns c "
         "WHERE c.table_schema = current_schema() AND c.table_name = $1 "
@@ -699,11 +704,11 @@ async def _point_project_sql(conn, id_column: str) -> str:
         RAG_CHUNKS_TABLE,
     )
     if not documents_filed:
-        return memory
+        return f"COALESCE({memory}, {tagged})"
     return (
         f"COALESCE({memory}, (SELECT d.project_id FROM {RAG_CHUNKS_TABLE} c "
         f"JOIN {RAG_DOCUMENTS_TABLE} d ON d.id = c.document_id "
-        f"WHERE c.id = {id_column}))"
+        f"WHERE c.id = {id_column}), {tagged})"
     )
 
 
@@ -825,7 +830,7 @@ async def get_projection(
         if not signals:
             where_sql = f"({where_sql}) AND {_not_signal('p.id', MEMORY_TABLE)}"
         scope_sql, scope_params = _map_scope_sql(
-            scope, await _point_project_sql(conn, "p.id"), len(where_params) + 1
+            scope, await _point_project_sql(conn, "p.id", "p.visibility"), len(where_params) + 1
         )
         if scope_sql:
             where_sql = f"({where_sql}) AND {scope_sql}"
@@ -1046,7 +1051,7 @@ async def get_map_projects(
         if owner_ids:
             params.append(owner_ids)
             where_sql = f"({where_sql}) AND p.owner_user_id = ANY(${len(params)}::text[])"
-        point_project = await _point_project_sql(conn, "p.id")
+        point_project = await _point_project_sql(conn, "p.id", "p.visibility")
         async with conn.transaction():
             await bind_principal(conn, principal)
             await bind_elevated_reads(conn, store.role_reads)
@@ -1181,7 +1186,9 @@ async def post_projection_query(request: Request, mode: Optional[str] = None):
                 )
             scope_sql, scope_params = _map_scope_sql(
                 scope,
-                await _point_project_sql(conn, f"{PROJECTION_TABLE}.id"),
+                await _point_project_sql(
+                    conn, f"{PROJECTION_TABLE}.id", f"{PROJECTION_TABLE}.visibility"
+                ),
                 len(where_params) + 1,
             )
             if scope_sql:

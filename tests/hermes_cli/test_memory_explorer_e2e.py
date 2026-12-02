@@ -1003,6 +1003,14 @@ class TestProjectMapScope:
 
         assert ids("") == {str(mine.id)}
         assert ids("?scope=project:p1") == {str(filed.id), str(shared.id)}
+        # A fitted point whose row is gone (a re-ingested file) keeps its tag.
+        conn = await store.connect()
+        try:
+            await conn.execute("DELETE FROM memories WHERE id = $1", filed.id)
+        finally:
+            await conn.close()
+        assert ids("") == {str(mine.id)}
+        assert ids("?scope=project:p1") == {str(filed.id), str(shared.id)}
         assert ids("?scope=all") == {str(mine.id), str(filed.id), str(shared.id)}
         assert owner.get("/api/memory/explorer/projection?scope=bogus").status_code == 400
         assert owner.get("/api/memory/explorer/projects").json() == {
