@@ -129,8 +129,11 @@ tree-scoped**, per user feedback rounds:
   screenshot-verified.
 - **Canva** (AI-generated interpretation): v1 `DAHclCjs-3Q`
   (https://canva.link/w3y6hrfj3tyjty3), v2 graph-first `DAHcl5wGoCY`
-  (https://canva.link/zxxil4bepijwha8) — verified via PDF export (first
-  `website`-format attempt, `DAHclOjVu78`, rendered blank — superseded).
+  (https://canva.link/zxxil4bepijwha8), v3 scoped-tree + versions
+  `DAHcl2AYK9g` (https://canva.link/1jq53sfzzw3d6v8) — all verified via
+  PDF export. `DAHclOjVu78` (website format) rendered blank and
+  `DAHcl2Axkyw` (over-long v3 brief) exported a broken placeholder —
+  both superseded; tight single-screen briefs work, exhaustive ones break.
 
 ## Implementation notes / gotchas found
 
