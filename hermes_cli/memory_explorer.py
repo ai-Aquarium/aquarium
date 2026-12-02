@@ -1090,8 +1090,15 @@ async def post_projection_query(request: Request, mode: Optional[str] = None):
         elif degraded:
             # UMAP can't load — fall back to semantic search for nearest.
             try:
+                # Filtering happens after the search, so ask for more than
+                # five or the filtered-out rows would leave the list short.
+                filtered = bool(owner_ids) or not signals
                 records = await store.query(
-                    principal, text, min_score=0.0, top_k=5, connection=conn
+                    principal,
+                    text,
+                    min_score=0.0,
+                    top_k=50 if filtered else 5,
+                    connection=conn,
                 )
                 nearest = [
                     {"id": r.id, "score": r.score}
@@ -1099,7 +1106,7 @@ async def post_projection_query(request: Request, mode: Optional[str] = None):
                     if r.score is not None
                     and (not owner_ids or getattr(r, "owner_user_id", None) in owner_ids)
                     and (signals or getattr(r, "kind", None) != "intent_signal")
-                ]
+                ][:5]
             except Exception:
                 pass  # No basis, no semantic search — return empty nearest.
 
