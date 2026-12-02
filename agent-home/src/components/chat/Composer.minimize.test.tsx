@@ -72,6 +72,21 @@ describe("Composer minimize / restore", () => {
     expect(textbox()).toBeNull();
   });
 
+  it("opens a handed-over draft even when minimized last time", async () => {
+    window.localStorage.setItem("aquarium.composer.minimized", "1");
+    render(
+      <Composer
+        sending={false}
+        storageEnabled={false}
+        sessionId="s1"
+        onSend={vi.fn()}
+        draft={{ text: "carried over", seq: 1 }}
+      />,
+    );
+    await act(async () => {});
+    expect(textbox()!.value).toContain("carried over");
+  });
+
   it("does not minimize for a turn it did not start", () => {
     setup(true);
     expect(textbox()).not.toBeNull();

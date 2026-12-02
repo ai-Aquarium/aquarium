@@ -283,8 +283,10 @@ export function Composer({
     });
   }
 
+  // A prefilled or handed-over draft (e.g. after a profile switch) starts open.
+  const openOnMount = useRef(Boolean(initialText || draft?.text));
   useEffect(() => {
-    if (initialText) return;
+    if (openOnMount.current) return;
     queueMicrotask(() => {
       try {
         if (window.localStorage.getItem(MINIMIZED_KEY) === "1") setPinnedMinimized(true);
@@ -292,7 +294,7 @@ export function Composer({
         // Storage blocked: start open.
       }
     });
-  }, [initialText]);
+  }, []);
 
   // A file sent here from Files → Browse ("Ask the agent about this file").
   // Read after mount (sessionStorage is browser-only, so not in the initial
