@@ -166,6 +166,18 @@ CREATE INDEX IF NOT EXISTS {RAG_CHUNKS_TABLE}_model_idx
 -- catch. Stemming is what the vector arm is for.
 CREATE INDEX IF NOT EXISTS {RAG_CHUNKS_TABLE}_fts_idx
     ON {RAG_CHUNKS_TABLE} USING gin (fts);
+
+{_PROJECT_COLUMNS_SQL}
+"""
+
+
+#: FG-39: the project a document was ingested in, and the project's name once
+#: it is deleted. Chunks carry the document's visibility, not the tag.
+_PROJECT_COLUMNS_SQL = f"""
+ALTER TABLE {RAG_DOCUMENTS_TABLE} ADD COLUMN IF NOT EXISTS project_id TEXT;
+ALTER TABLE {RAG_DOCUMENTS_TABLE} ADD COLUMN IF NOT EXISTS project_deleted_name TEXT;
+CREATE INDEX IF NOT EXISTS {RAG_DOCUMENTS_TABLE}_project_idx
+    ON {RAG_DOCUMENTS_TABLE} (project_id) WHERE project_id IS NOT NULL;
 """
 
 
@@ -197,6 +209,8 @@ class IngestResult:
     chunks: int
     skipped: bool
     reason: str = ""
+    #: The project the document belongs to (FG-39), ``None`` when personal.
+    project_id: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -352,6 +366,7 @@ class RagStore:
         overlap_tokens: int = DEFAULT_OVERLAP_TOKENS,
         force: bool = False,
         connection: Optional["asyncpg.Connection"] = None,
+        project=None,
     ) -> IngestResult:
         """Chunk, embed and store one document, replacing any earlier version.
 
@@ -363,6 +378,11 @@ class RagStore:
         ``visibility`` defaults to ``private:<principal>``. It can be set to
         ``shared`` only by an explicit argument: ingestion must never promote a
         private document to instance-wide by accident.
+
+        With ``project`` (FG-39) a new document is filed under the project. A
+        document that already exists keeps its scope: re-ingesting a personal
+        document inside a project never moves it (the caller links it instead;
+        ``project_id`` on the result says where it lives).
         """
         digest = content_hash(title, text)
         chunks = chunk_document(
@@ -374,11 +394,14 @@ class RagStore:
         if not chunks:
             return IngestResult(None, 0, True, "no extractable text")
 
-        tag = (
-            principal.private_visibility
-            if visibility is None
-            else normalize_visibility(visibility)
-        )
+        if project is not None and visibility is None:
+            tag = project.visibility
+        else:
+            tag = (
+                principal.private_visibility
+                if visibility is None
+                else normalize_visibility(visibility)
+            )
         own = connection is None
         conn = connection or await self._connect()
         try:
@@ -386,7 +409,7 @@ class RagStore:
                 await self._adopt(conn)
             existing = await conn.fetchrow(
                 f"""
-                SELECT id, content_hash, embedding_model, chunk_count
+                SELECT id, content_hash, embedding_model, chunk_count, project_id
                 FROM {RAG_DOCUMENTS_TABLE}
                 WHERE source_kind = $1 AND source_ref = $2
                   AND owner_user_id = $3
@@ -406,6 +429,7 @@ class RagStore:
                     int(existing["chunk_count"]),
                     True,
                     "unchanged",
+                    existing["project_id"],
                 )
 
             vectors = [
@@ -413,13 +437,13 @@ class RagStore:
             ]
             async with conn.transaction():
                 await bind_principal(conn, principal)
-                document_id = await conn.fetchval(
+                stored = await conn.fetchrow(
                     f"""
                     INSERT INTO {RAG_DOCUMENTS_TABLE}
                         (owner_user_id, visibility, source_kind, source_ref,
                          title, content_hash, embedding_model, chunk_count,
-                         source_modified_at)
-                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+                         source_modified_at, project_id)
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
                     ON CONFLICT (source_kind, source_ref, owner_user_id)
                     DO UPDATE SET
                         title = EXCLUDED.title,
@@ -428,7 +452,7 @@ class RagStore:
                         chunk_count = EXCLUDED.chunk_count,
                         source_modified_at = EXCLUDED.source_modified_at,
                         ingested_at = NOW()
-                    RETURNING id
+                    RETURNING id, visibility, project_id
                     """,
                     principal.user_id,
                     tag,
@@ -439,7 +463,11 @@ class RagStore:
                     self.model_id,
                     len(chunks),
                     source_modified_at,
+                    project.id if project is not None else None,
                 )
+                document_id = stored["id"]
+                # An existing document keeps its scope, so its chunks do too.
+                tag = stored["visibility"]
                 # Replace rather than merge: a re-ingest of edited text has
                 # different chunk boundaries, so keeping old ordinals would leave
                 # passages that no longer exist in the document retrievable.
@@ -471,7 +499,9 @@ class RagStore:
                         for chunk, vector in zip(chunks, vectors)
                     ],
                 )
-            return IngestResult(str(document_id), len(chunks), False)
+            return IngestResult(
+                str(document_id), len(chunks), False, project_id=stored["project_id"]
+            )
         finally:
             if own:
                 await conn.close()
@@ -701,6 +731,37 @@ class RagStore:
             # Remember the failure: retrying on every search would cost a
             # savepoint round trip for a setting this server will never accept.
             self._vector_scan_settings = {}
+
+    async def mark_project_deleted(
+        self,
+        project_id: str,
+        project_name: str,
+        *,
+        connection: Optional["asyncpg.Connection"] = None,
+    ) -> int:
+        """Keep a deleted project's documents, marked with its name (FG-39)."""
+        own = connection is None
+        conn = connection or await self._connect()
+        try:
+            if not own:
+                await self._adopt(conn)
+            exists = await conn.fetchval(
+                "SELECT to_regclass(current_schema() || '.' || $1)",
+                RAG_DOCUMENTS_TABLE,
+            )
+            if exists is None:
+                return 0
+            await conn.execute(_PROJECT_COLUMNS_SQL)
+            status = await conn.execute(
+                f"UPDATE {RAG_DOCUMENTS_TABLE} SET project_deleted_name = $2 "
+                f"WHERE project_id = $1 AND project_deleted_name IS NULL",
+                project_id,
+                project_name or project_id,
+            )
+            return int(str(status).rsplit(" ", 1)[-1])
+        finally:
+            if own:
+                await conn.close()
 
     async def forget(
         self,

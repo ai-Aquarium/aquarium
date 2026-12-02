@@ -884,6 +884,57 @@ class PgvectorMemoryStore:
             if own:
                 await conn.close()
 
+    async def backfill_project(
+        self,
+        project: "ProjectScope",
+        session_ids: List[str],
+        *,
+        apply: bool = False,
+        connection: Optional["asyncpg.Connection"] = None,
+    ) -> dict:
+        """File the untagged memories of ``session_ids`` under ``project`` (FG-39).
+
+        A private row takes the project's visibility (its creator and the
+        instance admins will read it); a shared row keeps ``shared`` and only
+        gains the tag. Without ``apply`` nothing changes: the counts are what
+        would change. The map's copy of the visibility is updated with them.
+        """
+        own = connection is None
+        conn = connection or await self._connect()
+        try:
+            if not own:
+                await self._prepare_connection(conn)
+            if not session_ids or not await self._table_exists(conn):
+                return {"memories": 0, "private": 0}
+            await conn.execute(_PROJECT_COLUMNS_SQL)
+            where = "project_id IS NULL AND source_session = ANY($1::text[])"
+            counts = await conn.fetchrow(
+                f"SELECT COUNT(*) AS n, "
+                f"COUNT(*) FILTER (WHERE visibility LIKE 'private:%') AS private_n "
+                f"FROM {MEMORY_TABLE} WHERE {where}",
+                session_ids,
+            )
+            if apply and counts["n"]:
+                async with conn.transaction():
+                    await conn.execute(
+                        f"UPDATE {MEMORY_TABLE} SET project_id = $2, "
+                        f"visibility = CASE WHEN visibility LIKE 'private:%' "
+                        f"THEN $3 ELSE visibility END WHERE {where}",
+                        session_ids,
+                        project.id,
+                        project.visibility,
+                    )
+                    await conn.execute(
+                        f"UPDATE {PROJECTION_TABLE} p SET visibility = m.visibility "
+                        f"FROM {MEMORY_TABLE} m WHERE p.id = m.id "
+                        f"AND m.project_id = $1 AND p.visibility <> m.visibility",
+                        project.id,
+                    )
+            return {"memories": int(counts["n"]), "private": int(counts["private_n"])}
+        finally:
+            if own:
+                await conn.close()
+
     async def get(
         self,
         principal: Principal,
