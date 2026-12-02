@@ -1751,17 +1751,42 @@ def copy_totals(path):
     return count, total
 
 
-def rsync_argv(cp):
+def rsync_argv(cp, *, initial=False):
+    """A catch-up sync stages files in ``.~tmp~`` and swaps them in together so
+    a finished copy never shows a half-applied update. A first copy isn't used
+    until it finishes, so its files land in place and a rerun after a VPN drop
+    skips what is already there instead of re-reading the share."""
     argv = [
         bin_path("rsync"), "--recursive", "--times", "--perms", "--modify-window=2",
-        "--delete", "--delete-excluded", "--delay-updates", "--one-file-system",
+        "--delete", "--delete-excluded", "--one-file-system",
         "--no-links", "--no-devices", "--no-specials",
         "--chmod=D0550,F0440", "--out-format=%i %n",
         "--info=progress2", "--no-inc-recursive", f"--timeout={SYNC_IO_TIMEOUT}",
     ]
+    if not initial:
+        argv.append("--delay-updates")
     if os.geteuid() == 0:
         argv.append(f"--chown=root:{mount_group()}")
     return argv + ["--", cp["mount"] + "/", cp["copy"] + "/"]
+
+
+def unstage_copy(path):
+    """Move files an interrupted ``--delay-updates`` run left in ``.~tmp~`` into
+    place, so the next first-copy run keeps them; rsync's size+mtime check
+    re-copies any that are partial or stale. Never follows symlinks."""
+    for top, dirs, _names in os.walk(path):
+        if ".~tmp~" not in dirs:
+            continue
+        dirs.remove(".~tmp~")
+        staged = os.path.join(top, ".~tmp~")
+        if os.path.islink(staged):
+            os.unlink(staged)
+            continue
+        for name in os.listdir(staged):
+            src, dst = os.path.join(staged, name), os.path.join(top, name)
+            if stat.S_ISREG(os.lstat(src).st_mode) and not os.path.lexists(dst):
+                os.rename(src, dst)
+        shutil.rmtree(staged)
 
 
 PROGRESS_RE = re.compile(
@@ -1867,7 +1892,10 @@ def cmd_syncrun(folder_slug):
                 save_copy_state(cp, state)
                 saved[0] = time.monotonic()
 
-        code, out, err = run_rsync(rsync_argv(cp), on_progress, timeout=SYNC_TIMEOUT)
+        if initial:
+            unstage_copy(cp["copy"])
+        code, out, err = run_rsync(rsync_argv(cp, initial=initial), on_progress,
+                                   timeout=SYNC_TIMEOUT)
         counts = parse_rsync(out)
         counts["file_count"], counts["bytes"] = copy_totals(cp["copy"])
         state["progress"] = None

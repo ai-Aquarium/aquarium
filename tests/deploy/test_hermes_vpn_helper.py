@@ -1664,6 +1664,34 @@ def test_local_copy_syncs_deltas_and_mirrors_deletions(h, tmp_path):
     assert h.cmd_sstatus("tenders")["file_count"] == 3
 
 
+def test_only_catch_up_syncs_stage_files(h):
+    cp = h.copy_paths("tenders")
+    assert "--delay-updates" in h.rsync_argv(cp)
+    assert "--delay-updates" not in h.rsync_argv(cp, initial=True)
+
+
+def test_first_copy_resumes_after_an_interrupted_run(h):
+    up(h)
+    fmount(h)
+    src = Path(folder_mount_path(h))
+    (src / "d").mkdir()
+    (src / "d" / "a.pdf").write_text("aaa")
+    (src / "d" / "b.txt").write_text("bbbb")
+    (src / "c.txt").write_text("c")
+    copy = _copy_root(h)
+    staged = copy / "d" / ".~tmp~"
+    staged.mkdir(parents=True)
+    (staged / "a.pdf").write_text("aaa")
+    os.utime(staged / "a.pdf", ns=(0, (src / "d" / "a.pdf").stat().st_mtime_ns))
+    (staged / "b.txt").write_text("b")
+
+    doc = h.cmd_syncrun("tenders")
+    assert doc["state"] == "idle" and doc["exists"] is True, doc
+    assert (doc["added"], doc["changed"]) == (1, 1)
+    assert _tree(copy) == {"d/a.pdf": "aaa", "d/b.txt": "bbbb", "c.txt": "c"}
+    assert not staged.exists()
+
+
 def test_sync_progress_first_copy_uses_bytes_catch_up_uses_files(h):
     assert h.sync_progress(True, None, None, None) == {
         "phase": "initial", "percent": None, "files_done": None, "files_total": None}
