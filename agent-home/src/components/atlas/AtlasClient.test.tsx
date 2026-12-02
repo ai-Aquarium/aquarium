@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /** Goal Atlas page shell: hero badges, tree re-scope + collapse, the FILTER
  * strip's math, and the decision list (empty + suggestion rows). */
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const replaceMock = vi.hoisted(() => vi.fn());
@@ -126,6 +126,17 @@ const SUGGESTIONS = [
     confidence: 0.9,
     level: 2,
   },
+  {
+    sid: "5",
+    type: "bind_playbook",
+    status: "suggested",
+    attach_goal_id: "sub",
+    attach_ref: "pb-v9",
+    label: "Bind pb-v9",
+    evidence: "outcome lift on similar goals",
+    confidence: 0.7,
+    level: 1,
+  },
 ];
 
 describe("AtlasClient", () => {
@@ -167,29 +178,30 @@ describe("AtlasClient", () => {
     expect(replaceMock).toHaveBeenCalledWith("/goals/sib/atlas");
   });
 
-  it("filter math: unchecking a kind drops it to a placeholder and updates the count", () => {
+  it("filter math: unchecking a kind drops it to a placeholder and updates the count", async () => {
     render(<AtlasClient payload={payload()} />);
     // 4 p/s/d edges, locked off by default → showing 3 of 4 · 1 filtered.
     expect(screen.getByText("showing 3 of 4 · 1 filtered")).toBeTruthy();
-    expect(screen.getByText("legacy-csv — filtered out")).toBeTruthy();
+    // Placeholder nodes keep their slot on the React Flow canvas.
+    expect(await screen.findByText("legacy-csv — filtered out")).toBeTruthy();
     fireEvent.click(screen.getByRole("checkbox", { name: /projects/ }));
     expect(screen.getByText("showing 1 of 4 · 3 filtered")).toBeTruthy();
-    expect(screen.getByText("supplier-negotiation — filtered out")).toBeTruthy();
+    expect(await screen.findByText("supplier-negotiation — filtered out")).toBeTruthy();
     // And locked back on reveals the locked node.
     fireEvent.click(screen.getByRole("checkbox", { name: /locked/ }));
     fireEvent.click(screen.getByRole("checkbox", { name: /projects/ }));
     expect(screen.getByText("showing 4 of 4 · 0 filtered")).toBeTruthy();
-    expect(screen.getByText("legacy-csv")).toBeTruthy();
+    expect(await screen.findByText("legacy-csv")).toBeTruthy();
   });
 
-  it("renders the decision list's empty state and live suggestion rows", () => {
+  it("renders the decision list's empty state and live suggestion rows", async () => {
     const { rerender } = render(<AtlasClient payload={payload()} />);
     expect(screen.getByText(/No pending suggestions/)).toBeTruthy();
 
     rerender(<AtlasClient payload={payload({ suggestions: SUGGESTIONS })} />);
     const list = screen.getByRole("region", { name: "Needs your decision" });
     const rows = list.querySelectorAll('[data-component="AtlasDecisionRow"]');
-    expect(rows).toHaveLength(2);
+    expect(rows).toHaveLength(3);
     // S# chip, typed chip, at-target and confidence on the edge row.
     const edge = list.querySelector('[data-sid="3"]')!;
     expect(edge.textContent).toContain("S3");
@@ -208,9 +220,22 @@ describe("AtlasClient", () => {
     const ghost = nav.querySelector('[data-component="AtlasTreeGhost"]');
     expect(ghost?.textContent).toContain("dual-sourcing index");
     expect(ghost?.textContent).toContain("S1");
-    // And the link ghost lands in the graph's projects column.
-    const ghostEdge = document.querySelector('[data-component="AtlasGhostEdge"]');
-    expect(ghostEdge?.textContent).toContain("Link supplier-negotiation");
+    // The unmatched playbook suggestion lands as a ghost node in the graph
+    // (the same label sits in the decision list, so scope to the ghost node;
+    // waiting for it also covers the async ELK layout).
+    await waitFor(() =>
+      expect(
+        document.querySelector('[data-component="AtlasGhostEdge"]'),
+      ).not.toBeNull(),
+    );
+    const ghostEdge = document.querySelector('[data-component="AtlasGhostEdge"]')!;
+    expect(ghostEdge.getAttribute("data-sid")).toBe("5");
+    expect(ghostEdge.textContent).toContain("Bind pb-v9");
+    // The link suggestion matches an existing project node → S# badge on it.
+    const matched = document.querySelector(
+      '[data-component="AtlasResourceNode"][data-ref="supplier-negotiation"]',
+    );
+    expect(within(matched as HTMLElement).getByText("S3")).toBeTruthy();
   });
 
   it("renders the agents rail live and the versions stub", () => {
@@ -222,9 +247,18 @@ describe("AtlasClient", () => {
     expect(within(versions).getByText(/PR7/)).toBeTruthy();
   });
 
-  it("the hierarchy graph mode is a stub until PR4", () => {
+  it("the hierarchy graph mode draws the tree on the React Flow canvas", async () => {
     render(<AtlasClient payload={payload()} />);
     fireEvent.click(screen.getByRole("tab", { name: /Graph/ }));
-    expect(screen.getByText("Graph view lands with PR4")).toBeTruthy();
+    const nav = screen.getByRole("region", { name: "Goal hierarchy" });
+    const canvas = await within(nav).findByText("Payment terms");
+    expect(canvas.closest(".react-flow")).not.toBeNull();
+    // Focused goal carries the VIEWING marker; other rows re-scope on click.
+    const focused = nav.querySelector('[data-component="AtlasGoalNode"][data-focused]');
+    expect(focused?.textContent).toContain("Sourcing cost");
+    fireEvent.click(
+      await within(nav).findByRole("button", { name: /Churn/ }),
+    );
+    expect(replaceMock).toHaveBeenCalledWith("/goals/sib/atlas");
   });
 });

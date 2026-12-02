@@ -170,12 +170,14 @@ export function AtlasPanel({
         </span>
       </div>
 
-      {/* The graph slot — placeholder body until PR4's React Flow canvas. */}
+      {/* The graph slot — PR4's React Flow + ELK canvas. */}
       <CorrelationGraph
         goal={goal}
+        edges={edges}
         filtered={filtered}
         suggestions={suggestions}
         suggestedOn={filters.suggested}
+        onGo={onFocus}
       />
       <p className="text-right text-[11px] text-[var(--color-muted)]">{t("panel.legend")}</p>
     </section>
