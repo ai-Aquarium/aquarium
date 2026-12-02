@@ -8,6 +8,7 @@ import { SecretRequestPrompt } from "@/components/chat/SecretRequestPrompt";
 import { Composer } from "@/components/chat/Composer";
 import { LiveActivity } from "@/components/chat/LiveActivity";
 import { MessageBubble } from "@/components/chat/MessageBubble";
+import { ReplyReader } from "@/components/chat/ReplyReader";
 import { StatusIndicator } from "@/components/chat/StatusIndicator";
 import {
   onLeadChatRequest,
@@ -218,6 +219,8 @@ export function LeadChatHost({
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        // A maximized reply in the panel takes Esc first (restore, not close).
+        if (document.querySelector('[data-component="LeadChatHost"] [data-maximized="true"]')) return;
         setOpen(false);
         fabRef.current?.focus();
       }
@@ -726,9 +729,19 @@ export function LeadChatHost({
               messages.map((m, i) => <MessageBubble key={i} message={m} msgIndex={i} />)
             )}
             {streamText ? (
-              <div className="mt-2 whitespace-pre-wrap rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm">
-                {streamText}
-              </div>
+              <ReplyReader
+                component="LeadChatLiveReply"
+                live
+                interrupt={approval !== null || secretRequest !== null}
+                text={streamText}
+                className="group mt-2 flex justify-start gap-1"
+                bubble={
+                  <div className="min-w-0 flex-1 whitespace-pre-wrap rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm">
+                    {streamText}
+                  </div>
+                }
+                body={<div className="whitespace-pre-wrap">{streamText}</div>}
+              />
             ) : null}
             <LiveActivity reasoning={turn?.reasoning ?? ""} tools={turn?.tools ?? []} />
             <StatusIndicator

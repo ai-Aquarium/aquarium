@@ -401,3 +401,8 @@ body {
     display: flex;
   }
 }
+
+/* A maximized reply in the sticky project chat dock must cover the header and launchers too. */
+[data-component="ProjectChatDock"]:has([data-maximized="true"]) {
+  z-index: 65;
+}

@@ -125,6 +125,7 @@ describe("Composer while the agent works", () => {
     fireEvent.keyDown(box(), { key: "Enter" });
     await act(async () => {});
     rerender(<Composer sending storageEnabled={false} sessionId="s1" onSend={onSend} />);
+    fireEvent.click(screen.getByRole("button", { name: /expand the message box/i }));
     type("steer it");
     fireEvent.keyDown(box(), { key: "Enter" });
     await waitFor(() => expect(onSend).toHaveBeenLastCalledWith("steer it", [], "steer"));

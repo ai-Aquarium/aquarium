@@ -48,7 +48,7 @@ afterEach(() => {
 function bubbles() {
   return [...document.querySelectorAll("[data-component=MessageBubble]")].map((b) => [
     b.getAttribute("data-role"),
-    b.firstElementChild?.textContent,
+    b.querySelector("[data-bubble]")?.textContent,
   ]);
 }
 

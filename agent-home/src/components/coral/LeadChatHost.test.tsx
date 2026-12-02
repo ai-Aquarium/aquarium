@@ -87,6 +87,19 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+/** The box minimizes itself once a turn starts; open it to steer. */
+async function openSteerBox(): Promise<HTMLTextAreaElement> {
+  await waitFor(() =>
+    expect(
+      screen.queryByPlaceholderText(/steer the agent/i) ??
+        screen.queryByRole("button", { name: /expand the message box/i }),
+    ).toBeTruthy(),
+  );
+  const expand = screen.queryByRole("button", { name: /expand the message box/i });
+  if (expand) fireEvent.click(expand);
+  return (await screen.findByPlaceholderText(/steer the agent/i)) as HTMLTextAreaElement;
+}
+
 describe("LeadChatHost (SSR)", () => {
   it("renders the FAB closed — no panel in server markup", () => {
     const html = renderToStaticMarkup(<LeadChatHost />);
@@ -180,7 +193,7 @@ describe("LeadChatHost panel", () => {
       expect(screen.getByRole("dialog").textContent).toContain("Here is a shorter plan.");
     });
     const bubbles = [...screen.getByRole("dialog").querySelectorAll("[data-component=MessageBubble]")];
-    expect(bubbles.map((b) => [b.getAttribute("data-role"), b.firstElementChild?.textContent])).toEqual([
+    expect(bubbles.map((b) => [b.getAttribute("data-role"), b.querySelector("[data-bubble]")?.textContent])).toEqual([
       ["user", "Draft the plan"],
       ["user", "Sent while workingMake it shorter"],
       ["assistant", "Here is a shorter plan."],
@@ -488,7 +501,7 @@ describe("LeadChatHost while the agent works", () => {
     await waitFor(() => expect(handlers).not.toBeNull());
     handlers!.onAccepted?.("run-1", "lead-abc");
 
-    const box = await screen.findByPlaceholderText(/steer the agent/i);
+    const box = await openSteerBox();
     fireEvent.input(box, { target: { value: "include Friday" } });
     fireEvent.click(screen.getByRole("button", { name: /^steer$/i }));
     await waitFor(() =>
@@ -569,7 +582,7 @@ describe("LeadChatHost: sends that do not get through", () => {
     return handlers!;
   }
 
-  const steerBox = () => screen.findByPlaceholderText(/steer the agent/i) as Promise<HTMLTextAreaElement>;
+  const steerBox = openSteerBox;
 
   it("fits the panel while working: a full-width input with the actions on a row below it", async () => {
     leadFetch();

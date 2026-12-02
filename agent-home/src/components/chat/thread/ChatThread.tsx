@@ -10,6 +10,7 @@ import {
 } from "react";
 
 import { MessageBubble } from "@/components/chat/MessageBubble";
+import { ReplyReader } from "@/components/chat/ReplyReader";
 import { ActivityLine } from "@/components/chat/thread/ActivityLine";
 import { ApprovalCard } from "@/components/chat/thread/ApprovalCard";
 import { StreamingMarkdown } from "@/components/chat/thread/StreamingMarkdown";
@@ -97,15 +98,22 @@ const LiveTurn = memo(function LiveTurn({
   return (
     <div data-component="LiveTurn" className={compact ? "space-y-1.5" : "space-y-2"}>
       {text !== "" ? (
-        <div data-component="LiveReply" className="flex justify-start">
-          <div
-            className={`max-w-[85%] break-words rounded-2xl bg-[var(--color-surface-2)] px-3 py-2 text-[var(--color-fg)] ${
-              compact ? "text-[13px]" : "text-sm"
-            }`}
-          >
-            <StreamingMarkdown content={text} streaming />
-          </div>
-        </div>
+        <ReplyReader
+          component="LiveReply"
+          live
+          interrupt={live.approval != null}
+          text={text}
+          bubble={
+            <div
+              className={`max-w-[85%] break-words rounded-2xl bg-[var(--color-surface-2)] px-3 py-2 text-[var(--color-fg)] ${
+                compact ? "text-[13px]" : "text-sm"
+              }`}
+            >
+              <StreamingMarkdown content={text} streaming />
+            </div>
+          }
+          body={<StreamingMarkdown content={text} streaming />}
+        />
       ) : null}
       <ActivityLine
         activity={live.phase}
