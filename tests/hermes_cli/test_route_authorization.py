@@ -345,6 +345,8 @@ SIGNED_IN = {
     # goals_api: goal reads
     "GET /api/registry/goals/entity",
     "GET /api/registry/goals/purpose",
+    # goals_atlas_api: one goal's atlas; C2 scope applies (invisible = 404)
+    "GET /api/registry/goals/{goal_id}/atlas",
     # projects_categories_api: shared board columns any signed-in user manages
     "GET /api/registry/project-categories",
     "POST /api/registry/project-categories",

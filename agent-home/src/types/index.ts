@@ -2283,6 +2283,86 @@ export interface EntityGoalResponse {
   effective: "next_session";
 }
 
+// ── Goal Atlas (plans/2026-12-01-goal-atlas-correlation-ui.md, v7) ──────────
+// One goal at a time: hero node + metrics, the expanded hierarchy, the
+// observed correlation edges, and the per-agent rail.
+
+/** A metric row on the Atlas hero — `state` is computed, not stored. */
+export interface GoalAtlasMetric {
+  name: string;
+  value: number;
+  target: number | null;
+  unit: string;
+  direction: string;
+  /** True on the goal's designated primary measure. */
+  primary: boolean;
+  state: "achieved" | "stale" | "unmeasured" | "in_progress";
+}
+
+/** One row of the GOAL HIERARCHY navigator — `pending_n` is the suggestion
+ * count once PR5 lands (0 until then). `children_hint` is the visible child
+ * count behind the `▸ N deeper` affordance. */
+export interface GoalAtlasTreeNode {
+  id: string;
+  title: string;
+  /** 0–100, or null when the goal has no measurable metric (not the same as 0). */
+  score: number | null;
+  depth: number;
+  children_hint: number;
+  pending_n: number;
+}
+
+/** One correlation edge — `goal_correlations` row, decoded. */
+export interface GoalAtlasEdge {
+  ref: string;
+  kind: "project" | "playbook" | "skill" | "data" | "agent";
+  edge_source: "observed" | "suggested";
+  evidence: Record<string, unknown>;
+  outcome_stats: Record<string, unknown>;
+  run_count: number;
+  first_seen_at: string | null;
+  last_seen_at: string | null;
+}
+
+/** A profile's share of the work on the focused goal. `share` is of *all*
+ * agent runs on the goal — filtering the page to one agent does not inflate
+ * it. `delta` is null when there is no outcome evidence yet. */
+export interface GoalAtlasAgent {
+  profile: string;
+  runs: number;
+  delta: number | null;
+  share: number;
+}
+
+export interface GoalAtlasPayload {
+  goal: {
+    id: string;
+    title: string;
+    score: number | null;
+    /** Tree depth of the focused goal (root = 0). */
+    level: number;
+    /** Breadcrumb, root first, ending at the focused goal. */
+    path: { id: string; title: string }[];
+    measurable: boolean;
+    /** The primary metric's refresh source ("manual" when none is declared). */
+    source: string | null;
+  };
+  metrics: GoalAtlasMetric[];
+  tree: GoalAtlasTreeNode[];
+  edges: {
+    projects: GoalAtlasEdge[];
+    skills: GoalAtlasEdge[];
+    data: GoalAtlasEdge[];
+    agents: GoalAtlasEdge[];
+    playbooks?: GoalAtlasEdge[];
+  };
+  agents: GoalAtlasAgent[];
+  /** goal_suggestions rows — PR5 fills this. */
+  suggestions: unknown[];
+  /** goal_graph_versions rows — PR7 fills this. */
+  versions: unknown[];
+}
+
 // ── Projects (design ed.3.2 §2–§9, §12) ─────────────────────────────────────
 
 /** ``needs_completion`` is the L2 quarantine for legacy-imported rows —
