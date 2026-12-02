@@ -278,6 +278,14 @@ Every piece of data belongs to one person; owners and admins pick whose data Fil
 |----|-------|------|-----------------------|
 | [38](./feature-groups/FG-38-data-ownership-and-whose-data.md) | Data ownership, `owners=` filter, "whose data" picker | **P12** — P0+P1 PR open; P2–P6 planned | `access.scope_filter`, `_comms_resolve_principal`, `FileRegistry`, `InboundRegistry`, `memory_explorer` |
 
+### Phase 13 — FG-39 (project memory scope)
+
+Memories and documents written inside a project carry its scope: its own memory map, recalled first in the project, kept out of the person's own map and recall.
+
+| FG | Title | Wave | Primary reuse anchors |
+|----|-------|------|-----------------------|
+| [39](./feature-groups/FG-39-project-memory-scope.md) | Project memory scope: `project_id` tag, `project:<id>` visibility, project-first recall, project memory map | **P13** — PLAN, awaiting owner approval | `access.scope_filter`, `supabase_pgvector` store + provider, `memory_explorer`, `projects_api` members |
+
 ---
 
 ## 4. Cross-cutting shared contracts (Wave 0 — must merge FIRST)
@@ -883,3 +891,4 @@ transient, and in-place-resize to 8/32 (same-family, ~5 min, no data migration
 | 2026-11-10 | 35 | devin (for Leo) | FG-36 | **FG-36 built.** PR 1 (#818) plus its follow-up #820 (`short_refs.db` in upgrade backups; ref-shaped search also matches text), PR 2 (#822: `C` chat refs, `/go/C…`, ref mentions in agent-home chat turns) and PR 3 (#821: `D` to-do and `M` inbox refs) are merged. | Leo: update the FG-36 row once all three PRs landed. |
 | 2026-11-11 | 36 | devin (for Yan) | FG-37 | **Phase 11 added: FG-37 secret prompt, status PLAN.** Built-in `request_secret` tool, masked popup in agent-home chat, one-time secure links for WhatsApp/Telegram/email, secrets used by name via terminal `secret_env`. | Yan: secrets must not be passed as chat text; agent-home chat plus one-time links for messaging. |
 | 2026-11-11 | 37 | devin (for Yan) | FG-37 | **FG-37 built.** W1 (#853), W2 (#854), W3 (#855) and W4 (#856) merged; W5 cross-review adds end-to-end tests over the real registry, credential store, chat stream and link pages, fixes the seams (link sender rejects a bad name instead of saying "unavailable"; a password link without a username asks again instead of 404; popups and links live the 15 minutes the contract names) and adds the user guide (`website/docs/user-guide/secrets/secret-prompt.md`). | Yan: secrets must not be passed as chat text. |
+| 2026-12-02 | 38 | devin (for Yan) | FG-39 | **Phase 13 added: FG-39 project memory scope, status PLAN.** Reverses FG-32 decision 13 for memories written inside a project: a `project_id` tag on memories and documents, `project:<id>` visibility read by project members, project-first recall, a filtered project memory map. | Yan: a long-running project should keep its info in its own memory graph instead of the user's. |
