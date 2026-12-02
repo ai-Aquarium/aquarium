@@ -47,6 +47,7 @@ from hermes_cli.access import (
 from .embedding import DEFAULT_DIM, HASHING_MODEL_ID, Embedder, get_embedder
 
 if TYPE_CHECKING:
+    from hermes_cli.project_memory import ProjectScope
     import asyncpg
 
     from hermes_cli.datastore import SupabaseAppStore
@@ -135,6 +136,15 @@ ALTER TABLE {MEMORY_TABLE}
     DEFAULT '{HASHING_MODEL_ID}';
 """
 
+#: FG-39: the project a memory was written in, and the project's name once the
+#: project is deleted (its memories are kept, marked as from a deleted project).
+_PROJECT_COLUMNS_SQL = f"""
+ALTER TABLE {MEMORY_TABLE} ADD COLUMN IF NOT EXISTS project_id TEXT;
+ALTER TABLE {MEMORY_TABLE} ADD COLUMN IF NOT EXISTS project_deleted_name TEXT;
+CREATE INDEX IF NOT EXISTS {MEMORY_TABLE}_project_idx
+    ON {MEMORY_TABLE} (project_id) WHERE project_id IS NOT NULL;
+"""
+
 
 def _schema_sql(dim: int) -> str:
     return f"""
@@ -156,6 +166,8 @@ CREATE TABLE IF NOT EXISTS {MEMORY_TABLE} (
 );
 
 {_PROVENANCE_COLUMN_SQL}
+
+{_PROJECT_COLUMNS_SQL}
 
 CREATE INDEX IF NOT EXISTS {MEMORY_TABLE}_embedding_idx
     ON {MEMORY_TABLE} USING hnsw (embedding vector_cosine_ops);
@@ -214,6 +226,8 @@ class MemoryRecord:
     score: Optional[float] = None
     #: True when the reader sees this row only because it outranks the owner.
     elevated: bool = False
+    #: The project the row was written in (FG-39), ``None`` for personal memory.
+    project_id: Optional[str] = None
 
     @property
     def provenance(self) -> str:
@@ -242,6 +256,8 @@ class MemoryRecord:
             data["score"] = round(self.score, 6)
         if self.elevated:
             data["provenance"] = self.provenance
+        if self.project_id:
+            data["project_id"] = self.project_id
         return data
 
 
@@ -476,6 +492,7 @@ class PgvectorMemoryStore:
                 MEMORY_TABLE,
                 grant_item_kind=GRANT_ITEM_KIND,
                 role_elevation=self._role_reads,
+                project_scope=True,
             )
             await conn.execute(_AUDIT_SCHEMA_SQL)
             await _apply_audit_rls(conn)
@@ -487,6 +504,7 @@ class PgvectorMemoryStore:
                 PROJECTION_TABLE,
                 grant_item_kind=GRANT_ITEM_KIND,
                 role_elevation=self._role_reads,
+                project_scope=True,
             )
             await self._assert_space_usable(conn)
         finally:
@@ -682,6 +700,7 @@ class PgvectorMemoryStore:
         source_session: Optional[str] = None,
         dedup_threshold: float = 0.0,
         connection: Optional["asyncpg.Connection"] = None,
+        project: Optional["ProjectScope"] = None,
     ) -> MemoryRecord:
         """Persist one memory row owned by ``principal`` and return it.
 
@@ -694,11 +713,18 @@ class PgvectorMemoryStore:
         capture re-states the same fact every time the user rephrases a standing
         request, and a store full of paraphrases makes recall return five
         versions of one thing instead of five things.
+
+        With ``project`` (FG-39) the row is tagged with the project and, unless
+        a ``private``/``shared`` visibility is asked for, gets the project's
+        visibility.
         """
         clean = (text or "").strip()
         if not clean:
             raise ValueError("Cannot write empty memory text")
-        resolved_visibility = _resolve_visibility(principal, visibility)
+        if project is not None and visibility in (None, "project"):
+            resolved_visibility = project.visibility
+        else:
+            resolved_visibility = _resolve_visibility(principal, visibility)
         embedding = self._embedder.embed(clean)
 
         own = connection is None
@@ -720,10 +746,10 @@ class PgvectorMemoryStore:
                 f"""
                 INSERT INTO {MEMORY_TABLE}
                     (owner_user_id, visibility, kind, text, embedding,
-                     embedding_model, topic, source_session)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                     embedding_model, topic, source_session, project_id)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
                 RETURNING id, owner_user_id, visibility, kind, text, topic,
-                          source_session, created_at
+                          source_session, created_at, project_id
                 """,
                 principal.user_id,
                 resolved_visibility,
@@ -733,6 +759,7 @@ class PgvectorMemoryStore:
                 self.model_id,
                 topic,
                 source_session,
+                project.id if project is not None else None,
             )
             return _row_to_record(row)
         finally:
@@ -805,6 +832,37 @@ class PgvectorMemoryStore:
             return record
         return None
 
+    async def mark_project_deleted(
+        self,
+        project_id: str,
+        project_name: str,
+        *,
+        connection: Optional["asyncpg.Connection"] = None,
+    ) -> int:
+        """Keep a deleted project's memories, marked with its name (FG-39).
+
+        Returns how many rows were marked. The rows keep their ``project_id``
+        and visibility, so the same people keep reading them.
+        """
+        own = connection is None
+        conn = connection or await self._connect()
+        try:
+            if not own:
+                await self._prepare_connection(conn)
+            if not await self._table_exists(conn):
+                return 0
+            await conn.execute(_PROJECT_COLUMNS_SQL)
+            status = await conn.execute(
+                f"UPDATE {MEMORY_TABLE} SET project_deleted_name = $2 "
+                f"WHERE project_id = $1 AND project_deleted_name IS NULL",
+                project_id,
+                project_name or project_id,
+            )
+            return int(str(status).rsplit(" ", 1)[-1])
+        finally:
+            if own:
+                await conn.close()
+
     async def get(
         self,
         principal: Principal,
@@ -819,6 +877,7 @@ class PgvectorMemoryStore:
             grant_item_kind=GRANT_ITEM_KIND,
             id_column=f"{MEMORY_TABLE}.id",
             role_elevation=self._role_reads,
+            project_scope=True,
         )
         own = connection is None
         conn = connection or await self._connect()
@@ -828,7 +887,8 @@ class PgvectorMemoryStore:
             row = await conn.fetchrow(
                 f"""
                 SELECT id, owner_user_id, visibility, kind, text, topic,
-                       source_session, created_at, NULL::float AS score
+                       source_session, created_at, project_id,
+                       NULL::float AS score
                 FROM {MEMORY_TABLE}
                 WHERE id = $1 AND {predicate.sql}
                 """,
@@ -900,6 +960,7 @@ class PgvectorMemoryStore:
             grant_item_kind=GRANT_ITEM_KIND,
             id_column=f"{MEMORY_TABLE}.id",
             role_elevation=self._role_reads,
+            project_scope=True,
         )
         clauses.append(predicate.sql)
         params.extend(predicate.params)
@@ -911,6 +972,7 @@ class PgvectorMemoryStore:
         sql = f"""
             SELECT {MEMORY_TABLE}.id, owner_user_id, visibility, kind, text,
                    topic, source_session, {MEMORY_TABLE}.created_at,
+                   project_id,
                    1 - (embedding <=> $1) AS score,
                    (SELECT pr.role FROM principals pr
                      WHERE pr.user_id = {MEMORY_TABLE}.owner_user_id)
@@ -1189,6 +1251,7 @@ def _row_to_record(
         created_at=row["created_at"],
         score=float(score) if score is not None else None,
         elevated=elevated,
+        project_id=row.get("project_id"),
     )
 
 

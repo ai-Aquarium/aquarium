@@ -2046,7 +2046,9 @@ async def delete_project_route(request: Request) -> dict[str, Any]:
     if purge is not None:
         if purge != "smoke":
             raise HTTPException(status_code=422, detail="purge must be 'smoke'")
-        return await _purge_smoke_project(project, principal)
+        result = await _purge_smoke_project(project, principal)
+        await _keep_project_memory(project)
+        return result
 
     def _delete_sync() -> dict:
         with projects_db.connect_closing() as conn:
@@ -2108,7 +2110,26 @@ async def delete_project_route(request: Request) -> dict[str, Any]:
             projects_db.delete_project(conn, fresh.id)
             return {"deleted": fresh.slug}
 
-    return await asyncio.to_thread(_delete_sync)
+    result = await asyncio.to_thread(_delete_sync)
+    await _keep_project_memory(project)
+    return result
+
+
+async def _keep_project_memory(project) -> None:
+    """FG-39: a deleted project's memories stay, marked with its name."""
+    try:
+        from hermes_cli.config import load_config
+        from hermes_cli.datastore import get_store
+        from plugins.memory.supabase_pgvector.store import PgvectorMemoryStore
+
+        config = load_config() or {}
+        store = PgvectorMemoryStore(get_store("supabase-app", config=config), config=config)
+        await store.mark_project_deleted(project.id, project.name or project.slug)
+    except Exception:
+        logger.warning(
+            "could not mark the memories of deleted project %s", project.slug,
+            exc_info=True,
+        )
 
 
 SMOKE_NAME_PREFIX = "[smoke]"

@@ -315,9 +315,12 @@ class LiveMemoryIntentSignals:
         memory_store: MemorySignalStore,
         *,
         query_limit: int = 100,
+        project: Optional[object] = None,
     ) -> None:
         self._memory_store = memory_store
         self._query_limit = max(1, min(query_limit, 100))
+        # FG-39: a project session's signals are filed under the project.
+        self._project = project
 
     async def record(
         self,
@@ -331,8 +334,9 @@ class LiveMemoryIntentSignals:
             normalized_intent,
             kind="intent_signal",
             topic="task_discovery",
-            visibility="private",
+            visibility="private" if self._project is None else None,
             source_session=source_session,
+            **({"project": self._project} if self._project is not None else {}),
         )
         rows = await self._memory_store.query(
             principal,
