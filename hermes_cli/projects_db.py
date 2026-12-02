@@ -301,6 +301,15 @@ CREATE TABLE IF NOT EXISTS project_output_deliveries (
 CREATE INDEX IF NOT EXISTS idx_project_output_deliveries_output
     ON project_output_deliveries(output_id, delivered_at DESC);
 
+-- Dirty marks for the goal-correlations rollup (goal_correlations.py): a
+-- closed run marks its project so the reconcile pass knows which goals to
+-- refresh without a full-board scan. Project-keyed on purpose — this store
+-- knows nothing about goals; the drain maps project → goal via project_links.
+CREATE TABLE IF NOT EXISTS correlation_marks (
+    project_id TEXT PRIMARY KEY,
+    marked_at  INTEGER NOT NULL
+);
+
 -- The method: a versioned playbook. One row per revision; `steps` is a JSON
 -- array of card templates (design §7). A new revision is created inactive
 -- and activated by a human.
@@ -4331,7 +4340,7 @@ def close_project_run(
     """Close a run: terminal status + machine-set outcome (§6.1)."""
     if status not in ("done", "failed", "cancelled", "blocked"):
         raise ValueError("a run closes into done | failed | cancelled | blocked")
-    return update_project_run(
+    closed = update_project_run(
         conn,
         run_id,
         status=status,
@@ -4340,6 +4349,35 @@ def close_project_run(
         error=error,
         ended_at=_now(),
     )
+    if closed:
+        row = conn.execute(
+            "SELECT project_id FROM project_runs WHERE id = ?", (run_id,)
+        ).fetchone()
+        if row is not None:
+            mark_correlation_dirty(conn, row["project_id"])
+    return closed
+
+
+def mark_correlation_dirty(conn: sqlite3.Connection, project_id: str) -> None:
+    """Mark a project's goal-correlation edges stale (see correlation_marks)."""
+    if not project_id:
+        return
+    with write_txn(conn):
+        conn.execute(
+            "INSERT INTO correlation_marks (project_id, marked_at) VALUES (?, ?) "
+            "ON CONFLICT (project_id) DO UPDATE SET marked_at = excluded.marked_at",
+            (project_id, _now()),
+        )
+
+
+def drain_correlation_marks(conn: sqlite3.Connection) -> List[str]:
+    """Return and clear marked project ids — the reconcile's work list."""
+    with write_txn(conn):
+        rows = conn.execute(
+            "SELECT project_id FROM correlation_marks ORDER BY marked_at"
+        ).fetchall()
+        conn.execute("DELETE FROM correlation_marks")
+    return [row["project_id"] for row in rows]
 
 
 def link_run_card(

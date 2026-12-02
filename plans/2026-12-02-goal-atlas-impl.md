@@ -54,6 +54,17 @@ provenance pointers, not copied data.
 - Tests: fixture goal + project + runs + ledger rows → assert edges,
   counts, per-agent stats; idempotent re-write.
 
+**Landed** (`hermes_cli/goal_correlations.py`): marks live in
+`correlation_marks` (projects.db) written by `close_project_run`;
+drain happens in the weekly `run_review_pass` step and
+`hermes goal atlas [--all|--goal-id|--dry-run|--explain]`; upsert
+preserves `first_seen_at`, stale observed edges are deleted per kind,
+`suggested` rows untouched. Bonus edge source found: PG-side
+`task_goals ⋈ task_skills ⋈ skills` (same-DB join).
+`tests/hermes_cli/test_goal_correlations_e2e.py` covers collect →
+refresh → idempotency → stale removal → marks drain → C2 negative
+access.
+
 ## PR 2 — Atlas read API + BFF plumbing
 
 **Backend + BFF.** New `hermes_cli/goals_atlas_api.py` router

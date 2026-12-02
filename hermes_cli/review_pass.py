@@ -61,6 +61,8 @@ class ReviewPassResult:
 
     suggestion_name: Optional[str] = None
     conflicts_alerted: int = 0
+    #: Goals whose observed correlation edges were re-derived this pass.
+    correlations_refreshed: int = 0
     digest_title: str = ""
     digest_lines: List[str] = field(default_factory=list)
     digest_notification_id: Optional[str] = None
@@ -134,6 +136,29 @@ async def run_review_pass(
             result.conflicts_alerted = len(ids)
     except Exception as exc:  # noqa: BLE001
         result.note_failure("conflicts", exc)
+
+    # Correlation drain: run-close marks accumulate in the SQLite
+    # ``correlation_marks`` table between passes; refreshing here keeps the
+    # Goal Atlas within one scheduled pass of reality without a second
+    # scheduler entry. Marks drain only after the refresh succeeds.
+    try:
+        from hermes_cli.goal_correlations import (
+            GoalCorrelationStore,
+            marked_goal_ids,
+        )
+
+        corr = GoalCorrelationStore(store)
+        marked = marked_goal_ids(drain=False)
+        if marked:
+            goals = await tree.registry.list_goals(principal, status="active")
+            await corr.initialize()
+            for goal in goals:
+                if str(goal.id) in marked:
+                    await corr.refresh_goal(goal)
+                    result.correlations_refreshed += 1
+            marked_goal_ids(drain=True)
+    except Exception as exc:  # noqa: BLE001
+        result.note_failure("correlations", exc)
 
     try:
         title, lines = await weekly_digest(tree, promotions, principal, now=now)
