@@ -350,8 +350,10 @@ def _drive_reader(account: str):
 async def drive_accounts(principal) -> List[str]:
     """Connected Google accounts the caller may link folders from.
 
-    Admins may use any connected account; anyone else only an account they
-    connected themselves, so nobody reads another person's Drive.
+    Admins may use any connected account; anyone else only an account the
+    owner assigned to them in Settings › Accounts (its mailbox or calendar).
+    That map is owner-written, so a member can't claim an account by naming
+    one of their own credential records after it.
     """
     from hermes_cli.rag_drive import discover_accounts
     from hermes_constants import get_hermes_home
@@ -359,13 +361,14 @@ async def drive_accounts(principal) -> List[str]:
     available = discover_accounts(Path(get_hermes_home()) / DRIVE_CREDENTIALS_SUBPATH)
     if _is_admin(principal):
         return available
-    try:
-        from hermes_cli.account_owners import _google_people
+    from hermes_cli.account_owners import settings_owner
 
-        people = await _google_people("drive")
-    except Exception:  # noqa: BLE001 - no credential store: nobody but admins
-        return []
-    return [a for a in available if people.get(a.lower()) == principal.user_id]
+    def _assigned(account: str) -> bool:
+        return principal.user_id in (
+            settings_owner("email", account), settings_owner("calendar", account)
+        )
+
+    return [a for a in available if await asyncio.to_thread(_assigned, a)]
 
 
 _DRIVE_URL_ID = re.compile(r"/folders/([A-Za-z0-9_-]+)")
