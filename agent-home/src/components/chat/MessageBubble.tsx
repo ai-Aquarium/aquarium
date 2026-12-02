@@ -1,16 +1,14 @@
 "use client";
 
-import { memo, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { createPortal } from "react-dom";
+import { memo, useState, type CSSProperties, type ReactNode } from "react";
 
 import { ChatFile } from "@/components/chat/ChatFile";
 import { ChatMedia } from "@/components/chat/ChatMedia";
 import { DataAnswerFooter } from "@/components/chat/DataAnswerFooter";
 import { OptionCards } from "@/components/chat/OptionCards";
 import { ProjectCard } from "@/components/chat/ProjectCard";
+import { ReplyReader } from "@/components/chat/ReplyReader";
 import { RichText } from "@/components/chat/RichText";
-import { ChevronLeftIcon, ChevronRightIcon, CopyIcon, MaximizeIcon } from "@/components/ui/icons";
-import { handOffMaximized, Maximizable, MaximizeToggle, useMaximizable } from "@/components/ui/Maximizable";
 import { splitDataAnswer } from "@/lib/chat/data-answer";
 import { splitOptionCards } from "@/lib/chat/option-cards";
 import { splitProjectCards } from "@/lib/chat/project-card";
@@ -158,113 +156,6 @@ const ROW_STYLE: CSSProperties = {
   containIntrinsicSize: "auto 120px",
 };
 
-/** Hover/focus-only reply tools (always shown, subtly, on touch screens). */
-const TOOL =
-  "flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--color-muted)] opacity-0 transition-opacity hover:bg-[var(--color-surface-2)] hover:text-[var(--color-fg)] focus-visible:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-60";
-/** Buttons in the maximized reply's toolbar. */
-const READER_BUTTON =
-  "inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-xs text-[var(--color-muted)] hover:text-[var(--color-fg)] disabled:opacity-40 disabled:hover:text-[var(--color-muted)]";
-
-/** Copies the reply's text. */
-function CopyButton({ text, inReader = false }: { text: string; inReader?: boolean }) {
-  const [copied, setCopied] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(
-    () => () => {
-      if (timer.current) clearTimeout(timer.current);
-    },
-    [],
-  );
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(text);
-    } catch {
-      return;
-    }
-    setCopied(true);
-    if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(() => setCopied(false), 1500);
-  };
-  return (
-    <button
-      type="button"
-      data-component="CopyReply"
-      aria-label="Copy reply"
-      title={copied ? "Copied" : "Copy reply"}
-      onClick={copy}
-      className={inReader ? READER_BUTTON : `${TOOL} w-auto px-1.5 text-xs`}
-    >
-      {inReader ? <CopyIcon size={14} /> : null}
-      {copied ? "Copied" : "Copy"}
-    </button>
-  );
-}
-
-/** The agent's other replies in the same thread, nearest first in each direction. */
-function neighbourReply(from: Element | null, step: -1 | 1): HTMLButtonElement | null {
-  const list = from?.parentElement;
-  if (!from || !list) return null;
-  const rows = Array.from(list.querySelectorAll<HTMLElement>(':scope > [data-reply-reader="true"]'));
-  const at = rows.indexOf(from as HTMLElement);
-  const next = at < 0 ? null : rows[at + step];
-  return next?.querySelector<HTMLButtonElement>(':scope [data-action="maximize"][data-reply-toggle]') ?? null;
-}
-
-/** Previous / Next / Copy above a maximized reply (below it on a phone). */
-function ReaderToolbar({ text }: { text: string }) {
-  const { setMaximized } = useMaximizable();
-  const barRef = useRef<HTMLDivElement | null>(null);
-  const [has, setHas] = useState({ prev: false, next: false });
-  const row = () => barRef.current?.closest('[data-reply-reader="true"]') ?? null;
-  useEffect(() => {
-    queueMicrotask(() =>
-      setHas({ prev: neighbourReply(row(), -1) !== null, next: neighbourReply(row(), 1) !== null }),
-    );
-  }, []);
-  const go = (step: -1 | 1) => {
-    const target = neighbourReply(row(), step);
-    if (!target) return;
-    handOffMaximized();
-    setMaximized(false);
-    requestAnimationFrame(() => target.click());
-  };
-  return (
-    <div
-      ref={barRef}
-      data-component="ReplyReaderToolbar"
-      className="mx-auto flex w-full max-w-[760px] shrink-0 items-center gap-2 pb-2 max-sm:order-last max-sm:border-t max-sm:border-[var(--color-border)] max-sm:pt-2 max-sm:pb-0"
-    >
-      <button type="button" disabled={!has.prev} onClick={() => go(-1)} title="Read the agent's previous reply" className={READER_BUTTON}>
-        <ChevronLeftIcon size={14} />
-        Previous reply
-      </button>
-      <button type="button" disabled={!has.next} onClick={() => go(1)} title="Read the agent's next reply" className={READER_BUTTON}>
-        Next reply
-        <ChevronRightIcon size={14} />
-      </button>
-      <span className="flex-1" />
-      {text !== "" ? <CopyButton text={text} inReader /> : null}
-    </div>
-  );
-}
-
-/** Dims the chat behind a maximized reply on wide screens; a click restores. */
-function ReaderScrim({ onClose }: { onClose(): void }) {
-  return createPortal(
-    <div
-      aria-hidden="true"
-      data-component="ReplyReaderScrim"
-      onClick={onClose}
-      className="fixed inset-0 z-[64] hidden bg-black/50 lg:block"
-    />,
-    document.body,
-  );
-}
-
-/** Centred card with a margin on wide screens; full screen on phones and tablets. */
-const READER_FRAME =
-  "lg:inset-x-[max(2rem,calc((100vw-72rem)/2))] lg:inset-y-6 lg:h-auto lg:rounded-2xl lg:border lg:border-t-[3px] lg:border-[var(--color-border)] lg:border-t-[var(--color-accent)] lg:shadow-2xl";
-
 function CompactionDivider() {
   return (
     <div data-component="CompactionDivider" className="flex justify-center">
@@ -299,8 +190,6 @@ export const MessageBubble = memo(function MessageBubble({
   // A maximized panel inside the row must escape it: content-visibility
   // containment would make the row its containing block and clip it.
   const [sqlMaximized, setSqlMaximized] = useState(false);
-  const [readerOpen, setReaderOpen] = useState(false);
-  const maximized = sqlMaximized || readerOpen;
   const isUser = message.role === "user";
   const split = splitCompactionContent(message.content ?? "");
   const data = isUser ? null : splitDataAnswer(split.display);
@@ -370,56 +259,19 @@ export const MessageBubble = memo(function MessageBubble({
   return (
     <>
       {split.hadCompaction ? <CompactionDivider /> : null}
-      {readerOpen ? <ReaderScrim onClose={() => setReaderOpen(false)} /> : null}
-      <Maximizable
-        title="Agent reply"
+      <ReplyReader
         component="MessageBubble"
         data-msg-index={msgIndex}
         data-role={message.role}
-        data-reply-reader="true"
-        style={maximized ? undefined : ROW_STYLE}
-        maximized={readerOpen}
-        onMaximizedChange={setReaderOpen}
-        closeOnBack
-        minimizeLabel="⤡ Restore"
-        minimizeTitle="Back to the chat (Esc)"
-        className="group flex justify-start gap-1"
-        maximizedClassName={READER_FRAME}
-        bodyClassName="w-full"
-      >
-        {({ maximized: open }) =>
-          open ? (
-            <>
-              <ReaderToolbar text={content} />
-              <div
-                data-component="ReplyReaderBody"
-                tabIndex={0}
-                aria-label="Agent reply"
-                className="min-h-0 flex-1 overflow-y-auto"
-              >
-                <div className="mx-auto w-full max-w-[760px] break-words py-2 text-base leading-7 [&_td]:align-top">
-                  {assistantBody(true)}
-                </div>
-              </div>
-            </>
-          ) : (
-            <>
-              <div data-bubble="" className={bubbleClass}>{assistantBody(false)}</div>
-              <div data-component="ReplyTools" className="sticky top-1 flex shrink-0 flex-col items-center gap-0.5 self-start">
-                <MaximizeToggle
-                  data-reply-toggle=""
-                  aria-label="Maximize reply"
-                  title="Maximize this reply to read it (Esc to restore)"
-                  className={TOOL}
-                >
-                  <MaximizeIcon size={14} />
-                </MaximizeToggle>
-                {content !== "" ? <CopyButton text={content} /> : null}
-              </div>
-            </>
-          )
+        text={content}
+        rowStyle={sqlMaximized ? undefined : ROW_STYLE}
+        bubble={
+          <div data-bubble="" className={bubbleClass}>
+            {assistantBody(false)}
+          </div>
         }
-      </Maximizable>
+        body={assistantBody(true)}
+      />
     </>
   );
 });

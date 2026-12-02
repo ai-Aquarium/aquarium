@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, describe, expect, it } from "vitest";
 
 import { MessageBubble } from "@/components/chat/MessageBubble";
+import { ReplyReader } from "@/components/chat/ReplyReader";
 
 afterEach(cleanup);
 
@@ -58,5 +59,40 @@ describe("MessageBubble reply reader", () => {
     });
     expect(screen.getByRole("dialog").textContent).toContain("Second");
     expect(screen.getByRole("dialog").textContent).not.toContain("First");
+  });
+
+  it("a click on the scrim restores without reaching the parent", () => {
+    let parentClicks = 0;
+    render(
+      <div onClick={() => parentClicks++}>
+        <MessageBubble msgIndex={0} message={{ role: "assistant", content: "Answer" }} />
+      </div>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /maximize reply/i }));
+    parentClicks = 0;
+    fireEvent.click(document.querySelector('[data-component="ReplyReaderScrim"]')!);
+    expect(reader()).toBeNull();
+    expect(parentClicks).toBe(0);
+  });
+
+  it("a live reply maximized while streaming hands over to the finished reply", async () => {
+    const view = render(
+      <div>
+        <MessageBubble msgIndex={0} message={{ role: "user", content: "Q" }} />
+        <ReplyReader component="LiveReply" live text="Partial" bubble={<div>Partial</div>} body={<div>Partial</div>} />
+      </div>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /maximize reply/i }));
+    expect(screen.getByRole("dialog").textContent).toContain("Partial");
+    view.rerender(
+      <div>
+        <MessageBubble msgIndex={0} message={{ role: "user", content: "Q" }} />
+        <MessageBubble msgIndex={1} message={{ role: "assistant", content: "Final answer" }} />
+      </div>,
+    );
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    expect(screen.getByRole("dialog").textContent).toContain("Final answer");
   });
 });

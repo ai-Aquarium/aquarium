@@ -79,6 +79,13 @@ export function handOffMaximized() {
   backHandoff = true;
 }
 
+/** The panel meant to take over never opened: drop its Back entry. */
+export function cancelHandOff() {
+  if (!backHandoff) return;
+  backHandoff = false;
+  if (window.history.state?.aquariumMaximized) window.history.back();
+}
+
 /** Scroll offsets of scrolled elements inside `root`, to restore after a layout change. */
 function scrollOffsets(root: HTMLElement | null): Map<HTMLElement, number> {
   const saved = new Map<HTMLElement, number>();
