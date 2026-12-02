@@ -76,27 +76,34 @@ Autonomous-with-review:
 
 ## The UI this mockup explores
 
-One page per goal — the "Goal Atlas". v2 is **graph-first** (per user feedback):
+One page per goal — the "Goal Atlas". v3 (current) is **graph-first and
+tree-scoped**, per user feedback rounds:
 
-1. Header — goal title, score ring, MEASURABLE + eval-source pills.
-2. **Measurements strip** — one score ring (weighted mean of all metrics)
-   plus per-metric rows: raw value vs target, direction (↑ at_least /
-   ↓ at_most), source/cadence, PRIMARY chip, NEEDS TARGET state for
-   unmeasured metrics (`goal_asks` monitor path). Answers "multiple
-   measurements → one rolled-up score, never multiple rings".
-3. **ATLAS correlation graph** — node-edge canvas: goal hub → projects →
-   skills (solid = observed, dashed = suggested, grey = locked/grant);
-   data nodes on a bottom rail; Δ labels on edges. Shows *why* an edge is
-   suggested: goal→skill dashed skips a hop that goal→project→skill
-   observed edges make explicit.
-4. **Goal tree** (graphical) — hierarchical nodes with score chips and a
-   dashed purple ghost "+ suggested sub-goal" under an un-decomposed leaf.
-5. **Needs your decision** — now five suggestion types with TYPE chips:
-   NEW SUB-GOAL / NEW METRIC (purple — structural), LINK PROJECT /
-   BIND PLAYBOOK / ADOPT INPUT (amber — edges). Covers the three gap
-   cases: no goal↔project link, insufficient measurements, no sub-goal
-   breakdown.
-6. "Learned this week" — promoted skills, newly auto-linked data.
+**v3 additions**
+- **Projects bind to sub-goals, not the root** — the graph's left column
+  IS the goal tree (root → children → ghost grandchild, elbow
+  connectors); project/skill/data columns align to the goal row they
+  belong to. Deep trees are handled by a **scope control**: Focus
+  (any goal node) × `node | subtree | full tree`.
+- **Suggestion parity** — every suggestion is one object with an S# id
+  and one color (purple = structural, amber = edge). The same S# badge
+  appears on the graph element and on the decision-list row; clicking
+  the badge or the button performs the same action.
+- **Graph versioning** — every Activate writes a new graph version.
+  Version rail lists v14/v13/v12 with deltas (+edges, Δ, score at that
+  version), `view` opens a read-only snapshot, `Compare v13 ↔ v14`
+  overlays deltas (new edges tagged "NEW in v14"), and restore copies a
+  version forward — history is never rewritten.
+
+**v2 elements retained**
+- Metrics strip: one rolled-up score ring + per-metric rows
+  (raw value/target, ↑/↓ direction, PRIMARY chip, NEEDS TARGET state).
+- Edge legend: solid = observed, dashed = suggested, grey = locked.
+- Decision list with typed suggestion rows: NEW SUB-GOAL / NEW METRIC
+  (purple — structural), LINK PROJECT / BIND PLAYBOOK / ADOPT INPUT
+  (amber — edges), covering the three gap cases: no goal↔project link,
+  insufficient measurements, no sub-goal breakdown.
+- "Learned this week" strip.
 
 ### Metric model grounding (verified in `hermes_cli/goals.py`)
 
@@ -116,9 +123,10 @@ One page per goal — the "Goal Atlas". v2 is **graph-first** (per user feedback
 
 - **Figma** (editable layers, dark agent-home visual language):
   file `E8EJT3ndMEpircPB0z08nR` "Aquarium — Goal Atlas mockup",
-  https://www.figma.com/design/E8EJT3ndMEpircPB0z08nR — v1 list-first
-  (node `2:2`) + v2 graph-first (node `7:2`, 1280×1256) side by side,
-  verified by screenshot.
+  https://www.figma.com/design/E8EJT3ndMEpircPB0z08nR — three iterations
+  stacked vertically: v1 list-first (`2:2`), v2 graph-first (`7:2`),
+  v3 scoped-tree + S# parity + versioning (`9:2`, 1280×1366), all
+  screenshot-verified.
 - **Canva** (AI-generated interpretation): v1 `DAHclCjs-3Q`
   (https://canva.link/w3y6hrfj3tyjty3), v2 graph-first `DAHcl5wGoCY`
   (https://canva.link/zxxil4bepijwha8) — verified via PDF export (first
@@ -149,3 +157,8 @@ One page per goal — the "Goal Atlas". v2 is **graph-first** (per user feedback
 5. Suggestion generators beyond edges: coverage-gap detector (sub-goal with
    no bound projects; goal with no children but unparented tasks; goal with
    <N measurable metrics) → NEW SUB-GOAL / NEW METRIC / LINK PROJECT rows.
+6. **Graph versioning** — `goal_graph_versions(goal_id, version, snapshot,
+   delta, actor, at)`: every Activate writes a version; compare renders
+   delta overlays; restore copies a version forward (append-only, never
+   rewrites). Scope query: focus node × `node|subtree|full tree` for deep
+   trees.

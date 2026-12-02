@@ -10,7 +10,7 @@ Status: **mockup produced, design pending approval** — updated 2026-12-01
 | Phase | Scope | Status |
 |-------|-------|--------|
 | 0 | Concept + autonomy-boundary proposal (3-tier correlation graph) | done — analysis |
-| 0 | UI mockup v1 (list-first) + v2 (graph-first: metrics strip, correlation graph, goal tree, 5 suggestion types): Figma + Canva, both verified | done — awaiting user review |
+| 0 | UI mockup v1 (list-first) + v2 (graph-first) + v3 (scoped goal-tree graph, S# suggestion parity, graph versions): Figma verified; Canva v1/v2 | done — awaiting user review |
 | 1 | `goal_correlations` rollup table + observed-edge writer | not started |
 | 2 | Outcome-attribution scorer + suggested-edge digest | not started |
 | 3 | agent-home Goal Atlas page + needs-you surfacing | not started |
