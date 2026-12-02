@@ -124,7 +124,44 @@ def project_session_ids(project_id: str) -> list[str]:
             "UNION SELECT session_id FROM project_chat_prepares WHERE project_id = ?",
             (project_id, project_id),
         ).fetchall()
-    return sorted({row[0] for row in rows if row[0]})
+    sessions = {row[0] for row in rows if row[0]}
+    return sorted(sessions | _compression_continuations(sessions))
+
+
+def _compression_continuations(session_ids: set[str]) -> set[str]:
+    """Every session continuing one of ``session_ids`` after compression."""
+    if not session_ids:
+        return set()
+    try:
+        from hermes_state import SessionDB
+
+        db = SessionDB(read_only=True)
+    except Exception:
+        return set()
+    found: set[str] = set()
+    try:
+        frontier = set(session_ids)
+        for _ in range(100):
+            if not frontier:
+                break
+            marks = ",".join("?" for _ in frontier)
+            with db._lock:
+                rows = db._conn.execute(
+                    "SELECT child.id FROM sessions parent "
+                    "JOIN sessions child ON child.parent_session_id = parent.id "
+                    f"WHERE parent.id IN ({marks}) AND parent.end_reason = 'compression' "
+                    "AND json_extract(COALESCE(child.model_config, '{}'), '$._branched_from') IS NULL "
+                    "AND json_extract(COALESCE(child.model_config, '{}'), '$._delegate_from') IS NULL "
+                    "AND COALESCE(child.source, '') != 'tool'",
+                    tuple(frontier),
+                ).fetchall()
+            frontier = {row[0] for row in rows} - found - session_ids
+            found |= frontier
+    except Exception:
+        return found
+    finally:
+        db.close()
+    return found
 
 
 def current_session_project(
