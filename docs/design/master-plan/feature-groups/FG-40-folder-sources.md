@@ -1,6 +1,6 @@
 # FG-40 — Folder sources: link a folder to a project or to your own memory
 
-**Wave:** P14 · **Owner agent:** _unassigned_ · **Status:** PLAN — awaiting owner approval (answers from Yan 2026-12-02 in §Owner answers)
+**Wave:** P14 · **Owner agent:** _unassigned_ · **Status:** F1 built; F2–F3 planned (plan approved by Yan 2026-12-02, answers in §Owner answers)
 
 A person links a folder they can already read to a project, or to their own
 memory. From then on the folder's files are kept in memory as documents: new
@@ -66,7 +66,7 @@ sync unchanged. A Drive *folder* source can be added later as one more kind.
 
 ## Design
 
-### The `FolderSource` interface (`hermes_cli/folder_sources.py`)
+### The `FolderSource` interface (`hermes_cli/folder_links.py`: `resolve_root`)
 
 ```python
 class FolderSource(Protocol):
@@ -154,7 +154,7 @@ document per file per link, and two links never overwrite each other.
 
 | Phase | Scope | Depends on |
 |---|---|---|
-| F1 | `folder_sources.py` (network, box), `rag_folder_links`, ingest pass + removed marks, tick, CLI | FG-39 P1b |
+| F1 | `hermes_cli/folder_links.py` (network, box), `rag_folder_links`, ingest pass + removed marks, web-server tick, `hermes memory rag folders` | FG-39 P1b |
 | F2 | Browser-folder source (local copy), ingest after copy commit | F1 |
 | F3 | agent-home: "Link to memory…", project "Linked folders", last result, "Sync now" | F1 |
 

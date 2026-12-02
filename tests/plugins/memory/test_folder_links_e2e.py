@@ -1,0 +1,168 @@
+"""FG-40 F1: folder links kept in memory, against a real pgvector Postgres."""
+
+from __future__ import annotations
+
+import os
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from hermes_cli import folder_links
+from hermes_cli.folder_links import FolderLink, FolderLinkError
+from hermes_cli.project_memory import ProjectScope
+from plugins.memory.supabase_pgvector.rag import RAG_DOCUMENTS_TABLE
+from tests.plugins.memory.test_rag_store_e2e import (  # noqa: F401
+    MEMBER,
+    _fresh,
+    postgres_dsn,
+)
+
+PROJECT = ProjectScope(id="p1", creator_user_id="moe", name="HKIA tender")
+
+
+@pytest.fixture
+def workspace(tmp_path, monkeypatch):
+    from hermes_cli import browse_api
+
+    root = tmp_path / "workspace"
+    (root / "tender" / "sub").mkdir(parents=True)
+    (root / "tender" / "Archive").mkdir()
+    monkeypatch.setattr(browse_api, "workspace_root", lambda _user: root)
+    monkeypatch.setattr(folder_links, "_project_folders", lambda _pid: [])
+    folder = root / "tender"
+    (folder / "brief.md").write_text("# Brief\nThe tender closes on Friday.")
+    (folder / "sub" / "pricing.txt").write_text("Unit price is 42 per metre.")
+    (folder / "Archive" / "old.md").write_text("An old draft.")
+    (folder / ".hidden.md").write_text("hidden")
+    (folder / "scratch.tmp").write_text("temp")
+    (folder / "photo.png").write_bytes(b"\x89PNG")
+    return folder
+
+
+async def _docs(rag, link_id: str) -> dict:
+    conn = await rag._connect()
+    try:
+        rows = await conn.fetch(
+            f"SELECT source_ref, visibility, project_id, source_removed_at "
+            f"FROM {RAG_DOCUMENTS_TABLE} WHERE folder_link_id = $1::uuid",
+            link_id,
+        )
+    finally:
+        await conn.close()
+    return {r["source_ref"].split(":", 1)[1]: r for r in rows}
+
+
+def _touch(path, text: str) -> None:
+    path.write_text(text)
+    later = datetime.now().timestamp() + 5
+    os.utime(path, (later, later))
+
+
+@pytest.mark.asyncio
+async def test_personal_box_folder_adds_changes_marks_and_restores(  # noqa: F811
+    postgres_dsn: str, workspace
+) -> None:
+    rag = await _fresh(postgres_dsn)
+    link = await folder_links.create_link(
+        rag, MEMBER, source_kind="box", source_id=str(workspace), skip_patterns=["*.tmp", "Archive/"]
+    )
+    assert link.label == "tender" and link.project_id is None
+
+    first = await folder_links.sync_link(rag, MEMBER, link)
+    assert (first["added"], first["skipped"], first["complete"]) == (2, 1, True)
+    docs = await _docs(rag, link.id)
+    assert set(docs) == {"brief.md", "sub/pricing.txt"}
+    assert {d["visibility"] for d in docs.values()} == {"private:mia"}
+
+    _touch(workspace / "sub" / "pricing.txt", "Unit price is 45 per metre.")
+    second = await folder_links.sync_link(rag, MEMBER, link)
+    assert (second["changed"], second["unchanged"], second["added"]) == (1, 1, 0)
+
+    brief = (workspace / "brief.md").read_text()
+    (workspace / "brief.md").unlink()
+    third = await folder_links.sync_link(rag, MEMBER, link)
+    assert third["removed"] == 1
+    docs = await _docs(rag, link.id)
+    assert docs["brief.md"]["source_removed_at"] is not None  # kept, marked
+    hits = await rag.search(MEMBER, "tender closes on Friday", top_k=3)
+    assert any("Friday" in h.text for h in hits)
+
+    (workspace / "brief.md").write_text(brief)
+    fourth = await folder_links.sync_link(rag, MEMBER, link)
+    assert fourth["restored"] == 1
+    assert (await _docs(rag, link.id))["brief.md"]["source_removed_at"] is None
+
+
+@pytest.mark.asyncio
+async def test_project_link_files_documents_under_the_project(  # noqa: F811
+    postgres_dsn: str, workspace, monkeypatch
+) -> None:
+    from hermes_cli import project_memory
+
+    rag = await _fresh(postgres_dsn)
+    monkeypatch.setattr(folder_links, "_project_for_link", lambda _p, _ref: PROJECT)
+    monkeypatch.setattr(project_memory, "resolve_project", lambda _ref: PROJECT)
+    link = await folder_links.create_link(
+        rag, MEMBER, source_kind="box", source_id=str(workspace), project_ref="p1"
+    )
+    await folder_links.sync_link(rag, MEMBER, link)
+    docs = await _docs(rag, link.id)
+    assert docs and {d["project_id"] for d in docs.values()} == {"p1"}
+    assert {d["visibility"] for d in docs.values()} == {PROJECT.visibility}
+
+    with pytest.raises(FolderLinkError):
+        await folder_links.create_link(
+            rag, MEMBER, source_kind="box", source_id=str(workspace), project_ref="p1"
+        )
+    await folder_links.unlink(rag, MEMBER, link.id)
+    assert await folder_links.list_links(rag, MEMBER) == []
+    assert await _docs(rag, link.id)  # unlinking keeps the documents
+
+
+@pytest.mark.asyncio
+async def test_a_pass_cut_short_marks_nothing_removed(  # noqa: F811
+    postgres_dsn: str, workspace
+) -> None:
+    rag = await _fresh(postgres_dsn)
+    link = await folder_links.create_link(rag, MEMBER, source_kind="box", source_id=str(workspace))
+    partial = await folder_links.sync_link(rag, MEMBER, link, limit=1)
+    assert partial["complete"] is False and partial["removed"] == 0
+    link = await folder_links.get_link(rag, MEMBER, link.id)
+    assert folder_links.is_due(link, None, datetime.now(timezone.utc))
+
+
+@pytest.mark.asyncio
+async def test_box_folder_outside_the_workspace_is_refused(  # noqa: F811
+    postgres_dsn: str, workspace, tmp_path
+) -> None:
+    rag = await _fresh(postgres_dsn)
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    with pytest.raises(FolderLinkError):
+        await folder_links.create_link(rag, MEMBER, source_kind="box", source_id=str(outside))
+    with pytest.raises(FolderLinkError):
+        await folder_links.create_link(rag, MEMBER, source_kind="ftp", source_id="x")
+
+
+def test_skip_patterns() -> None:
+    skip = folder_links.skipped_by
+    assert skip("a/.git", True, []) and skip("~$draft.docx", False, [])
+    assert skip("Archive", True, ["Archive/"]) and not skip("Archive", False, ["Archive/"])
+    assert skip("x/y.tmp", False, ["*.tmp"]) and skip("x/y.md", False, ["x/*.md"])
+    assert not skip("x/y.md", False, ["*.tmp"])
+
+
+def test_due_rules() -> None:
+    now = datetime.now(timezone.utc)
+    base = dict(
+        id="l", owner_user_id="mia", source_kind="box", source_id="/x", label="x",
+        project_id=None, last_run_at=now - timedelta(hours=1),
+        last_result={"complete": True},
+    )
+    assert not folder_links.is_due(FolderLink(**base), None, now)
+    assert folder_links.is_due(FolderLink(**{**base, "interval_hours": 1}), None, now)
+    assert folder_links.is_due(FolderLink(**base, sync_requested_at=now), None, now)
+    assert folder_links.is_due(FolderLink(**{**base, "last_version": 1.0}), 2.0, now)
+    assert not folder_links.is_due(FolderLink(**{**base, "last_version": 2.0}), 2.0, now)
+    errored = {**base, "last_result": {"complete": False, "error": "unreachable"}}
+    assert not folder_links.is_due(FolderLink(**errored), None, now)
