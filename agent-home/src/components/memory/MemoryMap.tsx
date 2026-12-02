@@ -581,14 +581,24 @@ export function MoveMemoryAction({
   const pick = async () => {
     setState("picking");
     if (projects) return;
+    const found: { id: string; name: string }[] = [];
     try {
-      const res = await doFetch("/api/projects");
-      const data = res.ok ? await res.json() : { items: [] };
-      const items: { id: string; name?: string; slug: string }[] = data?.items ?? [];
-      setProjects(items.map((item) => ({ id: item.id, name: item.name || item.slug })));
+      // Every page of the caller's projects, not only the first.
+      let cursor: string | null = null;
+      for (let page = 0; page < 20; page += 1) {
+        const qs: string = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
+        const res = await doFetch(`/api/projects${qs}`);
+        if (!res.ok) break;
+        const data = await res.json();
+        const items: { id: string; name?: string; slug: string }[] = data?.items ?? [];
+        found.push(...items.map((item) => ({ id: item.id, name: item.name || item.slug })));
+        cursor = data?.next_cursor ?? null;
+        if (!cursor) break;
+      }
     } catch {
-      setProjects([]);
+      // Whatever loaded is still offered.
     }
+    setProjects(found);
   };
 
   const buttonClass =
