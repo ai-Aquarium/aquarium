@@ -2,7 +2,7 @@
 
 A *folder link* joins one folder the linker can read to either one project or
 the linker's own memory. Each pass walks the folder, ingests new and changed
-files as RAG documents (``source_kind='folder'``, ``source_ref='<link>:<path>'``),
+files as RAG documents (``source_kind='folder'``, ``source_ref='<link>:<path or cloud item id>'``),
 and marks documents whose file has gone with ``source_removed_at`` instead of
 deleting them. A file that comes back clears its mark.
 
@@ -662,7 +662,9 @@ async def _drive_entries(principal, link: FolderLink):
         return read
 
     entries = [
-        (rel, _parse_timestamp(f.modified_time), f.size or 0, _reader(rel, f)) for rel, f in listed
+        # Keyed on the Drive id: paths can repeat and shift, the id never does.
+        (rel, f.id, _parse_timestamp(f.modified_time), f.size or 0, _reader(rel, f))
+        for rel, f in listed
     ]
     return entries, complete, ""
 
@@ -761,7 +763,7 @@ async def sync_link(rag, principal, link: FolderLink, *, limit: int = DEFAULT_PA
         entries, walk_complete = [], False
         if root is not None:
             files, walk_complete = await asyncio.to_thread(walk_files, root, link.skip_patterns)
-            entries = [(rel, _mtime(st), st.st_size, _local_reader(root, rel)) for rel, st in files]
+            entries = [(rel, rel, _mtime(st), st.st_size, _local_reader(root, rel)) for rel, st in files]
     if why_not:
         result["error"] = why_not
         await _record(rag, link, None, result)
@@ -778,8 +780,8 @@ async def sync_link(rag, principal, link: FolderLink, *, limit: int = DEFAULT_PA
     seen: List[str] = []
     read = 0
     stopped_early = False
-    for rel, modified, size, read_text in entries:
-        ref = prefix + rel
+    for rel, key, modified, size, read_text in entries:
+        ref = prefix + key
         seen.append(ref)
         doc = known.get(ref)
         if (

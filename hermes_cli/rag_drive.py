@@ -42,7 +42,7 @@ SOURCE_KIND = "gdrive"
 #: Fields worth one request each. ``modifiedTime`` drives the newest-first walk,
 #: ``owners`` and ``webViewLink`` make a citation checkable by a human.
 _FILE_FIELDS = (
-    "nextPageToken,files(id,name,mimeType,modifiedTime,createdTime,size,webViewLink,"
+    "nextPageToken,files(id,name,mimeType,modifiedTime,size,webViewLink,"
     "owners(emailAddress))"
 )
 
@@ -89,7 +89,6 @@ class DriveFile:
     size: Optional[int] = None
     web_view_link: str = ""
     owner_email: str = ""
-    created_time: str = ""
 
     @property
     def exportable(self) -> bool:
@@ -306,7 +305,6 @@ class GoogleDriveReader:
                     modified_time=str(entry.get("modifiedTime", "")),
                     size=int(size) if size is not None else None,
                     web_view_link=str(entry.get("webViewLink", "")),
-                    created_time=str(entry.get("createdTime", "")),
                 )
             page_token = str(payload.get("nextPageToken", ""))
             if not page_token:
@@ -322,35 +320,25 @@ class GoogleDriveReader:
         """
         out: List[tuple] = []
         complete = True
-        pending = [("", "", folder_id)]  # (unique prefix, as-named prefix, id)
+        pending = [("", folder_id)]
         seen = {folder_id}
         while pending:
-            prefix, named_prefix, current = pending.pop()
+            prefix, current = pending.pop()
             try:
                 children = list(self._children(current))
             except DriveError:
                 complete = False
                 continue
-            # Drive allows same-named siblings. The oldest keeps the plain name, so adding
-            # a namesake never renames an existing document; later ones carry their id.
-            first: Dict[str, str] = {}
-            for child in sorted(children, key=lambda c: (c.created_time, c.id)):
-                first.setdefault(child.name, child.id)
             for child in children:
-                name = child.name
-                if first[name] != child.id:
-                    stem, dot, ext = name.rpartition(".")
-                    name = f"{stem} ({child.id}).{ext}" if dot and stem else f"{name} ({child.id})"
-                rel = f"{prefix}{name}"
-                # Skip patterns see the names as the user sees them, not the id-suffixed ones.
-                named = f"{named_prefix}{child.name}"
+                # Paths may repeat (Drive allows same-named siblings); callers key on the id.
+                rel = f"{prefix}{child.name}"
                 if child.mime_type == FOLDER_MIME:
-                    if child.id not in seen and not skip(named, True):
+                    if child.id not in seen and not skip(rel, True):
                         seen.add(child.id)
-                        pending.append((rel + "/", named + "/", child.id))
-                elif not skip(named, False):
+                        pending.append((rel + "/", child.id))
+                elif not skip(rel, False):
                     out.append((rel, child))
-        return sorted(out, key=lambda item: item[0]), complete
+        return sorted(out, key=lambda item: (item[0], item[1].id)), complete
 
     def download(self, file: DriveFile) -> "tuple[bytes, bool]":
         """``(bytes, exported)``: Google-native files export as text, others download."""
