@@ -704,6 +704,7 @@ async def _onedrive_entries(principal, link: FolderLink):
                 elif "file" in child and not skipped_by(rel, False, link.skip_patterns):
                     entries.append((
                         rel,
+                        rel,  # OneDrive names are unique within a folder
                         _parse_timestamp(str(child.get("lastModifiedDateTime") or "")),
                         int(child.get("size") or 0),
                         _onedrive_reader(client, drive_id, str(child.get("id")), rel),
