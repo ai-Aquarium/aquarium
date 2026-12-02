@@ -51,6 +51,7 @@ from .chunking import (
     DEFAULT_TARGET_TOKENS,
     chunk_document,
 )
+from .store import project_first
 
 if TYPE_CHECKING:
     import asyncpg
@@ -515,8 +516,12 @@ class RagStore:
         min_score: float = DEFAULT_MIN_SCORE,
         source_kind: Optional[str] = None,
         connection: Optional["asyncpg.Connection"] = None,
+        project_id: Optional[str] = None,
     ) -> List[RagHit]:
         """Hybrid retrieval over the chunks ``principal`` may read.
+
+        With ``project_id`` (FG-39 P2) the project's own documents rank first
+        and the rest of what the caller may read fills the remaining places.
 
         Two arms, fused by reciprocal rank: cosine similarity for meaning and
         paraphrase (including across languages), and a ``tsquery`` for exact
@@ -548,6 +553,17 @@ class RagStore:
             min_score=min_score,
             source_kind=source_kind,
         )
+        project_sql = None
+        if project_id:
+            project_sql, project_params = self._search_sql(
+                principal,
+                embedding,
+                text,
+                top_k=top_k,
+                min_score=min_score,
+                source_kind=source_kind,
+                project_id=project_id,
+            )
 
         own = connection is None
         conn = connection or await self._connect()
@@ -559,6 +575,13 @@ class RagStore:
                 await bind_elevated_reads(conn, self.role_reads)
                 await self._tune_vector_scan(conn)
                 rows = await conn.fetch(sql, *params)
+                if project_sql is not None:
+                    rows = project_first(
+                        list(await conn.fetch(project_sql, *project_params)),
+                        list(rows),
+                        top_k,
+                        key=lambda row: row["id"],
+                    )
             return [
                 RagHit(
                     chunk_id=str(row["id"]),
@@ -596,6 +619,7 @@ class RagStore:
         top_k: int,
         min_score: float,
         source_kind: Optional[str],
+        project_id: Optional[str] = None,
     ) -> "tuple[str, List[object]]":
         """The hybrid-search statement and its parameters.
 
@@ -626,6 +650,10 @@ class RagStore:
         if source_kind:
             clauses.append(f"d.source_kind = ${next_index}")
             params.append(source_kind)
+            next_index += 1
+        if project_id:
+            clauses.append(f"d.project_id = ${next_index}")
+            params.append(project_id)
             next_index += 1
         predicate = scope_filter(
             principal,

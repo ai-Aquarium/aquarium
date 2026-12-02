@@ -201,3 +201,26 @@ async def test_backfill_files_one_projects_sessions(postgres_dsn: str) -> None: 
     }
     assert await store.backfill_project(TENDER, ["s1"]) == {"memories": 0, "private": 0}
     assert "tender memory elsewhere" not in await _texts(store, BOB)
+
+
+@pytest.mark.asyncio
+async def test_inside_a_project_its_memories_rank_first(postgres_dsn: str) -> None:  # noqa: F811
+    await _reset(postgres_dsn)
+    store = _store(postgres_dsn)
+    await store.initialize()
+    await store.write(ALICE, "tender deadline friday noon", visibility="private")
+    await store.write(ALICE, "tender deadline friday", project=TENDER)
+    await store.write(ALICE, "tender deadline friday afternoon", visibility="private")
+    query = "tender deadline friday noon"
+
+    outside = await store.query(ALICE, query, top_k=2)
+    assert outside[0].text == "tender deadline friday noon"
+
+    inside = await store.query(ALICE, query, top_k=2, project_id="p1")
+    assert [r.text for r in inside] == [
+        "tender deadline friday",
+        "tender deadline friday noon",
+    ]
+    # Ranking never widens the scope: a reader of no project row gets no project row.
+    carol = await store.query(CAROL, query, top_k=5, project_id="p1")
+    assert all(r.project_id is None for r in carol)

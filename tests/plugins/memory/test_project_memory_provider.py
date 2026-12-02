@@ -20,6 +20,7 @@ class _RecordingStore:
 
     def __init__(self) -> None:
         self.writes: list[dict] = []
+        self.queries: list[dict] = []
 
     async def write(self, principal, text, **kwargs):
         self.writes.append(kwargs)
@@ -29,6 +30,7 @@ class _RecordingStore:
         )
 
     async def query(self, principal, query_text, **kwargs):
+        self.queries.append(kwargs)
         return []
 
 
@@ -74,3 +76,27 @@ def test_intent_signals_in_a_project_are_tagged() -> None:
     asyncio.run(LiveMemoryIntentSignals(store).record(ALICE, "draft the bid"))
     assert store.writes[0]["project"] is TENDER and store.writes[0]["visibility"] is None
     assert "project" not in store.writes[1] and store.writes[1]["visibility"] == "private"
+
+
+def test_recall_inside_a_project_ranks_its_memories_first() -> None:
+    provider, store = _provider(TENDER)
+    provider.handle_tool_call("memory_query", {"query": "deadline"})
+    provider._recall_block("when is the tender deadline")
+    personal, personal_store = _provider(None)
+    personal.handle_tool_call("memory_query", {"query": "deadline"})
+    assert [q["project_id"] for q in store.queries] == ["p1", "p1"]
+    assert "project_id" not in personal_store.queries[0]
+
+
+def test_session_switch_re_resolves_the_project(monkeypatch) -> None:
+    import hermes_cli.project_memory as project_memory
+
+    provider, store = _provider(TENDER)
+    signals = LiveMemoryIntentSignals(store, project=TENDER)
+    provider._intent_signals = signals
+    monkeypatch.setattr(project_memory, "resolve_session_project", lambda sid: None)
+    provider.on_session_switch("s2", reset=True)
+    provider.handle_tool_call("memory_query", {"query": "deadline"})
+    provider.handle_tool_call("memory_write", {"content": "a fact"})
+    assert provider._session_id == "s2" and "project_id" not in store.queries[0]
+    assert "project" not in store.writes[0] and signals._project is None

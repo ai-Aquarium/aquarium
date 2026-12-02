@@ -114,7 +114,7 @@ def _format_recall(records: List[MemoryRecord], max_chars: int) -> str:
             label = f"{label}, {record.provenance}"
         line = f"- ({label}) {record.text}"
         if used + len(line) > max_chars:
-            break
+            continue
         lines.append(line)
         used += len(line) + 1
     if not lines:
@@ -278,6 +278,7 @@ class SupabasePgvectorMemoryProvider(MemoryProvider):
         self._rag_settings = dict(RAG_DEFAULTS)
         self._rag: Optional[RagStore] = None
         self._project = None
+        self._intent_signals = None
 
     @property
     def name(self) -> str:
@@ -369,9 +370,12 @@ class SupabasePgvectorMemoryProvider(MemoryProvider):
             registry, change_log = self._run_async(
                 _initialize_stores(store, self._store)
             )
+            self._intent_signals = LiveMemoryIntentSignals(
+                self._store, project=self._project
+            )
             self._task_discovery = TaskDiscoveryEngine.from_config(
                 registry,
-                LiveMemoryIntentSignals(self._store, project=self._project),
+                self._intent_signals,
                 config=config,
                 proposal_sink=self._capture_task_proposal,
                 change_recorder=change_log,
@@ -473,6 +477,7 @@ class SupabasePgvectorMemoryProvider(MemoryProvider):
                     min_score=float(self._recall.get("min_score", 0.35)),
                     record_use=True,
                     session_id=self._session_id or None,
+                    **self._recall_project(),
                 )
             )
         except Exception:
@@ -543,6 +548,7 @@ class SupabasePgvectorMemoryProvider(MemoryProvider):
                 kind=args.get("kind") or None,
                 topic=args.get("topic") or None,
                 session_id=self._session_id or None,
+                **self._recall_project(),
             )
         )
         return json.dumps(
@@ -574,6 +580,25 @@ class SupabasePgvectorMemoryProvider(MemoryProvider):
             ensure_ascii=False,
         )
 
+    def on_session_switch(self, new_session_id: str, **kwargs) -> None:
+        """``/resume``, ``/new``, ``/branch`` or compression: re-resolve the project.
+
+        The resolver already lets only a compression continuation inherit its
+        parent's project, so a branch or a new chat gets its own (or none).
+        """
+        from hermes_cli.project_memory import resolve_session_project
+
+        self._session_id = new_session_id or ""
+        self._project = resolve_session_project(self._session_id or None)
+        signals = getattr(self, "_intent_signals", None)
+        if signals is not None:
+            signals._project = self._project
+
+    def _recall_project(self) -> Dict[str, Any]:
+        """Inside a project, recall ranks its memories first (FG-39 P2)."""
+        project = getattr(self, "_project", None)
+        return {"project_id": project.id} if project is not None else {}
+
     def _write_project(self, args: Dict[str, Any]) -> Dict[str, Any]:
         """The ``project`` a write is filed under (FG-39); empty when personal."""
         if self._project is None:
@@ -601,6 +626,7 @@ class SupabasePgvectorMemoryProvider(MemoryProvider):
                 ),
                 min_score=float(self._rag_settings.get("min_score", 0.35)),
                 source_kind=args.get("source_kind") or None,
+                **self._recall_project(),
             )
         )
         return json.dumps(
