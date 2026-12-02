@@ -239,27 +239,61 @@ function GoalNode({ data }: NodeProps<AtlasRFNode>) {
 /** `resourceNode` — project/skill/data/playbook card with agent chips. */
 function ResourceNode({ data }: NodeProps<AtlasRFNode>) {
   const t = useT("goalAtlas");
+  const removed = data.delta === "removed";
   return (
     <div
       data-component="AtlasResourceNode"
       data-ref={data.label}
       data-kind={data.resourceKind}
       data-source={data.suggested ? "suggested" : "observed"}
+      data-delta={data.delta}
       className={`flex flex-col gap-0.5 rounded-[var(--radius-lg)] border px-2.5 py-2 text-sm ${
-        data.suggested
-          ? "border-dashed border-amber-400/60 bg-[var(--color-surface-2)] text-[var(--color-warn-text)]"
-          : data.locked
-            ? "border-[var(--color-border)] bg-[var(--color-surface-2)] text-[var(--color-muted)]"
-            : "border-[var(--color-border)] bg-[var(--color-surface-2)] text-[var(--color-fg)]"
+        removed
+          ? "border-dashed border-red-400/50 bg-[var(--color-surface-2)]/50 text-[var(--color-muted)] opacity-60"
+          : data.suggested
+            ? "border-dashed border-amber-400/60 bg-[var(--color-surface-2)] text-[var(--color-warn-text)]"
+            : data.locked
+              ? "border-[var(--color-border)] bg-[var(--color-surface-2)] text-[var(--color-muted)]"
+              : data.delta === "added"
+                ? "border-emerald-400/70 bg-[var(--color-surface-2)] text-[var(--color-fg)]"
+                : "border-[var(--color-border)] bg-[var(--color-surface-2)] text-[var(--color-fg)]"
       }`}
     >
       <Handles dir={data.dir} />
       <span className="flex min-w-0 items-center gap-1.5">
-        <span className="min-w-0 flex-1 truncate font-medium [overflow-wrap:anywhere]">
+        <span
+          className={`min-w-0 flex-1 truncate font-medium [overflow-wrap:anywhere] ${
+            removed ? "line-through" : ""
+          }`}
+        >
           {data.label}
         </span>
         <SidBadges sids={data.sids} />
-        {data.newInVersion !== null ? (
+        {data.delta === "added" ? (
+          <span
+            data-component="AtlasDeltaTag"
+            className="shrink-0 rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-300"
+          >
+            {t("panel.deltaNew")}
+          </span>
+        ) : data.delta === "removed" ? (
+          <span
+            data-component="AtlasDeltaTag"
+            className="shrink-0 rounded-full bg-red-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-red-300"
+          >
+            {t("panel.deltaRemoved")}
+          </span>
+        ) : data.delta === "changed" ? (
+          <span
+            data-component="AtlasDeltaTag"
+            title={(data.deltaFields ?? []).join(", ")}
+            className="shrink-0 rounded-full bg-sky-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-sky-300"
+          >
+            {t("panel.deltaChanged", {
+              fields: (data.deltaFields ?? []).join(", "),
+            })}
+          </span>
+        ) : data.newInVersion !== null ? (
           <span className="shrink-0 rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-300">
             {t("panel.newInVersion", { version: data.newInVersion })}
           </span>
@@ -269,6 +303,7 @@ function ResourceNode({ data }: NodeProps<AtlasRFNode>) {
         {data.runCount ? <span>{t("panel.runs", { count: data.runCount })}</span> : null}
         {data.locked ? <span>{t("panel.lockedTag")}</span> : null}
         {data.suggested ? <span>{t("panel.suggestedTag")}</span> : null}
+        {removed ? <span>{t("panel.removedTag")}</span> : null}
       </span>
       <AgentChips agents={data.agents} />
     </div>
@@ -341,6 +376,8 @@ const EDGE_STYLE: Record<FlowEdgeVariant, CSSProperties> = {
   suggested: { stroke: "var(--color-warn)", strokeWidth: 1.5, strokeDasharray: "6 4" },
   attach: { stroke: "var(--color-warn)", strokeWidth: 1.25, strokeDasharray: "4 4" },
   filtered: { stroke: "var(--color-border)", strokeWidth: 1, strokeDasharray: "3 5" },
+  added: { stroke: "#34d399", strokeWidth: 1.75 },
+  removed: { stroke: "#f87171", strokeWidth: 1, strokeDasharray: "3 5", opacity: 0.6 },
 };
 
 function toFlowEdges(edges: FlowEdgeSpec[]): Edge[] {

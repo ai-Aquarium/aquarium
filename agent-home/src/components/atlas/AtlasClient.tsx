@@ -3,14 +3,22 @@
 import { useRouter } from "next/navigation";
 import { useCallback, useMemo, useState } from "react";
 
-import type { GoalAtlasPayload, GoalAtlasTreeNode } from "@/types";
+import type {
+  GoalAtlasPayload,
+  GoalAtlasTreeNode,
+  GoalAtlasVersionDetail,
+} from "@/types";
 
 import { AtlasHero } from "./AtlasHero";
 import {
   atlasUrl,
   DEFAULT_ATLAS_FILTERS,
+  diffEdgeSets,
+  flattenAtlasEdges,
   suggestionsOf,
+  versionsOf,
   type AtlasFilters,
+  type EdgeDelta,
   type FilterKind,
 } from "./atlas-model";
 import { AtlasPanel } from "./AtlasPanel";
@@ -29,6 +37,11 @@ import { GoalHierarchyNav } from "./GoalHierarchyNav";
  * collapsing a row hides its emitted descendants. A node whose children
  * were never emitted (`+N deeper`) opens by focusing it — the refetch
  * returns its own expanded subtree.
+ *
+ * PR7 modes: `view` fetches `GET …/atlas/versions/{v}` and swaps the canvas
+ * to that snapshot read-only (the decision list is suppressed — history
+ * takes no decisions); `⇄` overlays the baseline→live edge delta on the
+ * current canvas. Both are mutually exclusive, local view state.
  */
 export function AtlasClient({
   payload,
@@ -42,8 +55,16 @@ export function AtlasClient({
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const [filters, setFilters] = useState<AtlasFilters>(DEFAULT_ATLAS_FILTERS);
   const [treeMode, setTreeMode] = useState<"tree" | "graph">("tree");
+  const [viewVersion, setViewVersion] = useState<GoalAtlasVersionDetail | null>(
+    null,
+  );
+  const [compare, setCompare] = useState<{
+    base: number;
+    delta: EdgeDelta;
+  } | null>(null);
 
   const suggestions = useMemo(() => suggestionsOf(payload), [payload]);
+  const versions = useMemo(() => versionsOf(payload), [payload]);
   const treeById = useMemo(
     () => new Map<string, GoalAtlasTreeNode>(payload.tree.map((n) => [n.id, n])),
     [payload],
@@ -69,6 +90,95 @@ export function AtlasClient({
     setFilters((prev) => ({ ...prev, [kind]: !prev[kind] }));
   }, []);
 
+  const fetchVersion = useCallback(
+    async (v: number): Promise<GoalAtlasVersionDetail> => {
+      const res = await fetch(
+        `/api/goals/${encodeURIComponent(payload.goal.id)}/atlas/versions/${v}`,
+      );
+      if (!res.ok) {
+        const body: { detail?: unknown } = await res.json().catch(() => ({}));
+        throw new Error(
+          typeof body?.detail === "string" ? body.detail : `HTTP ${res.status}`,
+        );
+      }
+      return (await res.json()) as GoalAtlasVersionDetail;
+    },
+    [payload.goal.id],
+  );
+
+  // view: snapshot rendered read-only; compare: delta overlaid on live.
+  const handleViewVersion = useCallback(
+    async (v: number | null) => {
+      if (v === null) {
+        setViewVersion(null);
+        return;
+      }
+      const detail = await fetchVersion(v);
+      setViewVersion(detail);
+      setCompare(null);
+    },
+    [fetchVersion],
+  );
+
+  // Rail ⇄ vN — "what changed since vN" on the live canvas: the stored
+  // snapshot diffs against the payload's live edges client-side.
+  const handleCompareVersion = useCallback(
+    async (v: number) => {
+      if (compare?.base === v) {
+        setCompare(null);
+        return;
+      }
+      const detail = await fetchVersion(v);
+      setCompare({
+        base: v,
+        delta: diffEdgeSets(
+          flattenAtlasEdges(detail.snapshot.edges),
+          flattenAtlasEdges(payload.edges),
+        ),
+      });
+      setViewVersion(null);
+    },
+    [compare?.base, fetchVersion, payload.edges],
+  );
+
+  // Toolbar ⇄ — the latest version's own stepwise delta (v_latest vs its
+  // predecessor), straight from `delta_json`.
+  const handleToggleCompare = useCallback(async () => {
+    if (compare) {
+      setCompare(null);
+      return;
+    }
+    const latest = versions[0];
+    if (!latest) return;
+    const detail = await fetchVersion(latest.version);
+    setCompare({ base: latest.version, delta: detail.delta });
+    setViewVersion(null);
+  }, [compare, versions, fetchVersion]);
+
+  const handleRestoreVersion = useCallback(
+    async (v: number) => {
+      const res = await fetch(
+        `/api/goals/${encodeURIComponent(payload.goal.id)}/atlas/versions/${v}/restore`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: "{}",
+        },
+      );
+      if (!res.ok) {
+        const body: { detail?: unknown } = await res.json().catch(() => ({}));
+        throw new Error(
+          typeof body?.detail === "string" ? body.detail : `HTTP ${res.status}`,
+        );
+      }
+      // A new "current" exists — refetch the payload so the rail re-numbers.
+      setViewVersion(null);
+      setCompare(null);
+      router.refresh();
+    },
+    [payload.goal.id, router],
+  );
+
   return (
     <div data-component="GoalAtlas" className="flex flex-col gap-4 pb-24 lg:pb-8">
       <AtlasHero payload={payload} suggestions={suggestions} />
@@ -91,15 +201,32 @@ export function AtlasClient({
             suggestions={suggestions}
             onFocus={focus}
             onAgent={setAgent}
+            view={viewVersion}
+            compare={compare}
+            onViewVersion={handleViewVersion}
+            onToggleCompare={handleToggleCompare}
           />
-          <DecisionList
-            goalId={payload.goal.id}
-            suggestions={suggestions}
-            treeById={treeById}
-            onGo={focus}
-          />
+          {/* A recorded snapshot takes no decisions — hidden while viewing. */}
+          {viewVersion === null ? (
+            <DecisionList
+              goalId={payload.goal.id}
+              suggestions={suggestions}
+              treeById={treeById}
+              onGo={focus}
+            />
+          ) : null}
         </div>
-        <AtlasRails payload={payload} suggestions={suggestions} treeById={treeById} onGo={focus} />
+        <AtlasRails
+          payload={payload}
+          suggestions={suggestions}
+          treeById={treeById}
+          onGo={focus}
+          viewing={viewVersion?.version ?? null}
+          comparing={compare?.base ?? null}
+          onView={handleViewVersion}
+          onCompare={handleCompareVersion}
+          onRestore={handleRestoreVersion}
+        />
       </div>
     </div>
   );

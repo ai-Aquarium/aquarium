@@ -66,6 +66,8 @@ import type {
   FileLinkResponse,
   FileSurfacesResponse,
   GoalAtlasPayload,
+  GoalAtlasRestoreResult,
+  GoalAtlasVersionDetail,
   GoalSuggestionActivateInput,
   GoalSuggestionDecision,
   GtsGraphResponse,
@@ -2463,6 +2465,30 @@ export class HermesApiClient {
   ): Promise<GoalSuggestionDecision> {
     return this.request(
       `/api/registry/goals/${encodeURIComponent(goalId)}/atlas/suggestions/${encodeURIComponent(sid)}/decline`,
+      { method: "POST", json: {} },
+    );
+  }
+
+  /** One recorded atlas graph version — full snapshot + delta (PR7 view /
+   * compare modes). 404 when the goal is unreadable or the version is
+   * missing (C2 — same convention as the atlas payload). */
+  async getGoalAtlasVersion(
+    goalId: string,
+    version: number,
+  ): Promise<GoalAtlasVersionDetail> {
+    return this.request(
+      `/api/registry/goals/${encodeURIComponent(goalId)}/atlas/versions/${version}`,
+    );
+  }
+
+  /** Copy a recorded version forward as a NEW version — history is
+   * append-only, never rewritten (PR7). A §8.1 human act upstream. */
+  async restoreGoalAtlasVersion(
+    goalId: string,
+    version: number,
+  ): Promise<GoalAtlasRestoreResult> {
+    return this.request(
+      `/api/registry/goals/${encodeURIComponent(goalId)}/atlas/versions/${version}/restore`,
       { method: "POST", json: {} },
     );
   }

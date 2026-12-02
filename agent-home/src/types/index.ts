@@ -2359,8 +2359,78 @@ export interface GoalAtlasPayload {
   agents: GoalAtlasAgent[];
   /** goal_suggestions rows — PR5 fills this. */
   suggestions: unknown[];
-  /** goal_graph_versions rows — PR7 fills this. */
-  versions: unknown[];
+  /** goal_graph_versions rail summaries, newest-first (PR7). */
+  versions: GoalAtlasVersion[];
+}
+
+/** One GRAPH VERSIONS rail row — a `goal_graph_versions` summary.
+ * `added`/`removed`/`changed` count the row's stepwise delta vs its
+ * predecessor; `score` is the goal's score inside the snapshot (null when
+ * it was unmeasured); `current` marks the newest row. */
+export interface GoalAtlasVersion {
+  version: number;
+  /** The focused-goal scope string (`goal:<id>`). */
+  scope: string;
+  /** The deciding principal (or CLI user) that recorded it. */
+  actor: string;
+  at: string | null;
+  score: number | null;
+  added: number;
+  removed: number;
+  changed: number;
+  restored_from: number | null;
+  current: boolean;
+}
+
+/** The edge-set delta (`delta_json`): keys are correlation `kind` + `ref`.
+ * `restored_from` is present on rows a restore created. */
+export interface GoalAtlasEdgeDelta {
+  added: { kind: string; ref: string }[];
+  removed: { kind: string; ref: string }[];
+  changed: { kind: string; ref: string; field: string; from: unknown; to: unknown }[];
+  restored_from?: number;
+}
+
+/** A version's `snapshot_json` — the same edge set the Atlas payload
+ * renders (grouped the same way) plus goal/metric context for a
+ * read-only view. */
+export interface GoalAtlasVersionSnapshot {
+  goal: {
+    id: string;
+    title: string;
+    score: number | null;
+    primary_metric: string | null;
+  };
+  metrics: {
+    name: string;
+    value: number;
+    target: number | null;
+    unit: string;
+    direction: string;
+    primary: boolean;
+  }[];
+  edges: GoalAtlasPayload["edges"];
+}
+
+/** `GET …/atlas/versions/{v}` — the row's full snapshot + delta. */
+export interface GoalAtlasVersionDetail {
+  goal_id: string;
+  version: number;
+  scope: string;
+  actor: string;
+  at: string | null;
+  snapshot: GoalAtlasVersionSnapshot;
+  delta: GoalAtlasEdgeDelta;
+}
+
+/** `POST …/atlas/versions/{v}/restore` — the appended copy-forward row. */
+export interface GoalAtlasRestoreResult {
+  goal_id: string;
+  version: number;
+  scope: string;
+  actor: string;
+  restored_from: number | null;
+  delta: GoalAtlasEdgeDelta;
 }
 
 /** The outcome of a suggestion decision (PR6 activate/decline POSTs).

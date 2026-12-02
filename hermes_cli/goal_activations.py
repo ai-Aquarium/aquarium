@@ -442,6 +442,31 @@ async def _flip_edge(
     return kind
 
 
+async def _record_graph_version(
+    tree, principal, *, goal, subject: str, conn
+) -> Optional[Dict[str, Any]]:
+    """Append a ``goal_graph_versions`` row for the focused goal — PR7.
+
+    Best-effort only where the table itself is not there to write to (the
+    caller's ``conn`` may be a store that predates PR7): ``record_version``
+    self-initialises on ``UndefinedTableError`` against a real store, so a
+    failure reaching this ``except`` is a store that cannot write versions
+    at all — a version must never roll back a human act whose mechanism
+    already ran.
+    """
+    try:
+        from hermes_cli.goal_graph_versions import GoalGraphVersionStore
+
+        return await GoalGraphVersionStore(tree.registry._store).record_version(
+            tree, principal, goal, actor=subject, connection=conn
+        )
+    except Exception:  # noqa: BLE001 - versioning never blocks the decision
+        logger.warning(
+            "goal_activations: graph version append failed", exc_info=True
+        )
+        return None
+
+
 def _result(row: Dict[str, Any], *, detail: Dict[str, Any]) -> Dict[str, Any]:
     resolved_at = row.get("resolved_at")
     return {
@@ -506,6 +531,15 @@ async def activate(
     edge = await _flip_edge(conn, row, to="observed")
     if edge is not None:
         detail = {**detail, "edge": edge}
+    # PR7: every successful activate appends a graph version of the
+    # focused-goal scope — the edge flip above already changed the graph,
+    # so the version records post-activation state. Declines stay out of
+    # versioning (they only delete a suggested edge).
+    version = await _record_graph_version(
+        tree, principal, goal=goal, subject=subject, conn=conn
+    )
+    if version is not None:
+        detail = {**detail, "version": version["version"]}
     await _resolve(
         conn, goal_id=row["goal_id"], sid=row["sid"], status="active",
         subject=subject,

@@ -247,6 +247,35 @@ class _SuggestionStore:
         return [dict(row, goal_id=goal_id) for row in SUGGESTIONS]
 
 
+#: Rail summaries the ``_VersionStore`` fake hands back — a test pushes rows
+#: here to see them reach the payload, same convention as EDGES/SUGGESTIONS.
+VERSIONS: list = []
+
+
+class _VersionStore:
+    """The read side the Atlas routes consume; restore is a write the
+    decision tests monkeypatch at the class level."""
+
+    def __init__(self, store) -> None:
+        pass
+
+    async def list_versions(
+        self, principal, goal_id, *, connection=None, limit=20
+    ):
+        return [dict(row, goal_id=goal_id) for row in VERSIONS]
+
+    async def get_version(self, principal, goal_id, version, *, connection=None):
+        for row in VERSIONS:
+            if row.get("version") == version:
+                return dict(row, goal_id=goal_id)
+        return None
+
+    async def restore_version(
+        self, tree, principal, goal, *, version, actor, connection=None
+    ):
+        raise AssertionError("restore_version must be stubbed by the test")
+
+
 @pytest.fixture()
 def wired(monkeypatch: pytest.MonkeyPatch) -> _Tree:
     goals = [
@@ -286,6 +315,10 @@ def wired(monkeypatch: pytest.MonkeyPatch) -> _Tree:
     monkeypatch.setattr(
         "hermes_cli.goal_suggestions.GoalSuggestionStore",
         _SuggestionStore,
+    )
+    monkeypatch.setattr(
+        "hermes_cli.goal_graph_versions.GoalGraphVersionStore",
+        _VersionStore,
     )
     return tree
 
@@ -622,3 +655,171 @@ async def test_a_stale_metric_is_reported_by_the_cadence_rule(
     payload = await goals_atlas_api.get_goal_atlas(FOCUS, _Request())
     metrics = {row["name"]: row for row in payload["metrics"]}
     assert metrics["margin"]["state"] == "stale"
+
+
+# ---------------------------------------------------------------------------
+# Graph versions — the rail, the read-only detail route, restore (PR7).
+# ---------------------------------------------------------------------------
+
+
+def _version_summary(version: int, **overrides) -> dict:
+    row = {
+        "version": version,
+        "scope": f"goal:{FOCUS}",
+        "actor": "leo",
+        "at": "2026-12-05T10:00:00+00:00",
+        "score": 58,
+        "added": 2,
+        "removed": 0,
+        "changed": 1,
+        "restored_from": None,
+        "current": version == 2,
+    }
+    row.update(overrides)
+    return row
+
+
+@pytest.mark.asyncio
+async def test_the_version_rail_reaches_the_payload(
+    wired: _Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _bind(monkeypatch, OWNER)
+    VERSIONS.extend([_version_summary(2), _version_summary(1, current=False)])
+    try:
+        payload = await goals_atlas_api.get_goal_atlas(FOCUS, _Request())
+    finally:
+        VERSIONS.clear()
+    assert [v["version"] for v in payload["versions"]] == [2, 1]
+    assert payload["versions"][0]["current"] is True
+    assert payload["versions"][0]["added"] == 2
+    assert payload["versions"][0]["actor"] == "leo"
+
+
+@pytest.mark.asyncio
+async def test_a_version_detail_returns_its_snapshot_and_delta(
+    wired: _Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _bind(monkeypatch, OWNER)
+    VERSIONS.append(
+        _version_summary(
+            1,
+            snapshot={"goal": {"id": FOCUS}, "edges": {"projects": []}},
+            delta={
+                "added": [{"kind": "project", "ref": "supplier-negotiation"}],
+                "removed": [],
+                "changed": [],
+            },
+        )
+    )
+    try:
+        payload = await goals_atlas_api.get_goal_atlas_version(
+            FOCUS, 1, _Request()
+        )
+    finally:
+        VERSIONS.clear()
+    assert payload["version"] == 1
+    assert payload["goal_id"] == FOCUS
+    assert payload["delta"]["added"][0]["ref"] == "supplier-negotiation"
+
+
+@pytest.mark.asyncio
+async def test_an_unknown_version_is_a_404(
+    wired: _Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _bind(monkeypatch, OWNER)
+    with pytest.raises(HTTPException) as excinfo:
+        await goals_atlas_api.get_goal_atlas_version(FOCUS, 9, _Request())
+    assert excinfo.value.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_an_invisible_goals_version_is_a_404(
+    wired: _Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """C2 on the version route: an unreadable goal's history must not leak."""
+    _bind(monkeypatch, MEMBER)
+    private = _goal(
+        "55555555-5555-5555-5555-555555555555",
+        "Mine",
+        owner="leo",
+        visibility="private:leo",
+    )
+    wired.registry._goals[private.id] = private
+    with pytest.raises(HTTPException) as excinfo:
+        await goals_atlas_api.get_goal_atlas_version(private.id, 1, _Request())
+    assert excinfo.value.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_restore_appends_a_new_version_and_audits(
+    wired: _Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _bind(monkeypatch, OWNER)
+    _human(monkeypatch)
+    audits = _no_audit(monkeypatch)
+    seen: dict = {}
+
+    async def _restore(
+        self, tree, principal, goal, *, version, actor, connection=None
+    ):
+        seen.update(version=version, actor=actor, goal_id=str(goal.id))
+        return {
+            "goal_id": str(goal.id),
+            "version": 3,
+            "restored_from": version,
+            "delta": {"added": [], "removed": [], "changed": []},
+        }
+
+    monkeypatch.setattr(_VersionStore, "restore_version", _restore)
+    payload = await goals_atlas_api.restore_goal_atlas_version(
+        FOCUS, 1, _Request()
+    )
+    assert payload["version"] == 3 and payload["restored_from"] == 1
+    assert seen == {"version": 1, "actor": "leo", "goal_id": FOCUS}
+    assert audits and audits[0]["action"] == "goal.version_restore"
+
+
+@pytest.mark.asyncio
+async def test_restore_needs_a_verified_human(
+    wired: _Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _bind(monkeypatch, OWNER)
+
+    async def _refuse(request, act: str) -> str:
+        raise HTTPException(status_code=403, detail=f"{act} is a human act")
+
+    monkeypatch.setattr(goals_atlas_api, "_require_human", _refuse)
+    with pytest.raises(HTTPException) as excinfo:
+        await goals_atlas_api.restore_goal_atlas_version(FOCUS, 1, _Request())
+    assert excinfo.value.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_a_member_cannot_restore_the_owners_goal(
+    wired: _Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Readable ≠ writable on restore too — Mia may view FOCUS's history but
+    not roll it forward."""
+    _bind(monkeypatch, MEMBER)
+    _human(monkeypatch, "mia")
+    with pytest.raises(HTTPException) as excinfo:
+        await goals_atlas_api.restore_goal_atlas_version(FOCUS, 1, _Request())
+    assert excinfo.value.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_restoring_a_missing_version_is_a_404(
+    wired: _Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _bind(monkeypatch, OWNER)
+    _human(monkeypatch)
+
+    async def _missing(
+        self, tree, principal, goal, *, version, actor, connection=None
+    ):
+        raise LookupError(f"graph version {version} does not exist")
+
+    monkeypatch.setattr(_VersionStore, "restore_version", _missing)
+    with pytest.raises(HTTPException) as excinfo:
+        await goals_atlas_api.restore_goal_atlas_version(FOCUS, 9, _Request())
+    assert excinfo.value.status_code == 404

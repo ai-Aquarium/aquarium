@@ -588,3 +588,108 @@ def test_the_write_gate_is_owner_or_role_owner() -> None:
         goal_activations._require_writable(MEMBER, goal)
     with pytest.raises(PermissionError):
         goal_activations._require_writable(VIEWER, goal)
+
+
+# ---------------------------------------------------------------------------
+# Graph versions — every successful activate appends one (PR7); declines and
+# versioning failures stay out of the decision's way.
+# ---------------------------------------------------------------------------
+
+
+def _versions_stub(monkeypatch: pytest.MonkeyPatch, calls: list) -> None:
+    """A ``GoalGraphVersionStore`` that records appends without PG."""
+
+    class _Store:
+        def __init__(self, store) -> None:
+            pass
+
+        async def record_version(
+            self, tree, principal, goal, *, actor, connection=None
+        ):
+            calls.append({"goal_id": str(goal.id), "actor": actor})
+            return {
+                "version": len(calls),
+                "scope": f"goal:{goal.id}",
+                "delta": {"added": [], "removed": [], "changed": []},
+            }
+
+    monkeypatch.setattr(
+        "hermes_cli.goal_graph_versions.GoalGraphVersionStore", _Store
+    )
+
+
+@pytest.mark.asyncio
+async def test_every_successful_activate_appends_a_graph_version(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list = []
+    _versions_stub(monkeypatch, calls)
+    conn = _FakeConn()
+    row = _suggestion(attach_ref="supplier-negotiation")
+    conn.suggestions[(GOAL, "S1")] = dict(row)
+    conn.edges[(GOAL, "project", "supplier-negotiation", "suggested")] = {}
+    tree = _Tree(_Registry([_goal(GOAL, "Sourcing cost")]))
+    pconn = _pconn(tmp_path)
+
+    result = await goal_activations.activate(
+        tree, OWNER, goal=tree.registry._goals[GOAL], row=row,
+        subject="leo", conn=conn, pconn=pconn,
+    )
+
+    assert calls == [{"goal_id": GOAL, "actor": "leo"}]
+    assert result["detail"]["version"] == 1
+    pconn.close()
+
+
+@pytest.mark.asyncio
+async def test_a_versioning_failure_never_blocks_the_decision(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``record_version`` is best-effort on the decision path: a store that
+    cannot write versions must not roll back a human act that already ran."""
+
+    class _Broken:
+        def __init__(self, store) -> None:
+            pass
+
+        async def record_version(self, *args, **kwargs):
+            raise RuntimeError("pg down")
+
+    monkeypatch.setattr(
+        "hermes_cli.goal_graph_versions.GoalGraphVersionStore", _Broken
+    )
+    conn = _FakeConn()
+    goal = _goal(GOAL, "Sourcing cost")
+    row = _suggestion(
+        stype="new_metric", payload={"title": "Give it a target"}
+    )
+    conn.suggestions[(GOAL, "S1")] = dict(row)
+    tree = _Tree(_Registry([goal]))
+
+    result = await goal_activations.activate(
+        tree, OWNER, goal=goal, row=row, subject="leo", conn=conn,
+        overrides={"name": "unit cost", "target": 100},
+    )
+
+    assert result["status"] == "active"
+    assert "version" not in result["detail"]
+
+
+@pytest.mark.asyncio
+async def test_decline_stays_out_of_versioning(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list = []
+    _versions_stub(monkeypatch, calls)
+    conn = _FakeConn()
+    row = _suggestion(attach_ref="supplier-negotiation")
+    conn.suggestions[(GOAL, "S1")] = dict(row)
+    conn.edges[(GOAL, "project", "supplier-negotiation", "suggested")] = {}
+    tree = _Tree(_Registry([_goal(GOAL, "Sourcing cost")]))
+
+    await goal_activations.decline(
+        tree, OWNER, goal=tree.registry._goals[GOAL], row=row,
+        subject="leo", conn=conn,
+    )
+
+    assert calls == []

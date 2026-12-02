@@ -244,6 +244,21 @@ async def _suggestion_rows(tree, principal, goal_id, conn) -> List[Dict[str, Any
         raise
 
 
+async def _version_rows(tree, principal, goal_id, conn) -> List[Dict[str, Any]]:
+    """Version-rail summaries (newest first); ``[]`` while the PR7 table is
+    absent."""
+    from hermes_cli.goal_graph_versions import GoalGraphVersionStore
+
+    try:
+        return await GoalGraphVersionStore(tree.registry._store).list_versions(
+            principal, goal_id, connection=conn
+        )
+    except Exception as exc:  # noqa: BLE001 - narrowed below
+        if type(exc).__name__ == "UndefinedTableError":
+            return []
+        raise
+
+
 async def _pending_counts(tree, goal_ids: List[str], conn) -> Dict[str, int]:
     """Pending suggestion count per goal id, for the tree's amber dots."""
     if not goal_ids:
@@ -306,6 +321,7 @@ async def get_goal_atlas(goal_id: str, request: Request) -> Dict[str, Any]:
         chain = await tree.ladder(principal, goal_id, connection=conn)
         raw_edges = await _correlation_edges(tree, principal, goal_id, conn)
         raw_suggestions = await _suggestion_rows(tree, principal, goal_id, conn)
+        raw_versions = await _version_rows(tree, principal, goal_id, conn)
 
         node_metrics: Dict[str, list] = {goal.id: metrics}
 
@@ -396,8 +412,7 @@ async def get_goal_atlas(goal_id: str, request: Request) -> Dict[str, Any]:
             "edges": grouped,
             "agents": agents,
             "suggestions": [_suggestion_payload(row) for row in raw_suggestions],
-            # TODO(PR7): goal_graph_versions rows.
-            "versions": [],
+            "versions": raw_versions,
         }
     finally:
         await conn.close()
@@ -543,6 +558,82 @@ async def decline_goal_suggestion(
 ) -> Dict[str, Any]:
     """Tombstone one pending suggestion — it will not be suggested again."""
     return await _decide(goal_id, sid, request, action="decline")
+
+
+# ---------------------------------------------------------------------------
+# Graph versions — the read-only snapshot + the append-only restore (PR7)
+# ---------------------------------------------------------------------------
+
+
+@router.get("/{goal_id}/atlas/versions/{version}")
+async def get_goal_atlas_version(
+    goal_id: str, version: int, request: Request
+) -> Dict[str, Any]:
+    """One recorded version — full snapshot + delta — for the view/compare
+    modes. Same C2-404 contract as the atlas payload."""
+    from hermes_cli.goal_graph_versions import GoalGraphVersionStore
+
+    principal = await _resolve_principal(request)
+    tree = _tree()
+    if not await _ready(tree):
+        raise HTTPException(status_code=503, detail="Goal registry is not available")
+    registry = tree.registry
+    conn = await registry._connect()
+    try:
+        goal = await registry.get_goal(principal, goal_id, connection=conn)
+        if goal is None:
+            raise HTTPException(status_code=404, detail="Goal not found")
+        row = await GoalGraphVersionStore(registry._store).get_version(
+            principal, goal_id, version, connection=conn
+        )
+        if row is None:
+            raise HTTPException(status_code=404, detail="Version not found")
+        return row
+    finally:
+        await conn.close()
+
+
+@router.post("/{goal_id}/atlas/versions/{version}/restore")
+async def restore_goal_atlas_version(
+    goal_id: str, version: int, request: Request
+) -> Dict[str, Any]:
+    """Copy version ``version`` forward as a new version — history is
+    append-only, so restore is a human-gated write like a suggestion
+    decision, never a mutation of old rows."""
+    from hermes_cli import goal_activations
+    from hermes_cli.goal_graph_versions import GoalGraphVersionStore
+
+    principal = await _resolve_principal(request, allow_as=False)
+    subject = await _require_human(request, "restoring a goal atlas version")
+    tree = _tree()
+    if not await _ready(tree):
+        raise HTTPException(status_code=503, detail="Goal registry is not available")
+    registry = tree.registry
+    conn = await registry._connect()
+    try:
+        goal = await registry.get_goal(principal, goal_id, connection=conn)
+        if goal is None:
+            raise HTTPException(status_code=404, detail="Goal not found")
+        try:
+            goal_activations._require_writable(principal, goal)
+            result = await GoalGraphVersionStore(registry._store).restore_version(
+                tree, principal, goal,
+                version=version, actor=subject, connection=conn,
+            )
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        await _record_decision(
+            tree, principal, action="goal.version_restore",
+            goal=goal,
+            row={"sid": f"v{version}", "type": "version_restore"},
+            subject=subject,
+            detail=result,
+        )
+        return result
+    finally:
+        await conn.close()
 
 
 __all__ = ["router"]

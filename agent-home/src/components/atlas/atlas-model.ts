@@ -252,12 +252,20 @@ export function filterAtlasEdges(
   return { projects, skills, data, playbooks, total, shown, filteredCount: total - shown };
 }
 
-// ── Graph versions (PR7 shape — payload ships unknown[] until then) ──────────
+// ── Graph versions (PR7) ────────────────────────────────────────────────────
 
 export interface AtlasVersion {
   version: number;
+  scope: string;
+  actor: string;
+  /** Score inside the snapshot — null when the goal was unmeasured then. */
   score: number | null;
   at: string | null;
+  /** Stepwise delta counts vs the row's own predecessor. */
+  added: number;
+  removed: number;
+  changed: number;
+  restoredFrom: number | null;
   current: boolean;
 }
 
@@ -265,12 +273,111 @@ export function asVersion(row: unknown): AtlasVersion | null {
   if (typeof row !== "object" || row === null) return null;
   const r = row as Record<string, unknown>;
   if (typeof r.version !== "number") return null;
+  const count = (v: unknown) => (typeof v === "number" ? v : 0);
   return {
     version: r.version,
+    scope: typeof r.scope === "string" ? r.scope : "",
+    actor: typeof r.actor === "string" ? r.actor : "",
     score: typeof r.score === "number" ? r.score : null,
     at: typeof r.at === "string" ? r.at : null,
+    added: count(r.added),
+    removed: count(r.removed),
+    changed: count(r.changed),
+    restoredFrom: typeof r.restored_from === "number" ? r.restored_from : null,
     current: r.current === true,
   };
+}
+
+/** A version delta — `delta_json`'s shape, and what the ⇄ overlay consumes.
+ * Edges key on `kind`+`ref`; `changed` lists the fields that moved. */
+export interface EdgeDelta {
+  added: { kind: string; ref: string }[];
+  removed: { kind: string; ref: string }[];
+  changed: { kind: string; ref: string; field: string; from: unknown; to: unknown }[];
+}
+
+/** The grouped edge set (payload or snapshot) as one flat list. */
+export function flattenAtlasEdges(
+  edges: GoalAtlasPayload["edges"],
+): GoalAtlasEdge[] {
+  return [
+    ...edges.projects,
+    ...edges.skills,
+    ...edges.data,
+    ...edges.agents,
+    ...(edges.playbooks ?? []),
+  ];
+}
+
+/** The fields a version diff reports — mirrors the backend's `_DELTA_FIELDS`
+ * (`evidence` churns per refresh and is deliberately out). */
+const DELTA_FIELDS = ["edge_source", "run_count", "outcome_stats"] as const;
+
+function sameValue(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) {
+    return false;
+  }
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return (
+      Array.isArray(a) &&
+      Array.isArray(b) &&
+      a.length === b.length &&
+      a.every((v, i) => sameValue(v, b[i]))
+    );
+  }
+  const ka = Object.keys(a as Record<string, unknown>);
+  const kb = Object.keys(b as Record<string, unknown>);
+  return (
+    ka.length === kb.length &&
+    ka.every(
+      (k) =>
+        k in (b as Record<string, unknown>) &&
+        sameValue(
+          (a as Record<string, unknown>)[k],
+          (b as Record<string, unknown>)[k],
+        ),
+    )
+  );
+}
+
+/**
+ * `before` → `after` edge-set diff — the client-side mirror of the backend's
+ * `diff_snapshots`, used to compare a fetched version's snapshot against the
+ * LIVE edge set (the ⇄ "since vN" overlay).
+ */
+export function diffEdgeSets(
+  before: GoalAtlasEdge[],
+  after: GoalAtlasEdge[],
+): EdgeDelta {
+  const key = (e: GoalAtlasEdge) => `${e.kind} ${e.ref}`;
+  const b = new Map(before.map((e) => [key(e), e]));
+  const a = new Map(after.map((e) => [key(e), e]));
+  const added: EdgeDelta["added"] = [];
+  const removed: EdgeDelta["removed"] = [];
+  const changed: EdgeDelta["changed"] = [];
+  for (const [k, e] of [...a.entries()].sort()) {
+    if (!b.has(k)) added.push({ kind: e.kind, ref: e.ref });
+  }
+  for (const [k, e] of [...b.entries()].sort()) {
+    if (!a.has(k)) removed.push({ kind: e.kind, ref: e.ref });
+  }
+  for (const [k, e] of [...a.entries()].sort()) {
+    const old = b.get(k);
+    if (!old) continue;
+    for (const field of DELTA_FIELDS) {
+      if (!sameValue(old[field], e[field])) {
+        changed.push({
+          kind: e.kind,
+          ref: e.ref,
+          field,
+          from: old[field],
+          to: e[field],
+        });
+      }
+    }
+  }
+  return { added, removed, changed };
 }
 
 /** The payload's versions, decoded newest-first. */

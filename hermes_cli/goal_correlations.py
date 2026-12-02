@@ -484,6 +484,26 @@ def marked_goal_ids(*, drain: bool = True) -> Set[str]:
 # ---------------------------------------------------------------------------
 
 
+async def fetch_edges(conn: "Any", goal_id: str) -> List[Dict[str, Any]]:
+    """The goal's raw correlation rows, observed and suggested alike.
+
+    The shared read behind ``list_edges`` and the graph-version snapshot —
+    no visibility check of its own (callers gate on the goal's readability).
+    """
+    rows = await conn.fetch(
+        f"""
+        SELECT goal_id, kind, ref, edge_source,
+               evidence_json, outcome_stats_json, run_count,
+               first_seen_at, last_seen_at
+        FROM {GOAL_CORRELATIONS_TABLE}
+        WHERE goal_id = $1
+        ORDER BY kind, ref
+        """,
+        goal_id,
+    )
+    return [dict(row) for row in rows]
+
+
 class GoalCorrelationStore:
     """Upserts the derived edge set into ``goal_correlations``.
 
@@ -535,18 +555,7 @@ class GoalCorrelationStore:
         own = connection is None
         conn = connection or await self._connect()
         try:
-            rows = await conn.fetch(
-                f"""
-                SELECT goal_id, kind, ref, edge_source,
-                       evidence_json, outcome_stats_json, run_count,
-                       first_seen_at, last_seen_at
-                FROM {GOAL_CORRELATIONS_TABLE}
-                WHERE goal_id = $1
-                ORDER BY kind, ref
-                """,
-                goal_id,
-            )
-            return [dict(row) for row in rows]
+            return await fetch_edges(conn, goal_id)
         finally:
             if own:
                 await conn.close()
@@ -683,5 +692,6 @@ __all__ = [
     "Edge",
     "GoalCorrelationStore",
     "collect_goal_edges",
+    "fetch_edges",
     "marked_goal_ids",
 ]

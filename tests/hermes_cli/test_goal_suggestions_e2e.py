@@ -746,3 +746,111 @@ async def test_list_suggestions_respects_c2(
     rows = await suggestions.list_suggestions(alice, goal.id)
     assert n == len(rows) > 0
     assert await suggestions.list_suggestions(bob, goal.id) == []
+
+
+@pytest.mark.asyncio
+async def test_every_activation_appends_a_graph_version(
+    app_store, local_stores: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR7 e2e: a real activate appends v1 (post-activation snapshot, owner
+    copied, RLS applied); a second append diffs; restore copies v1 forward
+    as v3 without touching history or the live edges."""
+    from hermes_cli import goal_activations
+    from hermes_cli import goal_suggestions as gs
+    from hermes_cli.goal_graph_versions import (
+        GOAL_GRAPH_VERSIONS_TABLE,
+        GoalGraphVersionStore,
+    )
+
+    pconn = _seed_projects_db()
+    monkeypatch.setattr(gs, "make_embed_fn", lambda: None)
+
+    registry = GoalRegistryStore(app_store)
+    await registry.initialize()
+    suggestions = GoalSuggestionStore(app_store)
+    await suggestions.initialize()
+    versions = GoalGraphVersionStore(app_store)
+    await versions.initialize()
+
+    owner = Principal(user_id="root", display="root", role="owner")
+    goal = await registry.create_goal(
+        owner, "Grow revenue", visibility="shared", tier="participant"
+    )
+    tree = SimpleNamespace(registry=registry)
+    await run_suggestion_pass(app_store, [goal], marked=set(), deliver=False)
+    rows = await suggestions.list_suggestions(owner, goal.id)
+    link = next(r for r in rows if r["type"] == "link_project")
+
+    conn = await app_store.connect()
+    try:
+        result = await goal_activations.activate(
+            tree, owner, goal=goal, row=link, subject="root",
+            conn=conn, pconn=pconn,
+        )
+        assert result["detail"]["version"] == 1
+
+        v1 = await versions.get_version(owner, goal.id, 1, connection=conn)
+        assert v1 is not None
+        assert v1["actor"] == "root" and v1["scope"] == f"goal:{goal.id}"
+        # The snapshot is post-activation: the flipped edge reads observed.
+        projects = v1["snapshot"]["edges"]["projects"]
+        assert [(e["ref"], e["edge_source"]) for e in projects] == [
+            (link["attach_ref"], "observed")
+        ]
+        assert v1["snapshot"]["goal"]["id"] == goal.id
+        # The first version diffs against the empty graph — every edge added.
+        assert {e["ref"] for e in v1["delta"]["added"]} >= {link["attach_ref"]}
+        # owner/visibility copied from the goal — the RLS policy's C2 mirror.
+        stored = await conn.fetchrow(
+            f"SELECT owner_user_id, visibility FROM {GOAL_GRAPH_VERSIONS_TABLE}"
+            " WHERE goal_id = $1 AND version = 1",
+            goal.id,
+        )
+        assert stored["owner_user_id"] == "root"
+        assert stored["visibility"] == "shared"
+
+        # A second append — say a refresh picked up a skill edge — diffs
+        # against v1 rather than re-snapshotting blind.
+        await conn.execute(
+            "INSERT INTO goal_correlations "
+            "(goal_id, kind, ref, edge_source, owner_user_id, visibility, "
+            " run_count) VALUES ($1, 'skill', 'negotiation-scripts', "
+            "'observed', 'root', 'shared', 2)",
+            goal.id,
+        )
+        r2 = await versions.record_version(
+            tree, owner, goal, actor="root", connection=conn
+        )
+        assert r2["version"] == 2
+        assert r2["delta"]["added"] == [
+            {"kind": "skill", "ref": "negotiation-scripts"}
+        ]
+
+        rail = await versions.list_versions(owner, goal.id, connection=conn)
+        assert [r["version"] for r in rail] == [2, 1]
+        assert rail[0]["current"] is True and rail[0]["added"] == 1
+
+        # Restore v1: a new row carrying v1's snapshot — history append-only,
+        # live correlations untouched.
+        r3 = await versions.restore_version(
+            tree, owner, goal, version=1, actor="root", connection=conn
+        )
+        assert r3["version"] == 3 and r3["restored_from"] == 1
+        v3 = await versions.get_version(owner, goal.id, 3, connection=conn)
+        assert v3["snapshot"] == v1["snapshot"]
+        assert v3["delta"]["restored_from"] == 1
+        count = await conn.fetchval(
+            f"SELECT COUNT(*) FROM {GOAL_GRAPH_VERSIONS_TABLE}"
+            " WHERE goal_id = $1",
+            goal.id,
+        )
+        assert count == 3
+        live_skill = await conn.fetchval(
+            "SELECT COUNT(*) FROM goal_correlations "
+            "WHERE goal_id = $1 AND kind = 'skill'",
+            goal.id,
+        )
+        assert live_skill == 1  # the restore wrote no edge
+    finally:
+        await conn.close()
+        pconn.close()

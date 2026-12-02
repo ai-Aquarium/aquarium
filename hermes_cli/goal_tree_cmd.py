@@ -497,6 +497,7 @@ def goal_command(args: argparse.Namespace) -> int:
                 all_goals=args.all_goals,
                 dry_run=args.dry_run,
                 explain=args.explain,
+                record_version=args.record_version,
             )
         )
     print(f"Unknown goal action: {action}", file=sys.stderr)
@@ -510,6 +511,7 @@ async def _atlas_refresh(
     all_goals: bool,
     dry_run: bool,
     explain: bool,
+    record_version: bool,
 ) -> int:
     """``hermes goal atlas refresh`` — re-derive observed goal edges."""
     from hermes_cli.goal_correlations import (
@@ -570,6 +572,21 @@ async def _atlas_refresh(
         )
         print(f"{result['goal_id']}: {result['edges']} edges ({counts})")
     print(f"Refreshed {len(results)} of {scope}.")
+    if record_version:
+        from hermes_cli.goal_graph_versions import GoalGraphVersionStore
+
+        versions = GoalGraphVersionStore(tree.registry._store)
+        await versions.initialize()
+        for goal in targets:
+            row = await versions.record_version(
+                tree, principal, goal, actor=principal.user_id
+            )
+            print(
+                f"{goal.id}: recorded graph version v{row['version']} "
+                f"(+{len(row['delta']['added'])} "
+                f"-{len(row['delta']['removed'])} "
+                f"Δ{len(row['delta']['changed'])})"
+            )
     return 0
 
 
@@ -731,6 +748,14 @@ def register_goal_tree_subparser(subparsers: argparse._SubParsersAction) -> None
         "--explain",
         action="store_true",
         help="With --dry-run, print each edge's evidence payload",
+    )
+    atlas.add_argument(
+        "--record-version",
+        action="store_true",
+        help=(
+            "After refreshing, append a goal_graph_versions row per target "
+            "(seeds v1 so compare has a baseline)"
+        ),
     )
 
     parser.set_defaults(func=goal_command)

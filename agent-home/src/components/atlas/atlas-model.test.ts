@@ -8,7 +8,9 @@ import {
   atlasUrl,
   buildTreeRows,
   DEFAULT_ATLAS_FILTERS,
+  diffEdgeSets,
   filterAtlasEdges,
+  flattenAtlasEdges,
   metricTone,
   parentCrumb,
   sidLabel,
@@ -230,10 +232,89 @@ describe("versionsOf / metricTone", () => {
     expect(versionsOf(payload)[0].current).toBe(true);
   });
 
+  it("decodes the PR7 rail fields (actor, at, delta counts, restored_from)", () => {
+    const payload = {
+      versions: [
+        {
+          version: 3,
+          scope: "goal:g",
+          actor: "leo",
+          at: "2026-12-05T10:00:00+00:00",
+          score: 42,
+          added: 1,
+          removed: 2,
+          changed: 3,
+          restored_from: 1,
+          current: true,
+        },
+      ],
+    } as unknown as GoalAtlasPayload;
+    const v = versionsOf(payload)[0];
+    expect(v.actor).toBe("leo");
+    expect(v.at).toBe("2026-12-05T10:00:00+00:00");
+    expect(v.added).toBe(1);
+    expect(v.removed).toBe(2);
+    expect(v.changed).toBe(3);
+    expect(v.restoredFrom).toBe(1);
+  });
+
   it("maps metric states to badge tones", () => {
     expect(metricTone("achieved")).toBe("success");
     expect(metricTone("stale")).toBe("warning");
     expect(metricTone("unmeasured")).toBe("warning");
     expect(metricTone("in_progress")).toBe("muted");
+  });
+});
+
+describe("flattenAtlasEdges / diffEdgeSets", () => {
+  const EDGES: GoalAtlasPayload["edges"] = {
+    projects: [edge({ ref: "a", run_count: 1 })],
+    skills: [edge({ ref: "b", kind: "skill" })],
+    data: [],
+    agents: [edge({ ref: "growth", kind: "agent" })],
+    playbooks: [edge({ ref: "pb#1", kind: "playbook" })],
+  };
+
+  it("flattens every group including playbooks", () => {
+    expect(flattenAtlasEdges(EDGES).map((e) => e.ref).sort()).toEqual(
+      ["a", "b", "growth", "pb#1"].sort(),
+    );
+  });
+
+  it("classifies added/removed/changed on kind+ref", () => {
+    const after = [
+      edge({ ref: "a", run_count: 5 }),
+      edge({ ref: "c", kind: "data" }),
+    ];
+    const delta = diffEdgeSets(
+      [
+        edge({ ref: "a", run_count: 1 }),
+        edge({ ref: "b", kind: "skill" }),
+      ],
+      after,
+    );
+    expect(delta.added).toEqual([{ kind: "data", ref: "c" }]);
+    expect(delta.removed).toEqual([{ kind: "skill", ref: "b" }]);
+    expect(delta.changed).toEqual([
+      { kind: "project", ref: "a", field: "run_count", from: 1, to: 5 },
+    ]);
+  });
+
+  it("deep-compares outcome_stats and skips evidence-only churn", () => {
+    const before = [
+      edge({ ref: "a", outcome_stats: { runs: 1 }, evidence: { cards: 3 } }),
+    ];
+    // evidence moves every refresh — not a diff field.
+    expect(
+      diffEdgeSets(before, [
+        edge({ ref: "a", outcome_stats: { runs: 1 }, evidence: { cards: 9 } }),
+      ]).changed,
+    ).toEqual([]);
+    // … but outcome_stats is one.
+    const moved = diffEdgeSets(before, [
+      edge({ ref: "a", outcome_stats: { runs: 2 }, evidence: { cards: 9 } }),
+    ]);
+    expect(moved.changed[0].field).toBe("outcome_stats");
+    expect(moved.changed[0].from).toEqual({ runs: 1 });
   });
 });

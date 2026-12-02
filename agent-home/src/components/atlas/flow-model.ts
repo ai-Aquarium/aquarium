@@ -12,6 +12,7 @@ import {
   isSuggestedEdge,
   sidLabel,
   type AtlasSuggestion,
+  type EdgeDelta,
   type FilteredEdges,
 } from "./atlas-model";
 
@@ -31,7 +32,13 @@ export type FlowNodeType =
   | "placeholderNode"
   | "columnCaption";
 
-export type FlowEdgeVariant = "observed" | "suggested" | "filtered" | "attach";
+export type FlowEdgeVariant =
+  | "observed"
+  | "suggested"
+  | "filtered"
+  | "attach"
+  | "added"
+  | "removed";
 
 export type FlowDirection = "RIGHT" | "DOWN";
 
@@ -54,6 +61,10 @@ export interface FlowNodeData extends Record<string, unknown> {
   locked: boolean;
   /** PR7 flag — renders the `NEW in vN` tag when the evidence carries it. */
   newInVersion: number | null;
+  /** PR7 compare overlay: `added` → NEW tag, `removed` → strike-through
+   * ghost, `changed` → Δ tag listing `deltaFields`. */
+  delta?: "added" | "removed" | "changed";
+  deltaFields?: string[];
   /** Click target — the goal to re-scope to (null = inert node). */
   goTo: string | null;
   /** Hierarchy mode: this node is the focused goal (VIEWING marker). */
@@ -195,23 +206,49 @@ export function suggestionColumn(
  * "suggested"`, a dashed attach edge for ghost suggestion nodes, and a faint
  * edge for filtered-out placeholders so nothing vanishes silently.
  */
+/** correlation kind → the overlay's column (agent edges have no node —
+ * they live in the rail, so a delta entry for one never lands on canvas). */
+const DELTA_COLUMN: Record<string, ResourceColumn> = {
+  project: "projects",
+  skill: "skills",
+  data: "data",
+  playbook: "playbooks",
+};
+
 export function buildFlowElements({
   goal,
   edges,
   filtered,
   suggestions,
   suggestedOn,
+  delta,
 }: {
   goal: GoalAtlasPayload["goal"];
   edges: GoalAtlasPayload["edges"];
   filtered: FilteredEdges;
   suggestions: AtlasSuggestion[];
   suggestedOn: boolean;
+  /** PR7 ⇄ compare overlay — the baseline→live edge delta to annotate. */
+  delta?: EdgeDelta | null;
 }): FlowSpec {
   const nodes: FlowNodeSpec[] = [];
   const flowEdges: FlowEdgeSpec[] = [];
   const agentMap = agentMapFromEdges(edges.agents ?? []);
   const goalId = "atlas-goal";
+
+  const deltaKey = (kind: string, ref: string) => `${kind} ${ref}`;
+  const deltaAdded = new Set((delta?.added ?? []).map((d) => deltaKey(d.kind, d.ref)));
+  const deltaChanged = new Map<string, string[]>();
+  for (const c of delta?.changed ?? []) {
+    const k = deltaKey(c.kind, c.ref);
+    deltaChanged.set(k, [...(deltaChanged.get(k) ?? []), c.field]);
+  }
+  const deltaRemoved = new Map<ResourceColumn, { kind: string; ref: string }[]>();
+  for (const d of delta?.removed ?? []) {
+    const column = DELTA_COLUMN[d.kind];
+    if (!column) continue;
+    deltaRemoved.set(column, [...(deltaRemoved.get(column) ?? []), d]);
+  }
 
   nodes.push({
     id: goalId,
@@ -273,6 +310,12 @@ export function buildFlowElements({
       const id = `res:${column}:${edge.ref}`;
       const sids = suggestedOn ? (matchedSids.get(edge) ?? []) : [];
       const suggested = isSuggestedEdge(edge);
+      const key = deltaKey(edge.kind, edge.ref);
+      const deltaMark = deltaAdded.has(key)
+        ? ("added" as const)
+        : deltaChanged.has(key)
+          ? ("changed" as const)
+          : undefined;
       nodes.push({
         id,
         type: "resourceNode",
@@ -293,17 +336,52 @@ export function buildFlowElements({
             typeof edge.evidence.new_in_version === "number"
               ? edge.evidence.new_in_version
               : null,
+          delta: deltaMark,
+          deltaFields: deltaMark === "changed" ? deltaChanged.get(key) : undefined,
           goTo: null,
         },
       });
       // The S# rides the edge label only when the edge itself is suggested —
-      // an observed edge merely earns the badge on its node.
+      // an observed edge merely earns the badge on its node. A delta-added
+      // edge paints green over either.
       flowEdges.push({
         id: `e:${goalId}->${id}`,
         source: goalId,
         target: id,
-        variant: suggested ? "suggested" : "observed",
+        variant:
+          deltaMark === "added" ? "added" : suggested ? "suggested" : "observed",
         label: suggested && sids.length ? sids.join(" ") : undefined,
+      });
+    }
+    // ⇄ overlay: edges the baseline had that live lacks — strike-through
+    // ghosts that keep their column slot (mirroring filtered placeholders).
+    for (const gone of deltaRemoved.get(column) ?? []) {
+      const id = `gone:${column}:${gone.ref}`;
+      nodes.push({
+        id,
+        type: "resourceNode",
+        columnIndex: COLUMN_INDEX[column],
+        column,
+        ...SIZE.resource,
+        data: {
+          kind: "resource",
+          column,
+          label: gone.ref,
+          resourceKind: gone.kind as GoalAtlasEdge["kind"],
+          sids: [],
+          agents: [],
+          suggested: false,
+          locked: false,
+          newInVersion: null,
+          delta: "removed",
+          goTo: null,
+        },
+      });
+      flowEdges.push({
+        id: `e:${goalId}->${id}`,
+        source: goalId,
+        target: id,
+        variant: "removed",
       });
     }
     for (const edge of col.filtered) {
