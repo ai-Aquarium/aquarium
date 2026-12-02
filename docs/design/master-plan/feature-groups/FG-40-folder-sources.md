@@ -1,6 +1,6 @@
 # FG-40 — Folder sources: link a folder to a project or to your own memory
 
-**Wave:** P14 · **Owner agent:** _unassigned_ · **Status:** F1–F3 built (plan approved by Yan 2026-12-02, answers in §Owner answers)
+**Wave:** P14 · **Owner agent:** _unassigned_ · **Status:** F1–F4 built (plan approved by Yan 2026-12-02, answers in §Owner answers)
 
 A person links a folder they can already read to a project, or to their own
 memory. From then on the folder's files are kept in memory as documents: new
@@ -143,10 +143,26 @@ document per file per link, and two links never overwrite each other.
 - **Routes:** `GET/POST /api/memory/folder-links`, `PATCH/DELETE /api/memory/folder-links/{id}`,
   `POST /api/memory/folder-links/{id}/sync`.
 
+## F4 — Google Drive folders (built)
+
+Kind `drive`, `source_id` = `<account>:<folder id>` (a folder link is accepted
+and reduced to its id). It reuses the Workspace MCP credential files that
+`ingest-drive` reads (`drive.readonly`), so it needs no new consent.
+
+- **Read access:** admins may use any connected account; anyone else only an
+  account they connected (the credential store's `drive` service owner).
+- **Walk:** `files.list` with `'<id>' in parents`, recursively, skip patterns
+  applied to relative paths. A subfolder that fails to list makes the pass
+  partial, so nothing is marked removed.
+- **Change test:** Drive's `modifiedTime`. Google Docs/Slides/Sheets export as
+  text/CSV; other files download and go through the same extractors as box files.
+- **Schedule:** no copy version, so the link's interval (24 h default) plus
+  Sync now. Whole-account `ingest-drive` is unchanged.
+
 ## Out of scope
 
-- Google Drive folders and OneDrive / SharePoint (new kinds later; OneDrive
-  also needs file-read permission on the Microsoft app).
+- OneDrive / SharePoint (a later kind; it also needs file-read permission on
+  the Microsoft app).
 - Writing back to a folder; any change to how folders are mounted or copied.
 - Image/OCR and spreadsheet extraction.
 

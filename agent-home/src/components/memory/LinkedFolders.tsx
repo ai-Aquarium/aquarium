@@ -9,6 +9,7 @@ const KIND_LABEL: Record<FolderLink["source_kind"], string> = {
   network: "Network folder",
   browser: "Folder on your computer",
   box: "Folder on this box",
+  drive: "Google Drive folder",
 };
 
 /** One line on what a link's last pass did. */
@@ -46,6 +47,7 @@ export function LinkedFolders({
   const [kind, setKind] = useState<FolderLink["source_kind"]>("network");
   const [sourceId, setSourceId] = useState("");
   const [skip, setSkip] = useState("");
+  const [driveAccount, setDriveAccount] = useState("");
   const [error, setError] = useState("");
 
   const fetchLinks = useCallback(async (): Promise<FolderLink[]> => {
@@ -105,7 +107,7 @@ export function LinkedFolders({
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         source_kind: kind,
-        source_id: sourceId,
+        source_id: kind === "drive" ? `${driveAccount}:${sourceId.trim()}` : sourceId,
         ...(projectId ? { project: projectId } : {}),
         skip_patterns: skip.split(",").map((p) => p.trim()).filter(Boolean),
       }),
@@ -205,15 +207,44 @@ export function LinkedFolders({
                 const next = e.target.value as FolderLink["source_kind"];
                 setKind(next);
                 setSourceId(next === "box" ? sources?.workspace ?? "" : "");
+                setDriveAccount(next === "drive" ? sources?.drive?.[0] ?? "" : "");
               }}
               className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2 py-1"
             >
               <option value="network">{KIND_LABEL.network}</option>
               <option value="browser">{KIND_LABEL.browser}</option>
               <option value="box">{KIND_LABEL.box}</option>
+              <option value="drive">{KIND_LABEL.drive}</option>
             </select>
           </label>
-          {kind === "box" ? (
+          {kind === "drive" ? (
+            <>
+              <select
+                aria-label="Google account"
+                data-appmcp-hint="Chooses the connected Google account that can open the folder"
+                value={driveAccount}
+                onChange={(e) => setDriveAccount(e.target.value)}
+                className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2 py-1"
+              >
+                <option value="">
+                  {sources?.drive?.length ? "Choose an account" : "No Google account connected for you"}
+                </option>
+                {(sources?.drive ?? []).map((a) => (
+                  <option key={a} value={a}>
+                    {a}
+                  </option>
+                ))}
+              </select>
+              <input
+                aria-label="Drive folder link"
+                data-appmcp-hint="Link or id of the Google Drive folder to keep in memory"
+                value={sourceId}
+                onChange={(e) => setSourceId(e.target.value)}
+                placeholder="https://drive.google.com/drive/folders/…"
+                className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2 py-1"
+              />
+            </>
+          ) : kind === "box" ? (
             <input
               aria-label="Folder path"
               data-appmcp-hint="Path of the box folder to link, inside your workspace or the project's folders"
@@ -263,7 +294,7 @@ export function LinkedFolders({
             </button>
             <ActionButton
               busyLabel="Linking…"
-              disabled={!sourceId}
+              disabled={!sourceId || (kind === "drive" && !driveAccount)}
               data-appmcp-hint="Links the chosen folder to memory"
               onAction={() => link()}
               className={btn}

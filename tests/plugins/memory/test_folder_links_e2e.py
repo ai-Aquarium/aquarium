@@ -254,3 +254,89 @@ async def test_folder_links_api_links_lists_syncs_and_unlinks(  # noqa: F811
         assert (await c.delete(f"/api/memory/folder-links/{link_id}")).status_code == 200
         assert (await c.get("/api/memory/folder-links")).json()["links"] == []
         assert (await c.delete("/api/memory/folder-links/nope")).status_code == 404
+
+
+class _FakeDrive:
+    """A Drive folder tree in memory: ``{rel path: (modified, text)}``."""
+
+    def __init__(self, files):
+        self.files = files
+
+    def folder(self, folder_id):
+        from hermes_cli.rag_drive import DriveError, DriveFile
+
+        if folder_id != "F1":
+            raise DriveError("not found")
+        return DriveFile(id="F1", name="Tender", mime_type="folder", modified_time="")
+
+    def list_folder(self, folder_id, *, skip):
+        from hermes_cli.rag_drive import DriveFile
+
+        out = []
+        for rel, (modified, _text) in sorted(self.files.items()):
+            parts = rel.split("/")
+            if any(skip("/".join(parts[: i + 1]), True) for i in range(len(parts) - 1)):
+                continue
+            if skip(rel, False):
+                continue
+            out.append((rel, DriveFile(id=rel, name=parts[-1], mime_type="text/plain",
+                                       modified_time=modified, size=10)))
+        return out, True
+
+    def download(self, file):
+        return self.files[file.id][1].encode(), False
+
+
+@pytest.fixture
+def drive(monkeypatch):
+    fake = _FakeDrive({
+        "brief.md": ("2026-12-01T10:00:00Z", "# Brief\nBids close Friday."),
+        "Archive/old.md": ("2026-01-01T10:00:00Z", "old"),
+        "sub/pricing.txt": ("2026-12-01T11:00:00Z", "Unit price 42."),
+    })
+    monkeypatch.setattr(folder_links, "_drive_reader", lambda _account: fake)
+
+    async def _accounts(principal):
+        return ["mia@example.com"] if principal.user_id == MEMBER.user_id else []
+
+    monkeypatch.setattr(folder_links, "drive_accounts", _accounts)
+    return fake
+
+
+@pytest.mark.asyncio
+async def test_drive_folder_adds_changes_and_marks_removed(postgres_dsn: str, drive) -> None:  # noqa: F811
+    rag = await _fresh(postgres_dsn)
+    link = await folder_links.create_link(
+        rag, MEMBER, source_kind="drive",
+        source_id="mia@example.com:https://drive.google.com/drive/folders/F1?usp=sharing",
+        skip_patterns=["Archive/"],
+    )
+    assert (link.source_id, link.label) == ("mia@example.com:F1", "Tender")
+    first = await folder_links.sync_link(rag, MEMBER, link)
+    assert (first["added"], first["complete"]) == (2, True)
+    assert set(await _docs(rag, link.id)) == {"brief.md", "sub/pricing.txt"}
+
+    drive.files["sub/pricing.txt"] = ("2026-12-02T09:00:00Z", "Unit price 45.")
+    del drive.files["brief.md"]
+    second = await folder_links.sync_link(rag, MEMBER, link)
+    assert (second["changed"], second["removed"]) == (1, 1)
+    docs = await _docs(rag, link.id)
+    assert docs["brief.md"]["source_removed_at"] is not None
+
+
+@pytest.mark.asyncio
+async def test_drive_folder_refuses_accounts_and_folders_you_cannot_use(postgres_dsn: str, drive) -> None:  # noqa: F811
+    rag = await _fresh(postgres_dsn)
+    with pytest.raises(FolderLinkError, match="No connected Google account"):
+        await folder_links.create_link(rag, MEMBER, source_kind="drive", source_id="leo@example.com:F1")
+    with pytest.raises(FolderLinkError, match="Can't open"):
+        await folder_links.create_link(rag, MEMBER, source_kind="drive", source_id="mia@example.com:F2")
+    with pytest.raises(FolderLinkError, match="<account>:"):
+        await folder_links.create_link(rag, MEMBER, source_kind="drive", source_id="F1")
+
+
+def test_parse_drive_source_accepts_ids_and_links() -> None:
+    assert folder_links.parse_drive_source("Mia@Example.com:abc_D-1") == ("mia@example.com", "abc_D-1")
+    assert folder_links.parse_drive_source(
+        "m@x.io:https://drive.google.com/drive/u/0/folders/XYZ123"
+    ) == ("m@x.io", "XYZ123")
