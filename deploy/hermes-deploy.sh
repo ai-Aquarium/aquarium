@@ -354,9 +354,15 @@ systemctl daemon-reload
 if [ "${restart_agent_home:-0}" = 1 ]; then
   # Stop before the swap: a server still draining must not load new chunks.
   systemctl stop agent-home
-  rm -rf agent-home/.next-prev
-  [ -d agent-home/.next ] && mv agent-home/.next agent-home/.next-prev
-  mv "$AGENT_HOME_STAGED" agent-home/.next
+  # A revision from before staged builds (REF= rollback) ignores
+  # AGENT_HOME_STAGED_BUILD and built into .next itself: keep that one.
+  if [ -f "$AGENT_HOME_STAGED/BUILD_ID" ]; then
+    rm -rf agent-home/.next-prev
+    [ -d agent-home/.next ] && mv agent-home/.next agent-home/.next-prev
+    mv "$AGENT_HOME_STAGED" agent-home/.next
+  else
+    rm -rf "$AGENT_HOME_STAGED"
+  fi
   systemctl start agent-home
   rm -rf agent-home/.next-prev
 fi
