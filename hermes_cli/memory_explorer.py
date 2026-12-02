@@ -680,8 +680,35 @@ async def _rows_chunks(
 # V2: Projection map
 # ---------------------------------------------------------------------------
 
-def _map_scope_sql(scope: str, column: str, next_index: int) -> tuple[str, list]:
-    """FG-39: which part of the map to draw, as a predicate on ``column``.
+async def _point_project_sql(conn, id_column: str) -> str:
+    """SQL for the project a map point is filed under (FG-39), NULL for none.
+
+    Read from the memory or document row, not the visibility: a project
+    memory kept ``shared`` is still the project's.
+    """
+    from plugins.memory.supabase_pgvector.rag import RAG_CHUNKS_TABLE, RAG_DOCUMENTS_TABLE
+    from plugins.memory.supabase_pgvector.store import MEMORY_TABLE
+
+    memory = f"(SELECT m.project_id FROM {MEMORY_TABLE} m WHERE m.id = {id_column})"
+    documents_filed = await conn.fetchval(
+        "SELECT 1 FROM information_schema.columns c "
+        "WHERE c.table_schema = current_schema() AND c.table_name = $1 "
+        "AND c.column_name = 'project_id' "
+        "AND to_regclass(current_schema() || '.' || $2) IS NOT NULL",
+        RAG_DOCUMENTS_TABLE,
+        RAG_CHUNKS_TABLE,
+    )
+    if not documents_filed:
+        return memory
+    return (
+        f"COALESCE({memory}, (SELECT d.project_id FROM {RAG_CHUNKS_TABLE} c "
+        f"JOIN {RAG_DOCUMENTS_TABLE} d ON d.id = c.document_id "
+        f"WHERE c.id = {id_column}))"
+    )
+
+
+def _map_scope_sql(scope: str, point_project: str, next_index: int) -> tuple[str, list]:
+    """FG-39: which part of the map to draw, as a predicate on ``point_project``.
 
     ``personal`` (the default) leaves project memory off, ``all`` draws every
     point the caller may read, ``project:<id>`` only that project's.
@@ -691,17 +718,14 @@ def _map_scope_sql(scope: str, column: str, next_index: int) -> tuple[str, list]
     if scope == "all":
         return "", []
     if scope.startswith("project:"):
+        project_id = scope[len("project:"):]
         try:
-            tag = project_visibility(scope[len("project:"):])
+            project_visibility(project_id)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail="invalid project scope") from exc
-        return (
-            f"({column} = ${next_index} OR "
-            f"left({column}, length(${next_index + 1})) = ${next_index + 1})",
-            [tag, f"{tag}:"],
-        )
+        return f"{point_project} = ${next_index}", [project_id]
     if scope in ("", "personal"):
-        return f"{column} NOT LIKE 'project:%'", []
+        return f"{point_project} IS NULL", []
     raise HTTPException(status_code=400, detail="scope must be personal, all or project:<id>")
 
 
@@ -801,7 +825,7 @@ async def get_projection(
         if not signals:
             where_sql = f"({where_sql}) AND {_not_signal('p.id', MEMORY_TABLE)}"
         scope_sql, scope_params = _map_scope_sql(
-            scope, "p.visibility", len(where_params) + 1
+            scope, await _point_project_sql(conn, "p.id"), len(where_params) + 1
         )
         if scope_sql:
             where_sql = f"({where_sql}) AND {scope_sql}"
@@ -1022,28 +1046,38 @@ async def get_map_projects(
         if owner_ids:
             params.append(owner_ids)
             where_sql = f"({where_sql}) AND p.owner_user_id = ANY(${len(params)}::text[])"
+        point_project = await _point_project_sql(conn, "p.id")
         async with conn.transaction():
             await bind_principal(conn, principal)
             await bind_elevated_reads(conn, store.role_reads)
             rows = await conn.fetch(
-                f"SELECT split_part(p.visibility, ':', 2) AS project_id, "
-                f"COUNT(*) AS points FROM {PROJECTION_TABLE} p "
-                f"WHERE p.visibility LIKE 'project:%' AND {where_sql} "
-                f"GROUP BY 1 ORDER BY 2 DESC",
+                f"SELECT project_id, COUNT(*) AS points FROM ("
+                f"SELECT {point_project} AS project_id FROM {PROJECTION_TABLE} p "
+                f"WHERE {where_sql}) filed "
+                f"WHERE project_id IS NOT NULL GROUP BY 1 ORDER BY 2 DESC",
                 *params,
             )
     finally:
         await conn.close()
     names: dict[str, str] = {}
     try:
-        from hermes_cli import projects_db
+        from hermes_cli import projects_api, projects_db
 
         if rows and projects_db.projects_db_path().exists():
+            enrolled = await projects_api._enrolled_profiles(principal.user_id)
             with projects_db.connect_closing() as pconn:
-                for row in rows:
-                    project = projects_db.get_project(pconn, row["project_id"])
-                    if project is not None:
-                        names[row["project_id"]] = project.name or project.slug
+                projects = [projects_db.get_project(pconn, row["project_id"]) for row in rows]
+            for project in projects:
+                if project is None:
+                    continue
+                ctx = projects_api._load_ctx_sync(project.slug, principal.user_id)
+                # Only someone who may open the project sees its current name.
+                if ctx is not None and projects_api._can_read(
+                    ctx[0], ctx[1], principal, enrolled, ctx[2]
+                ):
+                    names[project.id] = project.name or project.slug
+                else:
+                    names[project.id] = "A project you can't open"
     except Exception:  # noqa: BLE001 - names are a label, the ids still work
         logger.debug("memory explorer: project names unavailable", exc_info=True)
     return {
@@ -1146,7 +1180,9 @@ async def post_projection_query(request: Request, mode: Optional[str] = None):
                     f"{_not_signal(f'{PROJECTION_TABLE}.id', MEMORY_TABLE)}"
                 )
             scope_sql, scope_params = _map_scope_sql(
-                scope, f"{PROJECTION_TABLE}.visibility", len(where_params) + 1
+                scope,
+                await _point_project_sql(conn, f"{PROJECTION_TABLE}.id"),
+                len(where_params) + 1,
             )
             if scope_sql:
                 where_sql = f"({where_sql}) AND {scope_sql}"
