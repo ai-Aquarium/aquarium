@@ -126,6 +126,7 @@
   "GET /api/incomings/facets": "signed-in",
   "GET /api/incomings/attention-count": "signed-in",
   "GET /api/memory/projection": "signed-in",
+  "GET /api/memory/projects": "signed-in",
   "POST /api/memory/query": "signed-in",
   "GET /api/memory/rows": "signed-in",
   "GET /api/models/options": "signed-in",

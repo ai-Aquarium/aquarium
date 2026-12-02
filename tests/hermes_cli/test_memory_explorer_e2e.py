@@ -971,6 +971,58 @@ class TestV5Sampling:
         )
 
 
+class TestProjectMapScope:
+    """FG-39: the map leaves project memory off by default; a scope picks it."""
+
+    @pytest.mark.asyncio
+    async def test_scope_personal_all_and_one_project(self, postgres_dsn, monkeypatch):
+        from hermes_cli.project_memory import ProjectScope
+
+        await _reset(postgres_dsn)
+        store = _make_store(postgres_dsn)
+        await store.initialize()
+        await _enroll_principals(store)
+        mine = await store.write(OWNER, "owner personal memory", visibility="private")
+        filed = await store.write(
+            OWNER, "owner project memory", project=ProjectScope(id="p1", creator_user_id="root")
+        )
+        # Filed under the project but kept shared (a backfill keeps shared).
+        shared = await store.write(
+            OWNER, "owner shared project note", visibility="shared",
+            project=ProjectScope(id="p1", creator_user_id="root"),
+        )
+        _patch_projection_store(monkeypatch, store)
+        from hermes_cli.memory_projection import fit_projection
+        await fit_projection(store, algorithm="pca", sample_size=20000)
+        _patch_store(monkeypatch, store)
+
+        owner = _make_client(monkeypatch, OWNER)
+
+        def ids(qs: str) -> set[str]:
+            return {p["id"] for p in owner.get(f"/api/memory/explorer/projection{qs}").json()["points"]}
+
+        assert ids("") == {str(mine.id)}
+        assert ids("?scope=project:p1") == {str(filed.id), str(shared.id)}
+        # A fitted point whose row is gone (a re-ingested file) keeps its tag.
+        conn = await store.connect()
+        try:
+            await conn.execute("DELETE FROM memories WHERE id = $1", filed.id)
+        finally:
+            await conn.close()
+        assert ids("") == {str(mine.id)}
+        assert ids("?scope=project:p1") == {str(filed.id), str(shared.id)}
+        assert ids("?scope=all") == {str(mine.id), str(filed.id), str(shared.id)}
+        assert owner.get("/api/memory/explorer/projection?scope=bogus").status_code == 400
+        assert owner.get("/api/memory/explorer/projects").json() == {
+            "projects": [{"id": "p1", "name": "Deleted project", "points": 2}]
+        }
+        placed = owner.post(
+            "/api/memory/explorer/projection/query",
+            json={"text": "owner project memory", "scope": "project:p1"},
+        )
+        assert {n["id"] for n in placed.json()["nearest"]} <= {str(filed.id), str(shared.id)}
+
+
 class TestSignalsFilter:
     """Intent signals stay off the map and its nearest list unless asked for."""
 
