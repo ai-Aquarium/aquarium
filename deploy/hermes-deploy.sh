@@ -54,7 +54,8 @@ cd "$REPO"
 # (gateway, dashboard, the agent's own terminal) plant code that root then
 # runs. Only the agent-home runtime cache and env files (data, read by hermes
 # services, never executed by this script) keep belonging to hermes.
-HERMES_WRITABLE=(agent-home/.next/cache agent-home/agent-home.env app-mcp/app-mcp.env)
+HERMES_WRITABLE=(agent-home/.next/cache agent-home/.next-build/cache agent-home/.next-prev/cache
+                agent-home/agent-home.env app-mcp/app-mcp.env)
 prune=()
 for w in "${HERMES_WRITABLE[@]}"; do prune+=(-path "$REPO/$w" -prune -o); done
 prune+=(\( -name .env -o -name '.env.*' -o -name '*.env' \) -prune -o)
@@ -232,6 +233,16 @@ elif [ ! -d hermes_cli/web_dist/assets ]; then
   (cd web && nice -n 15 npm run build)
 fi
 
+# The running server keeps reading its chunks from .next while the build runs,
+# so building there serves pages mixed from two builds for minutes ("dispatcher
+# .getOwner is not a function"). Build beside it; the swap happens at restart.
+AGENT_HOME_STAGED=agent-home/.next-build
+build_agent_home() {
+  rm -rf "$AGENT_HOME_STAGED"
+  AGENT_HOME_STAGED_BUILD=1 nice -n 15 npm run build --workspace agent-home
+  restart_agent_home=1
+}
+
 # FG-23 A0.2: Rebuild agent-home (the phone PWA) only when its sources
 # changed, or when no build exists. agent-home is an npm *workspace* of the
 # root package.json — install/build from the repo root, NOT from inside
@@ -242,21 +253,18 @@ if [ "$BUILT_FROM" != "$AFTER" ] && \
    git diff --name-only "$BUILT_FROM" "$AFTER" | grep -qE '^(agent-home/|package-lock\.json$)'; then
   echo "== rebuilding agent-home bundle (agent-home/ changed) =="
   npm_ci
-  rm -rf agent-home/.next
-  nice -n 15 npm run build --workspace agent-home
-  restart_agent_home=1
+  build_agent_home
 elif [ ! -f agent-home/.next/BUILD_ID ]; then
   echo "== building agent-home bundle (no build present) =="
   npm_ci
-  rm -rf agent-home/.next
-  nice -n 15 npm run build --workspace agent-home
-  restart_agent_home=1
+  build_agent_home
 fi
 
 # root owns the whole tree (see the check at the top); `next start` only needs
-# to write its cache. The build above starts from an empty .next, so nothing
-# the hermes user put in the old cache is read by a root build.
+# to write its cache. The build above starts from an empty directory, so
+# nothing the hermes user put in the old cache is read by a root build.
 install -d -o hermes -g hermes "$REPO/agent-home/.next/cache"
+[ "${restart_agent_home:-0}" = 1 ] && install -d -o hermes -g hermes "$REPO/$AGENT_HOME_STAGED/cache"
 
 # F16: the agent's shell no longer sees DATABASE_URL / the Supabase service-role
 # key unless security.terminal_database_credentials is true. A profile set up
@@ -344,7 +352,13 @@ systemctl daemon-reload
 # agent-home runs as `hermes` and `next start` writes into .next, so it is
 # restarted *after* its cache dir is handed to hermes above.
 if [ "${restart_agent_home:-0}" = 1 ]; then
-  systemctl restart agent-home
+  # Stop before the swap: a server still draining must not load new chunks.
+  systemctl stop agent-home
+  rm -rf agent-home/.next-prev
+  [ -d agent-home/.next ] && mv agent-home/.next agent-home/.next-prev
+  mv "$AGENT_HOME_STAGED" agent-home/.next
+  systemctl start agent-home
+  rm -rf agent-home/.next-prev
 fi
 for u in $UNITS; do systemctl restart "$u"; done
 sleep 15
