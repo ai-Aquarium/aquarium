@@ -19,6 +19,7 @@ export function ProjectMemoryMap({
 }) {
   const [open, setOpen] = useState(false);
   const [projection, setProjection] = useState<MemoryProjection | null>(null);
+  const [unavailable, setUnavailable] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -29,11 +30,20 @@ export function ProjectMemoryMap({
         const res = await doFetch(
           `/api/memory/projection?scope=${encodeURIComponent(`project:${projectId}`)}`,
         );
-        if (!res.ok) return;
+        if (!res.ok) {
+          if (!cancelled) {
+            setUnavailable(
+              res.status === 403
+                ? "Your role can't open memory maps."
+                : "The memory map couldn't be loaded. Try again later.",
+            );
+          }
+          return;
+        }
         const data: MemoryProjection = await res.json();
         if (!cancelled) setProjection(data);
       } catch {
-        // No map is shown when the memory layer cannot be reached.
+        if (!cancelled) setUnavailable("The memory map couldn't be loaded. Try again later.");
       }
     })();
     return () => {
@@ -52,6 +62,13 @@ export function ProjectMemoryMap({
       >
         Show this project&apos;s memory map
       </button>
+    );
+  }
+  if (unavailable) {
+    return (
+      <p data-component="ProjectMemoryMapUnavailable" className="text-xs text-[var(--color-muted)]">
+        {unavailable}
+      </p>
     );
   }
   if (!projection) return null;
