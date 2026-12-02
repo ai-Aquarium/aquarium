@@ -144,6 +144,7 @@ ALTER TABLE {MEMORY_TABLE} ADD COLUMN IF NOT EXISTS project_deleted_name TEXT;
 CREATE INDEX IF NOT EXISTS {MEMORY_TABLE}_project_idx
     ON {MEMORY_TABLE} (project_id) WHERE project_id IS NOT NULL;
 """
+_PROJECT_COLUMNS_READY: set = set()
 
 
 def _schema_sql(dim: int) -> str:
@@ -447,7 +448,21 @@ class PgvectorMemoryStore:
             decoder=_decode_vector,
             format="binary",
         )
+        await self._ensure_project_columns(connection)
         return connection
+
+    async def _ensure_project_columns(self, connection: "asyncpg.Connection") -> None:
+        """Add the FG-39 columns to a table that predates them, once per process.
+
+        Reads (the explorer, MCP) select ``project_id`` without ever calling
+        :meth:`initialize`, so an upgraded box must not depend on an agent
+        session having run first.
+        """
+        key = (self._store.dsn, self._store.schema)
+        if key in _PROJECT_COLUMNS_READY or not await self._table_exists(connection):
+            return
+        await connection.execute(_PROJECT_COLUMNS_SQL)
+        _PROJECT_COLUMNS_READY.add(key)
 
     async def _connect(self) -> "asyncpg.Connection":
         connection = await self._store.connect()
@@ -739,6 +754,7 @@ class PgvectorMemoryStore:
                 text=clean,
                 embedding=embedding,
                 threshold=float(dedup_threshold),
+                project_id=project.id if project is not None else None,
             )
             if duplicate is not None:
                 return duplicate
@@ -775,6 +791,7 @@ class PgvectorMemoryStore:
         text: str,
         embedding: List[float],
         threshold: float,
+        project_id: Optional[str] = None,
     ) -> Optional[MemoryRecord]:
         """Return the caller's existing near-identical memory, if any.
 
@@ -799,11 +816,13 @@ class PgvectorMemoryStore:
                    source_session, created_at, NULL::float AS score
             FROM {MEMORY_TABLE}
             WHERE owner_user_id = $1 AND visibility = $2 AND text = $3
+              AND project_id IS NOT DISTINCT FROM $4
             LIMIT 1
             """,
             principal.user_id,
             visibility,
             text,
+            project_id,
         )
         if exact is not None:
             return _row_to_record(exact)
@@ -817,6 +836,7 @@ class PgvectorMemoryStore:
             FROM {MEMORY_TABLE}
             WHERE owner_user_id = $1 AND visibility = $2
               AND embedding_model = $3
+              AND project_id IS NOT DISTINCT FROM $5
             ORDER BY embedding <=> $4
             LIMIT 1
             """,
@@ -824,6 +844,7 @@ class PgvectorMemoryStore:
             visibility,
             self.model_id,
             embedding,
+            project_id,
         )
         if near is None:
             return None
