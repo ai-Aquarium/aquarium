@@ -2117,8 +2117,12 @@ async def delete_project_route(request: Request) -> dict[str, Any]:
 
 @router.get("/{slug}/memory-counts")
 async def project_memory_counts_route(request: Request) -> dict[str, Any]:
-    """FG-39: how many memories and documents a delete would keep, marked."""
-    project, _role, _profiles, _principal = await _require_read(request)
+    """FG-39: how many memories and documents a delete would keep, marked.
+
+    Totals cover rows the caller may not read, so only those who may delete
+    the project (lead, creator, admin) see them.
+    """
+    project, _role, _profiles, _principal = await _require_write(request)
     try:
         from hermes_cli.config import load_config
         from hermes_cli.datastore import get_store
