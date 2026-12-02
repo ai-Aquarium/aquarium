@@ -611,7 +611,7 @@ async def sync_link(rag, principal, link: FolderLink, *, limit: int = DEFAULT_PA
     prefix = f"{link.id}:"
     async with _conn(rag) as conn:
         rows = await conn.fetch(
-            "SELECT source_ref, source_modified_at, embedding_model, source_removed_at "
+            "SELECT source_ref, title, source_modified_at, embedding_model, source_removed_at "
             "FROM rag_documents WHERE folder_link_id = $1::uuid",
             link.id,
         )
@@ -627,6 +627,7 @@ async def sync_link(rag, principal, link: FolderLink, *, limit: int = DEFAULT_PA
             doc is not None
             and doc["source_modified_at"] == modified
             and doc["embedding_model"] == rag.model_id
+            and doc["title"] == rel  # a renamed parent folder moves the path, not the mtime
         ):
             result["unchanged"] += 1
             continue
