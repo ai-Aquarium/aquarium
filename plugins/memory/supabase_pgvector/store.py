@@ -759,6 +759,15 @@ class PgvectorMemoryStore:
                 project_id=project.id if project is not None else None,
             )
             if duplicate is not None:
+                if opted_out_project:
+                    # Kept personal again: a later backfill must leave it too.
+                    await conn.execute(
+                        f"UPDATE {MEMORY_TABLE} SET opted_out_project = $2 "
+                        f"WHERE id = $1::uuid AND project_id IS NULL "
+                        f"AND opted_out_project IS NULL",
+                        str(duplicate.id),
+                        opted_out_project,
+                    )
                 return duplicate
             row = await conn.fetchrow(
                 f"""

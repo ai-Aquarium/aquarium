@@ -178,6 +178,15 @@ async def test_backfill_files_one_projects_sessions(postgres_dsn: str) -> None: 
     await store.write(
         ALICE, "tender memory kept personal", source_session="s1", opted_out_project="p1"
     )
+    # Kept personal later, after deduplicating onto an untagged row.
+    await store.write(ALICE, "tender memory said twice", source_session="s1")
+    await store.write(
+        ALICE,
+        "tender memory said twice",
+        source_session="s1",
+        opted_out_project="p1",
+        dedup_threshold=0.9,
+    )
 
     assert await store.backfill_project(TENDER, ["s1"]) == {"memories": 2, "private": 1}
     assert await _texts(store, BOB) == {"tender memory old shared"}
