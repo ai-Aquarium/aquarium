@@ -56,7 +56,7 @@ describe("RunningStripView", () => {
       .getAllByRole("listitem")
       .map((li) => li.querySelector("[data-status]")?.getAttribute("data-status"));
     expect(statuses).toEqual(["waiting", "long", "running", "running"]);
-    expect(screen.getByTestId("running-count").textContent).toBe("4");
+    expect(screen.getByTestId("running-count").textContent).toBe("3");
     expect(screen.getByText("· 1 waiting")).toBeTruthy();
   });
 

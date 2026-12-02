@@ -87,7 +87,7 @@ export function RunningStripView({
             <span aria-hidden className="h-[7px] w-[7px] rounded-full bg-[var(--color-accent)]" />
             {t("running.label")}
             <span data-testid="running-count" className="text-[var(--color-fg)]">
-              {items.length}
+              {items.length - waiting}
             </span>
             {waiting ? (
               <span className="normal-case tracking-normal text-[var(--color-warn-text)]">

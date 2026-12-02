@@ -166,6 +166,29 @@ def _running_cards(principal) -> list[dict]:
     return out
 
 
+def _run_status(pconn, project, run: dict) -> str:
+    """``waiting`` for a ``running`` run that nothing is working on and that
+    is held on a person: a card blocked on them, or a checkpoint awaiting
+    their review. The row itself stays ``running`` while it is held, so the
+    bar would otherwise count it as live work forever."""
+    if run["status"] != "running":
+        return run["status"]
+    from hermes_cli import kanban_db, projects_run
+
+    try:
+        with kanban_db.connect_closing(board=project.board_slug or None) as bconn:
+            cards = projects_run.run_cards_brief(pconn, bconn, run)
+            if not cards or any(c["status"] in ("running", "ready") for c in cards):
+                return "running"
+            if projects_run.run_human_waits(bconn, [c["task_id"] for c in cards]):
+                return "waiting"
+            if projects_run.checkpoint_wait_info(pconn, project, run, cards):
+                return "waiting"
+    except Exception:
+        logger.debug("activity: run %s hold check failed", run.get("id"), exc_info=True)
+    return "running"
+
+
 def project_items(principal, enrolled: Iterable[str]) -> list[dict]:
     """Running/waiting project runs and running cards in projects the
     caller can read. Only projects that actually have live work are loaded
@@ -195,18 +218,19 @@ def project_items(principal, enrolled: Iterable[str]) -> list[dict]:
             if _can_read(project, role, principal, enrolled_set, profiles):
                 readable[project.id] = project
 
-    out: list[dict] = []
-    for run in runs:
-        project = readable.get(run["project_id"])
-        if project is None:
-            continue
-        out.append(
-            _item(
-                "project_run", run["id"], f"{project.name} · run {run['run_no']}",
-                run["started_at"], _project_href(project.slug, "runs", run["run_no"]),
-                run.get("profile"), run["status"], project.owner_user_id,
+        out: list[dict] = []
+        for run in runs:
+            project = readable.get(run["project_id"])
+            if project is None:
+                continue
+            out.append(
+                _item(
+                    "project_run", run["id"], f"{project.name} · run {run['run_no']}",
+                    run["started_at"], _project_href(project.slug, "runs", run["run_no"]),
+                    run.get("profile"), _run_status(conn, project, run),
+                    project.owner_user_id,
+                )
             )
-        )
     for card in cards:
         project = readable.get(card["project_id"])
         # A card counts only on its project's own board.

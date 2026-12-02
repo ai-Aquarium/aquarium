@@ -61,7 +61,7 @@ export function MobileActivityStrip({
               className={anyLong ? "text-[var(--color-warn)]" : "text-[var(--color-accent)]"}
             />
             <span data-testid="activity-count" className="shrink-0 text-[var(--color-fg)]">
-              {items.length} working
+              {items.length - waiting} working
               {waiting ? <span className="text-[var(--color-warn-text)]"> · {waiting} waiting</span> : null}
             </span>
             <span aria-hidden className="text-[var(--color-muted)]">

@@ -54,7 +54,7 @@ describe("TopBarView", () => {
 
   it("renders the mobile activity strip and attention banner below the bar", () => {
     render(<TopBarView status={mockStatus()} activity={mockActivity()} needsYou={needsYou} />);
-    expect(screen.getByTestId("activity-count").textContent).toContain("4 working");
+    expect(screen.getByTestId("activity-count").textContent).toContain("3 working · 1 waiting");
     expect(document.querySelector('[data-component="AttentionBanner"][data-blocking]')).toBeTruthy();
   });
 
@@ -121,8 +121,8 @@ describe("TopBar", () => {
       "3 need you",
     );
     expect(await screen.findByText("23%")).toBeTruthy();
-    expect((await screen.findByTestId("activity-count")).textContent).toContain("4 working");
-    expect((await screen.findByTestId("running-count")).textContent).toBe("4");
+    expect((await screen.findByTestId("activity-count")).textContent).toContain("3 working · 1 waiting");
+    expect((await screen.findByTestId("running-count")).textContent).toBe("3");
     expect(screen.getAllByTestId("scheduled-count").map((n) => n.textContent)).toEqual(["6", "6"]);
     const urls = fetchSpy.mock.calls.map((c) => String(c[0]));
     expect(urls.filter((u) => u.startsWith("/api/status/summary"))).toHaveLength(1);
