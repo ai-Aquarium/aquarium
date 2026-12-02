@@ -175,6 +175,9 @@ async def test_backfill_files_one_projects_sessions(postgres_dsn: str) -> None: 
     await store.write(ALICE, "tender memory old private", source_session="s1")
     await store.write(ALICE, "tender memory old shared", source_session="s1", visibility="shared")
     await store.write(ALICE, "tender memory elsewhere", source_session="s2")
+    await store.write(
+        ALICE, "tender memory kept personal", source_session="s1", opted_out_project="p1"
+    )
 
     assert await store.backfill_project(TENDER, ["s1"]) == {"memories": 2, "private": 1}
     assert await _texts(store, BOB) == {"tender memory old shared"}

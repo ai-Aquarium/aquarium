@@ -141,6 +141,7 @@ ALTER TABLE {MEMORY_TABLE}
 _PROJECT_COLUMNS_SQL = f"""
 ALTER TABLE {MEMORY_TABLE} ADD COLUMN IF NOT EXISTS project_id TEXT;
 ALTER TABLE {MEMORY_TABLE} ADD COLUMN IF NOT EXISTS project_deleted_name TEXT;
+ALTER TABLE {MEMORY_TABLE} ADD COLUMN IF NOT EXISTS opted_out_project TEXT;
 CREATE INDEX IF NOT EXISTS {MEMORY_TABLE}_project_idx
     ON {MEMORY_TABLE} (project_id) WHERE project_id IS NOT NULL;
 """
@@ -716,6 +717,7 @@ class PgvectorMemoryStore:
         dedup_threshold: float = 0.0,
         connection: Optional["asyncpg.Connection"] = None,
         project: Optional["ProjectScope"] = None,
+        opted_out_project: Optional[str] = None,
     ) -> MemoryRecord:
         """Persist one memory row owned by ``principal`` and return it.
 
@@ -762,8 +764,9 @@ class PgvectorMemoryStore:
                 f"""
                 INSERT INTO {MEMORY_TABLE}
                     (owner_user_id, visibility, kind, text, embedding,
-                     embedding_model, topic, source_session, project_id)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+                     embedding_model, topic, source_session, project_id,
+                     opted_out_project)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
                 RETURNING id, owner_user_id, visibility, kind, text, topic,
                           source_session, created_at, project_id
                 """,
@@ -776,6 +779,7 @@ class PgvectorMemoryStore:
                 topic,
                 source_session,
                 project.id if project is not None else None,
+                opted_out_project,
             )
             return _row_to_record(row)
         finally:
@@ -907,7 +911,11 @@ class PgvectorMemoryStore:
             if not session_ids or not await self._table_exists(conn):
                 return {"memories": 0, "private": 0}
             await conn.execute(_PROJECT_COLUMNS_SQL)
-            where = "project_id IS NULL AND source_session = ANY($1::text[])"
+            # A memory the writer kept personal inside the project stays so.
+            where = (
+                "project_id IS NULL AND opted_out_project IS NULL "
+                "AND source_session = ANY($1::text[])"
+            )
             counts = await conn.fetchrow(
                 f"SELECT COUNT(*) AS n, "
                 f"COUNT(*) FILTER (WHERE visibility LIKE 'private:%') AS private_n "
