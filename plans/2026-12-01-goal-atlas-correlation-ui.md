@@ -217,6 +217,24 @@ Same Canva design updated in place (v5 render hidden, v6 render
    target in the `at` column (`at Payment terms`, `at Revenue · L1`,
    `at Revenue metrics`, `at supplier-negotiation`).
 
+### v7 spec — one goal at a time
+
+User correction on the correlation-graph scope (2026-12-02): **the graph
+shows exactly ONE goal node** — the one selected in the tree navigator —
+fanning out to its working set. No parent column, no sub-goal column.
+
+- Columns: `FOCUSED GOAL → PROJECTS → SKILLS → DATA` (4 cols, wider
+  nodes). The focused goal node is the only goal rendered; its edges
+  fan out to bound projects, projects to skills used, skills to data.
+- Hierarchy traversal is 100% the tree navigator's job (click row →
+  re-scope) plus breadcrumb / `↑ parent` / suggestion `GO ▸` jump.
+  Graph legend: `switch goals via the tree ←`.
+- Suggested *sub-goals* (S1) therefore attach visually in the TREE only
+  (ghost row under parent); suggested *project/skill/data* attachments
+  attach in the graph (`supplier-negotiation` dashed + `suggested edge
+  — attaches to focus ←`, S3).
+- Same Canva design updated in place (v6 hidden, `MAHcmKla-ok` on top).
+
 ## Implementation notes / gotchas found
 
 - `use_figma`: `primaryAxisSizingMode` accepts only `FIXED|AUTO` (not `FILL`);
