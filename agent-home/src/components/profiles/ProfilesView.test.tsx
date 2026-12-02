@@ -250,6 +250,36 @@ describe("ProfilesView", () => {
     ).toBe("/profiles/suggestions");
   });
 
+  it("labels the 30-day numbers with the dates they cover", async () => {
+    const year = new Date().getFullYear();
+    const end = new Date(year, 6, 31, 11, 43);
+    const start = new Date(end.getTime() - 30 * 86_400_000);
+    statsReply = () => reply({ ...STATS, generated_at: end.getTime() / 1000 });
+    render(
+      <ProfilesView initialProfiles={PROFILES} providers={[]} error={null} />,
+    );
+    const day = { month: "short", day: "numeric" } as const;
+    const time = { ...day, hour: "2-digit", minute: "2-digit" } as const;
+    const dates = `${start.toLocaleDateString(undefined, day)} – ${end.toLocaleDateString(undefined, day)}`;
+    const summary = document.querySelector(
+      '[data-component="ProfilesSummary"]',
+    )!;
+    await waitFor(() =>
+      expect(summary.textContent).toContain(`tokens · ${dates}`),
+    );
+    expect(summary.textContent).toContain(`projects done · ${dates}`);
+    expect(summary.textContent).toContain(`model cost · ${dates}`);
+    expect(summary.textContent).not.toContain("30 days");
+    const from = start.toLocaleString(undefined, time);
+    const to = end.toLocaleString(undefined, time);
+    expect(document.body.textContent).toContain(
+      `Numbers cover ${from} – ${to} (the last 30 days)`,
+    );
+    expect(
+      screen.getAllByRole("button", { name: /What is Tokens · 30d\?/ }).length,
+    ).toBeGreaterThan(0);
+  });
+
   it("shows skeletons while stats load and an error with retry when they fail", async () => {
     let fail!: () => void;
     statsReply = () =>
