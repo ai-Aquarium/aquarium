@@ -169,6 +169,9 @@ existing app-only Microsoft Graph credentials (`MSGRAPH_TENANT_ID`,
 - **Permission:** the Microsoft app needs the **`Files.Read.All` application
   permission** with tenant-admin consent (it covers OneDrive and SharePoint
   document libraries). Without it Graph answers 401/403 and the link says so.
+  Graph's shares API, which resolves a sharing link, needs
+  `Files.ReadWrite.All` for app-only callers; with `Files.Read.All` only, link
+  the folder as `drives/<drive id>/items/<item id>`.
 - **Read access:** app-only permission reads every library in the tenant, so
   only instance admins/owner may link or sync these folders.
 - **Walk:** `/drives/<d>/items/<i>/children` recursively, skip patterns on

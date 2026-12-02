@@ -433,9 +433,19 @@ async def _onedrive_folder(source_id: str) -> Tuple[str, str]:
     client = _graph_client()
     if ref.startswith("http"):
         token = base64.urlsafe_b64encode(ref.encode()).decode().rstrip("=")
-        item = await client.get_json(
-            f"/shares/u!{token}/driveItem", params={"$select": "id,name,folder,parentReference"}
-        )
+        try:
+            item = await client.get_json(
+                f"/shares/u!{token}/driveItem", params={"$select": "id,name,folder,parentReference"}
+            )
+        except Exception as exc:  # noqa: BLE001 - mapped to a reason below
+            if getattr(exc, "status_code", None) in (401, 403):
+                # Graph's shares API needs Files.ReadWrite.All for app-only callers.
+                raise FolderLinkError(
+                    "Opening a sharing link needs the Files.ReadWrite.All application "
+                    "permission. With Files.Read.All only, paste "
+                    "drives/<drive id>/items/<item id> instead."
+                ) from exc
+            raise
     elif _GRAPH_ITEM.match(ref):
         item = await client.get_json(f"/{ref}", params={"$select": "id,name,folder,parentReference"})
     else:

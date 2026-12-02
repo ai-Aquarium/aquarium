@@ -249,7 +249,7 @@ export function LinkedFolders({
           ) : kind === "onedrive" ? (
             <input
               aria-label="OneDrive or SharePoint folder link"
-              data-appmcp-hint="Sharing link of the OneDrive or SharePoint folder to keep in memory"
+              data-appmcp-hint="Sharing link or drives/<drive id>/items/<item id> of the OneDrive or SharePoint folder to keep in memory"
               value={sourceId}
               onChange={(e) => setSourceId(e.target.value)}
               placeholder="https://contoso.sharepoint.com/:f:/s/…"

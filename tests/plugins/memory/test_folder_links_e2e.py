@@ -430,6 +430,20 @@ def test_graph_permission_errors_name_the_missing_permission() -> None:
 
 
 @pytest.mark.asyncio
+async def test_sharing_link_refused_names_the_permission(monkeypatch) -> None:
+    class _Denied(Exception):
+        status_code = 403
+
+    class _Client:
+        async def get_json(self, path, params=None):
+            raise _Denied()
+
+    monkeypatch.setattr(folder_links, "_graph_client", lambda: _Client())
+    with pytest.raises(folder_links.FolderLinkError, match="Files.ReadWrite.All"):
+        await folder_links._onedrive_folder("https://contoso.sharepoint.com/:f:/s/x")
+
+
+@pytest.mark.asyncio
 async def test_unreadable_types_do_not_spend_the_pass_budget(postgres_dsn: str, drive) -> None:  # noqa: F811
     rag = await _fresh(postgres_dsn)
     drive.files.update({f"img{i:02}.png": ("2026-12-01T10:00:00Z", "x") for i in range(5)})
