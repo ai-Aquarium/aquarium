@@ -73,6 +73,9 @@ class _Conn:
     async def close(self) -> None:
         pass
 
+    async def fetch(self, *_args, **_kwargs):
+        return []
+
 
 class _Registry:
     """A C2-faithful registry stand-in: reads return only what the principal
@@ -207,12 +210,41 @@ EDGES = [
 ]
 
 
+SUGGESTIONS = [
+    {
+        "goal_id": FOCUS,
+        "sid": "S3",
+        "type": "link_project",
+        "status": "suggested",
+        "attach_goal_id": FOCUS,
+        "attach_ref": "supplier-negotiation",
+        "payload_json": {
+            "title": "supplier-negotiation",
+            "description": "Unlinked project with 4 goal-bound tasks",
+        },
+        "evidence_json": {"tasks": 4},
+        "confidence": 0.82,
+        "created_at": None,
+        "resolved_at": None,
+        "resolved_by": None,
+    }
+]
+
+
 class _CorrelationStore:
     def __init__(self, store) -> None:
         pass
 
     async def list_edges(self, principal, goal_id, *, connection=None):
         return [dict(row, goal_id=goal_id) for row in EDGES]
+
+
+class _SuggestionStore:
+    def __init__(self, store) -> None:
+        pass
+
+    async def list_suggestions(self, principal, goal_id, *, connection=None):
+        return [dict(row, goal_id=goal_id) for row in SUGGESTIONS]
 
 
 @pytest.fixture()
@@ -250,6 +282,10 @@ def wired(monkeypatch: pytest.MonkeyPatch) -> _Tree:
     monkeypatch.setattr(
         "hermes_cli.goal_correlations.GoalCorrelationStore",
         _CorrelationStore,
+    )
+    monkeypatch.setattr(
+        "hermes_cli.goal_suggestions.GoalSuggestionStore",
+        _SuggestionStore,
     )
     return tree
 
@@ -342,7 +378,11 @@ async def test_the_atlas_payload_shape(
     assert agents[0]["share"] == pytest.approx(4 / 5)
     assert agents[1]["share"] == pytest.approx(1 / 5)
 
-    assert payload["suggestions"] == []
+    suggestions = payload["suggestions"]
+    assert [s["sid"] for s in suggestions] == ["S3"]
+    assert suggestions[0]["type"] == "link_project"
+    assert suggestions[0]["label"] == "supplier-negotiation"
+    assert suggestions[0]["confidence"] == 0.82
     assert payload["versions"] == []
 
 
