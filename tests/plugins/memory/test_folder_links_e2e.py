@@ -486,6 +486,31 @@ async def test_same_named_drive_files_stay_separate_documents(postgres_dsn: str,
     assert docs["n2"]["source_removed_at"] is None
 
 
+@pytest.mark.asyncio
+async def test_renamed_drive_folder_updates_document_paths(postgres_dsn: str, drive, monkeypatch) -> None:  # noqa: F811
+    from hermes_cli.rag_drive import DriveFile
+
+    rag = await _fresh(postgres_dsn)
+    drive.files["p1"] = ("2026-12-01T10:00:00Z", "Unit price 42.")
+    folder = ["sub"]
+    monkeypatch.setattr(drive, "list_folder", lambda folder_id, *, skip: ([
+        (f"{folder[0]}/pricing.txt", DriveFile(id="p1", name="pricing.txt", mime_type="text/plain",
+                                               modified_time=drive.files["p1"][0], size=14))
+    ], True))
+    link = await folder_links.create_link(rag, MEMBER, source_kind="drive", source_id="mia@example.com:F1")
+    await folder_links.sync_link(rag, MEMBER, link)
+    folder[0] = "Pricing 2026"
+    assert (await folder_links.sync_link(rag, MEMBER, link))["changed"] == 1
+    conn = await rag._connect()
+    try:
+        title = await conn.fetchval(
+            f"SELECT title FROM {RAG_DOCUMENTS_TABLE} WHERE folder_link_id = $1::uuid", link.id
+        )
+    finally:
+        await conn.close()
+    assert title == "Pricing 2026/pricing.txt"
+
+
 def test_same_named_drive_siblings_get_distinct_paths() -> None:
     from hermes_cli.rag_drive import GoogleDriveReader
 
