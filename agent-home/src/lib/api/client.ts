@@ -96,6 +96,7 @@ import type {
   ModelsPerformanceResponse,
   AuxiliaryModelsResponse,
   ProviderValidateResponse,
+  MemoryMapProject,
   MemoryProjection,
   MemoryQueryPlacement,
   MemoryRowsResponse,
@@ -2003,11 +2004,14 @@ export class HermesApiClient {
     limit?: number,
     owners?: string[],
     signals?: boolean,
+    /** `personal` (default), `all`, or `project:<id>` (FG-39). */
+    scope?: string,
   ): Promise<MemoryProjection> {
     const p = new URLSearchParams();
     if (limit != null) p.set("limit", String(limit));
     if (owners?.length) p.set("owners", owners.join(","));
     if (signals) p.set("signals", "true");
+    if (scope) p.set("scope", scope);
     const qs = p.size ? `?${p.toString()}` : "";
     return this.request(`/api/memory/explorer/projection${qs}`);
   }
@@ -2017,6 +2021,7 @@ export class HermesApiClient {
     text: string,
     owners?: string[],
     signals?: boolean,
+    scope?: string,
   ): Promise<MemoryQueryPlacement> {
     return this.request("/api/memory/explorer/projection/query", {
       method: "POST",
@@ -2024,8 +2029,15 @@ export class HermesApiClient {
         text,
         ...(owners?.length ? { owners } : {}),
         ...(signals ? { signals: true } : {}),
+        ...(scope ? { scope } : {}),
       },
     });
+  }
+
+  /** Projects with points on the caller's memory map (FG-39 scope picker). */
+  async memoryMapProjects(owners?: string[]): Promise<{ projects: MemoryMapProject[] }> {
+    const qs = owners?.length ? `?owners=${encodeURIComponent(owners.join(","))}` : "";
+    return this.request(`/api/memory/explorer/projects${qs}`);
   }
 
   /** The C2-scoped RAG documents list (empty until ingestion runs). */

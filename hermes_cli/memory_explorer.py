@@ -9,12 +9,15 @@ Mounted by ``web_server.py`` beside the memory OAuth router.
 
 from __future__ import annotations
 
+import logging
+
 import json
 import math
 from typing import Any, List, Optional
 
 from fastapi import APIRouter, HTTPException, Request
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/memory/explorer")
 
 _MAX_TEXT_CHARS = 2000
@@ -677,6 +680,31 @@ async def _rows_chunks(
 # V2: Projection map
 # ---------------------------------------------------------------------------
 
+def _map_scope_sql(scope: str, column: str, next_index: int) -> tuple[str, list]:
+    """FG-39: which part of the map to draw, as a predicate on ``column``.
+
+    ``personal`` (the default) leaves project memory off, ``all`` draws every
+    point the caller may read, ``project:<id>`` only that project's.
+    """
+    from hermes_cli.access import project_visibility
+
+    if scope == "all":
+        return "", []
+    if scope.startswith("project:"):
+        try:
+            tag = project_visibility(scope[len("project:"):])
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="invalid project scope") from exc
+        return (
+            f"({column} = ${next_index} OR "
+            f"left({column}, length(${next_index + 1})) = ${next_index + 1})",
+            [tag, f"{tag}:"],
+        )
+    if scope in ("", "personal"):
+        return f"{column} NOT LIKE 'project:%'", []
+    raise HTTPException(status_code=400, detail="scope must be personal, all or project:<id>")
+
+
 def _not_signal(id_column: str, memory_table: str) -> str:
     """SQL keeping a projection point unless it is an intent-signal memory."""
     return (
@@ -692,6 +720,7 @@ async def get_projection(
     limit: Optional[int] = None,
     owners: str = "",
     signals: bool = False,
+    scope: str = "personal",
 ):
     """2-D projection of every memory's embedding, scope-filtered.
 
@@ -713,6 +742,7 @@ async def get_projection(
 
     Intent signals (one per chat message, ``kind='intent_signal'``) are left
     off unless ``signals=true``: they outnumber facts by far and bury them.
+    ``scope`` (FG-39) picks personal (default), all, or one project's points.
     """
     owner_ids = _owner_filter(owners)
     principal = await _resolve_principal(request)
@@ -770,6 +800,12 @@ async def get_projection(
             )
         if not signals:
             where_sql = f"({where_sql}) AND {_not_signal('p.id', MEMORY_TABLE)}"
+        scope_sql, scope_params = _map_scope_sql(
+            scope, "p.visibility", len(where_params) + 1
+        )
+        if scope_sql:
+            where_sql = f"({where_sql}) AND {scope_sql}"
+            where_params.extend(scope_params)
 
         # The chunk label join only exists once RAG has been initialized: with
         # ``memory.rag`` off there is no ``rag_chunks`` table, and joining it
@@ -954,6 +990,74 @@ async def get_projection(
 # V3: Query placement
 # ---------------------------------------------------------------------------
 
+@router.get("/projects")
+async def get_map_projects(
+    request: Request, mode: Optional[str] = None, owners: str = ""
+):
+    """The projects with points on the caller's map, for its scope picker (FG-39)."""
+    owner_ids = _owner_filter(owners)
+    principal = await _resolve_principal(request)
+    store = _memory_store(mode)
+
+    from hermes_cli.access import bind_elevated_reads, bind_principal, scope_filter
+    from plugins.memory.supabase_pgvector.store import PROJECTION_TABLE
+
+    conn = await store.connect()
+    try:
+        if not await conn.fetchval(
+            "SELECT to_regclass(current_schema() || '.memory_projection')"
+        ):
+            return {"projects": []}
+        predicate = scope_filter(
+            principal,
+            column="p.visibility",
+            start_index=1,
+            grant_item_kind="memory",
+            id_column="p.id",
+            role_elevation=store.role_reads,
+            owner_column="p.owner_user_id",
+            project_scope=True,
+        )
+        where_sql, params = predicate.sql, list(predicate.params)
+        if owner_ids:
+            params.append(owner_ids)
+            where_sql = f"({where_sql}) AND p.owner_user_id = ANY(${len(params)}::text[])"
+        async with conn.transaction():
+            await bind_principal(conn, principal)
+            await bind_elevated_reads(conn, store.role_reads)
+            rows = await conn.fetch(
+                f"SELECT split_part(p.visibility, ':', 2) AS project_id, "
+                f"COUNT(*) AS points FROM {PROJECTION_TABLE} p "
+                f"WHERE p.visibility LIKE 'project:%' AND {where_sql} "
+                f"GROUP BY 1 ORDER BY 2 DESC",
+                *params,
+            )
+    finally:
+        await conn.close()
+    names: dict[str, str] = {}
+    try:
+        from hermes_cli import projects_db
+
+        if rows and projects_db.projects_db_path().exists():
+            with projects_db.connect_closing() as pconn:
+                for row in rows:
+                    project = projects_db.get_project(pconn, row["project_id"])
+                    if project is not None:
+                        names[row["project_id"]] = project.name or project.slug
+    except Exception:  # noqa: BLE001 - names are a label, the ids still work
+        logger.debug("memory explorer: project names unavailable", exc_info=True)
+    return {
+        "projects": [
+            {
+                "id": row["project_id"],
+                "name": names.get(row["project_id"], "Deleted project"),
+                "points": int(row["points"]),
+            }
+            for row in rows
+        ]
+    }
+
+
 @router.post("/projection/query")
 async def post_projection_query(request: Request, mode: Optional[str] = None):
     """Place a query text on the projection map and find nearest memories.
@@ -981,6 +1085,7 @@ async def post_projection_query(request: Request, mode: Optional[str] = None):
         raw_owners = ",".join(str(o) for o in raw_owners)
     owner_ids = _owner_filter(raw_owners if isinstance(raw_owners, str) else "")
     signals = body.get("signals") is True
+    scope = str(body.get("scope") or "personal")
     if not text:
         raise HTTPException(status_code=400, detail="text is required")
 
@@ -1040,6 +1145,12 @@ async def post_projection_query(request: Request, mode: Optional[str] = None):
                     f"({where_sql}) AND "
                     f"{_not_signal(f'{PROJECTION_TABLE}.id', MEMORY_TABLE)}"
                 )
+            scope_sql, scope_params = _map_scope_sql(
+                scope, f"{PROJECTION_TABLE}.visibility", len(where_params) + 1
+            )
+            if scope_sql:
+                where_sql = f"({where_sql}) AND {scope_sql}"
+                where_params.extend(scope_params)
             rows = await conn.fetch(
                 f"SELECT id, x, y FROM {PROJECTION_TABLE} WHERE {where_sql}",
                 *where_params,

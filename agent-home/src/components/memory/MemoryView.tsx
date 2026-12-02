@@ -7,6 +7,7 @@ import { describeSource, sourceLink } from "@/components/memory/citation";
 import { BusyRegion } from "@/components/ui/BusyRegion";
 import { Spinner } from "@/components/ui/Spinner";
 import type {
+  MemoryMapProject,
   MemoryProjection,
   MemoryQueryPlacement,
   MemoryRow,
@@ -175,6 +176,30 @@ export function MemoryView({
   const [projectionError, setProjectionError] = useState(false);
   // Intent signals (one per chat message) bury the facts, so they start hidden.
   const [showSignals, setShowSignals] = useState(false);
+  // FG-39: project memories have their own map, so yours starts without them.
+  const [mapScope, setMapScope] = useState("personal");
+  const [mapProjects, setMapProjects] = useState<MemoryMapProject[]>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch(
+          owners.length
+            ? `/api/memory/projects?owners=${encodeURIComponent(owners.join(","))}`
+            : "/api/memory/projects",
+        );
+        if (!res.ok) return;
+        const data: { projects: MemoryMapProject[] } = await res.json();
+        if (!cancelled) setMapProjects(data.projects ?? []);
+      } catch {
+        // The picker keeps "My memories" and "Everything".
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [owners]);
 
   useEffect(() => {
     let cancelled = false;
@@ -183,6 +208,7 @@ export function MemoryView({
         const sp = new URLSearchParams();
         if (owners.length) sp.set("owners", owners.join(","));
         if (showSignals) sp.set("signals", "true");
+        if (mapScope !== "personal") sp.set("scope", mapScope);
         const res = await fetch(
           sp.size ? `/api/memory/projection?${sp.toString()}` : "/api/memory/projection",
         );
@@ -199,7 +225,7 @@ export function MemoryView({
     return () => {
       cancelled = true;
     };
-  }, [owners, showSignals]);
+  }, [owners, showSignals, mapScope]);
 
   // --- Query placement (A4) ----------------------------------------------
   const [queryText, setQueryText] = useState("");
@@ -221,6 +247,7 @@ export function MemoryView({
           text: queryText.trim(),
           ...(ownersRef.current.length ? { owners: ownersRef.current } : {}),
           ...(showSignals ? { signals: true } : {}),
+          ...(mapScope !== "personal" ? { scope: mapScope } : {}),
         }),
       });
       if (!res.ok) {
@@ -239,7 +266,7 @@ export function MemoryView({
     } finally {
       setQueryLoading(false);
     }
-  }, [queryText, showSignals]);
+  }, [queryText, showSignals, mapScope]);
   // Enter and the Place button share one lock: the upstream allows one placement every 3 s.
   const place = useAction(placeQuery);
 
@@ -279,6 +306,7 @@ export function MemoryView({
         <input
           type="checkbox"
           data-component="MemoryMapSignalsToggle"
+          data-appmcp-hint="Show or hide intent signals (one per chat message) on the memory map"
           checked={showSignals}
           onChange={(e) => {
             setShowSignals(e.target.checked);
@@ -286,6 +314,27 @@ export function MemoryView({
           }}
         />
         Show intent signals (one per chat message)
+      </label>
+      <label className="flex items-center gap-2 text-xs text-[var(--color-muted)]">
+        Map shows
+        <select
+          data-component="MemoryMapScope"
+          data-appmcp-hint="Choose which memories the map shows: yours, one project's, or everything"
+          value={mapScope}
+          onChange={(e) => {
+            setMapScope(e.target.value);
+            setQueryResult(null);
+          }}
+          className="rounded border border-[var(--color-border)] bg-[var(--color-surface)] px-1 py-0.5 text-[var(--color-fg)]"
+        >
+          <option value="personal">My memories</option>
+          {mapProjects.map((p) => (
+            <option key={p.id} value={`project:${p.id}`}>
+              {`Project: ${p.name} (${p.points})`}
+            </option>
+          ))}
+          <option value="all">Everything</option>
+        </select>
       </label>
       {projection ? (
         <MemoryMap projection={projection} queryResult={queryResult} />

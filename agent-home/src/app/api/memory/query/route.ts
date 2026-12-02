@@ -30,7 +30,12 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     const owners = Array.isArray(body?.owners)
       ? (body.owners as unknown[]).filter((o): o is string => typeof o === "string")
       : undefined;
-    const resp = await client.memoryQuery(text, owners, body?.signals === true);
+    const resp = await client.memoryQuery(
+      text,
+      owners,
+      body?.signals === true,
+      typeof body?.scope === "string" ? body.scope : undefined,
+    );
     return NextResponse.json(resp);
   } catch (err) {
     if (err instanceof HermesApiError) {

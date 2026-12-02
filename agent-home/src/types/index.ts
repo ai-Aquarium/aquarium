@@ -1098,6 +1098,13 @@ export interface MemoryProjection {
   total_points?: number; // the unsampled count, present when sampled
 }
 
+/** A project with points on the memory map: an option of its scope picker (FG-39). */
+export interface MemoryMapProject {
+  id: string;
+  name: string;
+  points: number;
+}
+
 /** The `/api/memory/explorer/projection/query` response. */
 export interface MemoryQueryPlacement {
   x: number | null;

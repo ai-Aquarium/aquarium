@@ -11,6 +11,7 @@ import {
   withoutLink,
 } from "@/components/projects/inputs/inputKinds";
 import { MemoryPicker } from "@/components/projects/inputs/MemoryPicker";
+import { ProjectMemoryMap } from "@/components/projects/panels/ProjectMemoryMap";
 import { useServerState } from "@/components/ui/useRefresh";
 import type { ProjectDetail, ProjectLink } from "@/types";
 
@@ -62,6 +63,8 @@ export function MemoriesPanel({
           </button>
         )}
       </div>
+
+      <ProjectMemoryMap projectId={project.id} />
 
       {memories.length === 0 ? (
         <p className="text-sm text-[var(--color-muted)]">
