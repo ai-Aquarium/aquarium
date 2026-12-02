@@ -6,7 +6,7 @@ Tracking file for in-flight feature work. Update as phases land.
 
 Plan: `plans/2026-12-01-goal-atlas-correlation-ui.md`
 Impl plan: `plans/2026-12-02-goal-atlas-impl.md` (**7 PRs**, approved-mockup v7 spec)
-Status: **PRs 1–5 merged to develop · PRs 6–7 not started** — updated 2026-12-03
+Status: **PRs 1–6 merged to develop · PR7 in PR (#1250)** — updated 2026-12-03
 
 | Phase | Scope | Status |
 |-------|-------|--------|
@@ -17,8 +17,8 @@ Status: **PRs 1–5 merged to develop · PRs 6–7 not started** — updated 202
 | 3 | agent-home page shell: hero + tree navigator + decision list (`/goals/[id]/atlas`) | **merged** (#1245, landed via catch-up #1247) — AtlasClient + hero/nav/panel/DecisionList (Activate/Decline stubs → PR6) + i18n |
 | 4 | React Flow + ELK 4-col graph (goal→projects→skills→data, filters, badges) | **merged** (#1246, landed via catch-up #1247) — `@xyflow/react` + `elkjs`, hierarchy-nav `⬡ graph` mode |
 | 5 | `goal_suggestions` + generators (coverage gaps, attribution, agent routing) + needs-you | **merged** (#1244, landed via catch-up #1247) — `goal_suggestions.py`, 6 types, embedding arms via `data_dictionary_search.get_embedder()`, `edge_source='suggested'` mirror, seam wired into atlas payload |
-| 6 | Activate/Decline endpoints + per-type executors behind human-act gates | not started |
-| 7 | `goal_graph_versions` + compare overlay + view/restore-copy-forward | not started |
+| 6 | Activate/Decline endpoints + per-type executors behind human-act gates | **merged** (#1248) — `goal_activations.py`, `_require_human` seam + `_record_change` audit, suggested→observed edge flip, DecisionList ActionButtons + confirms |
+| 7 | `goal_graph_versions` + compare overlay + view/restore-copy-forward | **in PR** (#1250) — append-only versions on activate, rail live, view read-only + ⇄ delta overlay, restore copies forward |
 
 ## Data dictionary: adopt NVIDIA auto-ontology techniques
 
