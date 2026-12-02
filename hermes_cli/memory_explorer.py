@@ -734,6 +734,18 @@ def _map_scope_sql(scope: str, point_project: str, next_index: int) -> tuple[str
     raise HTTPException(status_code=400, detail="scope must be personal, all or project:<id>")
 
 
+def _record_in_scope(record: Any, scope: str) -> bool:
+    """The map scope (FG-39) applied to one memory record, for the fallback."""
+    project_id = getattr(record, "project_id", None)
+    if scope == "all":
+        return True
+    if scope.startswith("project:"):
+        return project_id == scope[len("project:"):]
+    return project_id is None and not str(getattr(record, "visibility", "")).startswith(
+        "project:"
+    )
+
+
 def _not_signal(id_column: str, memory_table: str) -> str:
     """SQL keeping a projection point unless it is an intent-signal memory."""
     return (
@@ -1253,7 +1265,7 @@ async def post_projection_query(request: Request, mode: Optional[str] = None):
             try:
                 # Filtering happens after the search, so ask for more than
                 # five or the filtered-out rows would leave the list short.
-                filtered = bool(owner_ids) or not signals
+                filtered = bool(owner_ids) or not signals or scope != "all"
                 records = await store.query(
                     principal,
                     text,
@@ -1267,6 +1279,7 @@ async def post_projection_query(request: Request, mode: Optional[str] = None):
                     if r.score is not None
                     and (not owner_ids or getattr(r, "owner_user_id", None) in owner_ids)
                     and (signals or getattr(r, "kind", None) != "intent_signal")
+                    and _record_in_scope(r, scope)
                 ][:5]
             except Exception:
                 pass  # No basis, no semantic search — return empty nearest.
