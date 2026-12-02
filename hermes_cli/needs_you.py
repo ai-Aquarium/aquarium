@@ -66,6 +66,7 @@ SEVERITY_BY_SOURCE = {
     "profile_suggestion": "fyi",
     "pin_suggestion": "fyi",
     "source_claim": "approval",
+    "goal_atlas": "review",
 }
 
 #: Notification ``context`` keys copied onto the entry: the routed batch
@@ -336,6 +337,18 @@ def notification_entries(notifications: Iterable[Any], user_id: str) -> list[dic
             source, href, severity = "notification", triage_skills_href(profile), "review"
         elif key == TRIAGE_ALERT or key.startswith(TRIAGE_FAILED + ":"):
             source, href, severity = "notification", "/inbox", "review"
+        elif key.startswith("goal_atlas:"):
+            # ``goal_atlas:<goal_id>:<sid>`` — a pending Goal Atlas suggestion.
+            parts = key.split(":", 2)
+            goal_id = parts[1] if len(parts) > 1 else ""
+            source, severity = "goal_atlas", "review"
+            href = (
+                f"/goals/{quote(goal_id, safe='')}/atlas"
+                if goal_id else "/inbox"
+            )
+            context = {"goal_id": goal_id}
+            if len(parts) > 2 and parts[2]:
+                context["sid"] = parts[2]
         else:
             source = "notification"
             href = "/inbox"

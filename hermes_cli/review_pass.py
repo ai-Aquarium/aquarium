@@ -63,6 +63,8 @@ class ReviewPassResult:
     conflicts_alerted: int = 0
     #: Goals whose observed correlation edges were re-derived this pass.
     correlations_refreshed: int = 0
+    #: New goal_atlas suggestion rows written this pass (PR5).
+    suggestions_generated: int = 0
     digest_title: str = ""
     digest_lines: List[str] = field(default_factory=list)
     digest_notification_id: Optional[str] = None
@@ -141,6 +143,7 @@ async def run_review_pass(
     # ``correlation_marks`` table between passes; refreshing here keeps the
     # Goal Atlas within one scheduled pass of reality without a second
     # scheduler entry. Marks drain only after the refresh succeeds.
+    marked: set = set()
     try:
         from hermes_cli.goal_correlations import (
             GoalCorrelationStore,
@@ -159,6 +162,19 @@ async def run_review_pass(
             marked_goal_ids(drain=True)
     except Exception as exc:  # noqa: BLE001
         result.note_failure("correlations", exc)
+
+    # Suggestion pass (Goal Atlas PR5): the goals whose correlations just
+    # moved get the full generator set; every active goal gets the cheap
+    # coverage-gap arms. Needs-you raises are gated on ``deliver``.
+    try:
+        from hermes_cli.goal_suggestions import run_suggestion_pass
+
+        goals = await tree.registry.list_goals(principal, status="active")
+        result.suggestions_generated = await run_suggestion_pass(
+            store, goals, marked=marked, deliver=deliver
+        )
+    except Exception as exc:  # noqa: BLE001
+        result.note_failure("suggestions", exc)
 
     try:
         title, lines = await weekly_digest(tree, promotions, principal, now=now)
