@@ -230,6 +230,57 @@ async def _correlation_edges(tree, principal, goal_id, conn) -> List[Dict[str, A
         raise
 
 
+async def _suggestion_rows(tree, principal, goal_id, conn) -> List[Dict[str, Any]]:
+    """Pending suggestion rows; ``[]`` while the PR5 table is absent."""
+    from hermes_cli.goal_suggestions import GoalSuggestionStore
+
+    try:
+        return await GoalSuggestionStore(tree.registry._store).list_suggestions(
+            principal, goal_id, connection=conn
+        )
+    except Exception as exc:  # noqa: BLE001 - narrowed below
+        if type(exc).__name__ == "UndefinedTableError":
+            return []
+        raise
+
+
+async def _pending_counts(tree, goal_ids: List[str], conn) -> Dict[str, int]:
+    """Pending suggestion count per goal id, for the tree's amber dots."""
+    if not goal_ids:
+        return {}
+    try:
+        rows = await conn.fetch(
+            """
+            SELECT goal_id, COUNT(*) AS n
+            FROM goal_suggestions
+            WHERE goal_id = ANY($1::uuid[]) AND status = 'suggested'
+            GROUP BY goal_id
+            """,
+            goal_ids,
+        )
+        return {str(row["goal_id"]): int(row["n"]) for row in rows}
+    except Exception as exc:  # noqa: BLE001 - narrowed below
+        if type(exc).__name__ == "UndefinedTableError":
+            return {}
+        raise
+
+
+def _suggestion_payload(row: Dict[str, Any]) -> Dict[str, Any]:
+    payload = _as_dict(row.get("payload_json"))
+    return {
+        "sid": row["sid"],
+        "type": row["type"],
+        "status": row["status"],
+        "attach_goal_id": row["attach_goal_id"],
+        "attach_ref": row["attach_ref"],
+        "label": payload.get("title") or row["attach_ref"] or "",
+        "description": payload.get("description") or "",
+        "target": payload.get("target"),
+        "evidence": _as_dict(row.get("evidence_json")),
+        "confidence": row["confidence"],
+    }
+
+
 @router.get("/{goal_id}/atlas")
 async def get_goal_atlas(goal_id: str, request: Request) -> Dict[str, Any]:
     """The Goal Atlas payload for one goal the caller may read.
@@ -254,6 +305,7 @@ async def get_goal_atlas(goal_id: str, request: Request) -> Dict[str, Any]:
         goals = await registry.list_goals(principal, connection=conn)
         chain = await tree.ladder(principal, goal_id, connection=conn)
         raw_edges = await _correlation_edges(tree, principal, goal_id, conn)
+        raw_suggestions = await _suggestion_rows(tree, principal, goal_id, conn)
 
         node_metrics: Dict[str, list] = {goal.id: metrics}
 
@@ -283,6 +335,9 @@ async def get_goal_atlas(goal_id: str, request: Request) -> Dict[str, Any]:
                     emit(child, depth + 1)
 
         emit(chain[-1] if chain else goal, 0)
+        pending = await _pending_counts(
+            tree, [node.id for node, _depth, _n in emitted], conn
+        )
         tree_rows = []
         for node, depth, n_children in emitted:
             tree_rows.append({
@@ -291,9 +346,7 @@ async def get_goal_atlas(goal_id: str, request: Request) -> Dict[str, Any]:
                 "score": _score(await metrics_for(node)),
                 "depth": depth,
                 "children_hint": n_children,
-                # TODO(PR5): pending suggestion count once
-                # goal_suggestions exists.
-                "pending_n": 0,
+                "pending_n": pending.get(node.id, 0),
             })
 
         edges = [_edge_payload(row) for row in raw_edges]
@@ -342,8 +395,7 @@ async def get_goal_atlas(goal_id: str, request: Request) -> Dict[str, Any]:
             "tree": tree_rows,
             "edges": grouped,
             "agents": agents,
-            # TODO(PR5): goal_suggestions rows.
-            "suggestions": [],
+            "suggestions": [_suggestion_payload(row) for row in raw_suggestions],
             # TODO(PR7): goal_graph_versions rows.
             "versions": [],
         }

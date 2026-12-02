@@ -47,6 +47,7 @@ const ROUTES: RouteNode[] = [
   { pattern: "/skills/:name/edit", label: "Edit", parent: "/skills/:name" },
   { pattern: "/memory", label: "Memory", parent: "/system" },
   { pattern: "/graph", label: "Graph", parent: "/system" },
+  { pattern: "/goals/:goalId/atlas", label: "Goal atlas", parent: "/graph" },
   { pattern: "/core", label: "Core", parent: "/system" },
   { pattern: "/webview", label: "Agent web browser", parent: "/system" },
   { pattern: "/data", label: "Data", parent: "/system" },
