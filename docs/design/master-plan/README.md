@@ -286,6 +286,14 @@ Memories and documents written inside a project carry its scope: its own memory 
 |----|-------|------|-----------------------|
 | [39](./feature-groups/FG-39-project-memory-scope.md) | Project memory scope: `project_id` tag, `project:<id>` visibility, project-first recall, project memory map | **P13** — PLAN, awaiting owner approval | `access.scope_filter`, `supabase_pgvector` store + provider, `memory_explorer`, `projects_api` members |
 
+### Phase 14 — FG-40 (folder sources)
+
+A folder the person can read — network (VPN), browser (Folder Bridge) or box — linked to a project or to their own memory; its files kept in memory as documents, removed files kept and marked.
+
+| FG | Title | Wave | Primary reuse anchors |
+|----|-------|------|-----------------------|
+| [40](./feature-groups/FG-40-folder-sources.md) | Folder sources: one `FolderSource` interface, `rag_folder_links`, ingest after each source's sync | **P14** — PLAN, awaiting owner approval | `vpn_folders`, `folder_copy_api`, `browse_api`, `RagStore.ingest`, FG-39 project scope |
+
 ---
 
 ## 4. Cross-cutting shared contracts (Wave 0 — must merge FIRST)
@@ -892,3 +900,4 @@ transient, and in-place-resize to 8/32 (same-family, ~5 min, no data migration
 | 2026-11-11 | 36 | devin (for Yan) | FG-37 | **Phase 11 added: FG-37 secret prompt, status PLAN.** Built-in `request_secret` tool, masked popup in agent-home chat, one-time secure links for WhatsApp/Telegram/email, secrets used by name via terminal `secret_env`. | Yan: secrets must not be passed as chat text; agent-home chat plus one-time links for messaging. |
 | 2026-11-11 | 37 | devin (for Yan) | FG-37 | **FG-37 built.** W1 (#853), W2 (#854), W3 (#855) and W4 (#856) merged; W5 cross-review adds end-to-end tests over the real registry, credential store, chat stream and link pages, fixes the seams (link sender rejects a bad name instead of saying "unavailable"; a password link without a username asks again instead of 404; popups and links live the 15 minutes the contract names) and adds the user guide (`website/docs/user-guide/secrets/secret-prompt.md`). | Yan: secrets must not be passed as chat text. |
 | 2026-12-02 | 38 | devin (for Yan) | FG-39 | **Phase 13 added: FG-39 project memory scope, status PLAN.** Reverses FG-32 decision 13 for memories written inside a project: a `project_id` tag on memories and documents, `project:<id>` visibility read by project members, project-first recall, a filtered project memory map. | Yan: a long-running project should keep its info in its own memory graph instead of the user's. |
+| 2026-12-02 | 39 | devin (for Yan) | FG-40 | **Phase 14 added: FG-40 folder sources, status PLAN.** One `FolderSource` interface for network, browser and box folders; a folder link targets a project or the linker's own memory; each source's own sync schedule plus "Sync now"; removed files kept and marked. | Yan: folder sync should not be Google-Drive-only; design a general folder source. |
