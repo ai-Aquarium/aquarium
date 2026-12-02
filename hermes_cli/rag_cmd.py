@@ -346,6 +346,8 @@ def cmd_rag_remember_file(args: argparse.Namespace) -> None:
                 f"No file asset {args.asset_id} visible to {args.acting_as}."
             )
         if asset.remembered and not args.force:
+            if project is not None:
+                _link_file_to_project(project, asset, principal)
             print(
                 f"\n  already remembered (document {asset.document_id}); "
                 "use --force to re-ingest.\n"
@@ -416,7 +418,7 @@ def _link_file_to_project(project, asset, principal) -> None:
             project_id=project.id,
             kind="file",
             profile=get_active_profile_name() or "default",
-            ref=str(asset.id),
+            ref=str(asset.storage_path),
             label=asset.filename,
             added_by=principal.user_id,
         )
