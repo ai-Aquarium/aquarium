@@ -76,8 +76,24 @@ Autonomous-with-review:
 
 ## The UI this mockup explores
 
-One page per goal — the "Goal Atlas". v3 (current) is **graph-first and
-tree-scoped**, per user feedback rounds:
+One page per goal — the "Goal Atlas". v4 (current) is **level-scoped,
+library-rendered** — v3 was graph-first + tree-scoped:
+
+**v4 additions**
+- **Graph library, not hand-drawn** — `@xyflow/react` (React Flow) +
+  ELK.js layered (Sugiyama) auto-layout: custom node components, solid/
+  dashed edge types, pan/zoom + minimap built in. agent-home is
+  Next.js 15 / React 19 — no graph lib currently installed.
+- **One level at a time** — the graph shows the focused goal's direct
+  children only, each aligned to its project→skill→data columns; deeper
+  descendants collapse to a `▸ N deeper` affordance on the node.
+  Breadcrumb chips (`Revenue › Sourcing cost`) + "level N of M" caption
+  keep position; clicking a node drills in.
+- **Jump-to-suggestions** — JUMP TO SUGGESTIONS rail card lists each
+  pending suggestion with its level path (e.g. "Level 1 · jump up");
+  `GO ▸` re-scopes the graph to the level where it lives. Works with
+  the S# parity model: badge on graph = row in decision list = same
+  action.
 
 **v3 additions**
 - **Projects bind to sub-goals, not the root** — the graph's left column
@@ -125,7 +141,8 @@ tree-scoped**, per user feedback rounds:
   file `E8EJT3ndMEpircPB0z08nR` "Aquarium — Goal Atlas mockup",
   https://www.figma.com/design/E8EJT3ndMEpircPB0z08nR — three iterations
   stacked vertically: v1 list-first (`2:2`), v2 graph-first (`7:2`),
-  v3 scoped-tree + S# parity + versioning (`9:2`, 1280×1366), all
+  v3 scoped-tree + S# parity + versioning (`9:2`, 1280×1366),
+  v4 level-scoped + jump-to-suggestions (`17:2`, 1280×990), all
   screenshot-verified.
 - **Canva** (AI-generated interpretation): v1 `DAHclCjs-3Q`
   (https://canva.link/w3y6hrfj3tyjty3), v2 graph-first `DAHcl5wGoCY`
