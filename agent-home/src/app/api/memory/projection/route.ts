@@ -24,6 +24,7 @@ export async function GET(req: Request): Promise<NextResponse> {
       limitParam ? Number(limitParam) : undefined,
       ownersParam(sp.get("owners")),
       sp.get("signals") === "true",
+      sp.get("scope") || undefined,
     );
     return NextResponse.json(resp);
   } catch (err) {

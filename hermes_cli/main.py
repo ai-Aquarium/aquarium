@@ -12664,6 +12664,11 @@ def cmd_memory(args):
 
         cmd_memory_rag(args)
         return
+    if sub == "scope":
+        from hermes_cli.memory_scope import cmd_memory_scope
+
+        cmd_memory_scope(args)
+        return
     if sub == "off":
         from hermes_cli.config import load_config, save_config
 

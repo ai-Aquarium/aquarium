@@ -12,6 +12,7 @@ from hermes_cli.memory_sharing import register_sharing_subparser
 from hermes_cli.memory_vectors import register_vectors_subparser
 from hermes_cli.memory_projection import register_projection_subparser
 from hermes_cli.rag_cmd import register_rag_subparser
+from hermes_cli.memory_scope import register_scope_subparser
 
 
 def build_memory_parser(subparsers, *, cmd_memory: Callable) -> None:
@@ -67,4 +68,5 @@ def build_memory_parser(subparsers, *, cmd_memory: Callable) -> None:
     register_sharing_subparser(memory_sub)
     register_projection_subparser(memory_sub)
     register_rag_subparser(memory_sub)
+    register_scope_subparser(memory_sub)
     memory_parser.set_defaults(func=cmd_memory)

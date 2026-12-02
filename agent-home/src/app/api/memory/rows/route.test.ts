@@ -90,7 +90,7 @@ describe("GET /api/memory/projection", () => {
       makeReq("/api/memory/projection?limit=5000") as never,
     );
     expect(res.status).toBe(200);
-    expect(memoryProjection).toHaveBeenCalledWith(5000, undefined);
+    expect(memoryProjection).toHaveBeenCalledWith(5000, undefined, false, undefined);
   });
 
   it("forwards owners= as a list", async () => {
@@ -99,7 +99,7 @@ describe("GET /api/memory/projection", () => {
       makeReq("/api/memory/projection?owners=ada,bob") as never,
     );
     expect(res.status).toBe(200);
-    expect(memoryProjection).toHaveBeenCalledWith(undefined, ["ada", "bob"]);
+    expect(memoryProjection).toHaveBeenCalledWith(undefined, ["ada", "bob"], false, undefined);
   });
 });
 
@@ -131,7 +131,7 @@ describe("POST /api/memory/query", () => {
       }) as never,
     );
     expect(res.status).toBe(200);
-    expect(memoryQuery).toHaveBeenCalledWith("hello", undefined);
+    expect(memoryQuery).toHaveBeenCalledWith("hello", undefined, false, undefined);
     expect(memoryQuery).not.toHaveBeenCalledWith(expect.stringContaining("mode"));
   });
 
@@ -145,7 +145,7 @@ describe("POST /api/memory/query", () => {
       }) as never,
     );
     expect(res.status).toBe(200);
-    expect(memoryQuery).toHaveBeenCalledWith("hello", ["sam", "mia"]);
+    expect(memoryQuery).toHaveBeenCalledWith("hello", ["sam", "mia"], false, undefined);
   });
 
   it("returns 400 when text is empty", async () => {

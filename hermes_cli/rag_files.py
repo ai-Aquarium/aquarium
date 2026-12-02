@@ -211,6 +211,7 @@ async def ingest_files(
     *,
     source_kind: str = "local",
     progress: Optional[Callable[[Path, str], None]] = None,
+    project=None,
 ) -> FileIngestSummary:
     """Ingest each file, recording rather than raising per-file problems.
 
@@ -238,6 +239,7 @@ async def ingest_files(
                 source_ref=str(path),
                 title=_title_for(path, text),
                 text=text,
+                **({"project": project} if project is not None else {}),
             )
         except Exception as exc:  # per-file failure, not a run failure
             summary.failures.append(f"{path}: {exc}")

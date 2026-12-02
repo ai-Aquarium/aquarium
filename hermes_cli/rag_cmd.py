@@ -60,6 +60,42 @@ def _stores(args: argparse.Namespace):
     return RagStore(memory), PrincipalStore(app_store)
 
 
+def _project_for(args: argparse.Namespace):
+    """The project an ingest is filed under (FG-39), or ``None`` for personal.
+
+    ``--project`` names one; ``--personal`` opts out; otherwise a command the
+    agent runs inside a project session files under that project.
+    """
+    from hermes_cli.project_memory import current_session_project, resolve_project
+
+    if getattr(args, "personal", False):
+        return None
+    ref = getattr(args, "project", None)
+    if ref:
+        project = resolve_project(ref)
+        if project is None:
+            raise SystemExit(f"No project '{ref}'.")
+        return project
+    return current_session_project()
+
+
+def _add_project_args(parser: argparse.ArgumentParser) -> None:
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument(
+        "--project",
+        default=None,
+        help=(
+            "File new documents under this project (id or slug). Default: the "
+            "project of the agent session running the command, if any"
+        ),
+    )
+    group.add_argument(
+        "--personal",
+        action="store_true",
+        help="Keep the documents personal even inside a project session",
+    )
+
+
 async def _principal(principals: PrincipalStore, user_id: str):
     principal = await principals.get(user_id)
     if principal is None:
@@ -166,6 +202,8 @@ def cmd_rag_ingest_files(args: argparse.Namespace) -> None:
             "text documents (.md, .txt, .rst, .csv)."
         )
 
+    project = _project_for(args)
+
     async def run():
         principal = await _principal(principals, args.acting_as)
         await rag.initialize()
@@ -175,6 +213,7 @@ def cmd_rag_ingest_files(args: argparse.Namespace) -> None:
             files,
             source_kind=args.source_kind,
             progress=_progress if args.verbose else None,
+            project=project,
         )
 
     _report_files(asyncio.run(run()))
@@ -289,6 +328,7 @@ def cmd_rag_remember_file(args: argparse.Namespace) -> None:
     ``file_assets`` row so the link from ``/memory`` resolves.
     """
     rag, principals = _stores(args)
+    project = _project_for(args)
 
     async def run():
         principal = await _principal(principals, args.acting_as)
@@ -306,6 +346,8 @@ def cmd_rag_remember_file(args: argparse.Namespace) -> None:
                 f"No file asset {args.asset_id} visible to {args.acting_as}."
             )
         if asset.remembered and not args.force:
+            if project is not None:
+                _link_file_to_project(project, asset, principal)
             print(
                 f"\n  already remembered (document {asset.document_id}); "
                 "use --force to re-ingest.\n"
@@ -327,7 +369,10 @@ def cmd_rag_remember_file(args: argparse.Namespace) -> None:
             source_ref=str(asset.id),
             title=asset.filename,
             text=text,
+            project=project,
         )
+        if project is not None and result.project_id != project.id:
+            _link_file_to_project(project, asset, principal)
         if result.document_id is None and result.skipped:
             # The content hash matched — the document is already current.
             # Look up the existing document_id so we can stamp it.
@@ -360,6 +405,24 @@ def cmd_rag_remember_file(args: argparse.Namespace) -> None:
         f"\n  \u2713 {status}: document {doc_id} "
         f"({chunks} chunks) — remembered by {args.remembered_by}\n"
     )
+
+
+def _link_file_to_project(project, asset, principal) -> None:
+    """A personal document read in a project stays personal and is linked."""
+    from hermes_cli import projects_db
+    from hermes_cli.profiles import get_active_profile_name
+
+    with projects_db.connect_closing() as conn:
+        projects_db.add_project_link(
+            conn,
+            project_id=project.id,
+            kind="file",
+            profile=get_active_profile_name() or "default",
+            ref=str(asset.storage_path),
+            label=asset.filename,
+            added_by=principal.user_id,
+        )
+    print(f"\n  linked to project {project.name} (kept in personal memory)")
 
 
 def cmd_rag_backfill_files(args: argparse.Namespace) -> None:
@@ -594,6 +657,7 @@ def register_rag_subparser(memory_sub: argparse._SubParsersAction) -> None:
         action="store_true",
         help="Print each file and what happened to it",
     )
+    _add_project_args(ingest_local)
 
     search = actions.add_parser("search", help="Search ingested documents")
     search.add_argument("query")
@@ -643,6 +707,7 @@ def register_rag_subparser(memory_sub: argparse._SubParsersAction) -> None:
         action="store_true",
         help="Re-ingest even if the file is already remembered",
     )
+    _add_project_args(remember)
 
     backfill = actions.add_parser(
         "backfill-files",

@@ -155,7 +155,7 @@ export default function MemoryPage() {
     Promise.all([
       fetchJSON<MemorySummary>("/api/memory/explorer/summary"),
       fetchJSON<RowsResponse>(rowsUrl),
-      fetchJSON<ProjectionData>("/api/memory/explorer/projection"),
+      fetchJSON<ProjectionData>("/api/memory/explorer/projection?scope=all"),
       fetchJSON<DocumentsResponse>("/api/memory/explorer/documents"),
     ])
       .then(([s, r, p, d]) => {
@@ -306,7 +306,7 @@ export default function MemoryPage() {
     }>("/api/memory/explorer/projection/query", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: queryText }),
+      body: JSON.stringify({ text: queryText, scope: "all" }),
     })
       .then(setQueryResult)
       .catch((err) => setError(String(err)));
