@@ -173,15 +173,18 @@ export function MemoryView({
   // --- Map (fetched after first paint) ------------------------------------
   const [projection, setProjection] = useState<MemoryProjection | null>(null);
   const [projectionError, setProjectionError] = useState(false);
+  // Intent signals (one per chat message) bury the facts, so they start hidden.
+  const [showSignals, setShowSignals] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
+        const sp = new URLSearchParams();
+        if (owners.length) sp.set("owners", owners.join(","));
+        if (showSignals) sp.set("signals", "true");
         const res = await fetch(
-          owners.length
-            ? `/api/memory/projection?owners=${encodeURIComponent(owners.join(","))}`
-            : "/api/memory/projection",
+          sp.size ? `/api/memory/projection?${sp.toString()}` : "/api/memory/projection",
         );
         if (!res.ok) {
           if (!cancelled) setProjectionError(true);
@@ -196,7 +199,7 @@ export function MemoryView({
     return () => {
       cancelled = true;
     };
-  }, [owners]);
+  }, [owners, showSignals]);
 
   // --- Query placement (A4) ----------------------------------------------
   const [queryText, setQueryText] = useState("");
@@ -217,6 +220,7 @@ export function MemoryView({
         body: JSON.stringify({
           text: queryText.trim(),
           ...(ownersRef.current.length ? { owners: ownersRef.current } : {}),
+          ...(showSignals ? { signals: true } : {}),
         }),
       });
       if (!res.ok) {
@@ -235,7 +239,7 @@ export function MemoryView({
     } finally {
       setQueryLoading(false);
     }
-  }, [queryText]);
+  }, [queryText, showSignals]);
   // Enter and the Place button share one lock: the upstream allows one placement every 3 s.
   const place = useAction(placeQuery);
 
@@ -271,6 +275,18 @@ export function MemoryView({
       </div>
 
       {/* Map */}
+      <label className="flex items-center gap-2 text-xs text-[var(--color-muted)]">
+        <input
+          type="checkbox"
+          data-component="MemoryMapSignalsToggle"
+          checked={showSignals}
+          onChange={(e) => {
+            setShowSignals(e.target.checked);
+            setQueryResult(null);
+          }}
+        />
+        Show intent signals (one per chat message)
+      </label>
       {projection ? (
         <MemoryMap projection={projection} queryResult={queryResult} />
       ) : projectionError ? null : (

@@ -971,6 +971,44 @@ class TestV5Sampling:
         )
 
 
+class TestSignalsFilter:
+    """Intent signals stay off the map and its nearest list unless asked for."""
+
+    @pytest.mark.asyncio
+    async def test_projection_hides_intent_signals_unless_asked(
+        self, postgres_dsn, monkeypatch
+    ):
+        await _reset(postgres_dsn)
+        store = _make_store(postgres_dsn)
+        await store.initialize()
+        await _enroll_principals(store)
+        fact = await store.write(OWNER, "owner fact memory", visibility="private")
+        signal = await store.write(
+            OWNER, "owner fact memory signal", kind="intent_signal",
+            topic="task_discovery", visibility="private",
+        )
+        _patch_projection_store(monkeypatch, store)
+        from hermes_cli.memory_projection import fit_projection
+        await fit_projection(store, algorithm="pca", sample_size=20000)
+        _patch_store(monkeypatch, store)
+
+        owner = _make_client(monkeypatch, OWNER)
+        ids = {p["id"] for p in owner.get("/api/memory/explorer/projection").json()["points"]}
+        assert str(fact.id) in ids and str(signal.id) not in ids
+        ids = {
+            p["id"]
+            for p in owner.get("/api/memory/explorer/projection?signals=true").json()["points"]
+        }
+        assert {str(fact.id), str(signal.id)} <= ids
+
+        placed = owner.post(
+            "/api/memory/explorer/projection/query",
+            json={"text": "owner fact memory signal"},
+        )
+        assert placed.status_code == 200
+        assert str(signal.id) not in {n["id"] for n in placed.json()["nearest"]}
+
+
 class TestOwnersFilter:
     """``owners=`` narrows rows and the map without changing who is reading."""
 

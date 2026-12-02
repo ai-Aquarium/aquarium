@@ -672,12 +672,21 @@ async def _rows_chunks(
 # V2: Projection map
 # ---------------------------------------------------------------------------
 
+def _not_signal(id_column: str, memory_table: str) -> str:
+    """SQL keeping a projection point unless it is an intent-signal memory."""
+    return (
+        f"NOT EXISTS (SELECT 1 FROM {memory_table} sig "
+        f"WHERE sig.id = {id_column} AND sig.kind = 'intent_signal')"
+    )
+
+
 @router.get("/projection")
 async def get_projection(
     request: Request,
     mode: Optional[str] = None,
     limit: Optional[int] = None,
     owners: str = "",
+    signals: bool = False,
 ):
     """2-D projection of every memory's embedding, scope-filtered.
 
@@ -696,6 +705,9 @@ async def get_projection(
 
     ``owners`` (comma-separated) keeps only those people's points, within what
     the caller may already read — the map's "whose data" picker.
+
+    Intent signals (one per chat message, ``kind='intent_signal'``) are left
+    off unless ``signals=true``: they outnumber facts by far and bury them.
     """
     owner_ids = _owner_filter(owners)
     principal = await _resolve_principal(request)
@@ -750,6 +762,8 @@ async def get_projection(
                 f"({where_sql}) AND p.owner_user_id = "
                 f"ANY(${len(where_params)}::text[])"
             )
+        if not signals:
+            where_sql = f"({where_sql}) AND {_not_signal('p.id', MEMORY_TABLE)}"
 
         # The chunk label join only exists once RAG has been initialized: with
         # ``memory.rag`` off there is no ``rag_chunks`` table, and joining it
@@ -960,6 +974,7 @@ async def post_projection_query(request: Request, mode: Optional[str] = None):
     if isinstance(raw_owners, list):
         raw_owners = ",".join(str(o) for o in raw_owners)
     owner_ids = _owner_filter(raw_owners if isinstance(raw_owners, str) else "")
+    signals = body.get("signals") is True
     if not text:
         raise HTTPException(status_code=400, detail="text is required")
 
@@ -971,6 +986,7 @@ async def post_projection_query(request: Request, mode: Optional[str] = None):
         scope_filter,
     )
     from plugins.memory.supabase_pgvector.store import (
+        MEMORY_TABLE,
         PROJECTION_BASIS_TABLE,
         PROJECTION_TABLE,
     )
@@ -1011,6 +1027,11 @@ async def post_projection_query(request: Request, mode: Optional[str] = None):
                 where_sql = (
                     f"({where_sql}) AND {PROJECTION_TABLE}.owner_user_id = "
                     f"ANY(${len(where_params)}::text[])"
+                )
+            if not signals:
+                where_sql = (
+                    f"({where_sql}) AND "
+                    f"{_not_signal(f'{PROJECTION_TABLE}.id', MEMORY_TABLE)}"
                 )
             rows = await conn.fetch(
                 f"SELECT id, x, y FROM {PROJECTION_TABLE} WHERE {where_sql}",
@@ -1077,6 +1098,7 @@ async def post_projection_query(request: Request, mode: Optional[str] = None):
                     for r in records
                     if r.score is not None
                     and (not owner_ids or getattr(r, "owner_user_id", None) in owner_ids)
+                    and (signals or getattr(r, "kind", None) != "intent_signal")
                 ]
             except Exception:
                 pass  # No basis, no semantic search — return empty nearest.

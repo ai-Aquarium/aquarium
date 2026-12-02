@@ -82,6 +82,19 @@ describe("HermesApiClient memory methods", () => {
     expect(ownersParam(null)).toBeUndefined();
   });
 
+  it("memoryProjection and memoryQuery ask for intent signals only when told", async () => {
+    const { client, fetchFn } = makeClient();
+    await client.memoryProjection();
+    await client.memoryProjection(undefined, undefined, true);
+    await client.memoryQuery("x");
+    await client.memoryQuery("x", undefined, true);
+    const calls = fetchFn.mock.calls;
+    expect(calls[0][0] as string).not.toContain("signals");
+    expect(calls[1][0] as string).toContain("signals=true");
+    expect(JSON.parse(calls[2][1].body as string)).toEqual({ text: "x" });
+    expect(JSON.parse(calls[3][1].body as string)).toEqual({ text: "x", signals: true });
+  });
+
   it("memoryProjection omits limit when not specified", async () => {
     const { client, fetchFn } = makeClient();
     await client.memoryProjection();

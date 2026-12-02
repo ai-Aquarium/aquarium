@@ -23,6 +23,7 @@ export async function GET(req: Request): Promise<NextResponse> {
     const resp = await client.memoryProjection(
       limitParam ? Number(limitParam) : undefined,
       ownersParam(sp.get("owners")),
+      sp.get("signals") === "true",
     );
     return NextResponse.json(resp);
   } catch (err) {
