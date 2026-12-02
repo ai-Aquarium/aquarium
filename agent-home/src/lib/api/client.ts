@@ -66,6 +66,8 @@ import type {
   FileLinkResponse,
   FileSurfacesResponse,
   GoalAtlasPayload,
+  GoalSuggestionActivateInput,
+  GoalSuggestionDecision,
   GtsGraphResponse,
   IdentityActivityResponse,
   IncomingDetail,
@@ -2438,6 +2440,30 @@ export class HermesApiClient {
     const qs = params.toString();
     return this.request(
       `/api/registry/goals/${encodeURIComponent(goalId)}/atlas${qs ? `?${qs}` : ""}`,
+    );
+  }
+
+  /** Activate one pending atlas suggestion — runs its mechanism
+   * (project link / metric / sub-goal / grant) server-side. */
+  async activateGoalSuggestion(
+    goalId: string,
+    sid: string,
+    input: GoalSuggestionActivateInput = {},
+  ): Promise<GoalSuggestionDecision> {
+    return this.request(
+      `/api/registry/goals/${encodeURIComponent(goalId)}/atlas/suggestions/${encodeURIComponent(sid)}/activate`,
+      { method: "POST", json: input },
+    );
+  }
+
+  /** Decline one pending atlas suggestion — tombstoned, never re-offered. */
+  async declineGoalSuggestion(
+    goalId: string,
+    sid: string,
+  ): Promise<GoalSuggestionDecision> {
+    return this.request(
+      `/api/registry/goals/${encodeURIComponent(goalId)}/atlas/suggestions/${encodeURIComponent(sid)}/decline`,
+      { method: "POST", json: {} },
     );
   }
 

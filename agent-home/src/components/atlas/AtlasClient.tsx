@@ -92,7 +92,12 @@ export function AtlasClient({
             onFocus={focus}
             onAgent={setAgent}
           />
-          <DecisionList suggestions={suggestions} treeById={treeById} onGo={focus} />
+          <DecisionList
+            goalId={payload.goal.id}
+            suggestions={suggestions}
+            treeById={treeById}
+            onGo={focus}
+          />
         </div>
         <AtlasRails payload={payload} suggestions={suggestions} treeById={treeById} onGo={focus} />
       </div>

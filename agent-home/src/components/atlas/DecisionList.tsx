@@ -1,7 +1,11 @@
 "use client";
 
+import { useState } from "react";
+
+import { ActionButton } from "@/components/ui/ActionButton";
+import { useConfirm } from "@/components/ui/useConfirm";
 import { useT } from "@/i18n/client";
-import type { GoalAtlasTreeNode } from "@/types";
+import type { GoalAtlasTreeNode, GoalSuggestionActivateInput } from "@/types";
 
 import {
   sidLabel,
@@ -11,11 +15,11 @@ import {
 } from "./atlas-model";
 
 /**
- * NEEDS YOUR DECISION — the pending suggestion rows (empty until PR5's
- * generator lands). Typed chips: purple = structural (NEW SUB-GOAL /
- * NEW METRIC), amber = edge (LINK PROJECT / BIND PLAYBOOK / ADOPT INPUT /
- * ASSIGN AGENT). `GO ▸` re-scopes the atlas to where the row attaches;
- * Activate/Decline stay disabled until PR6's endpoints exist.
+ * NEEDS YOUR DECISION — the pending suggestion rows. Typed chips: purple =
+ * structural (NEW SUB-GOAL / NEW METRIC), amber = edge (LINK PROJECT /
+ * BIND PLAYBOOK / ADOPT INPUT / ASSIGN AGENT). `GO ▸` re-scopes the atlas to
+ * where the row attaches; Activate runs the row's mechanism server-side
+ * (PR6) and Decline tombstones it — both remove the row optimistically.
  */
 
 const TYPE_CHIP_CLASS: Record<"structural" | "edge", string> = {
@@ -23,14 +27,44 @@ const TYPE_CHIP_CLASS: Record<"structural" | "edge", string> = {
   edge: "bg-amber-500/15 text-[var(--color-warn-text)]",
 };
 
+async function decide(
+  goalId: string,
+  sid: string,
+  action: "activate" | "decline",
+  input?: GoalSuggestionActivateInput,
+): Promise<void> {
+  const res = await fetch(
+    `/api/goals/${encodeURIComponent(goalId)}/atlas/suggestions/${encodeURIComponent(sid)}/${action}`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(input ?? {}),
+    },
+  );
+  if (!res.ok) {
+    const body: { detail?: unknown } = await res.json().catch(() => ({}));
+    throw new Error(
+      typeof body?.detail === "string" ? body.detail : `HTTP ${res.status}`,
+    );
+  }
+}
+
 function DecisionRow({
   suggestion,
   target,
+  busy,
+  error,
   onGo,
+  onActivate,
+  onDecline,
 }: {
   suggestion: AtlasSuggestion;
   target: string;
+  busy: boolean;
+  error: string | null;
   onGo: (goalId: string) => void;
+  onActivate: (suggestion: AtlasSuggestion) => unknown;
+  onDecline: (suggestion: AtlasSuggestion) => unknown;
 }) {
   const t = useT("goalAtlas");
   const tone = suggestionTone(suggestion);
@@ -80,28 +114,33 @@ function DecisionRow({
             {t("decisions.go")}
           </button>
         ) : null}
-        <button
-          type="button"
-          disabled
-          title={t("decisions.stubHint")}
-          data-appmcp-hint={`Activate suggestion ${sidLabel(suggestion.sid)} — available when suggestions ship (PR6)`}
+        <ActionButton
+          busy={busy}
+          title={t("decisions.activateHint", { sid: sidLabel(suggestion.sid) })}
+          data-appmcp-hint={`Activate suggestion ${sidLabel(suggestion.sid)} — run what it proposes`}
+          onAction={() => onActivate(suggestion)}
           className="inline-flex min-h-8 items-center rounded-[var(--radius-md)] bg-[var(--color-accent)] px-2.5 text-xs font-semibold text-[var(--color-accent-fg)] disabled:cursor-not-allowed disabled:opacity-40"
         >
           {t("decisions.activate")}
-        </button>
-        <button
-          type="button"
-          disabled
-          title={t("decisions.stubHint")}
-          data-appmcp-hint={`Decline suggestion ${sidLabel(suggestion.sid)} — available when suggestions ship (PR6)`}
+        </ActionButton>
+        <ActionButton
+          busy={busy}
+          title={t("decisions.declineHint", { sid: sidLabel(suggestion.sid) })}
+          data-appmcp-hint={`Decline suggestion ${sidLabel(suggestion.sid)} — it will not be offered again`}
+          onAction={() => onDecline(suggestion)}
           className="inline-flex min-h-8 items-center rounded-[var(--radius-md)] border border-[var(--color-border)] px-2.5 text-xs font-semibold text-[var(--color-muted)] disabled:cursor-not-allowed disabled:opacity-40"
         >
           {t("decisions.decline")}
-        </button>
+        </ActionButton>
       </div>
       {suggestion.evidence ? (
         <p className="text-xs text-[var(--color-muted)] [overflow-wrap:anywhere]">
           {suggestion.evidence}
+        </p>
+      ) : null}
+      {error ? (
+        <p role="alert" className="text-xs text-[var(--color-danger,#f87171)]">
+          {error}
         </p>
       ) : null}
     </li>
@@ -109,15 +148,93 @@ function DecisionRow({
 }
 
 export function DecisionList({
+  goalId,
   suggestions,
   treeById,
   onGo,
 }: {
+  /** The focused goal — the suggestions all belong to it. */
+  goalId: string;
   suggestions: AtlasSuggestion[];
   treeById: Map<string, GoalAtlasTreeNode>;
   onGo: (goalId: string) => void;
 }) {
   const t = useT("goalAtlas");
+  const { ask, askText, dialog } = useConfirm();
+  // Sids whose decision landed — removed optimistically; a refetch rebuilds.
+  const [decided, setDecided] = useState<ReadonlySet<string>>(new Set());
+  const [busySid, setBusySid] = useState<string | null>(null);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+
+  const visible = suggestions.filter((s) => !decided.has(s.sid));
+
+  async function run(
+    s: AtlasSuggestion,
+    action: "activate" | "decline",
+    input?: GoalSuggestionActivateInput,
+  ): Promise<void> {
+    setBusySid(s.sid);
+    try {
+      await decide(goalId, s.sid, action, input);
+      setDecided((prev) => new Set(prev).add(s.sid));
+      setErrors((prev) => {
+        const next = { ...prev };
+        delete next[s.sid];
+        return next;
+      });
+    } catch (err) {
+      setErrors((prev) => ({
+        ...prev,
+        [s.sid]: t("decisions.failed", {
+          sid: sidLabel(s.sid),
+          action: t(`decisions.${action}`),
+          detail: err instanceof Error ? err.message : String(err),
+        }),
+      }));
+    } finally {
+      setBusySid(null);
+    }
+  }
+
+  async function handleActivate(s: AtlasSuggestion): Promise<void> {
+    const input: GoalSuggestionActivateInput = {};
+    // Edge-decisions that move real wiring get a confirm; a new metric
+    // needs the name the suggestion's payload does not carry.
+    if (s.type === "bind_playbook") {
+      const ok = await ask({
+        title: t("decisions.confirmBindPlaybookTitle", {
+          ref: s.attach_ref ?? s.label,
+        }),
+        body: t("decisions.confirmBindPlaybookBody"),
+        confirmLabel: t("decisions.activate"),
+        tone: "accent",
+      });
+      if (!ok) return;
+    } else if (s.type === "adopt_input") {
+      const ok = await ask({
+        title: t("decisions.confirmAdoptInputTitle", {
+          ref: s.attach_ref ?? s.label,
+        }),
+        body: t("decisions.confirmAdoptInputBody"),
+        confirmLabel: t("decisions.activate"),
+        tone: "accent",
+      });
+      if (!ok) return;
+    } else if (s.type === "new_metric") {
+      const name = await askText({
+        title: t("decisions.metricNameTitle"),
+        body: t("decisions.metricNameBody"),
+        confirmLabel: t("decisions.activate"),
+        label: t("decisions.metricNameLabel"),
+        placeholder: t("decisions.metricNamePlaceholder"),
+        tone: "accent",
+      });
+      if (!name) return;
+      input.name = name;
+    }
+    await run(s, "activate", input);
+  }
+
   return (
     <section
       data-component="AtlasDecisionList"
@@ -127,22 +244,27 @@ export function DecisionList({
       <h2 className="text-xs font-semibold uppercase tracking-wide text-[var(--color-muted)]">
         {t("decisions.title")}
       </h2>
-      {suggestions.length === 0 ? (
+      {visible.length === 0 ? (
         <p className="rounded-[var(--radius-lg)] border border-dashed border-[var(--color-border)] p-4 text-sm text-[var(--color-muted)]">
           {t("decisions.empty")}
         </p>
       ) : (
         <ul className="flex flex-col gap-2">
-          {suggestions.map((s) => (
+          {visible.map((s) => (
             <DecisionRow
               key={s.sid}
               suggestion={s}
               target={suggestionTarget(s, treeById)}
+              busy={busySid === s.sid}
+              error={errors[s.sid] ?? null}
               onGo={onGo}
+              onActivate={handleActivate}
+              onDecline={(row) => run(row, "decline")}
             />
           ))}
         </ul>
       )}
+      {dialog}
     </section>
   );
 }

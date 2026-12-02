@@ -81,12 +81,11 @@
   },
   "decisions": {
     "title": "Needs your decision",
-    "empty": "No pending suggestions. The suggestion engine lands in PR5 — observed edges above are live today.",
+    "empty": "No pending suggestions.",
     "go": "GO ▸",
     "goHint": "Re-scope the atlas to where this suggestion attaches",
     "activate": "Activate",
     "decline": "Decline",
-    "stubHint": "Available when suggestions ship (PR6)",
     "at": "at {target}",
     "confidence": "{pct}% confidence",
     "types": {
@@ -97,7 +96,18 @@
       "adopt_input": "Adopt input",
       "assign_agent": "Assign agent",
       "unknown": "Suggestion"
-    }
+    },
+    "activateHint": "Activate {sid} — run what it proposes",
+    "declineHint": "Decline {sid} — it will not be offered again",
+    "confirmBindPlaybookTitle": "Bind {ref}?",
+    "confirmBindPlaybookBody": "The project joins this goal's working set with this playbook rev as its bound playbook.",
+    "confirmAdoptInputTitle": "Adopt {ref}?",
+    "confirmAdoptInputBody": "It becomes the metric's refresh source — the goal's measured numbers will update from it.",
+    "metricNameTitle": "Name the new metric",
+    "metricNameBody": "The suggestion needs a name for the metric it proposes.",
+    "metricNameLabel": "Metric name",
+    "metricNamePlaceholder": "e.g. unit cost",
+    "failed": "Couldn't {action} {sid}: {detail}"
   },
   "rails": {
     "jump": "Jump to suggestions",
