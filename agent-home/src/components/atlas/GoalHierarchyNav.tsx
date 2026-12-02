@@ -1,5 +1,7 @@
 "use client";
 
+import { useMemo } from "react";
+
 import { Pill } from "@/components/ui/Pill";
 import { useT } from "@/i18n/client";
 import type { GoalAtlasPayload, GoalAtlasTreeNode } from "@/types";
@@ -10,13 +12,16 @@ import {
   type AtlasSuggestion,
   type TreeRow,
 } from "./atlas-model";
+import { FlowCanvas } from "./FlowCanvas";
+import { buildHierarchyFlowElements } from "./flow-model";
 
 /**
  * Left rail — the GOAL HIERARCHY navigator. `≡ tree | ⬡ graph` toggle (graph
- * mode is a stub until PR4's React Flow canvas), chevron expand/collapse on
- * emitted children, `+N deeper` on subtrees the payload did not emit (they
- * open by re-scoping), a VIEWING marker on the focused goal, amber pending
- * dots, and ghost rows for suggested sub-goals under their parent.
+ * mode draws the same emitted hierarchy on the PR4 React Flow canvas),
+ * chevron expand/collapse on emitted children, `+N deeper` on subtrees the
+ * payload did not emit (they open by re-scoping), a VIEWING marker on the
+ * focused goal, amber pending dots, and ghost rows for suggested sub-goals
+ * under their parent.
  */
 
 type TreeMode = "tree" | "graph";
@@ -32,7 +37,7 @@ function ModeToggle({ mode, onMode }: { mode: TreeMode; onMode: (m: TreeMode) =>
       data-appmcp-hint={
         m === "tree"
           ? "Show the goal hierarchy as a collapsible row list"
-          : "Show the goal hierarchy as a node diagram (lands with PR4)"
+          : "Show the goal hierarchy as a node diagram"
       }
       onClick={() => onMode(m)}
       className={`inline-flex min-h-8 items-center gap-1 rounded-[var(--radius-md)] px-2 text-xs font-medium ${
@@ -194,6 +199,16 @@ export function GoalHierarchyNav({
 }) {
   const t = useT("goalAtlas");
   const rows = buildTreeRows(payload.tree, suggestions, collapsed);
+  const graphSpec = useMemo(
+    () =>
+      buildHierarchyFlowElements({
+        tree: payload.tree,
+        suggestions,
+        collapsed,
+        focusedId: payload.goal.id,
+      }),
+    [payload.tree, payload.goal.id, suggestions, collapsed],
+  );
   const path = payload.goal.path.map((p) => p.title).join(" › ");
   return (
     <section
@@ -209,10 +224,14 @@ export function GoalHierarchyNav({
       </div>
 
       {mode === "graph" ? (
-        <div className="rounded-[var(--radius-lg)] border border-dashed border-[var(--color-border)] p-4 text-sm">
-          <p className="font-medium text-[var(--color-fg)]">{t("tree.graphStubTitle")}</p>
-          <p className="mt-1 text-[var(--color-muted)]">{t("tree.graphStubBody")}</p>
-        </div>
+        <FlowCanvas
+          spec={graphSpec}
+          direction="DOWN"
+          onGo={onFocus}
+          loadingText={t("panel.graphLoading")}
+          emptyText={t("tree.empty")}
+          className="h-80"
+        />
       ) : rows.length === 0 ? (
         <p className="rounded-[var(--radius-lg)] border border-dashed border-[var(--color-border)] p-4 text-sm text-[var(--color-muted)]">
           {t("tree.empty")}
