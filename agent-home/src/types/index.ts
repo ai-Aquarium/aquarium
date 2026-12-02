@@ -1085,6 +1085,10 @@ export interface MemoryProjectionPoint {
   source_kind?: string | null;
   source_ref?: string | null;
   file_asset_id?: string | null; // set when this point's chunk was ingested from a registered file
+  /** FG-39: the project this point is filed under, null for personal. */
+  project_id?: string | null;
+  /** FG-39: the caller wrote this memory, so it may move it. */
+  movable?: boolean;
 }
 
 /** The `/api/memory/explorer/projection` response. */

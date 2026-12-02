@@ -94,6 +94,7 @@ export const APP_URLS: Record<string, AppUrls> = {
       { path: "/api/memory/projection" },
       { path: "/api/memory/query" },
       { path: "/api/memory/projects" },
+      { path: "/api/memory/memories" },
     ],
   },
   projects: {

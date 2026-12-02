@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 
 import { ActionButton } from "@/components/projects/ActionButton";
 import { ActionError } from "@/components/projects/ActionError";
@@ -44,6 +44,27 @@ export function ProjectLifecycleMenu({
   const [navigating, startNavigation] = useTransition();
   const busy =
     archiveAction.busy || restoreAction.busy || deleteAction.busy || navigating;
+  const [memoryCounts, setMemoryCounts] = useState<{
+    memories: number | null;
+    documents: number | null;
+  } | null>(null);
+  useEffect(() => {
+    if (dialog !== "delete") return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch(
+          `/api/projects/${encodeURIComponent(project.slug)}/memory-counts`,
+        );
+        if (res.ok && !cancelled) setMemoryCounts(await res.json());
+      } catch {
+        // The dialog just leaves the counts out.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [dialog, project.slug]);
 
   const callerRole =
     project.members.find((member) => member.user_id === callerUserId)?.role ??
@@ -262,6 +283,7 @@ export function ProjectLifecycleMenu({
                 There is no undo. Archive instead keeps everything and is one
                 restore away.
               </p>
+              <MemoryKeptNote counts={memoryCounts} />
               <label className="mt-3 flex flex-col gap-1 text-sm">
                 <span>
                   Type <code className="font-mono">{project.slug}</code> to
@@ -299,5 +321,26 @@ export function ProjectLifecycleMenu({
         ) : null}
       </div>
     </BusyRegion>
+  );
+}
+
+/**
+ * FG-39: a delete keeps the project's memories and documents, marked as from
+ * a deleted project, and the dialog says how many.
+ */
+export function MemoryKeptNote({
+  counts,
+}: {
+  counts: { memories: number | null; documents: number | null } | null;
+}) {
+  if (!counts || counts.memories == null || counts.documents == null) return null;
+  if (counts.memories === 0 && counts.documents === 0) return null;
+  const memories = `${counts.memories} ${counts.memories === 1 ? "memory" : "memories"}`;
+  const documents = `${counts.documents} ${counts.documents === 1 ? "document" : "documents"}`;
+  return (
+    <p data-component="MemoryKeptNote" className="mt-2 text-sm text-[var(--color-muted)]">
+      Kept: {memories} and {documents} filed under this project. They stay
+      readable, marked as from a deleted project.
+    </p>
   );
 }

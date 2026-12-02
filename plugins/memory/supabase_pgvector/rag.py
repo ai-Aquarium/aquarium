@@ -760,6 +760,32 @@ class RagStore:
             # savepoint round trip for a setting this server will never accept.
             self._vector_scan_settings = {}
 
+    async def count_project(
+        self, project_id: str, *, connection: Optional["asyncpg.Connection"] = None
+    ) -> int:
+        """How many documents are filed under ``project_id`` (FG-39 delete dialog)."""
+        own = connection is None
+        conn = connection or await self._connect()
+        try:
+            if not own:
+                await self._adopt(conn)
+            exists = await conn.fetchval(
+                "SELECT to_regclass(current_schema() || '.' || $1)",
+                RAG_DOCUMENTS_TABLE,
+            )
+            if exists is None:
+                return 0
+            await conn.execute(_PROJECT_COLUMNS_SQL)
+            return int(
+                await conn.fetchval(
+                    f"SELECT COUNT(*) FROM {RAG_DOCUMENTS_TABLE} WHERE project_id = $1",
+                    project_id,
+                )
+            )
+        finally:
+            if own:
+                await conn.close()
+
     async def mark_project_deleted(
         self,
         project_id: str,

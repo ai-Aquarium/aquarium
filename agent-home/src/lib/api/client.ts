@@ -2040,6 +2040,17 @@ export class HermesApiClient {
     return this.request(`/api/memory/explorer/projects${qs}`);
   }
 
+  /** Move the caller's own memory into a project or back to personal (FG-39). */
+  async moveMemory(
+    id: string,
+    body: { to: "personal" } | { to: "project"; project: string },
+  ): Promise<{ id: string; project_id: string | null; visibility: string }> {
+    return this.request(`/api/memory/explorer/memories/${encodeURIComponent(id)}/move`, {
+      method: "POST",
+      json: body,
+    });
+  }
+
   /** The C2-scoped RAG documents list (empty until ingestion runs). */
   async memoryDocuments(): Promise<MemoryDocumentsResponse> {
     return this.request("/api/memory/explorer/documents");
@@ -2580,6 +2591,13 @@ export class HermesApiClient {
       `/api/registry/projects/${encodeURIComponent(slug)}?confirm=${encodeURIComponent(confirm)}${purge}`,
       { method: "DELETE" },
     );
+  }
+
+  /** How many memories and documents a delete keeps, marked (FG-39). */
+  async projectMemoryCounts(
+    slug: string,
+  ): Promise<{ memories: number | null; documents: number | null }> {
+    return this.request(`/api/registry/projects/${encodeURIComponent(slug)}/memory-counts`);
   }
 
   /** Autonomy gets its own route so the audit line is unmistakable (§12). */

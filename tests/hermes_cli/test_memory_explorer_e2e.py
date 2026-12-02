@@ -1023,6 +1023,49 @@ class TestProjectMapScope:
         assert {n["id"] for n in placed.json()["nearest"]} <= {str(filed.id), str(shared.id)}
 
 
+class TestMoveMemory:
+    """FG-39: a memory's writer moves it between a project and personal."""
+
+    @pytest.mark.asyncio
+    async def test_writer_moves_and_points_say_so(self, postgres_dsn, monkeypatch):
+        from hermes_cli import memory_explorer
+        from hermes_cli.project_memory import ProjectScope
+
+        tender = ProjectScope(id="p1", creator_user_id="bob")
+        await _reset(postgres_dsn)
+        store = _make_store(postgres_dsn)
+        await store.initialize()
+        await _enroll_principals(store)
+        filed = await store.write(ALICE, "alice project memory", project=tender)
+        _patch_projection_store(monkeypatch, store)
+        from hermes_cli.memory_projection import fit_projection
+        await fit_projection(store, algorithm="pca", sample_size=20000)
+        _patch_store(monkeypatch, store)
+
+        async def readable(principal, ref):
+            return tender if ref == "p1" else None
+
+        monkeypatch.setattr(memory_explorer, "_readable_project_scope", readable)
+        url = f"/api/memory/explorer/memories/{filed.id}/move"
+        # Each client re-patches the principal resolver, so use one at a time.
+        bob = _make_client(monkeypatch, BOB)
+        bob_points = bob.get("/api/memory/explorer/projection?scope=project:p1").json()["points"]
+        assert [p["movable"] for p in bob_points] == [False]
+        assert bob.post(url, json={"to": "personal"}).status_code == 404
+
+        alice = _make_client(monkeypatch, ALICE)
+        points = alice.get("/api/memory/explorer/projection?scope=project:p1").json()["points"]
+        assert [(p["project_id"], p["movable"]) for p in points] == [("p1", True)]
+        assert alice.post(url, json={"to": "elsewhere"}).status_code == 422
+        resp = alice.post(url, json={"to": "personal"})
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["project_id"] is None
+        assert resp.json()["visibility"] == "private:alice"
+        assert alice.post(url, json={"to": "project", "project": "nope"}).status_code == 404
+        back = alice.post(url, json={"to": "project", "project": "p1"}).json()
+        assert back["project_id"] == "p1"
+
+
 class TestSignalsFilter:
     """Intent signals stay off the map and its nearest list unless asked for."""
 

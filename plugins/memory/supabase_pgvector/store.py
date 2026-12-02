@@ -897,6 +897,89 @@ class PgvectorMemoryStore:
             if own:
                 await conn.close()
 
+    async def count_project(
+        self, project_id: str, *, connection: Optional["asyncpg.Connection"] = None
+    ) -> int:
+        """How many memories are filed under ``project_id`` (FG-39 delete dialog)."""
+        own = connection is None
+        conn = connection or await self._connect()
+        try:
+            if not own:
+                await self._prepare_connection(conn)
+            if not await self._table_exists(conn):
+                return 0
+            await conn.execute(_PROJECT_COLUMNS_SQL)
+            return int(
+                await conn.fetchval(
+                    f"SELECT COUNT(*) FROM {MEMORY_TABLE} WHERE project_id = $1",
+                    project_id,
+                )
+            )
+        finally:
+            if own:
+                await conn.close()
+
+    async def move_memory(
+        self,
+        principal: Principal,
+        memory_id: str,
+        *,
+        project: Optional["ProjectScope"] = None,
+        connection: Optional["asyncpg.Connection"] = None,
+    ) -> Optional[MemoryRecord]:
+        """Move the caller's own memory into ``project``, or back to personal (FG-39).
+
+        Only the writer moves a memory. Into a project, a private memory takes
+        the project's visibility and a shared one stays shared; back to
+        personal, a project memory becomes ``private:<writer>`` (shared stays
+        shared) and remembers the project it left, so a backfill does not file
+        it there again. Returns ``None`` when the row is not the caller's.
+        """
+        own = connection is None
+        conn = connection or await self._connect()
+        try:
+            if not own:
+                await self._prepare_connection(conn)
+            if not await self._table_exists(conn):
+                return None
+            await conn.execute(_PROJECT_COLUMNS_SQL)
+            row = await conn.fetchrow(
+                f"SELECT owner_user_id, visibility, project_id, opted_out_project "
+                f"FROM {MEMORY_TABLE} WHERE id = $1::uuid",
+                memory_id,
+            )
+            if row is None or str(row["owner_user_id"]) != principal.user_id:
+                return None
+            shared = row["visibility"] == SHARED
+            if project is None:
+                project_id = None
+                visibility = SHARED if shared else principal.private_visibility
+                # Moving an already-personal memory again keeps its opt-out.
+                opted_out = row["project_id"] or row["opted_out_project"]
+            else:
+                project_id = project.id
+                visibility = SHARED if shared else project.visibility
+                opted_out = None
+            async with conn.transaction():
+                await conn.execute(
+                    f"UPDATE {MEMORY_TABLE} SET project_id = $2, visibility = $3, "
+                    f"project_deleted_name = NULL, opted_out_project = $4 "
+                    f"WHERE id = $1::uuid",
+                    memory_id,
+                    project_id,
+                    visibility,
+                    opted_out,
+                )
+                await conn.execute(
+                    f"UPDATE {PROJECTION_TABLE} SET visibility = $2 WHERE id = $1::uuid",
+                    memory_id,
+                    visibility,
+                )
+        finally:
+            if own:
+                await conn.close()
+        return await self.get(principal, memory_id)
+
     async def backfill_project(
         self,
         project: "ProjectScope",

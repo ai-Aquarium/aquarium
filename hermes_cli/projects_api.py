@@ -2115,6 +2115,32 @@ async def delete_project_route(request: Request) -> dict[str, Any]:
     return result
 
 
+@router.get("/{slug}/memory-counts")
+async def project_memory_counts_route(request: Request) -> dict[str, Any]:
+    """FG-39: how many memories and documents a delete would keep, marked.
+
+    Totals cover rows the caller may not read, so only those who may delete
+    the project (lead, creator, admin) see them.
+    """
+    project, _role, _profiles, _principal = await _require_write(request)
+    try:
+        from hermes_cli.config import load_config
+        from hermes_cli.datastore import get_store
+        from plugins.memory.supabase_pgvector.store import PgvectorMemoryStore
+
+        from plugins.memory.supabase_pgvector.rag import RagStore
+
+        config = load_config() or {}
+        store = PgvectorMemoryStore(get_store("supabase-app", config=config), config=config)
+        return {
+            "memories": await store.count_project(project.id),
+            "documents": await RagStore(store).count_project(project.id),
+        }
+    except Exception:  # noqa: BLE001 - the dialog then says "unknown"
+        logger.warning("could not count the memory of project %s", project.slug, exc_info=True)
+        return {"memories": None, "documents": None}
+
+
 async def _keep_project_memory(project) -> None:
     """FG-39: a deleted project's memories stay, marked with its name."""
     try:
