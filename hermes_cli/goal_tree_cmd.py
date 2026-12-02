@@ -489,8 +489,88 @@ def goal_command(args: argparse.Namespace) -> int:
         return _run(
             _decide(actor, args.left_goal_id, args.right_goal_id, args.decision)
         )
+    if action == "atlas":
+        return _run(
+            _atlas_refresh(
+                actor,
+                goal_id=args.goal_id,
+                all_goals=args.all_goals,
+                dry_run=args.dry_run,
+                explain=args.explain,
+            )
+        )
     print(f"Unknown goal action: {action}", file=sys.stderr)
     return 2
+
+
+async def _atlas_refresh(
+    actor: Optional[str],
+    *,
+    goal_id: Optional[str],
+    all_goals: bool,
+    dry_run: bool,
+    explain: bool,
+) -> int:
+    """``hermes goal atlas refresh`` — re-derive observed goal edges."""
+    from hermes_cli.goal_correlations import (
+        GoalCorrelationStore,
+        collect_goal_edges,
+        marked_goal_ids,
+    )
+
+    tree, principal = await _resolve(actor)
+    corr = GoalCorrelationStore(tree.registry._store)
+
+    if goal_id:
+        goal = await tree.registry.get_goal(principal, goal_id)
+        if goal is None:
+            print(
+                f"goal {goal_id} not found or not visible to this principal",
+                file=sys.stderr,
+            )
+            return 1
+        targets = [goal]
+        scope = f"goal {goal_id}"
+    elif all_goals:
+        targets = await tree.registry.list_goals(principal, status="active")
+        scope = f"{len(targets)} active goals"
+    else:
+        marked = marked_goal_ids(drain=False)
+        goals = await tree.registry.list_goals(principal, status="active")
+        targets = [goal for goal in goals if str(goal.id) in marked]
+        scope = f"{len(marked)} marked goals"
+        if not targets:
+            print("No marked projects — nothing to refresh. "
+                  "(Use --all for a full reconcile.)")
+            return 0
+
+    if dry_run:
+        for goal in targets:
+            edges = collect_goal_edges(str(goal.id))
+            by_kind: dict[str, int] = {}
+            for kind, _ref in edges:
+                by_kind[kind] = by_kind.get(kind, 0) + 1
+            counts = ", ".join(f"{k}:{n}" for k, n in sorted(by_kind.items()))
+            print(f"[dry-run] {goal.title}: {len(edges)} edges ({counts})")
+            if explain:
+                for (kind, ref), edge in sorted(edges.items()):
+                    print(f"    {kind:9s} {ref}  runs={edge.run_count} "
+                          f"evidence={edge.evidence}")
+        return 0
+
+    await corr.initialize()
+    results = []
+    for goal in targets:
+        results.append(await corr.refresh_goal(goal))
+    if not goal_id and not all_goals:
+        marked_goal_ids(drain=True)  # consume the marks we just served
+    for result in results:
+        counts = ", ".join(
+            f"{k}:{n}" for k, n in sorted(result["by_kind"].items()) if n
+        )
+        print(f"{result['goal_id']}: {result['edges']} edges ({counts})")
+    print(f"Refreshed {len(results)} of {scope}.")
+    return 0
 
 
 def promotion_command(args: argparse.Namespace) -> int:
@@ -622,6 +702,36 @@ def register_goal_tree_subparser(subparsers: argparse._SubParsersAction) -> None
     decide.add_argument("left_goal_id")
     decide.add_argument("right_goal_id")
     decide.add_argument("decision", help="What you decided, and why")
+
+    atlas = sub.add_parser(
+        "atlas",
+        help="Refresh the goal-correlation rollup behind the Goal Atlas",
+        description=(
+            "Re-derives observed edges (goal → project/skill/data/agent) "
+            "from the local stores into goal_correlations. With no target, "
+            "refreshes the goals behind run-close marks; --all reconciles "
+            "every active goal; --goal-id refreshes one."
+        ),
+    )
+    atlas.add_argument(
+        "--goal-id", default=None, help="Refresh only this goal"
+    )
+    atlas.add_argument(
+        "--all",
+        action="store_true",
+        dest="all_goals",
+        help="Full reconcile over every active goal",
+    )
+    atlas.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Derive and print edges without writing or draining marks",
+    )
+    atlas.add_argument(
+        "--explain",
+        action="store_true",
+        help="With --dry-run, print each edge's evidence payload",
+    )
 
     parser.set_defaults(func=goal_command)
 

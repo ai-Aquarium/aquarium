@@ -2,6 +2,24 @@
 
 Tracking file for in-flight feature work. Update as phases land.
 
+## Goal Atlas: auto-correlation UI for Goals ↔ Playbooks ↔ Skills ↔ Data
+
+Plan: `plans/2026-12-01-goal-atlas-correlation-ui.md`
+Impl plan: `plans/2026-12-02-goal-atlas-impl.md` (**7 PRs**, approved-mockup v7 spec)
+Status: **mockup v7 approved · implementation planned** — updated 2026-12-02
+
+| Phase | Scope | Status |
+|-------|-------|--------|
+| 0 | Concept + autonomy-boundary proposal (3-tier correlation graph) | done — analysis |
+| 0 | UI mockup v1 (list-first) + v2 (graph-first) + v3 (scoped goal-tree graph, S# suggestion parity, graph versions) + v4 (React Flow+ELK library decision, one-level scoping, jump-to-suggestions rail) + v5 (goal-hierarchy navigator traversal, agent dimension — chips on nodes, Agent filter, AGENTS ON THIS GOAL card, S6 assign-agent suggestion) + v6 (tree⇄graph hierarchy toggle, column filters on level graph, suggestion attach hints) + v7 (graph = ONE goal at a time: goal→projects→skills→data, no parent/sub-goal columns): Canva `DAHcmKEwKes` updated in place, render verified | done — awaiting user review |
+| 1 | `goal_correlations` rollup table + observed-edge writer (sqlite→PG cross-store) | **done** — `goal_correlations.py`, marks drain in `close_project_run`, `hermes goal atlas [--all|--goal-id|--dry-run]`, review-pass step; E2E-verified vs real PG + sqlite |
+| 2 | Atlas read API `/api/registry/goals/{id}/atlas` + BFF route + types | not started |
+| 3 | agent-home page shell: hero + tree navigator + decision list (`/goals/[id]/atlas`) | not started |
+| 4 | React Flow + ELK 4-col graph (goal→projects→skills→data, filters, badges) | not started |
+| 5 | `goal_suggestions` + generators (coverage gaps, attribution, agent routing) + needs-you | not started |
+| 6 | Activate/Decline endpoints + per-type executors behind human-act gates | not started |
+| 7 | `goal_graph_versions` + compare overlay + view/restore-copy-forward | not started |
+
 ## Data dictionary: adopt NVIDIA auto-ontology techniques
 
 Plan: `plans/2026-12-01-auto-ontology-adoption.md`
