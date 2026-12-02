@@ -157,7 +157,8 @@ When resolved:
 - **Project page → Memories panel:** the project's own map and list, with the
   existing curated pointers listed below as "Linked from personal memory".
 - **Move:** "Move to my memory" on a project memory (sets `project_id` NULL and
-  `visibility = 'private:<me>'`; the writer or the project's creator) and
+  `visibility = 'private:<me>'`; the writer only, so a creator never takes a
+  member's memory away from them) and
   "Move to project" on a personal one (its owner).
 
 ## Project lifecycle

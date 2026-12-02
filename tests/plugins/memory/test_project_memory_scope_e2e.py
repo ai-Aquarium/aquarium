@@ -224,3 +224,39 @@ async def test_inside_a_project_its_memories_rank_first(postgres_dsn: str) -> No
     # Ranking never widens the scope: a reader of no project row gets no project row.
     carol = await store.query(CAROL, query, top_k=5, project_id="p1")
     assert all(r.project_id is None for r in carol)
+
+
+@pytest.mark.asyncio
+async def test_writer_moves_a_memory_between_project_and_personal(postgres_dsn: str) -> None:  # noqa: F811
+    await _reset(postgres_dsn)
+    store = _store(postgres_dsn)
+    await store.initialize()
+    tagged = await store.write(ALICE, "tender memory deadline friday", project=TENDER)
+    mine = await store.write(ALICE, "tender memory my own note", visibility="private")
+    assert await store.count_project("p1") == 1
+
+    # Only the writer moves it; the creator reads it but cannot take it.
+    assert await store.move_memory(BOB, tagged.id) is None
+    moved = await store.move_memory(ALICE, tagged.id)
+    assert moved.project_id is None and moved.visibility == "private:alice"
+    assert await store.count_project("p1") == 0
+    assert await _texts(store, BOB) == set()
+    # Kept personal on purpose, so a backfill of its session leaves it alone.
+    assert (await store.backfill_project(TENDER, [tagged.source_session or ""]))["memories"] == 0
+
+    filed = await store.move_memory(ALICE, mine.id, project=TENDER)
+    assert filed.project_id == "p1" and filed.visibility == TENDER.visibility
+    assert await _texts(store, BOB) == {"tender memory my own note"}
+    assert await _texts(store, CAROL) == set()
+
+
+@pytest.mark.asyncio
+async def test_moving_a_shared_memory_keeps_it_shared(postgres_dsn: str) -> None:  # noqa: F811
+    await _reset(postgres_dsn)
+    store = _store(postgres_dsn)
+    await store.initialize()
+    shared = await store.write(ALICE, "tender memory shared fact", visibility="shared")
+    filed = await store.move_memory(ALICE, shared.id, project=TENDER)
+    assert filed.project_id == "p1" and filed.visibility == "shared"
+    back = await store.move_memory(ALICE, shared.id)
+    assert back.project_id is None and back.visibility == "shared"

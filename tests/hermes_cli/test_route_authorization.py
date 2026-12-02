@@ -177,6 +177,7 @@ SIGNED_IN = {
     "GET /api/memory/explorer/projection",
     "POST /api/memory/explorer/projection/query",
     "GET /api/memory/explorer/projects",
+    "POST /api/memory/explorer/memories/{memory_id}/move",
     "GET /api/memory/explorer/documents",
     # files_api: file registry rows scoped to the caller
     "GET /api/browse/places",
@@ -355,6 +356,7 @@ SIGNED_IN = {
     "GET /api/registry/projects/running-cards",
     "GET /api/registry/projects/pinned-models",
     "GET /api/registry/projects/{slug}",
+    "GET /api/registry/projects/{slug}/memory-counts",
     "PATCH /api/registry/projects/{slug}",
     "POST /api/registry/projects/{slug}/archive",
     "POST /api/registry/projects/{slug}/restore",

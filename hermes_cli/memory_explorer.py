@@ -9,6 +9,7 @@ Mounted by ``web_server.py`` beside the memory OAuth router.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
 import json
@@ -841,8 +842,9 @@ async def get_projection(
             )
         if not signals:
             where_sql = f"({where_sql}) AND {_not_signal('p.id', MEMORY_TABLE)}"
+        point_project = await _point_project_sql(conn, "p.id", "p.visibility")
         scope_sql, scope_params = _map_scope_sql(
-            scope, await _point_project_sql(conn, "p.id", "p.visibility"), len(where_params) + 1
+            scope, point_project, len(where_params) + 1
         )
         if scope_sql:
             where_sql = f"({where_sql}) AND {scope_sql}"
@@ -930,6 +932,7 @@ async def get_projection(
             rows = await conn.fetch(
                 f"""SELECT p.id, p.x, p.y, p.owner_user_id, p.topic, p.kind,
                           p.visibility, m.source_session,
+                          {point_project} AS point_project_id,
                           {chunk_columns},
                           COALESCE(
                             LEFT(m.text, 120),
@@ -992,6 +995,10 @@ async def get_projection(
                 "file_asset_id": (
                     str(row["file_asset_id"]) if row["file_asset_id"] else None
                 ),
+                "project_id": row["point_project_id"],
+                # Only the writer moves a memory between a project and personal.
+                "movable": row["kind"] != "chunk"
+                and str(row["owner_user_id"]) == principal.user_id,
             })
 
         # Staleness: rows without projection, or model mismatch.
@@ -1299,6 +1306,62 @@ async def post_projection_query(request: Request, mode: Optional[str] = None):
 # ---------------------------------------------------------------------------
 # V4: RAG chunks + documents
 # ---------------------------------------------------------------------------
+
+@router.post("/memories/{memory_id}/move")
+async def post_memory_move(request: Request, memory_id: str, mode: Optional[str] = None):
+    """FG-39: move the caller's own memory into a project, or back to personal.
+
+    Body ``{"to": "personal"}`` or ``{"to": "project", "project": "<id|slug>"}``.
+    Moving into a project needs read access to that project; only the memory's
+    writer may move it (anything else is a 404, like a memory that is not there).
+    """
+    from hermes_cli.access import is_uuid
+
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001
+        body = None
+    if not isinstance(body, dict) or body.get("to") not in ("personal", "project"):
+        raise HTTPException(status_code=422, detail="to must be 'personal' or 'project'")
+    if not is_uuid(memory_id):
+        raise HTTPException(status_code=404, detail="memory not found")
+    principal = await _resolve_principal(request)
+    project = None
+    if body["to"] == "project":
+        project = await _readable_project_scope(principal, str(body.get("project") or ""))
+        if project is None:
+            raise HTTPException(status_code=404, detail="project not found")
+    moved = await _memory_store(mode).move_memory(principal, memory_id, project=project)
+    if moved is None:
+        raise HTTPException(status_code=404, detail="memory not found")
+    return {"id": moved.id, "project_id": moved.project_id, "visibility": moved.visibility}
+
+
+async def _readable_project_scope(principal, ref: str):
+    """The project named by ``ref`` when the caller may open it, else ``None``."""
+    if not ref:
+        return None
+    from hermes_cli import projects_api, projects_db
+    from hermes_cli.project_memory import resolve_project
+
+    scope = await asyncio.to_thread(resolve_project, ref)
+    if scope is None:
+        return None
+
+    def _slug() -> Optional[str]:
+        with projects_db.connect_closing() as conn:
+            project = projects_db.get_project(conn, scope.id)
+        return project.slug if project is not None else None
+
+    slug = await asyncio.to_thread(_slug)
+    ctx = await asyncio.to_thread(projects_api._load_ctx_sync, slug, principal.user_id) if slug else None
+    if ctx is None or ctx[0].id != scope.id:
+        return None
+    enrolled = await projects_api._enrolled_profiles(principal.user_id)
+    if not projects_api._can_read(ctx[0], ctx[1], principal, enrolled, ctx[2]):
+        return None
+    return scope
+
 
 @router.get("/documents")
 async def get_documents(request: Request, mode: Optional[str] = None):

@@ -5,6 +5,7 @@ import {
   MemoryMap,
   MemoryMapLegend,
   MemoryPointModal,
+  MoveMemoryAction,
   computeViewBox,
   topicColor,
 } from "@/components/memory/MemoryMap";
@@ -351,5 +352,43 @@ describe("MemoryPointModal", () => {
     );
     // "Unknown source" reads as an error; absence is silence.
     expect(html).not.toContain("Source");
+  });
+});
+
+describe("MoveMemoryAction (FG-39)", () => {
+  const MEMORY: MemoryProjectionPoint = {
+    id: "m1",
+    x: 0,
+    y: 0,
+    owner_user_id: "leo_owner",
+    topic: null,
+    kind: "fact",
+    elevated: false,
+    provenance: "",
+    label: "Tender closes Friday",
+  };
+
+  it("offers a project memory's writer to move it to their memory", () => {
+    const html = renderToStaticMarkup(
+      <MoveMemoryAction point={{ ...MEMORY, movable: true, project_id: "p1" }} />,
+    );
+    expect(html).toContain('data-action="move-to-personal"');
+    expect(html).toContain("Move to my memory");
+  });
+
+  it("offers a personal memory's writer to move it to a project", () => {
+    const html = renderToStaticMarkup(
+      <MoveMemoryAction point={{ ...MEMORY, movable: true, project_id: null }} />,
+    );
+    expect(html).toContain('data-action="move-to-project"');
+  });
+
+  it("shows nothing to someone else or on a document chunk", () => {
+    expect(renderToStaticMarkup(<MoveMemoryAction point={MEMORY} />)).toBe("");
+    expect(
+      renderToStaticMarkup(
+        <MoveMemoryAction point={{ ...MEMORY, kind: "chunk", movable: true }} />,
+      ),
+    ).toBe("");
   });
 });
