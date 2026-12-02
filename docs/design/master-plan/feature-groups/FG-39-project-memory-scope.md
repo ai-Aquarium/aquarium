@@ -1,11 +1,11 @@
 # FG-39 — Project memory scope
 
-**Wave:** P13 · **Owner agent:** _unassigned_ · **Status:** PLAN — awaiting owner approval (Yan, 2026-12-02)
+**Wave:** P13 · **Owner agent:** _unassigned_ · **Status:** PLAN — approved by Yan 2026-12-02 (answers in §Owner answers)
 
 A long-running or information-heavy project keeps what it learns, and the
 documents it reads, under its own scope. They appear on the project's own
-memory map and are recalled first inside that project. They stay out of the
-person's own memory map and personal recall unless asked for.
+memory map and are recalled first inside that project. They stay off the
+person's own memory map unless asked for; recall everywhere else is unchanged.
 
 This reverses FG-32 decision 13 ("Memories: curated pointers, not a project
 memory namespace") for memories **written inside a project**. Pointers stay:
@@ -37,7 +37,7 @@ Leo's box, 2026-12-02 (`app_prod`):
 - Intent signals are a separate problem: they are not project knowledge.
   PR #1225 leaves them off the map by default.
 
-## Decisions (recommended defaults; §Open questions lists what the owner settles)
+## Decisions
 
 1. **One memory tier, with a project tag.** No second store and no second
    embedding. Project memory is the same `memories`, `rag_documents` and
@@ -46,15 +46,19 @@ Leo's box, 2026-12-02 (`app_prod`):
    ownership (FG-38) and the nightly projection all keep working on one table.
 2. **The tag says where it belongs; visibility says who reads it.** They are
    separate columns. `project_id IS NULL` is personal memory, unchanged.
-3. **Project members read project memory.** New visibility value
-   `project:<project_id>`, readable by the project's owner and members.
-   Ownership is unchanged: `owner_user_id` is still the person whose session
-   wrote it (FG-38).
+3. **The project's creator and the instance admins read project memory.** New
+   visibility value `project:<project_id>:<creator_user_id>`, readable by the person who wrote
+   the row, the project's creator (`projects.owner_user_id`) and instance
+   `admin`/`owner`. Other project members do not read it. Ownership is
+   unchanged: `owner_user_id` is still the person whose session wrote it
+   (FG-38).
 4. **Tagging is automatic, decided once per session.** A session that belongs
    to a project tags everything it writes. Nothing changes mid-conversation,
    so the system prompt and tool schema stay byte-stable (prompt caching).
-5. **Inside a project, recall prefers the project; outside, it leaves projects
-   out.** No project's memory leaks into another project's recall.
+5. **Recall is unchanged; inside a project, the project ranks first.** Outside
+   a project, recall treats project memory the same as personal memory. The
+   separation is the graph: the personal map leaves project memory off by
+   default.
 6. **No re-tagging of existing rows by default.** A per-project backfill
    command exists, dry-run first.
 
@@ -66,12 +70,8 @@ ALTER TABLE rag_documents ADD COLUMN project_id TEXT NULL;
 CREATE INDEX ON memories      (project_id) WHERE project_id IS NOT NULL;
 CREATE INDEX ON rag_documents (project_id) WHERE project_id IS NOT NULL;
 
--- Mirror of who may read a project, maintained by projects_api.
-CREATE TABLE project_audience (
-  project_id TEXT NOT NULL,
-  user_id    TEXT NOT NULL REFERENCES principals(user_id) ON DELETE CASCADE,
-  PRIMARY KEY (project_id, user_id)
-);
+ALTER TABLE memories      ADD COLUMN project_deleted_name TEXT NULL;
+ALTER TABLE rag_documents ADD COLUMN project_deleted_name TEXT NULL;
 ```
 
 - `project_id` is `projects.id` from the SQLite `projects.db`. There is no
@@ -81,24 +81,29 @@ CREATE TABLE project_audience (
   `rag_chunks` gets no column.
 - `memory_projection` gets no column either. The map reads the tag through
   its existing joins to `memories` and `rag_documents`.
-- `project_audience` exists because RLS in Postgres cannot read
-  `projects.db`. `projects_api` rewrites a project's rows when its owner or
-  `project_members` change, the same moment `project_member_changes` is
-  written, and resyncs every project when the router starts. The authority stays in
-  `projects.db`; the mirror only grants reads.
+- The creator is carried in the visibility tag itself,
+  `project:<project_id>:<creator_user_id>`, so one predicate serves the
+  memory, projection and chunk tables, and Postgres RLS needs no lookup into
+  `projects.db` and no mirror table to keep in sync. A project's creator is
+  set when it is created and never changes. A project with no recorded creator
+  yields `project:<project_id>`, read by its writers and the instance admins.
+- `project_deleted_name` is set when the project is deleted (§Project
+  lifecycle). The rows keep their `project_id`, so they can still be shown as
+  "from deleted project <name>".
 
 ## Read rule (extends C2 `access.scope_filter`)
 
 One clause is added to the existing predicate:
 
-- `visibility = 'project:' || P` is readable when `(P, me)` is in
-  `project_audience`. Instance `owner` keeps its bypass. It is not audited:
-  like FG-25's team rows, these are a project's rows, not a person's private
-  data.
+- a `project:<P>:<creator>` row is readable when I wrote the row, or I am
+  `<creator>`, or I am an instance `admin`
+  (instance `owner` keeps its bypass). It is not audited: these are a
+  project's rows, not a person's private data.
 
 Everything else is unchanged. A `private:<me>` row tagged with a project stays
-readable by me only. Leaving a project removes the audience row, so the next
-read (not the next session) stops returning its memory.
+readable by me only. Tables opt in to the clause (`scope_filter(...,
+project_scope=True)` and the matching RLS policy); only the memory, projection
+and RAG tables do.
 
 ## Write path: which session belongs to a project
 
@@ -114,23 +119,27 @@ The `supabase_pgvector` provider resolves the session's project once, at
 
 When resolved:
 
-- `memory_write` stores `project_id = P`, `visibility = 'project:P'` by
+- `memory_write` stores `project_id = P` and P's project visibility by
   default. One optional argument, `scope: "project" | "personal"`, lets the
   agent store a fact about the person (for example a preference) as personal.
   The argument is in the schema of every session, so the schema does not
   change with the session's project.
 - Intent signals written by `task_registry` for that session carry the tag.
-- Files ingested from the project (uploaded in the project chat, linked on
-  its Files panel, or a Drive folder linked to it) are ingested with
-  `rag_documents.project_id = P`, `visibility = 'project:P'`.
+- Files become project documents (`rag_documents.project_id = P`,
+  P's project visibility) when they are ingested by a project session
+  (uploaded in the project chat, linked on its Files panel, or read by the
+  agent during a project run or chat), and when they come from a Drive
+  folder linked to the project, including its later syncs.
+- A file already ingested as a personal document keeps its scope. Reading it
+  in a project links it to the project with the existing pointer
+  (`project_links(kind='file')`) instead of moving it.
 
 ## Recall
 
 | Where the session is | `memory_query` / auto-recall searches |
 |---|---|
-| In project P | P's memories first (its own `top_k`), then personal memories to fill. Other projects never. |
-| Not in a project | Personal memories only (`project_id IS NULL`). |
-| Either, with `scope: "all"` | Everything the caller may read, as today. |
+| In project P | P's memories first (its own `top_k`), then everything else the caller may read to fill. |
+| Not in a project | Everything the caller may read, as today: personal and project memory alike. |
 
 `rag_search` follows the same rule for documents.
 
@@ -148,14 +157,16 @@ When resolved:
 - **Project page → Memories panel:** the project's own map and list, with the
   existing curated pointers listed below as "Linked from personal memory".
 - **Move:** "Move to my memory" on a project memory (sets `project_id` NULL and
-  `visibility = 'private:<me>'`; the writer or a project lead) and "Move to
-  project" on a personal one (its owner).
+  `visibility = 'private:<me>'`; the writer or the project's creator) and
+  "Move to project" on a personal one (its owner).
 
 ## Project lifecycle
 
-- **Archive:** project memory stays, still scoped; members keep reading it.
-- **Delete:** the FG-32 §13 delete confirmation lists the number of project
-  memories and documents, and deletes them with the project.
+- **Archive:** project memory stays, still scoped and readable as before.
+- **Delete:** project memory and documents are kept. The delete sets
+  `project_deleted_name` to the project's name, so the map and lists can say
+  "from deleted project <name>". The same people keep reading them. The FG-32
+  §13 delete confirmation states how many are kept.
 
 ## Existing data
 
@@ -184,7 +195,8 @@ prints the counts.
 | # | Scope | Depends on |
 |---|---|---|
 | P0 | This document | — |
-| P1 | Store and write path: columns, `project_audience` + its sync, the C2 clause, session → project resolution, `memory_write(scope=)`, tagged intent signals and ingestion, the backfill command | P0 approved |
+| P1 | Memories: columns, the C2 clause + RLS, session → project resolution, `memory_write(scope=)`, tagged intent signals, deleted-project marking | P0 approved |
+| P1b | Documents and backfill: `rag_documents` columns, ingestion tagging (project sessions, linked Drive folders, the personal-file pointer), `hermes memory scope backfill` | P1 |
 | P2 | Recall: the table above for `memory_query`, auto-recall and `rag_search` | P1 |
 | P3 | `agent-home`: `scope=` on the explorer endpoints, the Scope picker, the project Memories panel map, Move actions, delete-confirmation counts | P1 |
 
@@ -192,23 +204,23 @@ P2 and P3 can be built in parallel.
 
 ## Testing
 
-- Negative read matrix over real Postgres: non-member, former member, member,
-  lead, instance owner × `project:P`, `private:<writer>`+P, personal rows.
-- Recall isolation: a session in project A never receives project B's rows,
-  and a personal session never receives either without `scope: "all"`.
+- Negative read matrix over real Postgres: writer, creator, other member,
+  non-member, instance admin, instance owner × `project:P`,
+  `private:<writer>`+P, personal rows; again after the project is deleted.
+- Recall ranking: in project A, A's rows rank before other rows.
 - Tagging: a kanban worker, a project run and a project chat each write a
   tagged row; a personal chat writes an untagged one.
 - Prompt-cache invariant: the system prompt and tool schema are identical for a
   project session and a personal session.
-- Map: `scope=project:P` returns only P's points, with the same coordinates as
+- Map: the project filter returns only P's points, with the same coordinates as
   `scope=all`.
 
-## Open questions for the owner
+## Owner answers (Yan, 2026-12-02)
 
-| # | Question | Recommended default |
+| # | Question | Answer |
 |---|---|---|
-| 1 | Who reads project memory? | All project members. |
-| 2 | Deleting a project: delete its memory, or move it to each writer's personal memory? | Delete, after the confirmation shows the counts. |
-| 3 | Backfill existing projects? | Only when asked, per project. |
-| 4 | Should personal recall ever include project memory without being asked? | No. |
-| 5 | Project files: tag on ingestion only when uploaded or linked in the project, or also when the agent reads a personal file during a project run? | Only uploaded or linked in the project. |
+| 1 | Who reads project memory? | The instance admins and the project's creator (plus the writer, who owns the row). |
+| 2 | What happens to project memory when the project is deleted? | Kept, marked as from a deleted project. |
+| 3 | Backfill existing projects? | Only when asked, one project at a time, dry run first. |
+| 4 | Does recall outside a project include project memory? | Yes, the same as personal memory. |
+| 5 | Which files become project documents? | Files read by the agent during a project run or chat, and all files ingested while working in the project, including Drive syncs. |
