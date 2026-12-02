@@ -2,6 +2,20 @@
 
 Tracking file for in-flight feature work. Update as phases land.
 
+## Goal Atlas: auto-correlation UI for Goals ↔ Playbooks ↔ Skills ↔ Data
+
+Plan: `plans/2026-12-01-goal-atlas-correlation-ui.md`
+Status: **mockup produced, design pending approval** — updated 2026-12-01
+
+| Phase | Scope | Status |
+|-------|-------|--------|
+| 0 | Concept + autonomy-boundary proposal (3-tier correlation graph) | done — analysis |
+| 0 | One-page UI mockup: Figma (editable layers, verified) + Canva | done — awaiting user review |
+| 1 | `goal_correlations` rollup table + observed-edge writer | not started |
+| 2 | Outcome-attribution scorer + suggested-edge digest | not started |
+| 3 | agent-home Goal Atlas page + needs-you surfacing | not started |
+| 4 | Activate/Decline endpoints behind existing human-act gates | not started |
+
 ## Data dictionary: adopt NVIDIA auto-ontology techniques
 
 Plan: `plans/2026-12-01-auto-ontology-adoption.md`
