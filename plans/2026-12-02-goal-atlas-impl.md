@@ -135,9 +135,16 @@ Generators (post-run + daily cadence):
 - **Outcome attribution**: per-edge avg metric Δ / human score from
   `goal_progress` ⋈ `goal_correlations.evidence_json` → BIND PLAYBOOK /
   promote-candidate rows.
+- **Embedding matching** — reuse the `memory.embedding` embedder via
+  `data_dictionary_search.get_embedder()` (pgvector column + model-version
+  tracking + keyword fallback when embeddings are off):
+  - LINK PROJECT: embed project name+description vs sub-goal titles +
+    metric names → cosine rank picks `attach_goal_id`
+  - NEW SUB-GOAL: cluster unlinked task titles under a goal → a
+    coherent cluster not covered by an existing child = candidate
+  - ASSIGN AGENT: embed profile capability cards vs. unassigned work
 - **Semantic relevance** via the `profile_skill_suggestions` LLM seam
   (cached by hash) → BIND/ADOPT candidates.
-- **ASSIGN AGENT**: profile capability cards vs. unassigned bound work.
 - Writes needs-you entries (`source: goal_atlas`) for each pending row;
   declined rows tombstoned (never re-suggested).
 
@@ -188,7 +195,6 @@ Activate appends a version of the *focused-goal scope*.
 
 - "Learned this week" strip — needs a promotion/sweep feed; revisit
   after PR7.
-- Semantic-relevance suggestions beyond the skill seam (data-file and
-  playbook semantic matching) — Phase 2 if the deterministic generators
-  prove thin.
+- Playbook semantic matching (embed playbook descriptions vs goals) —
+  easy follow-on to the PR5 embedder work, deferred to keep PR5 bounded.
 - Minimap/zoom chrome polish beyond React Flow defaults.
