@@ -10,6 +10,7 @@ const KIND_LABEL: Record<FolderLink["source_kind"], string> = {
   browser: "Folder on your computer",
   box: "Folder on this box",
   drive: "Google Drive folder",
+  onedrive: "OneDrive / SharePoint folder",
 };
 
 /** One line on what a link's last pass did. */
@@ -215,6 +216,7 @@ export function LinkedFolders({
               <option value="browser">{KIND_LABEL.browser}</option>
               <option value="box">{KIND_LABEL.box}</option>
               <option value="drive">{KIND_LABEL.drive}</option>
+              {sources?.onedrive ? <option value="onedrive">{KIND_LABEL.onedrive}</option> : null}
             </select>
           </label>
           {kind === "drive" ? (
@@ -244,6 +246,15 @@ export function LinkedFolders({
                 className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2 py-1"
               />
             </>
+          ) : kind === "onedrive" ? (
+            <input
+              aria-label="OneDrive or SharePoint folder link"
+              data-appmcp-hint="Sharing link or drives/<drive id>/items/<item id> of the OneDrive or SharePoint folder to keep in memory"
+              value={sourceId}
+              onChange={(e) => setSourceId(e.target.value)}
+              placeholder="https://contoso.sharepoint.com/:f:/s/…"
+              className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2 py-1"
+            />
           ) : kind === "box" ? (
             <input
               aria-label="Folder path"

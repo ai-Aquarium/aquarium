@@ -12,6 +12,7 @@ from hermes_cli.folder_links import FolderLink, FolderLinkError
 from hermes_cli.project_memory import ProjectScope
 from plugins.memory.supabase_pgvector.rag import RAG_DOCUMENTS_TABLE
 from tests.plugins.memory.test_rag_store_e2e import (  # noqa: F401
+    ADMIN,
     MEMBER,
     _fresh,
     postgres_dsn,
@@ -340,6 +341,106 @@ def test_parse_drive_source_accepts_ids_and_links() -> None:
     assert folder_links.parse_drive_source(
         "m@x.io:https://drive.google.com/drive/u/0/folders/XYZ123"
     ) == ("m@x.io", "XYZ123")
+
+
+class _FakeGraph:
+    """A OneDrive tree: folder item id -> children (Graph driveItem dicts)."""
+
+    def __init__(self):
+        self.tree = {
+            "ROOT": [
+                {"id": "a", "name": "spec.md", "file": {}, "size": 9, "lastModifiedDateTime": "2026-12-01T10:00:00Z"},
+                {"id": "S", "name": "Archive", "folder": {}},
+                {"id": "D", "name": "drawings", "folder": {}},
+            ],
+            "S": [{"id": "b", "name": "old.md", "file": {}, "size": 3, "lastModifiedDateTime": "2026-01-01T00:00:00Z"}],
+            "D": [{"id": "c", "name": "notes.txt", "file": {}, "size": 5, "lastModifiedDateTime": "2026-12-01T11:00:00Z"}],
+        }
+        self.text = {"a": "Spec v1", "b": "old", "c": "Notes"}
+        self.broken = set()
+
+    async def get_json(self, path, params=None):
+        if path.startswith("/shares/u!"):
+            return {"id": "ROOT", "name": "Tender", "folder": {}, "parentReference": {"driveId": "b!x"}}
+        if path == "/drives/b!x/items/FILE":
+            return {"id": "FILE", "name": "a.docx", "file": {}, "parentReference": {"driveId": "b!x"}}
+        raise AssertionError(path)
+
+    async def collect_paginated(self, path, params=None):
+        item = path.split("/items/")[1].split("/")[0]
+        if item in self.broken:
+            raise RuntimeError("boom")
+        return self.tree[item]
+
+
+@pytest.fixture
+def graph(monkeypatch):
+    fake = _FakeGraph()
+    monkeypatch.setattr(folder_links, "_graph_client", lambda: fake)
+    monkeypatch.setattr(folder_links, "onedrive_available", lambda p: p.user_id == ADMIN.user_id)
+
+    def _reader(_client, _drive, item_id, _rel):
+        async def read():
+            return fake.text[item_id], None
+
+        return read
+
+    monkeypatch.setattr(folder_links, "_onedrive_reader", _reader)
+    return fake
+
+
+@pytest.mark.asyncio
+async def test_onedrive_folder_syncs_and_keeps_removals_partial_safe(postgres_dsn: str, graph) -> None:  # noqa: F811
+    rag = await _fresh(postgres_dsn)
+    link = await folder_links.create_link(
+        rag, ADMIN, source_kind="onedrive",
+        source_id="https://contoso.sharepoint.com/:f:/s/tender/EabC", skip_patterns=["Archive/"],
+    )
+    assert (link.source_id, link.label) == ("drives/b!x/items/ROOT", "Tender")
+    first = await folder_links.sync_link(rag, ADMIN, link)
+    assert (first["added"], first["complete"]) == (2, True)
+    assert set(await _docs(rag, link.id)) == {"spec.md", "drawings/notes.txt"}
+
+    graph.tree["ROOT"] = [c for c in graph.tree["ROOT"] if c["id"] != "a"]
+    graph.broken.add("D")
+    partial = await folder_links.sync_link(rag, ADMIN, link)
+    assert (partial["complete"], partial["removed"]) == (False, 0)
+
+    graph.broken.clear()
+    full = await folder_links.sync_link(rag, ADMIN, link)
+    assert (full["complete"], full["removed"]) == (True, 1)
+
+
+@pytest.mark.asyncio
+async def test_onedrive_folder_is_admin_only_and_must_be_a_folder(postgres_dsn: str, graph) -> None:  # noqa: F811
+    rag = await _fresh(postgres_dsn)
+    with pytest.raises(FolderLinkError, match="Only admins"):
+        await folder_links.create_link(rag, MEMBER, source_kind="onedrive", source_id="drives/b!x/items/ROOT")
+    with pytest.raises(FolderLinkError, match="not a folder"):
+        await folder_links.create_link(rag, ADMIN, source_kind="onedrive", source_id="drives/b!x/items/FILE")
+    with pytest.raises(FolderLinkError, match="sharing link"):
+        await folder_links.create_link(rag, ADMIN, source_kind="onedrive", source_id="not-a-ref")
+
+
+def test_graph_permission_errors_name_the_missing_permission() -> None:
+    class _E(Exception):
+        status_code = 403
+
+    assert "Files.Read.All" in folder_links._graph_error(_E())
+
+
+@pytest.mark.asyncio
+async def test_sharing_link_refused_names_the_permission(monkeypatch) -> None:
+    class _Denied(Exception):
+        status_code = 403
+
+    class _Client:
+        async def get_json(self, path, params=None):
+            raise _Denied()
+
+    monkeypatch.setattr(folder_links, "_graph_client", lambda: _Client())
+    with pytest.raises(folder_links.FolderLinkError, match="Files.ReadWrite.All"):
+        await folder_links._onedrive_folder("https://contoso.sharepoint.com/:f:/s/x")
 
 
 @pytest.mark.asyncio

@@ -98,6 +98,7 @@ async def get_sources(request: Request):
         "network": network,
         "browser": browser,
         "drive": drive,
+        "onedrive": folder_links.onedrive_available(principal),
         "workspace": str(workspace_root(principal.user_id)),
     }
 

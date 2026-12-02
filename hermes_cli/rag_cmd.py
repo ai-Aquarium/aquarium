@@ -556,7 +556,7 @@ def cmd_rag_folders(args: argparse.Namespace) -> None:
             kind, source = next(
                 (k, v) for k, v in (
                     ("network", args.network), ("box", args.box), ("browser", args.browser),
-                    ("drive", args.drive)
+                    ("drive", args.drive), ("onedrive", args.onedrive)
                 ) if v
             )
             return [await folder_links.create_link(
@@ -806,6 +806,10 @@ def register_rag_subparser(memory_sub: argparse._SubParsersAction) -> None:
     source.add_argument("--network", help="Network folder id (net-<slug>)")
     source.add_argument(
         "--drive", help="Google Drive folder: <account>:<folder id or folder link>"
+    )
+    source.add_argument(
+        "--onedrive",
+        help="OneDrive/SharePoint folder (admins): sharing link or drives/<drive>/items/<item>",
     )
     source.add_argument("--box", help="Folder on this box (in your workspace or the project's folders)")
     source.add_argument(
