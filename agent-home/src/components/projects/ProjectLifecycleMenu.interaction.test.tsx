@@ -178,9 +178,13 @@ describe("ProjectLifecycleMenu handlers", () => {
   });
 
   it("keeps Delete disabled until the typed slug matches, then deletes and leaves", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValue(jsonResponse(200, { deleted: "monday-digest" }));
+    const fetchMock = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>((url) =>
+      Promise.resolve(
+        url.endsWith("/memory-counts")
+          ? jsonResponse(200, { memories: 2, documents: 1 })
+          : jsonResponse(200, { deleted: "monday-digest" }),
+      ),
+    );
     vi.stubGlobal("fetch", fetchMock);
 
     const { getByLabelText, getByText, getByRole } = render(
@@ -198,12 +202,14 @@ describe("ProjectLifecycleMenu handlers", () => {
     const input = getByLabelText(/to confirm/) as HTMLInputElement;
     fireEvent.change(input, { target: { value: "monday-digest" } });
     expect(confirmButton).toHaveProperty("disabled", false);
+
+    // FG-39: the dialog says what the delete keeps.
+    await waitFor(() => getByText(/Kept: 2 memories and 1 document/));
     fireEvent.click(confirmButton);
 
     await waitFor(() => expect(router.push).toHaveBeenCalledWith("/projects"));
-    expect(fetchMock.mock.calls[0][0]).toBe(
-      "/api/projects/monday-digest?confirm=monday-digest",
-    );
-    expect((fetchMock.mock.calls[0][1] as RequestInit).method).toBe("DELETE");
+    const deleteCall = fetchMock.mock.calls.find(([url]) => url.includes("?confirm="))!;
+    expect(deleteCall[0]).toBe("/api/projects/monday-digest?confirm=monday-digest");
+    expect(deleteCall[1]?.method).toBe("DELETE");
   });
 });

@@ -5,6 +5,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { describeSource, sourceLink } from "@/components/memory/citation";
 import { Maximizable, MaximizeToggle } from "@/components/ui/Maximizable";
 import { memoryHeaderActionsRef } from "@/lib/memory/header-actions";
+import { useAction } from "@/lib/use-action";
 import type {
   MemoryProjection,
   MemoryProjectionPoint,
@@ -540,41 +541,42 @@ export function MoveMemoryAction({
   point: MemoryProjectionPoint;
   fetchImpl?: typeof fetch;
 }) {
-  const [state, setState] = useState<"idle" | "picking" | "busy" | "done" | "error">("idle");
+  const [state, setState] = useState<"idle" | "picking" | "done" | "error">("idle");
   const [message, setMessage] = useState("");
   const [projects, setProjects] = useState<{ id: string; name: string }[] | null>(null);
   const [target, setTarget] = useState("");
-  if (!point.movable || point.kind === "chunk") return null;
   const doFetch = fetchImpl ?? globalThis.fetch;
-  const inProject = Boolean(point.project_id);
-
-  const move = async (body: { to: "personal" } | { to: "project"; project: string }) => {
-    setState("busy");
-    try {
-      const res = await doFetch(`/api/memory/memories/${encodeURIComponent(point.id)}/move`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
+  const moveAction = useAction(
+    async (body: { to: "personal" } | { to: "project"; project: string }) => {
+      try {
+        const res = await doFetch(`/api/memory/memories/${encodeURIComponent(point.id)}/move`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          setMessage(
+            typeof data?.detail === "string" ? data.detail : "The memory couldn't be moved.",
+          );
+          setState("error");
+          return;
+        }
         setMessage(
-          typeof data?.detail === "string" ? data.detail : "The memory couldn't be moved.",
+          body.to === "personal"
+            ? "Moved to your memory. The map shows it there after its next refresh."
+            : "Moved to the project. The map shows it there after its next refresh.",
         );
+        setState("done");
+      } catch {
+        setMessage("The memory couldn't be moved.");
         setState("error");
-        return;
       }
-      setMessage(
-        body.to === "personal"
-          ? "Moved to your memory. The map shows it there after its next refresh."
-          : "Moved to the project. The map shows it there after its next refresh.",
-      );
-      setState("done");
-    } catch {
-      setMessage("The memory couldn't be moved.");
-      setState("error");
-    }
-  };
+    },
+  );
+  if (!point.movable || point.kind === "chunk") return null;
+  const inProject = Boolean(point.project_id);
+  const busy = moveAction.pending;
 
   const pick = async () => {
     setState("picking");
@@ -602,16 +604,18 @@ export function MoveMemoryAction({
         <button
           type="button"
           data-action="move-to-personal"
-          disabled={state === "busy"}
-          onClick={() => void move({ to: "personal" })}
+          data-appmcp-hint="Moves this project memory into your own memory"
+          disabled={busy}
+          onClick={() => void moveAction.run({ to: "personal" })}
           className={`${buttonClass} self-start`}
         >
-          {state === "busy" ? "Moving…" : "Move to my memory"}
+          {busy ? "Moving…" : "Move to my memory"}
         </button>
-      ) : state === "picking" || (state === "busy" && target) || (state === "error" && target) ? (
+      ) : state === "picking" || target ? (
         <div className="flex flex-wrap items-center gap-2">
           <select
             aria-label="Project"
+            data-appmcp-hint="Chooses the project to move this memory into"
             value={target}
             onChange={(e) => setTarget(e.target.value)}
             className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2 py-1.5 text-xs"
@@ -626,17 +630,19 @@ export function MoveMemoryAction({
           <button
             type="button"
             data-action="move-to-project-confirm"
-            disabled={!target || state === "busy"}
-            onClick={() => void move({ to: "project", project: target })}
+            data-appmcp-hint="Moves this memory into the chosen project"
+            disabled={!target || busy}
+            onClick={() => void moveAction.run({ to: "project", project: target })}
             className={buttonClass}
           >
-            {state === "busy" ? "Moving…" : "Move"}
+            {busy ? "Moving…" : "Move"}
           </button>
         </div>
       ) : (
         <button
           type="button"
           data-action="move-to-project"
+          data-appmcp-hint="Lists your projects to move this memory into one"
           onClick={() => void pick()}
           className={`${buttonClass} self-start`}
         >
