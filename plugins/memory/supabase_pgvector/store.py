@@ -944,8 +944,8 @@ class PgvectorMemoryStore:
                 return None
             await conn.execute(_PROJECT_COLUMNS_SQL)
             row = await conn.fetchrow(
-                f"SELECT owner_user_id, visibility, project_id FROM {MEMORY_TABLE} "
-                f"WHERE id = $1::uuid",
+                f"SELECT owner_user_id, visibility, project_id, opted_out_project "
+                f"FROM {MEMORY_TABLE} WHERE id = $1::uuid",
                 memory_id,
             )
             if row is None or str(row["owner_user_id"]) != principal.user_id:
@@ -954,7 +954,8 @@ class PgvectorMemoryStore:
             if project is None:
                 project_id = None
                 visibility = SHARED if shared else principal.private_visibility
-                opted_out = row["project_id"]
+                # Moving an already-personal memory again keeps its opt-out.
+                opted_out = row["project_id"] or row["opted_out_project"]
             else:
                 project_id = project.id
                 visibility = SHARED if shared else project.visibility

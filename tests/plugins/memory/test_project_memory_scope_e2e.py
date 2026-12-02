@@ -260,3 +260,21 @@ async def test_moving_a_shared_memory_keeps_it_shared(postgres_dsn: str) -> None
     assert filed.project_id == "p1" and filed.visibility == "shared"
     back = await store.move_memory(ALICE, shared.id)
     assert back.project_id is None and back.visibility == "shared"
+
+
+@pytest.mark.asyncio
+async def test_moving_a_personal_memory_again_keeps_its_opt_out(postgres_dsn: str) -> None:  # noqa: F811
+    await _reset(postgres_dsn)
+    store = _store(postgres_dsn)
+    await store.initialize()
+    tagged = await store.write(ALICE, "tender memory twice moved", project=TENDER)
+    await store.move_memory(ALICE, tagged.id)
+    await store.move_memory(ALICE, tagged.id)
+    conn = await store._connect()
+    try:
+        opted_out = await conn.fetchval(
+            f"SELECT opted_out_project FROM {MEMORY_TABLE} WHERE id = $1", tagged.id
+        )
+    finally:
+        await conn.close()
+    assert opted_out == "p1"
