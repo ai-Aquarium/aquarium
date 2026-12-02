@@ -95,4 +95,36 @@ describe("MessageBubble reply reader", () => {
     });
     expect(screen.getByRole("dialog").textContent).toContain("Final answer");
   });
+
+  it("restores a live reply when the turn asks for the person", () => {
+    const live = (interrupt: boolean) => (
+      <div>
+        <MessageBubble msgIndex={0} message={{ role: "user", content: "Q" }} />
+        <ReplyReader component="LiveReply" live interrupt={interrupt} text="Partial" bubble={<div>Partial</div>} body={<div>Partial</div>} />
+      </div>
+    );
+    const view = render(live(false));
+    fireEvent.click(screen.getByRole("button", { name: /maximize reply/i }));
+    expect(screen.queryByRole("dialog")).not.toBeNull();
+    view.rerender(live(true));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("steps from the last finished reply to the live one", async () => {
+    render(
+      <div>
+        <MessageBubble msgIndex={0} message={{ role: "assistant", content: "Earlier" }} />
+        <div>
+          <ReplyReader component="LiveReply" live text="Streaming" bubble={<div>Streaming</div>} body={<div>Streaming</div>} />
+        </div>
+      </div>,
+    );
+    fireEvent.click(screen.getAllByRole("button", { name: /maximize reply/i })[0]);
+    await act(async () => {});
+    fireEvent.click(screen.getByRole("button", { name: /next reply/i }));
+    await act(async () => {
+      await new Promise((r) => requestAnimationFrame(() => r(null)));
+    });
+    expect(screen.getByRole("dialog").textContent).toContain("Streaming");
+  });
 });
