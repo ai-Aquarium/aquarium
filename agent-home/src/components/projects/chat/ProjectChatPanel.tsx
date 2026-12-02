@@ -675,6 +675,8 @@ function TurnLabel({
   privateHistory?: boolean;
 }) {
   const t = useT("projects");
+  // Tailwind v4's space-y spaces with margin-bottom, so a negative one here
+  // would pull the bubble up over the label.
   if (role === "user") {
     const text = privateHistory
       ? t("dock.chat.privateTo", { profile })
@@ -688,7 +690,7 @@ function TurnLabel({
         data-component="ProjectChatTurnLabel"
         data-profile={memberOnly ? undefined : profile}
         data-person={person}
-        className={`-mb-1.5 pt-1 text-[11px] text-[var(--color-muted)] ${person ? "text-left" : "text-right"}`}
+        className={`mb-1 pt-1 text-[11px] text-[var(--color-muted)] ${person ? "text-left" : "text-right"}`}
       >
         {text}
       </p>
@@ -698,7 +700,7 @@ function TurnLabel({
     <p
       data-component="ProjectChatTurnLabel"
       data-profile={profile}
-      className="-mb-1.5 flex items-center gap-1.5 pt-1 text-[11px] font-semibold text-[var(--color-fg)]"
+      className="mb-1 flex items-center gap-1.5 pt-1 text-[11px] font-semibold text-[var(--color-fg)]"
     >
       <span
         aria-hidden
