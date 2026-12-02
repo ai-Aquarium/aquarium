@@ -44,6 +44,13 @@ const nextConfig = {
   // Python `/api/*` layer, and does server-side Supabase reads with the
   // principal's RLS context. So there is deliberately NO `output: "export"`.
   reactStrictMode: true,
+  // The box deploy builds into .next-build and swaps it in at restart
+  // (deploy/hermes-deploy.sh), so the running server never reads a half-built
+  // .next. The server overrides the baked distDir with its own at runtime.
+  // The side tsconfig keeps the build from rewriting tsconfig.json.
+  ...(process.env.AGENT_HOME_STAGED_BUILD === "1"
+    ? { distDir: ".next-build", typescript: { tsconfigPath: "tsconfig.staged.json" } }
+    : {}),
   // Upload size: Settings → Uploads (default 1 GB), enforced in the upload
   // routes. No Next body limit applies to them: they are App Router route
   // handlers (`serverActions.bodySizeLimit` covers Server Actions only) and
