@@ -42,7 +42,7 @@ SOURCE_KIND = "gdrive"
 #: Fields worth one request each. ``modifiedTime`` drives the newest-first walk,
 #: ``owners`` and ``webViewLink`` make a citation checkable by a human.
 _FILE_FIELDS = (
-    "nextPageToken,files(id,name,mimeType,modifiedTime,size,webViewLink,"
+    "nextPageToken,files(id,name,mimeType,modifiedTime,createdTime,size,webViewLink,"
     "owners(emailAddress))"
 )
 
@@ -89,6 +89,7 @@ class DriveFile:
     size: Optional[int] = None
     web_view_link: str = ""
     owner_email: str = ""
+    created_time: str = ""
 
     @property
     def exportable(self) -> bool:
@@ -305,6 +306,7 @@ class GoogleDriveReader:
                     modified_time=str(entry.get("modifiedTime", "")),
                     size=int(size) if size is not None else None,
                     web_view_link=str(entry.get("webViewLink", "")),
+                    created_time=str(entry.get("createdTime", "")),
                 )
             page_token = str(payload.get("nextPageToken", ""))
             if not page_token:
@@ -329,13 +331,14 @@ class GoogleDriveReader:
             except DriveError:
                 complete = False
                 continue
-            counts: Dict[str, int] = {}
-            for child in children:
-                counts[child.name] = counts.get(child.name, 0) + 1
+            # Drive allows same-named siblings. The oldest keeps the plain name, so adding
+            # a namesake never renames an existing document; later ones carry their id.
+            first: Dict[str, str] = {}
+            for child in sorted(children, key=lambda c: (c.created_time, c.id)):
+                first.setdefault(child.name, child.id)
             for child in children:
                 name = child.name
-                if counts[name] > 1:
-                    # Drive allows same-named siblings; the id keeps each its own document.
+                if first[name] != child.id:
                     stem, dot, ext = name.rpartition(".")
                     name = f"{stem} ({child.id}).{ext}" if dot and stem else f"{name} ({child.id})"
                 rel = f"{prefix}{name}"
