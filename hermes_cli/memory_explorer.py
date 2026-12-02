@@ -1077,7 +1077,7 @@ async def get_map_projects(
                     continue
                 ctx = projects_api._load_ctx_sync(project.slug, principal.user_id)
                 # Only someone who may open the project sees its current name.
-                if ctx is not None and projects_api._can_read(
+                if ctx is not None and ctx[0].id == project.id and projects_api._can_read(
                     ctx[0], ctx[1], principal, enrolled, ctx[2]
                 ):
                     names[project.id] = project.name or project.slug
