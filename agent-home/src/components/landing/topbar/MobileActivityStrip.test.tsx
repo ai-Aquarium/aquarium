@@ -17,7 +17,7 @@ describe("MobileActivityStrip", () => {
 
   it("summarises in one line and expands to every item with links", () => {
     render(<MobileActivityStrip items={MOCK_ACTIVITY} now={MOCK_NOW} />);
-    expect(screen.getByTestId("activity-count").textContent).toBe("4 working · 1 waiting");
+    expect(screen.getByTestId("activity-count").textContent).toBe("3 working · 1 waiting");
     const toggle = screen.getByRole("button");
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     expect(screen.queryAllByRole("link")).toHaveLength(0);

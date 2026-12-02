@@ -101,6 +101,51 @@ def test_finished_work_is_not_listed(env):
     assert act.project_items(OWNER, set()) == []
 
 
+def _held_run(env, card_status, block_kind=None):
+    """An active project whose run's only card is in ``card_status``."""
+    project = _create(env)
+    _activate(env, project)
+    with projects_db.connect_closing() as conn:
+        run = projects_db.open_project_run(
+            conn, project_id=project["id"], trigger="manual", profile="default"
+        )
+    with kanban_db.connect_closing() as bconn:
+        card = kanban_db.create_task(bconn, title="Step", project_id=project["id"])
+        bconn.execute(
+            "UPDATE tasks SET status = ?, block_kind = ? WHERE id = ?",
+            (card_status, block_kind, card),
+        )
+        bconn.commit()
+    with projects_db.connect_closing() as conn:
+        projects_db.link_run_card(conn, run["id"], card, step_key="step")
+    return project
+
+
+def _run_status(items):
+    return next(i["status"] for i in items if i["kind"] == "project_run")
+
+
+def test_a_run_blocked_on_a_person_is_waiting_not_running(env):
+    _held_run(env, "blocked", "needs_input")
+    assert _run_status(act.project_items(OWNER, set())) == "waiting"
+
+
+def test_a_run_held_at_a_review_checkpoint_is_waiting(env, monkeypatch):
+    from hermes_cli import projects_run
+
+    _held_run(env, "triage")
+    assert _run_status(act.project_items(OWNER, set())) == "running"
+    monkeypatch.setattr(
+        projects_run, "checkpoint_wait_info", lambda *a, **k: {"checkpoint_step_key": "review"}
+    )
+    assert _run_status(act.project_items(OWNER, set())) == "waiting"
+
+
+def test_a_run_with_a_card_at_work_stays_running(env):
+    _held_run(env, "running")
+    assert _run_status(act.project_items(OWNER, set())) == "running"
+
+
 def _marker(cron_dir, job_id, name):
     d = cron_dir / "running"
     d.mkdir(parents=True, exist_ok=True)
