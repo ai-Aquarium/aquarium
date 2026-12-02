@@ -80,8 +80,7 @@ Paths, and which of them are reproducible:
 /usr/local/sbin/                  root-owned helpers, installed by hand (see "Root-owned copies")
 /etc/sudoers.d/                   hermes-vpn, hermes-tools, hermes-backup, hermes-security-check,
                                   aquarium-apps, aquarium-upgrade, aquarium-fleet — reviewed copies
-                                  in deploy/sudoers.d; aicoder-deploy (hand-installed, not in git:
-                                  lets `aicoder` run only /opt/data/deploy-hermes.sh)
+                                  in deploy/sudoers.d
 /opt/data/vpn-files/              network-folder mounts (0755 root; each mount owned by hermes)
 /run/hermes-vpn/<slug>/           per-VPN / per-folder runtime state (state.json), tmpfs
 ```
@@ -109,18 +108,13 @@ hermes-gateway        hermes-dashboard      hermes-digest        hermes-escalati
 hermes-wa-bridge-personal    hermes-wa-bridge-connectar   hermes-wa-batcher    hermes-wa-triage
 hermes-email-poller   hermes-email-batcher  hermes-email-triage  hermes-embed
 hermes-calendar-poller       hermes-calendar-triage       hermes-seminar-outreach
-hermes-storytellar    (gateway for the `storytellar-author` profile)
+hermes-storytellar
 agent-home            (the phone PWA — note the name, see below)
 ```
 
-This box is also the fleet controller (Settings → Fleet, `/etc/aquarium/fleet.json`):
-it reaches the other Aquarium boxes, such as HSD, over the fleet SSH key.
-`PRODUCTION.md` lists them; each is deployed separately.
-
 Also on the box but outside the `hermes-*`/`agent-home*` globs: `app-mcp`, the
 web server `caddy`, the FG-33 app egress proxy `aquarium-app-egress-proxy`
-(enabled but not running, see Known gaps) and per-app `aquarium-app@<name>`
-units (FG-33; none running at this verification). VPN
+(see Known gaps) and per-app `aquarium-app@<name>` units (FG-33). VPN
 tunnels run as transient `hermes-vpn-<slug>` units created by the VPN helper
 and exist only while connected.
 
@@ -393,11 +387,9 @@ Open at the 2026-12-02 verification:
   install unit files, so `/rerank` is merged but not live here until someone
   installs the unit (`install -m644 deploy/hermes-embed.service /etc/systemd/system/`,
   `daemon-reload`, restart) and captures.
-- **`aquarium-app-egress-proxy` restart-loops.** Enabled, but every start since
-  at least 2026-11-28 fails with `226/NAMESPACE`: its
-  `BindReadOnlyPaths=/run/aquarium-egress/proxy` source does not exist
-  (166,915 restarts at this verification). No local app runs here, so nothing
-  depends on it yet; either create the source directory or disable the unit.
+- **`aquarium-app-egress-proxy` does not start.** It is enabled but fails at
+  start-up; the private operations notes have the cause and the fix. Nothing
+  depends on it until a local app runs.
 - **The state clone has 3 unpushed captures** (model, fallback and app-MCP
   changes), unchanged since 2026-11-17. Finish them off-box as described below.
 - **Untracked files in the checkout** (`agent-home/public/canva-tmp-*`,
