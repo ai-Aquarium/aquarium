@@ -416,6 +416,192 @@ async def test_an_agent_with_no_edges_on_the_goal_gets_an_empty_atlas(
     assert payload["agents"] == []
 
 
+# ---------------------------------------------------------------------------
+# Suggestion decisions — the human-act POSTs.
+# ---------------------------------------------------------------------------
+
+
+def _human(monkeypatch: pytest.MonkeyPatch, subject: str = "leo") -> None:
+    """Stand in for a verified interactive session."""
+    async def _gate(request, act: str) -> str:
+        return subject
+
+    monkeypatch.setattr(goals_atlas_api, "_require_human", _gate)
+
+
+def _no_audit(monkeypatch: pytest.MonkeyPatch) -> list:
+    """Capture (rather than run) the C5 audit write."""
+    calls: list = []
+
+    async def _record(tree, principal, **kwargs):
+        calls.append(kwargs)
+
+    monkeypatch.setattr(goals_atlas_api, "_record_decision", _record)
+    return calls
+
+
+@pytest.mark.asyncio
+async def test_a_decision_needs_a_verified_human(
+    wired: _Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _bind(monkeypatch, OWNER)
+
+    async def _refuse(request, act: str) -> str:
+        raise HTTPException(status_code=403, detail=f"{act} is a human act")
+
+    monkeypatch.setattr(goals_atlas_api, "_require_human", _refuse)
+    with pytest.raises(HTTPException) as excinfo:
+        await goals_atlas_api.activate_goal_suggestion(FOCUS, "S3", _Request())
+    assert excinfo.value.status_code == 403
+    with pytest.raises(HTTPException) as excinfo:
+        await goals_atlas_api.decline_goal_suggestion(FOCUS, "S3", _Request())
+    assert excinfo.value.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_an_unknown_suggestion_is_a_404(
+    wired: _Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from hermes_cli import goal_activations
+
+    _bind(monkeypatch, OWNER)
+    _human(monkeypatch)
+
+    async def _none(conn, goal_id, sid):
+        return None
+
+    monkeypatch.setattr(goal_activations, "_row_for", _none)
+    with pytest.raises(HTTPException) as excinfo:
+        await goals_atlas_api.activate_goal_suggestion(FOCUS, "S9", _Request())
+    assert excinfo.value.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_an_invisible_goal_is_a_404_not_a_403(
+    wired: _Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """C2 on the decision route too — the human check passes, the goal
+    still must not leak."""
+    _bind(monkeypatch, MEMBER)
+    _human(monkeypatch, "mia")
+    wired.registry._goals[CHILD] = _goal(
+        CHILD, "Mine", owner="leo", visibility="private:leo"
+    )
+    with pytest.raises(HTTPException) as excinfo:
+        await goals_atlas_api.activate_goal_suggestion(CHILD, "S1", _Request())
+    assert excinfo.value.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_a_member_cannot_decide_on_the_owners_goal(
+    wired: _Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Readable ≠ writable: a shared goal the member may view still refuses
+    their activate — the suggestion's goal belongs to ``leo``."""
+    from hermes_cli import goal_activations
+
+    _bind(monkeypatch, MEMBER)
+    _human(monkeypatch, "mia")
+
+    async def _row(conn, goal_id, sid):
+        return dict(SUGGESTIONS[0])
+
+    monkeypatch.setattr(goal_activations, "_row_for", _row)
+    with pytest.raises(HTTPException) as excinfo:
+        await goals_atlas_api.activate_goal_suggestion(FOCUS, "S3", _Request())
+    assert excinfo.value.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_activate_delegates_to_the_engine_and_audits(
+    wired: _Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from hermes_cli import goal_activations
+
+    _bind(monkeypatch, OWNER)
+    _human(monkeypatch)
+    audits = _no_audit(monkeypatch)
+    row = dict(SUGGESTIONS[0])
+    seen: dict = {}
+
+    async def _fetch(conn, goal_id, sid):
+        return dict(row)
+
+    async def _activate(tree, principal, **kwargs):
+        seen.update(kwargs)
+        return {"sid": "S3", "type": "link_project", "status": "active",
+                "resolved_by": "leo", "resolved_at": "t", "detail": {}}
+
+    monkeypatch.setattr(goal_activations, "_row_for", _fetch)
+    monkeypatch.setattr(goal_activations, "activate", _activate)
+
+    payload = await goals_atlas_api.activate_goal_suggestion(
+        FOCUS, "S3", _Request()
+    )
+    assert payload["status"] == "active" and payload["sid"] == "S3"
+    assert seen["subject"] == "leo"
+    assert seen["goal"].id == FOCUS
+    assert audits and audits[0]["action"] == "goal.suggestion_activate"
+    assert audits[0]["subject"] == "leo"
+
+
+@pytest.mark.asyncio
+async def test_decline_passes_through_and_audits(
+    wired: _Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from hermes_cli import goal_activations
+
+    _bind(monkeypatch, OWNER)
+    _human(monkeypatch)
+    audits = _no_audit(monkeypatch)
+
+    async def _fetch(conn, goal_id, sid):
+        return dict(SUGGESTIONS[0])
+
+    async def _decline(tree, principal, **kwargs):
+        return {"sid": "S3", "type": "link_project", "status": "declined",
+                "resolved_by": "leo", "resolved_at": "t", "detail": {}}
+
+    monkeypatch.setattr(goal_activations, "_row_for", _fetch)
+    monkeypatch.setattr(goal_activations, "decline", _decline)
+
+    payload = await goals_atlas_api.decline_goal_suggestion(
+        FOCUS, "S3", _Request()
+    )
+    assert payload["status"] == "declined"
+    assert audits and audits[0]["action"] == "goal.suggestion_decline"
+
+
+@pytest.mark.asyncio
+async def test_a_conflict_maps_to_409_and_an_executor_failure_to_502(
+    wired: _Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from hermes_cli import goal_activations
+
+    _bind(monkeypatch, OWNER)
+    _human(monkeypatch)
+
+    async def _fetch(conn, goal_id, sid):
+        return dict(SUGGESTIONS[0])
+
+    async def _conflict(tree, principal, **kwargs):
+        raise goal_activations.SuggestionConflictError("already declined")
+
+    async def _broken(tree, principal, **kwargs):
+        raise goal_activations.ExecutorError("playbook rev is gone")
+
+    monkeypatch.setattr(goal_activations, "_row_for", _fetch)
+    monkeypatch.setattr(goal_activations, "activate", _conflict)
+    with pytest.raises(HTTPException) as excinfo:
+        await goals_atlas_api.activate_goal_suggestion(FOCUS, "S3", _Request())
+    assert excinfo.value.status_code == 409
+
+    monkeypatch.setattr(goal_activations, "activate", _broken)
+    with pytest.raises(HTTPException) as excinfo:
+        await goals_atlas_api.activate_goal_suggestion(FOCUS, "S3", _Request())
+    assert excinfo.value.status_code == 502
+
+
 @pytest.mark.asyncio
 async def test_a_stale_metric_is_reported_by_the_cadence_rule(
     wired: _Tree, monkeypatch: pytest.MonkeyPatch

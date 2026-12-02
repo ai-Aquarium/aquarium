@@ -2363,6 +2363,31 @@ export interface GoalAtlasPayload {
   versions: unknown[];
 }
 
+/** The outcome of a suggestion decision (PR6 activate/decline POSTs).
+ * `detail` is whatever the per-type executor produced (a linked project, a
+ * created goal id, the assigned task ids, …). */
+export interface GoalSuggestionDecision {
+  sid: string;
+  type: string;
+  status: "suggested" | "active" | "declined";
+  resolved_by: string | null;
+  resolved_at: string | null;
+  detail: Record<string, unknown>;
+}
+
+/** Optional overrides a suggestion activate may carry — fields the row's
+ * payload does not have (a `new_metric` name, an `adopt_input` metric
+ * binding, a sub-goal title). */
+export interface GoalSuggestionActivateInput {
+  name?: string;
+  target?: number;
+  unit?: string;
+  direction?: string;
+  metric_name?: string;
+  title?: string;
+  primary?: boolean;
+}
+
 // ── Projects (design ed.3.2 §2–§9, §12) ─────────────────────────────────────
 
 /** ``needs_completion`` is the L2 quarantine for legacy-imported rows —

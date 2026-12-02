@@ -81,12 +81,11 @@
   },
   "decisions": {
     "title": "需要你的決定",
-    "empty": "沒有待處理的建議。建議引擎隨 PR5 推出 — 上方觀察到的邊今日已是即時資料。",
+    "empty": "沒有待處理的建議。",
     "go": "GO ▸",
     "goHint": "把圖譜重新定位到此建議連接的位置",
     "activate": "啟用",
     "decline": "拒絕",
-    "stubHint": "建議推出後可用（PR6）",
     "at": "於 {target}",
     "confidence": "{pct}% 信心",
     "types": {
@@ -97,7 +96,18 @@
       "adopt_input": "採用輸入",
       "assign_agent": "指派代理",
       "unknown": "建議"
-    }
+    },
+    "activateHint": "啟用 {sid} — 執行它所建議的動作",
+    "declineHint": "拒絕 {sid} — 之後不會再次提出",
+    "confirmBindPlaybookTitle": "綁定 {ref}？",
+    "confirmBindPlaybookBody": "此專案將加入目標的工作集，並以此劇本版本作為綁定劇本。",
+    "confirmAdoptInputTitle": "採用 {ref}？",
+    "confirmAdoptInputBody": "它將成為度量的更新來源 — 目標的實測數字會由它更新。",
+    "metricNameTitle": "為新度量命名",
+    "metricNameBody": "此建議需要一個度量名稱才能建立。",
+    "metricNameLabel": "度量名稱",
+    "metricNamePlaceholder": "例如：單位成本",
+    "failed": "無法{action} {sid}：{detail}"
   },
   "rails": {
     "jump": "跳至建議",

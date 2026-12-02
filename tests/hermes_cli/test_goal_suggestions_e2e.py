@@ -632,6 +632,99 @@ async def test_pass_writes_suggestions_edges_and_needs_you(
 
 
 @pytest.mark.asyncio
+async def test_activation_runs_the_mechanism_and_flips_the_edge(
+    app_store, local_stores: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR6: activating a real row writes the real link, flips the suggested
+    correlation edge to observed, and leaves a decline tombstone."""
+    from types import SimpleNamespace
+
+    from hermes_cli import goal_activations
+    from hermes_cli import goal_suggestions as gs
+
+    pconn = _seed_projects_db()
+    monkeypatch.setattr(gs, "make_embed_fn", lambda: None)
+
+    registry = GoalRegistryStore(app_store)
+    await registry.initialize()
+    suggestions = GoalSuggestionStore(app_store)
+    await suggestions.initialize()
+
+    owner = Principal(user_id="root", display="root", role="owner")
+    goal = await registry.create_goal(
+        owner, "Grow revenue", visibility="shared", tier="participant"
+    )
+    from hermes_cli.goals import GoalMetric
+
+    await registry.add_metric(
+        owner, goal.id, GoalMetric(name="supplier deals", target=None)
+    )
+    await run_suggestion_pass(app_store, [goal], marked=set(), deliver=False)
+    rows = await suggestions.list_suggestions(owner, goal.id)
+    link = next(r for r in rows if r["type"] == "link_project")
+    adopt = next(r for r in rows if r["type"] == "adopt_input")
+
+    conn = await app_store.connect()
+    try:
+        # Activate the link: a real project_links row lands and the
+        # suggested project edge flips to observed.
+        result = await goal_activations.activate(
+            SimpleNamespace(registry=registry), owner,
+            goal=goal, row=link, subject="root", conn=conn, pconn=pconn,
+        )
+        assert result["status"] == "active"
+        stored = await conn.fetchrow(
+            f"SELECT status, resolved_by FROM {GOAL_SUGGESTIONS_TABLE} "
+            "WHERE goal_id = $1 AND sid = $2",
+            goal.id, link["sid"],
+        )
+        assert stored["status"] == "active" and stored["resolved_by"] == "root"
+        edge = await conn.fetchrow(
+            "SELECT edge_source FROM goal_correlations "
+            "WHERE goal_id = $1 AND kind = 'project' AND ref = $2",
+            goal.id, link["attach_ref"],
+        )
+        assert edge["edge_source"] == "observed"
+        link_row = pconn.execute(
+            "SELECT kind, ref, added_by FROM project_links "
+            "WHERE project_id = 'p1' AND kind = 'goal'"
+        ).fetchone()
+        assert link_row["ref"] == goal.id and link_row["added_by"] == "root"
+
+        # Decline the input adoption: tombstone + the suggested data edge
+        # is gone.
+        result = await goal_activations.decline(
+            SimpleNamespace(registry=registry), owner,
+            goal=goal, row=adopt, subject="root", conn=conn,
+        )
+        assert result["status"] == "declined"
+        edge = await conn.fetchrow(
+            "SELECT edge_source FROM goal_correlations "
+            "WHERE goal_id = $1 AND kind = 'data' AND ref = $2",
+            goal.id, adopt["attach_ref"],
+        )
+        assert edge is None
+
+        # And a declined row cannot be re-activated (fresh row — the route
+        # always re-reads before deciding).
+        adopt["status"] = (
+            await conn.fetchval(
+                f"SELECT status FROM {GOAL_SUGGESTIONS_TABLE} "
+                "WHERE goal_id = $1 AND sid = $2",
+                goal.id, adopt["sid"],
+            )
+        )
+        with pytest.raises(goal_activations.SuggestionConflictError):
+            await goal_activations.activate(
+                SimpleNamespace(registry=registry), owner,
+                goal=goal, row=adopt, subject="root", conn=conn, pconn=pconn,
+            )
+    finally:
+        await conn.close()
+        pconn.close()
+
+
+@pytest.mark.asyncio
 async def test_list_suggestions_respects_c2(
     app_store, local_stores: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

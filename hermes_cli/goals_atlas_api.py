@@ -403,4 +403,146 @@ async def get_goal_atlas(goal_id: str, request: Request) -> Dict[str, Any]:
         await conn.close()
 
 
+# ---------------------------------------------------------------------------
+# Suggestion decisions — POST …/atlas/suggestions/{sid}/activate | /decline
+# ---------------------------------------------------------------------------
+#
+# Suggestion rows are proposals, not changes: activating one runs the real
+# mechanism (a ``project_links`` row, a metric write, an FG-19 grant) and
+# flips its suggested correlation edge to observed; declining tombstones the
+# row so it is never re-suggested. Both are §8.1 human acts — the same
+# ``_require_human`` gate the playbook-activation and output-acceptance
+# routes pass — and writes always resolve the acting principal, never ``?as=``.
+
+
+async def _require_human(request: Request, act: str) -> str:
+    """The §8.1 verified-session gate — the same seam the projects API uses."""
+    from hermes_cli.projects_api import _require_human as _gate
+
+    return await _gate(request, act)
+
+
+async def _record_decision(
+    tree, principal, *, action: str, goal, row: Dict[str, Any],
+    subject: str, detail: Dict[str, Any],
+) -> None:
+    """C5 audit for a suggestion decision, through the same
+    ``GoalManagementService._record_change`` sink the comms goal endpoints
+    write. Best-effort: a broken audit sink must not roll back a human act
+    whose mechanism already ran."""
+    try:
+        from hermes_cli.web_server import _comms_goal_service
+
+        service = await _comms_goal_service()
+        await service._record_change(
+            principal,
+            action=action,
+            target_ref=str(goal.id),
+            visibility=goal.visibility,
+            payload={
+                "surface": "web",
+                "sid": row["sid"],
+                "type": row["type"],
+                "subject": subject,
+                "detail": detail,
+            },
+        )
+    except Exception:  # noqa: BLE001 - observability, never a blocker
+        logger.warning("goals atlas api: decision audit failed", exc_info=True)
+
+
+async def _decide(
+    goal_id: str, sid: str, request: Request, *, action: str
+) -> Dict[str, Any]:
+    from hermes_cli import goal_activations
+    from hermes_cli.goal_tree import GoalTreeError
+
+    act_label = (
+        "activating a goal suggestion"
+        if action == "activate"
+        else "declining a goal suggestion"
+    )
+    principal = await _resolve_principal(request, allow_as=False)
+    subject = await _require_human(request, act_label)
+    overrides: Dict[str, Any] = {}
+    if action == "activate":
+        try:
+            body = await request.json()
+        except Exception:  # noqa: BLE001 - an empty body is a plain activate
+            body = None
+        if isinstance(body, dict):
+            overrides = body
+    tree = _tree()
+    if not await _ready(tree):
+        raise HTTPException(status_code=503, detail="Goal registry is not available")
+    registry = tree.registry
+    conn = await registry._connect()
+    try:
+        goal = await registry.get_goal(principal, goal_id, connection=conn)
+        if goal is None:
+            raise HTTPException(status_code=404, detail="Goal not found")
+        row = await goal_activations._row_for(conn, goal_id, sid)
+        if row is None:
+            raise HTTPException(status_code=404, detail="Suggestion not found")
+        try:
+            goal_activations._require_writable(principal, goal)
+            if action == "activate":
+                result = await goal_activations.activate(
+                    tree, principal, goal=goal, row=row,
+                    subject=subject, overrides=overrides, conn=conn,
+                )
+            else:
+                result = await goal_activations.decline(
+                    tree, principal, goal=goal, row=row,
+                    subject=subject, conn=conn,
+                )
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except (
+            goal_activations.SuggestionConflictError,
+            GoalTreeError,
+        ) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except (KeyError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except HTTPException:
+            raise
+        except Exception as exc:  # noqa: BLE001 - the mechanism refused mid-run
+            logger.warning(
+                "goals atlas api: %s %s failed", action, sid, exc_info=True
+            )
+            raise HTTPException(
+                status_code=502, detail=f"{action} failed: {exc}"
+            ) from exc
+        await _record_decision(
+            tree, principal, action=f"goal.suggestion_{action}",
+            goal=goal, row=row, subject=subject,
+            detail=result.get("detail") or {},
+        )
+        return result
+    finally:
+        await conn.close()
+
+
+@router.post("/{goal_id}/atlas/suggestions/{sid}/activate")
+async def activate_goal_suggestion(
+    goal_id: str, sid: str, request: Request
+) -> Dict[str, Any]:
+    """Run the mechanism one pending suggestion proposes, as the human who
+    confirmed it. The body's optional overrides (``name``/``target``/
+    ``metric_name``/``title``/``primary``) fill fields the suggestion's
+    payload does not carry — e.g. a ``new_metric`` needs its name."""
+    return await _decide(goal_id, sid, request, action="activate")
+
+
+@router.post("/{goal_id}/atlas/suggestions/{sid}/decline")
+async def decline_goal_suggestion(
+    goal_id: str, sid: str, request: Request
+) -> Dict[str, Any]:
+    """Tombstone one pending suggestion — it will not be suggested again."""
+    return await _decide(goal_id, sid, request, action="decline")
+
+
 __all__ = ["router"]

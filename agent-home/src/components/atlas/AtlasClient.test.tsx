@@ -208,10 +208,10 @@ describe("AtlasClient", () => {
     expect(edge.textContent).toContain("Link project");
     expect(edge.textContent).toContain("at supplier-negotiation");
     expect(edge.textContent).toContain("90% confidence");
-    // Activate/Decline exist but stay disabled until PR6.
+    // Activate/Decline are live (PR6) — DecisionList.test drives the POSTs.
     const activate = within(edge as HTMLElement).getByRole("button", { name: "Activate" });
-    expect(activate.getAttribute("disabled")).not.toBeNull();
-    expect(activate.getAttribute("title")).toContain("PR6");
+    expect(activate.getAttribute("disabled")).toBeNull();
+    expect(within(edge as HTMLElement).getByRole("button", { name: "Decline" })).toBeTruthy();
     // GO ▸ re-scopes to the attach goal.
     fireEvent.click(within(edge as HTMLElement).getByRole("button", { name: /GO/ }));
     expect(replaceMock).toHaveBeenCalledWith("/goals/leaf/atlas");
