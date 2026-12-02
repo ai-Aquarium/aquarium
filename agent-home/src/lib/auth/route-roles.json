@@ -111,6 +111,7 @@
   "GET /api/get-ready": "signed-in",
   "POST /api/get-ready/[item]/test": "signed-in",
   "GET /api/get-ready/people": "admin",
+  "GET /api/goals/[goalId]/atlas": "signed-in",
   "GET /api/goals/entity": "signed-in",
   "PATCH /api/goals/entity": "signed-in",
   "GET /api/google-client": "owner",

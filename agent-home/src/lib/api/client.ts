@@ -65,6 +65,7 @@ import type {
   FileAssetsResponse,
   FileLinkResponse,
   FileSurfacesResponse,
+  GoalAtlasPayload,
   GtsGraphResponse,
   IdentityActivityResponse,
   IncomingDetail,
@@ -2420,6 +2421,24 @@ export class HermesApiClient {
    */
   async entityGoal(): Promise<EntityGoalResponse> {
     return this.request("/api/registry/goals/entity");
+  }
+
+  /**
+   * The Goal Atlas payload for one goal — hero metrics, the expanded
+   * hierarchy, correlation edges and the agents rail. `?agent=` scopes the
+   * edges to one profile's contribution (v5 Agent filter). A goal the caller
+   * cannot read is a 404 upstream, same as a missing one (C2).
+   */
+  async getGoalAtlas(
+    goalId: string,
+    opts: { agent?: string } = {},
+  ): Promise<GoalAtlasPayload> {
+    const params = new URLSearchParams();
+    if (opts.agent) params.set("agent", opts.agent);
+    const qs = params.toString();
+    return this.request(
+      `/api/registry/goals/${encodeURIComponent(goalId)}/atlas${qs ? `?${qs}` : ""}`,
+    );
   }
 
   /** Edit the entity goal. Owner only, and effective in the next session. */
