@@ -732,6 +732,7 @@ export function LeadChatHost({
               <ReplyReader
                 component="LeadChatLiveReply"
                 live
+                interrupt={approval !== null || secretRequest !== null}
                 text={streamText}
                 className="group mt-2 flex justify-start gap-1"
                 bubble={

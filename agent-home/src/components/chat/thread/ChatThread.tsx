@@ -101,6 +101,7 @@ const LiveTurn = memo(function LiveTurn({
         <ReplyReader
           component="LiveReply"
           live
+          interrupt={live.approval != null}
           text={text}
           bubble={
             <div

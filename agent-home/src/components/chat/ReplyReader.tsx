@@ -61,11 +61,11 @@ function CopyButton({ text, inReader = false }: { text: string; inReader?: boole
   );
 }
 
-/** The agent's other replies in the same thread, nearest first in each direction. */
+/** The agent's other replies in the same thread (the live one included), nearest first. */
 function neighbourReply(from: Element | null, step: -1 | 1): HTMLButtonElement | null {
-  const list = from?.parentElement;
-  if (!from || !list) return null;
-  const rows = Array.from(list.querySelectorAll<HTMLElement>(':scope > [data-reply-reader="true"]'));
+  const thread = threadOf(from);
+  if (!from || !thread) return null;
+  const rows = Array.from(thread.querySelectorAll<HTMLElement>("[data-reply-reader]"));
   const at = rows.indexOf(from as HTMLElement);
   const next = at < 0 ? null : rows[at + step];
   return next?.querySelector<HTMLButtonElement>(':scope [data-action="maximize"][data-reply-toggle]') ?? null;
@@ -76,7 +76,7 @@ function ReaderToolbar({ text }: { text: string }) {
   const { setMaximized } = useMaximizable();
   const barRef = useRef<HTMLDivElement | null>(null);
   const [has, setHas] = useState({ prev: false, next: false });
-  const row = () => barRef.current?.closest('[data-reply-reader="true"]') ?? null;
+  const row = () => barRef.current?.closest("[data-reply-reader]") ?? null;
   useEffect(() => {
     queueMicrotask(() =>
       setHas({ prev: neighbourReply(row(), -1) !== null, next: neighbourReply(row(), 1) !== null }),
@@ -149,6 +149,7 @@ export function ReplyReader({
   bubble,
   body,
   live = false,
+  interrupt = false,
   rowStyle,
   component,
   className = "group flex justify-start gap-1",
@@ -158,6 +159,8 @@ export function ReplyReader({
   bubble: ReactNode;
   body: ReactNode;
   live?: boolean;
+  /** The turn needs the person (an approval or secret prompt): restore so it shows. */
+  interrupt?: boolean;
   rowStyle?: CSSProperties;
   component: string;
   className?: string;
@@ -174,6 +177,7 @@ export function ReplyReader({
     }
     setOpen(next);
   };
+  if (interrupt && open) onOpenChange(false);
   // Layout cleanup runs before Maximizable's own, so it sees the handoff.
   useLayoutEffect(
     () => () => {
