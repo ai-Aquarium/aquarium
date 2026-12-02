@@ -194,6 +194,29 @@ suggestion type extends the decision layer to agent routing.
 deltas under the goal's linked projects; the Agent filter is a query
 param on the same correlation query, not a separate dataset.
 
+### v6 spec — hierarchy view toggle, column filters, suggestion attach hints
+
+Same Canva design updated in place (v5 render hidden, v6 render
+`MAHcmOOIFMM` on top). Three additions:
+
+1. **Hierarchy view toggle** — `≡ tree | ⬡ graph` segmented control in
+   the GOAL HIERARCHY card header. Tree = the collapsible row list;
+   graph = the same hierarchy drawn as a node diagram on the React Flow
+   canvas (preview inset in the rail shows what graph mode renders).
+2. **Column filters on the level graph** — FILTER strip in the ATLAS
+   panel header: `▣ projects 2 ▣ skills 3 ▣ data 2 ▢ locked 1
+   ▣ suggested 3` toggles + `showing 7 of 8 nodes · 1 filtered` count.
+   Filtered nodes leave a faint dashed placeholder (`legacy-csv-cleaner
+   — LOCKED · filtered out`) so nothing vanishes silently.
+3. **Suggestion attach hints** — every suggestion states where it
+   lands: ghost nodes carry a dashed attach edge + `S#` badge at their
+   parent in the graph (`+ dual-sourcing index` → Sourcing cost,
+   `attaches under focus ↑`); ghost rows sit under their parent in the
+   tree; the hero shows a dashed `+ monthly-revenue.csv` ghost box on
+   the metric strip (S5 attaches there); each decision row names its
+   target in the `at` column (`at Payment terms`, `at Revenue · L1`,
+   `at Revenue metrics`, `at supplier-negotiation`).
+
 ## Implementation notes / gotchas found
 
 - `use_figma`: `primaryAxisSizingMode` accepts only `FIXED|AUTO` (not `FILL`);

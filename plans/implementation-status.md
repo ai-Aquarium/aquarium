@@ -10,7 +10,7 @@ Status: **mockup produced, design pending approval** — updated 2026-12-01
 | Phase | Scope | Status |
 |-------|-------|--------|
 | 0 | Concept + autonomy-boundary proposal (3-tier correlation graph) | done — analysis |
-| 0 | UI mockup v1 (list-first) + v2 (graph-first) + v3 (scoped goal-tree graph, S# suggestion parity, graph versions) + v4 (React Flow+ELK library decision, one-level scoping, jump-to-suggestions rail) + v5 (goal-hierarchy navigator traversal, agent dimension — chips on nodes, Agent filter, AGENTS ON THIS GOAL card, S6 assign-agent suggestion): Figma frames canonical, Canva renders verified (v3 graph overlap fixed via self-rendered insert; v4→v5 = full-page render on 1920×1080 `DAHcmKEwKes`) | done — awaiting user review |
+| 0 | UI mockup v1 (list-first) + v2 (graph-first) + v3 (scoped goal-tree graph, S# suggestion parity, graph versions) + v4 (React Flow+ELK library decision, one-level scoping, jump-to-suggestions rail) + v5 (goal-hierarchy navigator traversal, agent dimension — chips on nodes, Agent filter, AGENTS ON THIS GOAL card, S6 assign-agent suggestion) + v6 (tree⇄graph hierarchy toggle, column filters on level graph, suggestion attach hints): Canva `DAHcmKEwKes` updated in place, render verified | done — awaiting user review |
 | 1 | `goal_correlations` rollup table + observed-edge writer | not started |
 | 2 | Outcome-attribution scorer + suggested-edge digest | not started |
 | 3 | agent-home Goal Atlas page + needs-you surfacing | not started |
