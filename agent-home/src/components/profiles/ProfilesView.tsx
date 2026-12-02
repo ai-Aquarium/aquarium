@@ -73,6 +73,53 @@ export interface ProfilesViewProps {
 }
 
 const STATS_DAYS = 30;
+
+interface StatsWindow {
+  /** "Nov 2 – Dec 2" */
+  dates: string;
+  /** "Nov 2, 11:43" */
+  from: string;
+  /** "Dec 2, 11:43" */
+  to: string;
+  /** "Nov 2, 11:43 – Dec 2, 11:43" */
+  full: string;
+}
+
+/** The dates the stats cover: the ``days`` before the server worked them out. */
+function statsWindow(stats: StatsState): StatsWindow | null {
+  if (stats.state !== "ready" || !stats.data.generated_at) return null;
+  const end = new Date(stats.data.generated_at * 1000);
+  const start = new Date(end.getTime() - stats.data.days * 86_400_000);
+  const thisYear = new Date().getFullYear();
+  const withYear =
+    start.getFullYear() !== thisYear || end.getFullYear() !== thisYear;
+  const day: Intl.DateTimeFormatOptions = {
+    month: "short",
+    day: "numeric",
+    ...(withYear ? { year: "numeric" } : {}),
+  };
+  const time: Intl.DateTimeFormatOptions = {
+    ...day,
+    hour: "2-digit",
+    minute: "2-digit",
+  };
+  const from = start.toLocaleString(undefined, time);
+  const to = end.toLocaleString(undefined, time);
+  return {
+    dates: `${start.toLocaleDateString(undefined, day)} – ${end.toLocaleDateString(undefined, day)}`,
+    from,
+    to,
+    full: `${from} – ${to}`,
+  };
+}
+
+/** "between Nov 2, 11:43 and Dec 2, 11:43" once loaded, else "in the last 30 days". */
+function windowPhrase(stats: StatsState): string {
+  const w = statsWindow(stats);
+  if (!w) return `in the last ${STATS_DAYS} days`;
+  return `between ${w.from} and ${w.to} (the last ${STATS_DAYS} days)`;
+}
+
 const FILTERS: StatusFilter[] = ["all", "working", "ready", "off", "setup"];
 
 type StatsState =
@@ -145,6 +192,7 @@ export function ProfilesView({
   );
 
   const statsMap = stats.state === "ready" ? stats.data.profiles : null;
+  const statsRange = statsWindow(stats);
   const statusOf = useCallback(
     (p: ProfileInfo) => profileStatus(p, statsMap?.[p.name]),
     [statsMap],
@@ -316,7 +364,10 @@ export function ProfilesView({
       <p className="flex items-start gap-1.5 text-xs text-[var(--color-muted)]">
         <InfoIcon size={14} className="mt-px shrink-0" />
         <span>
-          Numbers cover the last {STATS_DAYS} days. Open a card to edit its
+          {statsRange
+            ? `Numbers cover ${statsRange.full} (the last ${STATS_DAYS} days); “running now” and “need you” are as of now.`
+            : `Numbers cover the last ${STATS_DAYS} days.`}{" "}
+          Open a card to edit its
           goal, model, creature and skills. Pending{" "}
           <Link
             href="/profiles/suggestions"
@@ -348,27 +399,32 @@ export function ProfilesView({
 /** An inline skeleton bone (the stats load after the page renders). */
 function SummaryStrip({ count, stats }: { count: number; stats: StatsState }) {
   const t = stats.state === "ready" ? stats.data.totals : null;
+  const w = statsWindow(stats);
+  const period = w ? w.dates : `${STATS_DAYS} days`;
   const value = (v: string | undefined) =>
     stats.state === "loading" ? (
       <Skel className="h-7 w-12 bg-white/20" />
     ) : (
       (v ?? "—")
     );
-  const kpis: Array<[ReactNode, string]> = [
+  const kpis: Array<[ReactNode, string, string?]> = [
     [String(count), count === 1 ? "profile" : "profiles"],
     [value(t ? String(t.working) : undefined), "running now"],
     [value(t ? String(t.needs_you) : undefined), "need you"],
     [
       value(t ? compactNumber(t.tokens) : undefined),
-      `tokens · ${STATS_DAYS} days`,
+      `tokens · ${period}`,
+      w?.full,
     ],
     [
       value(t ? String(t.projects_done) : undefined),
-      `projects done · ${STATS_DAYS} days`,
+      `projects done · ${period}`,
+      w?.full,
     ],
     [
       value(t ? (t.cost_usd > 0 ? costLabel(t.cost_usd) : "$0") : undefined),
-      `model cost · ${STATS_DAYS} days`,
+      `model cost · ${period}`,
+      w?.full,
     ],
   ];
   return (
@@ -378,9 +434,10 @@ function SummaryStrip({ count, stats }: { count: number; stats: StatsState }) {
       className={`relative -mx-1 overflow-x-auto rounded-2xl px-1 sm:mx-0 sm:px-0 ${OCEAN_GRADIENT}`}
     >
       <dl className="relative flex gap-2 p-2 sm:flex-wrap sm:items-center sm:justify-around sm:gap-x-8 sm:gap-y-3 sm:px-8 sm:py-4">
-        {kpis.map(([v, label]) => (
+        {kpis.map(([v, label, title]) => (
           <div
             key={label}
+            title={title}
             className="shrink-0 rounded-xl bg-white/10 px-3 py-2 sm:bg-transparent sm:p-0"
           >
             <dd className="text-lg font-bold text-white sm:text-2xl">{v}</dd>
@@ -507,7 +564,7 @@ function ProfileCard({
         <Metric
           icon={<CoinsIcon size={12} />}
           label={`Tokens · ${STATS_DAYS}d`}
-          tip={`Tokens sent to and from the model in the last ${STATS_DAYS} days, all chats and projects. The bars are the last 7 days.`}
+          tip={`Tokens sent to and from the model ${windowPhrase(stats)}, all chats and projects. The bars are the last 7 days.`}
           value={dash(compactNumber(s?.tokens ?? 0))}
           sub={
             loading
@@ -523,7 +580,7 @@ function ProfileCard({
         <Metric
           icon={<SparklesIcon size={12} />}
           label="Skills used"
-          tip={`Different skills this profile used in the last ${STATS_DAYS} days, out of the skills installed on it.`}
+          tip={`Different skills this profile used ${windowPhrase(stats)}, out of the skills installed on it.`}
           value={
             loading ? (
               <Skel className="h-5 w-12" />
@@ -536,7 +593,7 @@ function ProfileCard({
         <Metric
           icon={<FolderIcon size={12} />}
           label="Projects"
-          tip={`Projects this profile finished a run on in the last ${STATS_DAYS} days, and projects it is running now.`}
+          tip={`Projects this profile finished a run on ${windowPhrase(stats)}, and projects it is running now.`}
           value={dash(String(s?.projects_done ?? 0))}
           sub={
             loading
@@ -553,7 +610,7 @@ function ProfileCard({
         <Metric
           icon={<MessageIcon size={12} />}
           label={`Chats · ${STATS_DAYS}d`}
-          tip={`Conversations started with this profile in the last ${STATS_DAYS} days, on every channel.`}
+          tip={`Conversations started with this profile ${windowPhrase(stats)}, on every channel.`}
           value={dash(String(s?.chats ?? 0))}
           sub={
             loading
