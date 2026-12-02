@@ -1699,6 +1699,10 @@ def test_sync_progress_first_copy_uses_bytes_catch_up_uses_files(h):
     delta = h.sync_progress(False, 3, 25, 100)
     assert delta == {"phase": "delta", "percent": 75, "files_done": 75, "files_total": 100}
     assert h.sync_progress(False, 0, None, None)["percent"] is None
+    resumed = h.sync_progress(True, 0, 1989, 2345, resumed=True)
+    assert resumed == {"phase": "initial", "percent": 15, "files_done": 356, "files_total": 2345}
+    assert h.sync_progress(True, 60, 90, 100, resumed=True)["percent"] == 60
+    assert h.sync_progress(True, 7, None, None, resumed=True)["percent"] == 7
     assert h.PROGRESS_RE.match("     9,000,000 100%  855.18MB/s    0:00:00 (xfr#30, to-chk=0/31)")
     assert not h.PROGRESS_RE.match(">f+++++++++ 2026/100% done.txt")
 
@@ -1727,6 +1731,27 @@ def test_local_copy_reports_progress_while_syncing(h, monkeypatch):
     delta = [d["progress"] for d in saved if d.get("progress")]
     assert {p["phase"] for p in delta} == {"delta"}
     assert delta[-1]["percent"] == 100 and delta[-1]["files_done"] == 21
+
+
+def test_resumed_first_copy_counts_the_files_it_kept(h, monkeypatch):
+    up(h)
+    fmount(h)
+    src = Path(folder_mount_path(h))
+    for i in range(10):
+        (src / f"f{i}.bin").write_bytes(os.urandom(50_000))
+    (src / "late.bin").write_bytes(b"x")
+    copy = _copy_root(h)
+    copy.mkdir(parents=True, exist_ok=True)
+    for i in range(10):
+        (copy / f"f{i}.bin").write_bytes((src / f"f{i}.bin").read_bytes())
+        os.utime(copy / f"f{i}.bin", ns=(0, (src / f"f{i}.bin").stat().st_mtime_ns))
+    seen = []
+    real = h.sync_progress
+    monkeypatch.setattr(h, "sync_progress",
+                        lambda *a, **k: (seen.append((a, k)), real(*a, **k))[1])
+    doc = h.cmd_syncrun("tenders")
+    assert doc["state"] == "idle" and doc["exists"] is True and doc["added"] == 1
+    assert any(len(a) > 4 and a[4] is True for a, _ in seen)
 
 
 def test_local_copy_needs_the_folder_mounted(h):
