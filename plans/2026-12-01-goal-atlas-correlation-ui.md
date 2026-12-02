@@ -164,6 +164,35 @@ library-rendered** — v3 was graph-first + tree-scoped:
   viewing surface. Gotcha: `create-design` for this brief produced a
   portrait `unknown`-type canvas (374×794) — `resize-design` to a
   custom 1920×1080 copy fixed the page size before `insert_fill`.
+- **Canva v5** — same design `DAHcmKEwKes` updated in place (v4 render
+  hidden, v5 render `MAHcmPQTHJ4` full-bleed on top). Adds the two
+  dimensions requested after v4:
+
+### v5 spec — goal-hierarchy traversal + agent dimension
+
+**Traversal flow (the key usage path):** left rail is a real
+GOAL HIERARCHY navigator — `▾/▸` chevrons expand/collapse each level,
+score chip per node, `VIEWING` marker + teal outline on the focused
+goal, amber dot = pending suggestions at that node, `S#` chips where a
+suggestion lives (incl. purple ghost row `+ dual-sourcing index`).
+Clicking any row re-scopes the graph, decision list and rails to that
+goal. Upward nav: breadcrumb `⌂ Revenue › Sourcing cost` + `↑ parent`
+chip; `◎` mark on sub-goal nodes in the graph = click to focus;
+`▸N deeper` on collapsed rows. A `viewing path` summary box anchors the
+rail footer.
+
+**Agent dimension** (agents = Hermes profiles; attribution exists via
+`tasks.assignee` → `task_runs`): `Agent: all ▾` filter chip in the
+toolbar scopes the whole page to one agent's contribution; colored
+initial-dot chips on every project/skill/data node show which agents
+worked it (a multi-agent project shows stacked chips, e.g.
+`supplier-negotiation` = growth+ops); `AGENTS ON THIS GOAL` rail card
+shows per-agent runs / Δ / evidence-share bars; `S6 · ASSIGN AGENT`
+suggestion type extends the decision layer to agent routing.
+
+**Implementation notes:** agent share = grouped `task_runs.assignee`
+deltas under the goal's linked projects; the Agent filter is a query
+param on the same correlation query, not a separate dataset.
 
 ## Implementation notes / gotchas found
 
