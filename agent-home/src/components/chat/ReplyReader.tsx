@@ -177,7 +177,10 @@ export function ReplyReader({
     }
     setOpen(next);
   };
-  if (interrupt && open) onOpenChange(false);
+  if (interrupt && open) setOpen(false);
+  useLayoutEffect(() => {
+    if (!open) liveOpen.current = null;
+  }, [open]);
   // Layout cleanup runs before Maximizable's own, so it sees the handoff.
   useLayoutEffect(
     () => () => {
