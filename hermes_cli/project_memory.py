@@ -41,7 +41,38 @@ def _kanban_task_project(environ: Mapping[str, str]) -> Optional[str]:
     return getattr(task, "project_id", None) if task is not None else None
 
 
+def _parent_sessions(session_id: str) -> list[str]:
+    """The sessions ``session_id`` continues (compression forks a new id)."""
+    try:
+        from hermes_state import SessionDB
+
+        db = SessionDB(read_only=True)
+    except Exception:
+        return []
+    parents: list[str] = []
+    try:
+        current = session_id
+        for _ in range(50):
+            row = db.get_session(current) or {}
+            parent = row.get("parent_session_id")
+            if not parent or parent in parents:
+                break
+            parents.append(parent)
+            current = parent
+    finally:
+        db.close()
+    return parents
+
+
 def _session_project(conn, session_id: str) -> Optional[str]:
+    for candidate in (session_id, *_parent_sessions(session_id)):
+        project_id = _recorded_project(conn, candidate)
+        if project_id:
+            return project_id
+    return None
+
+
+def _recorded_project(conn, session_id: str) -> Optional[str]:
     for sql in (
         "SELECT project_id FROM project_runs WHERE session_id = ? "
         "ORDER BY started_at DESC LIMIT 1",
