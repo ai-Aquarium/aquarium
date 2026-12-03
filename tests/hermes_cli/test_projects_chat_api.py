@@ -1011,6 +1011,99 @@ def test_turns_archived_by_compaction_stay_on_the_timeline_once(env, project):
     assert not tl["truncated"]
 
 
+def _compact(env, profile, sid, head: int, tail: int, *, stamps: bool = False):
+    """Compaction as the agent does it: the first *head* and last *tail*
+    active rows copied around a summary (re-stamped unless *stamps*)."""
+    from agent.context_compressor import SUMMARY_PREFIX
+
+    db = env[1]["db"](profile)
+    try:
+        live = db.get_messages(sid)
+        keep = ("role", "content", "timestamp") if stamps else ("role", "content")
+        copy = lambda rows: [{k: m[k] for k in keep} for m in rows]  # noqa: E731
+        summary = {"role": "user", "content": f"{SUMMARY_PREFIX}\nearlier turns"}
+        db.archive_and_compact(sid, [*copy(live[:head]), summary, *copy(live[len(live) - tail:])])
+    finally:
+        db.close()
+
+
+def test_a_request_sent_again_after_a_stop_stays_on_the_timeline(env, project):
+    slug = project["slug"]
+    sid = _session(env, "research", "s-stop")
+    _turn(env, slug, "research", sid, "A", "a")
+    stopped = _prepare(env, slug, "research", sid, "Check the totals")
+    _say(env, "research", sid, "user", stopped["message"])
+    _turn(env, slug, "research", sid, "Check the totals", "Totals match")
+    tl = _timeline(env, slug)
+    assert [m["content"] for m in tl["messages"]] == [
+        "A", "a", "Check the totals", "Check the totals", "Totals match",
+    ]
+
+
+def test_a_turn_compacted_mid_reply_is_listed_once(env, project):
+    slug = project["slug"]
+    sid = _session(env, "research", "s-mid")
+    _turn(env, slug, "research", sid, "A", "a")
+    out = _prepare(env, slug, "research", sid, "B")
+    _say(env, "research", sid, "user", out["message"])
+    _say(env, "research", sid, "assistant", "Working on B")
+    _compact(env, "research", sid, head=0, tail=2)
+    _say(env, "research", sid, "assistant", "B done")
+    tl = _timeline(env, slug)
+    assert [m["content"] for m in tl["messages"]] == ["A", "a", "B", "Working on B", "B done"]
+
+
+def test_repeated_compactions_keep_each_turn_once_in_order(env, project):
+    slug = project["slug"]
+    sid = _session(env, "research", "s-twice")
+    _turn(env, slug, "research", sid, "A", "a")
+    _turn(env, slug, "research", sid, "B", "b")
+    _compact(env, "research", sid, head=2, tail=2)
+    _turn(env, slug, "research", sid, "C", "c")
+    _compact(env, "research", sid, head=2, tail=2)
+    _turn(env, slug, "research", sid, "D", "d")
+    tl = _timeline(env, slug)
+    assert [m["content"] for m in tl["messages"]] == ["A", "a", "B", "b", "C", "c", "D", "d"]
+    ts = [m["timestamp"] for m in tl["messages"]]
+    assert ts == sorted(ts)
+
+
+def test_a_reply_repeated_just_before_a_compaction_stays(env, project):
+    slug = project["slug"]
+    sid = _session(env, "research", "s-again")
+    _turn(env, slug, "research", sid, "A", "Done")
+    _turn(env, slug, "research", sid, "B", "Done")
+    _compact(env, "research", sid, head=0, tail=0)
+    _turn(env, slug, "research", sid, "C", "c")
+    tl = _timeline(env, slug)
+    assert [m["content"] for m in tl["messages"]] == ["A", "Done", "B", "Done", "C", "c"]
+
+
+def test_a_tool_loop_compacted_without_a_summary_is_listed_once(env, project):
+    slug = project["slug"]
+    sid = _session(env, "research", "s-loop")
+    out = _prepare(env, slug, "research", sid, "Read the tender")
+    db = env[1]["db"]("research")
+    try:
+        call = [{"id": "call_1", "type": "function", "function": {"name": "x", "arguments": "{}"}}]
+        db.append_message(sid, "user", out["message"])
+        db.append_message(sid, "assistant", "", tool_calls=call)
+        db.append_message(sid, "tool", "ok", tool_call_id="call_1")
+        db.archive_and_compact(
+            sid,
+            [
+                {"role": "user", "content": out["message"]},
+                {"role": "assistant", "content": "", "tool_calls": call},
+                {"role": "tool", "content": "ok", "tool_call_id": "call_1"},
+            ],
+        )
+        db.append_message(sid, "assistant", "Read it")
+    finally:
+        db.close()
+    tl = _timeline(env, slug)
+    assert [m["content"] for m in tl["messages"]] == ["Read the tender", "Read it"]
+
+
 def test_timeline_pages_back_from_the_newest_turns(env, project):
     slug = project["slug"]
     sid = _session(env, "research", "s-pages")

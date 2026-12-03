@@ -30,6 +30,18 @@ function mergeProposals(
   return [...byRev.values()].sort((x, y) => x.rev - y.rev);
 }
 
+/** Older pages' proposals as *live* says they are now: discarded ones go. */
+function current(
+  proposals: ProjectChatProposal[],
+  live: ProjectChatTimeline,
+): ProjectChatProposal[] {
+  if (!live.playbook_revs) return proposals;
+  const active = new Map(live.playbook_revs.map((r) => [r.rev, r.active]));
+  return proposals
+    .filter((p) => active.has(p.rev))
+    .map((p) => (active.get(p.rev) === p.active ? p : { ...p, active: Boolean(active.get(p.rev)) }));
+}
+
 /**
  * A new newest page replaces the live one. Turns that fell out of it (new
  * turns pushed them out) join the older pages, so nothing shown disappears.
@@ -41,8 +53,11 @@ export function takeLatest(prev: PagedTimeline | null, next: ProjectChatTimeline
     (m) => m.timestamp < start,
   );
   if (!messages.length) return { live: next, older: NO_OLDER };
-  const proposals = mergeProposals(prev.older.proposals, prev.live.proposals).filter(
-    (p) => (p.created_at ?? Number.POSITIVE_INFINITY) < start,
+  const proposals = current(
+    mergeProposals(prev.older.proposals, prev.live.proposals).filter(
+      (p) => (p.created_at ?? Number.POSITIVE_INFINITY) < start,
+    ),
+    next,
   );
   const hasMore = prev.older.messages.length ? prev.older.hasMore : prev.live.truncated;
   return { live: next, older: { messages, proposals, hasMore } };

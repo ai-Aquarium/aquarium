@@ -300,54 +300,116 @@ def _session_rows(db, sid: str) -> list[dict]:
     delivered inside a tool result, as the person's own row.
 
     Turns archived by context compaction are included; rewound turns and
-    compaction summaries are not. Compaction carries recent turns forward
-    as new rows (the last request re-stamped), so a carried copy is listed
-    once: at the original's place and time, under the newest copy's id."""
-    rows: list[dict] = []
-    first: dict[tuple, dict] = {}
-    last_user: Optional[dict] = None
+    compaction summaries are not. Compaction re-inserts the first and the
+    latest turns around its summary as new rows; each copy is listed once,
+    at the original's place and time, under the copy's id."""
+    raw: list[dict] = []
     for part in _session_chain(db, sid):
         page = db.get_messages_page(
-            part, visible_only=True, include_compacted=True, tool_containing=STEER_MARKER_OPEN
+            part,
+            visible_only=True,
+            include_compacted=True,
+            tool_containing=STEER_MARKER_OPEN,
+            tool_calls=True,
         )
         for m in page["messages"]:
             if m.get("role") == "tool":
                 steers = split_steers(_text(m.get("content")))
                 if not steers:
                     continue
-                row = {
-                    "id": m.get("id"),
-                    "role": "user",
-                    "content": "\n\n".join(steers),
-                    "timestamp": float(m.get("timestamp") or 0),
-                    "sent_while_working": True,
-                }
-            else:
-                text = _text(m.get("content"))
-                if not text.strip() or ContextCompressor._is_context_summary_content(text):
-                    continue
-                row = {
+                raw.append(
+                    {
+                        "id": m.get("id"),
+                        "role": "user",
+                        "content": "\n\n".join(steers),
+                        "timestamp": float(m.get("timestamp") or 0),
+                        "sent_while_working": True,
+                    }
+                )
+                continue
+            calls = {
+                c.get("id") or c.get("call_id")
+                for c in (m.get("tool_calls") or [])
+                if isinstance(c, dict)
+            } - {None, ""}
+            if calls:
+                raw.append({"calls": calls})
+            text = _text(m.get("content"))
+            if not text.strip():
+                continue
+            if ContextCompressor._is_context_summary_content(text):
+                raw.append({"summary": True})
+                continue
+            raw.append(
+                {
                     "id": m.get("id"),
                     "role": m["role"],
                     "content": text,
                     "timestamp": float(m.get("timestamp") or 0),
                 }
-            key = (row["role"], row["timestamp"], row["content"])
-            again = first.get(key)
-            if again is None and row["role"] == "user" and not row.get("sent_while_working"):
-                # A re-stamped carry of the latest request: nothing answered in between.
-                if last_user is not None and last_user["content"] == row["content"]:
-                    again = last_user
-            if again is not None:
-                again["id"] = row["id"]
-                continue
-            first[key] = row
-            rows.append(row)
-            if row["role"] == "assistant":
-                last_user = None
-            elif not row.get("sent_while_working"):
-                last_user = row
-    return rows
+            )
+    return _without_compaction_copies(raw)
+
+
+def _without_compaction_copies(raw: list[dict]) -> list[dict]:
+    """Drop the rows a compaction copied (``raw`` holds a ``{"summary": True}``
+    marker where each summary was). A compaction writes a batch of copies of
+    earlier rows around its summary: the ones just before it and the run just
+    after it. Copies may be re-stamped, so they match their original on text;
+    the same text sent again with no compaction in between is kept. A tool
+    call made again under its old call id (``{"calls": ids}`` markers) is a
+    copy too, as are the repeated rows just before it."""
+    kept: list[dict] = []
+    first: dict[tuple, dict] = {}
+    twin_of: dict[int, dict] = {}  # id(kept row) -> the earlier row it repeats
+    gen: list[dict] = []  # the current generation's rows, as their originals
+    seen_calls: set = set()
+    copying = False
+    for r in raw:
+        if "calls" in r:
+            if r["calls"] <= seen_calls:
+                while kept and id(kept[-1]) in twin_of:
+                    copy = kept.pop()
+                    twin_of.pop(id(copy))["id"] = copy["id"]
+                    gen.pop()
+                copying = True
+            else:
+                seen_calls |= r["calls"]
+                copying = False
+            continue
+        if r.get("summary"):
+            # Copies before a summary repeat the generation's first rows, in order.
+            run = 0
+            while run < len(kept) and id(kept[-1 - run]) in twin_of:
+                run += 1
+            head = next(
+                (
+                    k
+                    for k in range(min(run, len(gen) // 2), 0, -1)
+                    if all(twin_of[id(kept[len(kept) - k + i])] is gen[i] for i in range(k))
+                ),
+                0,
+            )
+            for _ in range(head):
+                copy = kept.pop()
+                twin_of.pop(id(copy))["id"] = copy["id"]
+            gen = gen[:head]
+            copying = True
+            continue
+        key = (r["role"], r["content"], bool(r.get("sent_while_working")))
+        twin = first.get(key)
+        if twin is not None and copying:
+            twin["id"] = r["id"]
+            gen.append(twin)
+            continue
+        copying = False
+        if twin is None:
+            first[key] = r
+        else:
+            twin_of[id(r)] = twin
+        kept.append(r)
+        gen.append(r)
+    return kept
 
 
 def _group_sessions(links: list[dict], enrolled: dict[str, set[str]]) -> list[dict]:
@@ -863,6 +925,11 @@ def _timeline_sync(
     since = page[0]["timestamp"] if page else None
     with projects_db.connect_closing() as conn:
         proposals = proposals_since(conn, project.id, since)
+        # Current state of every revision, for proposals on pages read earlier.
+        revs = [
+            {"rev": r["rev"], "active": bool(r.get("active"))}
+            for r in projects_db.list_playbook_revs(conn, project.id)
+        ]
     if before is not None:
         proposals = [p for p in proposals if (p.get("created_at") or 0) < before]
     latest: dict[str, str] = {}
@@ -880,6 +947,7 @@ def _timeline_sync(
         "messages": [{k: v for k, v in r.items() if k != "typed"} for r in page],
         "truncated": has_more,
         "proposals": proposals,
+        "playbook_revs": revs,
         "last_profile": last_profile,
     }
 

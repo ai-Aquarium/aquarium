@@ -4193,6 +4193,8 @@ export interface ProjectChatTimeline {
   messages: ProjectChatTurn[];
   truncated: boolean;
   proposals: ProjectChatProposal[];
+  /** Every playbook revision that still exists, and whether it is live. */
+  playbook_revs?: { rev: number; active: boolean }[];
   /** Who answered last — the picker's default. */
   last_profile: string | null;
 }

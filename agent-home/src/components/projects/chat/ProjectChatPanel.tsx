@@ -166,18 +166,14 @@ export function ProjectChatPanel({
   }, [slug]);
 
   // Scrolling back: one older page at a time, only as the top comes near.
-  const pagedRef = useRef(paged);
-  pagedRef.current = paged;
-  const loadingOlderRef = useRef(false);
+  // A second call for the same page is harmless: prependOlder drops turns
+  // already shown.
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [olderFailed, setOlderFailed] = useState(false);
+  const before = paged ? oldestStamp(paged) : null;
+  const hasOlder = Boolean(timeline?.truncated);
   const loadOlder = useCallback(async () => {
-    const current = pagedRef.current;
-    const before = current ? oldestStamp(current) : null;
-    if (loadingOlderRef.current || !current || before === null || !pagedView(current).truncated) {
-      return;
-    }
-    loadingOlderRef.current = true;
+    if (loadingOlder || before === null || !hasOlder) return;
     setLoadingOlder(true);
     try {
       const res = await fetch(
@@ -191,13 +187,12 @@ export function ProjectChatPanel({
     } catch {
       setOlderFailed(true);
     } finally {
-      loadingOlderRef.current = false;
       setLoadingOlder(false);
     }
-  }, [slug]);
+  }, [slug, before, hasOlder, loadingOlder]);
   const older = useMemo(
     () => ({
-      hasMore: Boolean(timeline?.truncated),
+      hasMore: hasOlder,
       loading: loadingOlder,
       failed: olderFailed,
       onLoad: () => void loadOlder(),
@@ -207,7 +202,7 @@ export function ProjectChatPanel({
         failed: t("dock.chat.loadEarlierFailed"),
       },
     }),
-    [timeline?.truncated, loadingOlder, olderFailed, loadOlder, t],
+    [hasOlder, loadingOlder, olderFailed, loadOlder, t],
   );
 
   // Live: other members' turns arrive while the chat is on screen and idle.
