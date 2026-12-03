@@ -12201,11 +12201,16 @@ def _visible_history_page(db, sid: str, *, limit: Optional[int], before: Optiona
     archived are included, each once, with a summary row where each run of
     compactions happened (shown as a divider)."""
     from agent.context_compressor import SUMMARY_PREFIX, ContextCompressor
+    from agent.prompt_builder import STEER_MARKER_OPEN
     from hermes_state import without_compaction_copies
 
     raw: list[dict] = []
     rows = db.get_messages_page(
-        sid, visible_only=True, include_compacted=True, tool_calls=True
+        sid,
+        visible_only=True,
+        include_compacted=True,
+        tool_calls=True,
+        tool_containing=STEER_MARKER_OPEN,
     )["messages"]
     for m in rows:
         calls = {
@@ -12248,7 +12253,7 @@ def get_session_messages(
     """Return a session transcript.
 
     No query params → every active row (legacy shape). ``visible`` keeps
-    only user/assistant text rows (projected); ``limit`` returns the newest
+    only user/assistant text rows and tool rows carrying a steer (projected); ``limit`` returns the newest
     N rows (older than ``before``) and the response adds ``has_more``.
     """
     db = _open_session_db_for_profile(profile)
@@ -12264,8 +12269,14 @@ def get_session_messages(
         if visible and db.has_compacted_messages(sid):
             page = _visible_history_page(db, sid, limit=limit, before=before)
         else:
+            from agent.prompt_builder import STEER_MARKER_OPEN
+
             page = db.get_messages_page(
-                sid, visible_only=visible, limit=limit, before=before
+                sid,
+                visible_only=visible,
+                limit=limit,
+                before=before,
+                tool_containing=STEER_MARKER_OPEN if visible else None,
             )
         return {
             "session_id": sid,
