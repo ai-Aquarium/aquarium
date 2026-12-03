@@ -100,6 +100,7 @@ export function ChatPane({
   composerDraft,
 }: ChatPaneProps) {
   const tChat = useT("chatPage");
+  const tProjects = useT("projects");
   const router = useRouter();
   // Every client read below carries the selected profile, because a profile is
   // a whole HERMES_HOME: reading the default profile's sessions while the turn
@@ -620,6 +621,14 @@ export function ChatPane({
         composerInitialText={autoSend ? undefined : initialDraft}
         composerDraft={composerDraft}
         sessionRef={sessions.find((s) => s.id === sessionId)?.ref}
+        older={{
+          ...conv.older,
+          labels: {
+            load: tProjects("dock.chat.loadEarlier"),
+            loading: tProjects("dock.chat.loadingEarlier"),
+            failed: tProjects("dock.chat.loadEarlierFailed"),
+          },
+        }}
         compactOnPhone
         composerLauncherClearance={!compact}
         aboveComposer={<DataSourcePicker initialId={initialDataSourceId} />}

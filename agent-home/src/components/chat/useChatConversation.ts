@@ -43,7 +43,7 @@ import {
   type TurnActivity,
 } from "@/lib/chat/turn-activity";
 import { notifySessionsChanged } from "@/lib/chat/sessions-changed";
-import { visibleTurns } from "@/lib/chat/transcript";
+import { mergeOlderPage, reconcileTail, visibleTurns } from "@/lib/chat/transcript";
 import { describeError } from "@/lib/error-message";
 import { mayGetAutoTitle, waitForAutoTitle } from "@/lib/landing/titles";
 import { useAction } from "@/lib/use-action";
@@ -60,6 +60,10 @@ import type {
 
 /** Map key for a not-yet-created ("New conversation") session. */
 export const NEW_KEY = "__new__";
+/** Rows per transcript page; older pages load as the user scrolls up. */
+const PAGE_SIZE = 40;
+/** Page size when the whole history is needed (in-chat search). */
+const LOAD_ALL_PAGE_SIZE = 500;
 export const keyOf = (id: string | null): string => id ?? NEW_KEY;
 
 /** Idle-watch cadence for turns started on other surfaces. */
@@ -143,6 +147,12 @@ export function useChatConversation({
   const [messages, setMessages] = useState<ChatMessage[]>(visibleTurns(initialMessages));
   const hiddenRef = useRef(hidden);
   hiddenRef.current = hidden;
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
+  const [hasOlder, setHasOlder] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [olderFailed, setOlderFailed] = useState(false);
+  const olderBusyRef = useRef(false);
   const markRead = (id: string) => {
     if (!hiddenRef.current) markSessionRead(id);
   };
@@ -304,30 +314,42 @@ export function useChatConversation({
     await loadConversation(id);
   }
 
+  /** The newest `limit` visible rows older than `before`, and whether more exist. */
+  async function fetchPage(
+    id: string,
+    limit: number,
+    before?: number,
+  ): Promise<{ messages: ChatMessage[]; hasMore: boolean }> {
+    const qs =
+      `sessionId=${encodeURIComponent(id)}&visible=1&limit=${limit}` +
+      (before != null ? `&before=${before}` : "");
+    const res = await fetch(path(`/api/chat/messages?${qs}`), { cache: "no-store" });
+    const body = (await res.json()) as {
+      messages?: ChatMessage[];
+      has_more?: boolean;
+      detail?: string;
+    };
+    if (!res.ok) throw new Error(body.detail ?? "Failed to load conversation.");
+    return { messages: visibleTurns(body.messages ?? []), hasMore: body.has_more === true };
+  }
+
   async function loadConversation(id: string) {
     followRef.current = true;
     setSessionId(id);
     selectedRef.current = id;
     setError(null);
     setLoadingThread(true);
+    setHasOlder(false);
+    setOlderFailed(false);
     // Show any buffered live turn for this session immediately.
     setMessages(withLiveTurn([], liveRef.current.get(keyOf(id))));
     try {
-      const res = await fetch(
-        path(`/api/chat/messages?sessionId=${encodeURIComponent(id)}`),
-        { cache: "no-store" },
-      );
-      const body = (await res.json()) as {
-        messages?: ChatMessage[];
-        detail?: string;
-      };
-      if (!res.ok) throw new Error(body.detail ?? "Failed to load conversation.");
+      const page = await fetchPage(id, PAGE_SIZE);
       // Re-read the buffer (it may have grown while the transcript loaded) and
       // overlay it onto the persisted history.
       if (selectedRef.current === id) {
-        setMessages(
-          withLiveTurn(visibleTurns(body.messages ?? []), liveRef.current.get(keyOf(id))),
-        );
+        setMessages(withLiveTurn(page.messages, liveRef.current.get(keyOf(id))));
+        setHasOlder(page.hasMore);
         markRead(id);
       }
     } catch (err) {
@@ -342,24 +364,47 @@ export function useChatConversation({
    * no loading state, no session switching. Used after the idle watcher
    * attaches to an externally-started turn so the persisted rows replace the
    * live overlay, and as the fallthrough when the turn finished before we
-   * could attach.
+   * could attach. Older pages already loaded stay when the newest page
+   * overlaps them.
    */
   async function reloadTranscript(id: string) {
     try {
-      const res = await fetch(
-        path(`/api/chat/messages?sessionId=${encodeURIComponent(id)}`),
-        { cache: "no-store" },
-      );
-      const body = (await res.json()) as { messages?: ChatMessage[] };
-      if (!res.ok) return;
+      const page = await fetchPage(id, PAGE_SIZE);
       if (selectedRef.current === id) {
-        setMessages(
-          withLiveTurn(visibleTurns(body.messages ?? []), liveRef.current.get(keyOf(id))),
-        );
+        const persisted = messagesRef.current.filter((m) => m.id != null);
+        const next = reconcileTail(persisted, page.messages, { pageHasMore: page.hasMore });
+        setMessages(withLiveTurn(next.messages, liveRef.current.get(keyOf(id))));
+        if (!next.keptOlder) setHasOlder(page.hasMore);
         markRead(id);
       }
     } catch {
       // A stale transcript is non-fatal — the next change retries.
+    }
+  }
+
+  /** Prepend the next older page(s) of the open conversation. */
+  async function loadOlder(all = false) {
+    const id = selectedRef.current;
+    let before = messagesRef.current.find((m) => m.id != null)?.id;
+    if (!id || before == null || olderBusyRef.current) return;
+    olderBusyRef.current = true;
+    setLoadingOlder(true);
+    try {
+      let more = true;
+      while (more && before != null) {
+        const page = await fetchPage(id, all ? LOAD_ALL_PAGE_SIZE : PAGE_SIZE, before);
+        if (selectedRef.current !== id) return;
+        setMessages((prev) => mergeOlderPage(prev, page.messages));
+        setHasOlder(page.hasMore);
+        setOlderFailed(false);
+        more = all && page.hasMore;
+        before = page.messages.find((m) => m.id != null)?.id;
+      }
+    } catch {
+      if (selectedRef.current === id) setOlderFailed(true);
+    } finally {
+      olderBusyRef.current = false;
+      setLoadingOlder(false);
     }
   }
 
@@ -368,6 +413,8 @@ export function useChatConversation({
     setSessionId(null);
     selectedRef.current = null;
     setMessages(withLiveTurn([], liveRef.current.get(NEW_KEY)));
+    setHasOlder(false);
+    setOlderFailed(false);
     setError(null);
   }
 
@@ -964,9 +1011,22 @@ export function useChatConversation({
     }
   }
 
+  // In-chat search and a `?find=` highlight look through the whole history.
+  const wantAll = (inSearchOpen || highlightTerm !== undefined) && hasOlder && !loadingThread;
+  useEffect(() => {
+    if (wantAll && !olderFailed) void loadOlder(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wantAll, olderFailed, sessionId]);
+
   return {
     sessionId,
     messages,
+    older: {
+      hasMore: hasOlder,
+      loading: loadingOlder,
+      failed: olderFailed,
+      onLoad: () => void loadOlder(),
+    },
     loadingThread,
     error,
     now,
