@@ -16,6 +16,7 @@ Two layers:
 from __future__ import annotations
 
 import asyncio
+import json
 import shutil
 import sqlite3
 import subprocess
@@ -35,13 +36,16 @@ from hermes_cli.datastore import get_store
 from hermes_cli.goal_suggestions import (
     GOAL_SUGGESTIONS_TABLE,
     MATCH_COSINE,
+    UNLINKED_LINK_SCORE,
     GoalFacts,
     GoalSuggestionStore,
     Suggestion,
+    _decide_unlinked_project,
+    _unlinked_projects,
     generate_suggestions,
     run_suggestion_pass,
 )
-from hermes_cli.goal_registry import GoalRegistryStore
+from hermes_cli.goal_registry import GoalRecord, GoalRegistryStore
 
 
 # ---------------------------------------------------------------------------
@@ -371,6 +375,458 @@ def test_suggestion_dedupe_key_is_stable() -> None:
                    attach_ref="slug")
     assert a.dedupe_key == b.dedupe_key
     assert a.dedupe_key != c.dedupe_key
+
+
+# ---------------------------------------------------------------------------
+# Unlinked-project arm — pure decisions + the sqlite collector
+# ---------------------------------------------------------------------------
+
+
+def _u_goal(gid: str, title: str, **kw) -> SimpleNamespace:
+    base = {
+        "id": gid,
+        "title": title,
+        "description": "",
+        "tier": "operational",
+        "parent_goal_id": None,
+        "published_from_profile": None,
+    }
+    base.update(kw)
+    return SimpleNamespace(**base)
+
+
+def _ctx(goal: SimpleNamespace, *tokens: str) -> dict:
+    return {"goal": goal, "tokens": set(tokens), "text": goal.title}
+
+
+def _uproject(slug: str, **kw) -> dict:
+    base = {"slug": slug, "name": slug, "description": "", "last_activity": 1}
+    base.update(kw)
+    return base
+
+
+def test_unlinked_decision_links_at_the_score_floor() -> None:
+    goal = _u_goal("g1", "Supplier deals")
+    project = _uproject("supplier-negotiation", name="Supplier negotiation")
+    owner, s = _decide_unlinked_project(
+        project, [_ctx(goal, "supplier", "negotiation", "deals")]
+    )
+    assert owner is goal
+    assert s.type == "link_project"
+    assert s.attach_goal_id == "g1"
+    assert s.attach_ref == "supplier-negotiation"
+    assert s.evidence["via"] == "unlinked_scan"
+    assert s.evidence["score"] >= UNLINKED_LINK_SCORE
+
+
+def test_unlinked_decision_weak_match_lands_a_sub_goal() -> None:
+    weak = _u_goal("g1", "Supplier deals")
+    other = _u_goal("g2", "Marketing")
+    project = _uproject("supplier-negotiation", name="Supplier negotiation")
+    contexts = [
+        _ctx(weak, "supplier"),  # one shared term — a candidate, not a link
+        _ctx(other, "marketing"),  # no signal at all
+    ]
+    owner, s = _decide_unlinked_project(project, contexts)
+    assert owner is weak  # the best fit owns the landing sub-goal
+    assert s.type == "new_sub_goal"
+    assert s.attach_goal_id == "g1"
+    # attach_ref is the slug — a declined row stays dead across passes
+    # even if the title wording ever changes.
+    assert s.attach_ref == "supplier-negotiation"
+    assert s.payload["project_slug"] == "supplier-negotiation"
+    assert "landing spot" in s.payload["note"]
+
+
+def test_unlinked_decision_no_match_falls_back_to_root() -> None:
+    entity = _u_goal("g-root", "Acme", tier="entity")
+    leaf = _u_goal("g1", "Supplier deals", parent_goal_id="g-root")
+    project = _uproject("quadrant-fixer", name="Quadrant fixer")
+    contexts = [_ctx(leaf, "supplier"), _ctx(entity, "acme")]
+    owner, s = _decide_unlinked_project(project, contexts)
+    assert owner is entity
+    assert s.type == "new_sub_goal"
+    assert s.attach_goal_id == "g-root"
+    assert s.evidence["reason"] == "no_goal_match"
+
+    # No entity tier: the first parentless goal is the root fallback.
+    top = _u_goal("g-top", "Top level")
+    child = _u_goal("g-child", "Child", parent_goal_id="g-top")
+    owner, _ = _decide_unlinked_project(
+        project, [_ctx(child, "x"), _ctx(top, "y")]
+    )
+    assert owner is top
+
+
+def test_unlinked_decision_root_prefers_the_authored_entity() -> None:
+    copy = _u_goal(
+        "g-copy", "Acme", tier="entity", published_from_profile="school"
+    )
+    authored = _u_goal("g-ent", "Acme", tier="entity")
+    project = _uproject("zzz-thing", name="zzz thing")
+    owner, _ = _decide_unlinked_project(
+        project, [_ctx(copy, "a"), _ctx(authored, "b")]
+    )
+    assert owner is authored
+
+
+def test_unlinked_decision_uses_cosine_when_embedder_ran() -> None:
+    g1 = _u_goal("g1", "Unrelated words")
+    g2 = _u_goal("g2", "Also unrelated")
+    project = _uproject("alpha", name="Alpha project")
+    owner, s = _decide_unlinked_project(
+        project,
+        [_ctx(g1, "apples"), _ctx(g2, "oranges")],
+        cosines=[0.2, 0.9],
+    )
+    assert owner is g2 and s.type == "link_project"
+    assert s.evidence["cosine"] == 0.9
+
+
+def test_unlinked_decision_sub_floor_cosine_is_not_a_candidate() -> None:
+    """A cosine below MATCH_COSINE is noise, not a "nonzero candidate" —
+    otherwise the root-fallback branch would be dead code whenever an
+    embedder is configured."""
+    leaf = _u_goal("g1", "Leaf", parent_goal_id="g-root")
+    root = _u_goal("g-root", "Root")
+    project = _uproject("alpha", name="Alpha project")
+    owner, s = _decide_unlinked_project(
+        project,
+        [_ctx(leaf, "apples"), _ctx(root, "oranges")],
+        cosines=[0.4, 0.3],
+    )
+    assert owner is root
+    assert s.type == "new_sub_goal"
+
+
+def test_unlinked_decision_token_only_when_no_embedder() -> None:
+    goal = _u_goal("g1", "Deals")
+    project = _uproject("supplier-negotiation", name="Supplier negotiation")
+    owner, s = _decide_unlinked_project(
+        project, [_ctx(goal, "supplier", "deals")], cosines=None
+    )
+    assert owner is goal
+    assert s.type == "new_sub_goal"  # shared=1 → 1/3, below the floor
+    assert s.evidence["cosine"] == 0.0
+
+
+def test_unlinked_decision_no_goals_returns_none() -> None:
+    assert _decide_unlinked_project(_uproject("x", name="x"), []) is None
+
+
+def test_unlinked_projects_collector_filters(local_stores: Path) -> None:
+    """Recent activity + unlinked + unarchived — all three gates."""
+    from hermes_cli import projects_db
+
+    pconn = projects_db.connect()
+    now = int(time.time())
+    for pid, slug in (
+        ("p1", "active-unlinked"),
+        ("p2", "linked"),
+        ("p3", "dormant"),
+        ("p4", "no-runs"),
+        ("p5", "archived"),
+    ):
+        pconn.execute(
+            "INSERT INTO projects (id, slug, name, archived, created_at) "
+            f"VALUES ('{pid}', '{slug}', '{slug}', "
+            f"{1 if pid == 'p5' else 0}, 1)"
+        )
+    for pid, ts in (
+        ("p1", now),
+        ("p2", now),
+        ("p3", now - 90 * 86400),
+        ("p5", now),
+    ):
+        pconn.execute(
+            "INSERT INTO project_runs (id, project_id, run_no, trigger, "
+            f"profile, status, started_at) VALUES ('{pid}-r', '{pid}', "
+            f"1, 'manual', 'growth', 'done', {ts})"
+        )
+    pconn.execute(
+        "INSERT INTO project_links (project_id, kind, profile, ref, "
+        "added_at) VALUES ('p2', 'goal', 'growth', 'g1', 1)"
+    )
+    pconn.commit()
+    try:
+        found = _unlinked_projects(pconn)
+        assert [p["slug"] for p in found] == ["active-unlinked"]
+    finally:
+        pconn.close()
+
+
+# ---------------------------------------------------------------------------
+# Unlinked-project arm — store write path over a fake conn (no docker)
+# ---------------------------------------------------------------------------
+
+
+def _record(gid: str, title: str, **kw) -> GoalRecord:
+    base = {
+        "id": gid,
+        "owner_user_id": "leo",
+        "visibility": "shared",
+        "title": title,
+        "description": "",
+        "priority": "medium",
+        "status": "active",
+        "created_at": None,
+        "updated_at": None,
+        "deadline": None,
+    }
+    base.update(kw)
+    return GoalRecord(**base)
+
+
+class _Tx:
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+
+class _FakeConn:
+    """The statements the unlinked arm issues, kept as dicts."""
+
+    def __init__(self, goals: List[GoalRecord]) -> None:
+        self.goals = {str(g.id): g for g in goals}
+        self.metrics: List[dict] = []
+        self.suggestions: dict = {}  # (goal_id, sid) -> row
+        self.edges: dict = {}  # (goal_id, kind, ref, edge_source) -> row
+
+    async def close(self) -> None:
+        pass
+
+    def transaction(self):
+        return _Tx()
+
+    async def fetch(self, query: str, *args):
+        if "goal_metrics" in query:
+            wanted = {str(i) for i in args[0]}
+            return [m for m in self.metrics if m["goal_id"] in wanted]
+        if GOAL_SUGGESTIONS_TABLE in query:
+            return [
+                dict(r)
+                for (gid, _sid), r in self.suggestions.items()
+                if gid == str(args[0])
+            ]
+        raise AssertionError(f"unexpected fetch: {query}")
+
+    async def fetchrow(self, query: str, *args):
+        if "FROM goals" in query:
+            goal = self.goals.get(str(args[0]))
+            if goal is None:
+                return None
+            return {
+                "owner_user_id": goal.owner_user_id,
+                "visibility": goal.visibility,
+            }
+        raise AssertionError(f"unexpected fetchrow: {query}")
+
+    async def execute(self, query: str, *args):
+        if "CREATE SCHEMA" in query:
+            return ""
+        if "INSERT INTO" in query and GOAL_SUGGESTIONS_TABLE in query:
+            (
+                goal_id, sid, stype, attach_goal_id, attach_ref, payload,
+                evidence, confidence, owner, visibility,
+            ) = args
+            self.suggestions[(str(goal_id), sid)] = {
+                "goal_id": str(goal_id),
+                "sid": sid,
+                "type": stype,
+                "status": "suggested",
+                "attach_goal_id": attach_goal_id,
+                "attach_ref": attach_ref,
+                "payload_json": payload,
+                "evidence_json": evidence,
+                "confidence": confidence,
+            }
+            return "INSERT 0 1"
+        if "UPDATE" in query and GOAL_SUGGESTIONS_TABLE in query:
+            row = self.suggestions[(str(args[0]), args[1])]
+            row["payload_json"] = args[2]
+            row["evidence_json"] = args[3]
+            row["confidence"] = args[4]
+            row["attach_goal_id"] = args[5]
+            return "UPDATE 1"
+        if "INSERT INTO" in query and "goal_correlations" in query:
+            goal_id, kind, ref, owner, visibility, evidence = args
+            self.edges[(str(goal_id), kind, ref, "suggested")] = {
+                "goal_id": str(goal_id),
+                "kind": kind,
+                "ref": ref,
+                "edge_source": "suggested",
+                "evidence_json": evidence,
+            }
+            return "INSERT 0 1"
+        raise AssertionError(f"unexpected execute: {query}")
+
+
+class _FakeStore:
+    schema = "app_dev"
+
+    def __init__(self, conn: _FakeConn) -> None:
+        self._conn = conn
+
+    async def connect(self):
+        return self._conn
+
+
+class _FakeNotifs:
+    def __init__(self) -> None:
+        self.calls: List[dict] = []
+
+    async def create(self, **kw):
+        self.calls.append(kw)
+        return None
+
+
+def _seed_unlinked_db(path: Path, *slugs: str) -> sqlite3.Connection:
+    from hermes_cli import projects_db
+
+    conn = projects_db.connect(path)
+    now = int(time.time())
+    names = {
+        "supplier-negotiation": ("Supplier Negotiation",
+                                 "Supplier terms and deals"),
+        "mystery-tool": ("Zebra quokka", ""),
+    }
+    for i, slug in enumerate(slugs, 1):
+        name, desc = names.get(slug, (slug, ""))
+        conn.execute(
+            "INSERT INTO projects (id, slug, name, description, "
+            "board_slug, created_at) VALUES (?, ?, ?, ?, 'field', 1)",
+            (f"p{i}", slug, name, desc),
+        )
+        conn.execute(
+            "INSERT INTO project_runs (id, project_id, run_no, trigger, "
+            "profile, status, started_at) VALUES (?, ?, 1, 'manual', "
+            "'growth', 'done', ?)",
+            (f"r{i}", f"p{i}", now),
+        )
+    conn.commit()
+    return conn
+
+
+@pytest.mark.asyncio
+async def test_unlinked_arm_writes_rows_edges_and_tombstones(
+    tmp_path: Path,
+) -> None:
+    """The arm's store sweep without docker: per-goal S# rows, the
+    suggested correlation mirror, needs-you dedupe keys, in-place
+    updates on re-pass, and a declined tombstone staying dead."""
+    pconn = _seed_unlinked_db(
+        tmp_path / "projects.db", "supplier-negotiation", "mystery-tool"
+    )
+    entity = _record(
+        "11111111-1111-1111-1111-111111111111", "Acme corp", tier="entity"
+    )
+    child = _record(
+        "22222222-2222-2222-2222-222222222222",
+        "Supplier deals negotiation",
+        tier="profile",
+        parent_goal_id=entity.id,
+    )
+    goals = [entity, child]
+    conn = _FakeConn(goals)
+    store = GoalSuggestionStore(_FakeStore(conn))
+    notifs = _FakeNotifs()
+    try:
+        n = await store.generate_unlinked_project_suggestions(
+            goals, embed_fn=None, notifications=notifs, pconn=pconn
+        )
+        assert n == 2
+
+        # The link hangs off the matched goal; its suggested edge
+        # mirrors onto the same goal.
+        child_rows = [
+            r for (gid, _), r in conn.suggestions.items() if gid == child.id
+        ]
+        assert [r["type"] for r in child_rows] == ["link_project"]
+        link = child_rows[0]
+        assert link["sid"] == "S1"
+        assert link["attach_goal_id"] == child.id
+        assert link["attach_ref"] == "supplier-negotiation"
+        assert json.loads(link["evidence_json"])["via"] == "unlinked_scan"
+        edge_key = (child.id, "project", "supplier-negotiation", "suggested")
+        assert edge_key in conn.edges
+
+        # The no-match project lands a sub-goal under the entity root —
+        # row owner = proposed parent — and mirrors no edge.
+        entity_rows = [
+            r for (gid, _), r in conn.suggestions.items() if gid == entity.id
+        ]
+        assert [r["type"] for r in entity_rows] == ["new_sub_goal"]
+        sub = entity_rows[0]
+        assert sub["attach_goal_id"] == entity.id
+        assert sub["attach_ref"] == "mystery-tool"
+        sub_payload = json.loads(sub["payload_json"])
+        assert sub_payload["project_slug"] == "mystery-tool"
+        assert "landing spot" in sub_payload["note"]
+        assert not [
+            k for k in conn.edges
+            if k[1] == "project" and k[2] == "mystery-tool"
+        ]
+
+        # Needs-you: one goal_atlas entry per new row, keyed by owner+S#.
+        assert {c["dedupe_key"] for c in notifs.calls} == {
+            f"goal_atlas:{child.id}:S1",
+            f"goal_atlas:{entity.id}:S1",
+        }
+
+        # Re-pass: both rows update in place — nothing new is written.
+        n2 = await store.generate_unlinked_project_suggestions(
+            goals, embed_fn=None, notifications=None, pconn=pconn
+        )
+        assert n2 == 0 and len(conn.suggestions) == 2
+
+        # Decline the link — every later pass leaves the tombstone dead.
+        conn.suggestions[(child.id, "S1")]["status"] = "declined"
+        n3 = await store.generate_unlinked_project_suggestions(
+            goals, embed_fn=None, notifications=None, pconn=pconn
+        )
+        assert n3 == 0 and len(conn.suggestions) == 2
+        assert conn.suggestions[(child.id, "S1")]["status"] == "declined"
+    finally:
+        pconn.close()
+
+
+@pytest.mark.asyncio
+async def test_unlinked_arm_embedding_path_picks_by_cosine(
+    tmp_path: Path,
+) -> None:
+    """With an embedder configured, cosine — not tokens — picks the goal."""
+    pconn = _seed_unlinked_db(tmp_path / "projects.db", "alpha")
+    g1 = _record(
+        "33333333-3333-3333-3333-333333333333", "Apples", tier="entity"
+    )
+    g2 = _record(
+        "44444444-4444-4444-4444-444444444444", "Oranges",
+        tier="operational",
+    )
+    goals = [g1, g2]
+    conn = _FakeConn(goals)
+    store = GoalSuggestionStore(_FakeStore(conn))
+
+    # texts: [project] + [g1, g2] — 'alpha' (name = slug, no token
+    # overlap with either goal) matches g2 semantically.
+    async def fake_embed(texts: List[str]):
+        assert len(texts) == 3
+        return [[1.0, 0.0], [0.0, 1.0], [0.9, 0.1]]
+
+    try:
+        n = await store.generate_unlinked_project_suggestions(
+            goals, embed_fn=fake_embed, notifications=None, pconn=pconn
+        )
+        assert n == 1
+        row = conn.suggestions[(g2.id, "S1")]
+        assert row["type"] == "link_project"
+        assert row["attach_goal_id"] == g2.id
+        assert row["attach_ref"] == "alpha"
+        assert json.loads(row["evidence_json"])["cosine"] > 0.9
+    finally:
+        pconn.close()
 
 
 # ---------------------------------------------------------------------------
@@ -854,3 +1310,125 @@ async def test_every_activation_appends_a_graph_version(
     finally:
         await conn.close()
         pconn.close()
+
+
+@pytest.mark.asyncio
+async def test_unlinked_project_arm_links_lands_and_tombstones(
+    app_store, local_stores: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The project-centric scan: an active project with no goal link gets
+    a ``link_project`` row on its best-matching goal; one matching no
+    goal at all gets a ``new_sub_goal`` landing spot under the entity
+    root; a declined link stays dead across passes."""
+    from hermes_cli import goal_suggestions as gs
+    from hermes_cli import projects_db
+
+    pconn = projects_db.connect()
+    now = int(time.time())
+    # 'supplier-negotiation': recent run, no goal link — a link pick.
+    pconn.execute(
+        "INSERT INTO projects (id, slug, name, description, board_slug, "
+        "created_at) VALUES ('p1', 'supplier-negotiation', "
+        "'Supplier Negotiation', 'Supplier terms and deals', 'field', 1)"
+    )
+    pconn.execute(
+        "INSERT INTO project_runs (id, project_id, run_no, trigger, "
+        "profile, status, started_at) VALUES ('r1', 'p1', 1, 'manual', "
+        f"'growth', 'done', {now})"
+    )
+    # 'mystery-tool': recent run, matches no goal — a root landing.
+    pconn.execute(
+        "INSERT INTO projects (id, slug, name, board_slug, created_at) "
+        "VALUES ('p2', 'mystery-tool', 'Zebra quokka', 'field', 1)"
+    )
+    pconn.execute(
+        "INSERT INTO project_runs (id, project_id, run_no, trigger, "
+        "profile, status, started_at) VALUES ('r2', 'p2', 1, 'manual', "
+        f"'growth', 'done', {now})"
+    )
+    pconn.commit()
+    monkeypatch.setattr(gs, "make_embed_fn", lambda: None)
+
+    registry = GoalRegistryStore(app_store)
+    await registry.initialize()
+    suggestions = GoalSuggestionStore(app_store)
+    await suggestions.initialize()
+
+    owner = Principal(user_id="root", display="root", role="owner")
+    entity = await registry.create_goal(
+        owner, "Acme corp", visibility="shared", tier="entity"
+    )
+    # The child title shares three terms with the project text → a link.
+    goal = await registry.create_goal(
+        owner, "Supplier deals negotiation", visibility="shared",
+        tier="profile", parent_goal_id=entity.id,
+    )
+    goals = await registry.list_goals(owner, status="active")
+
+    await run_suggestion_pass(app_store, goals, marked=set(), deliver=False)
+
+    rows = await suggestions.list_suggestions(owner, goal.id)
+    links = [
+        r for r in rows
+        if r["type"] == "link_project"
+        and r["attach_ref"] == "supplier-negotiation"
+    ]
+    assert len(links) == 1
+    assert links[0]["attach_goal_id"] == goal.id
+    assert links[0]["status"] == "suggested"
+
+    # Its suggested correlation mirror landed on the owned goal.
+    conn = await app_store.connect()
+    try:
+        edge = await conn.fetchrow(
+            "SELECT ref, edge_source FROM goal_correlations "
+            "WHERE goal_id = $1 AND kind = 'project' AND ref = "
+            "'supplier-negotiation'",
+            goal.id,
+        )
+        assert edge is not None and edge["edge_source"] == "suggested"
+    finally:
+        await conn.close()
+
+    # 'mystery-tool' shares nothing with either goal → lands as a
+    # sub-goal under the entity root (row owner = proposed parent).
+    erows = await suggestions.list_suggestions(owner, entity.id)
+    subs = [
+        r for r in erows
+        if r["type"] == "new_sub_goal" and r["attach_ref"] == "mystery-tool"
+    ]
+    assert len(subs) == 1
+    assert subs[0]["attach_goal_id"] == entity.id
+    assert subs[0]["payload_json"]["project_slug"] == "mystery-tool"
+    assert "landing spot" in subs[0]["payload_json"]["note"]
+
+    # No goal claims 'mystery-tool' — no link row for it anywhere.
+    assert not [
+        r for r in rows + erows
+        if r["type"] == "link_project" and r["attach_ref"] == "mystery-tool"
+    ]
+
+    # Decline the link: neither the coverage arm nor the unlinked arm
+    # resurrects it on the next pass.
+    conn = await app_store.connect()
+    try:
+        await conn.execute(
+            f"UPDATE {GOAL_SUGGESTIONS_TABLE} SET status = 'declined', "
+            "resolved_at = NOW(), resolved_by = 'root' "
+            "WHERE goal_id = $1 AND sid = $2",
+            goal.id,
+            links[0]["sid"],
+        )
+    finally:
+        await conn.close()
+    await run_suggestion_pass(app_store, goals, marked=set(), deliver=False)
+    rows2 = await suggestions.list_suggestions(owner, goal.id)
+    assert not [
+        r for r in rows2
+        if r["type"] == "link_project"
+        and r["attach_ref"] == "supplier-negotiation"
+        and r["status"] == "suggested"
+    ]
+    tombstone = [r for r in rows2 if r["sid"] == links[0]["sid"]]
+    assert [r["status"] for r in tombstone] == ["declined"]
+    pconn.close()
