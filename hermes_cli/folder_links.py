@@ -34,6 +34,7 @@ import logging
 import os
 import re
 import stat
+import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -740,8 +741,29 @@ def _onedrive_reader(client, drive_id: str, item_id: str, rel: str):
     return read
 
 
+#: Passes running in this process, by link id (the activity bar reads it).
+_ACTIVE: Dict[str, Dict[str, Any]] = {}
+
+
+def active_syncs() -> List[Dict[str, Any]]:
+    """``[{id, label, owner_user_id, project_id, started_at}]`` of the passes
+    running in this process right now."""
+    return [dict(v) for v in list(_ACTIVE.values())]
+
+
 async def sync_link(rag, principal, link: FolderLink, *, limit: int = DEFAULT_PASS_LIMIT) -> Dict[str, Any]:
     """One pass over one link; records and returns its result."""
+    _ACTIVE[link.id] = {
+        "id": link.id, "label": link.label, "owner_user_id": link.owner_user_id,
+        "project_id": link.project_id, "started_at": time.time(),
+    }
+    try:
+        return await _sync_link(rag, principal, link, limit=limit)
+    finally:
+        _ACTIVE.pop(link.id, None)
+
+
+async def _sync_link(rag, principal, link: FolderLink, *, limit: int) -> Dict[str, Any]:
     from hermes_cli.project_memory import resolve_project
 
     result: Dict[str, Any] = {

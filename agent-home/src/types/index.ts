@@ -4092,7 +4092,7 @@ export interface StatusSummary {
 
 /** One row of `GET /api/activity/running` — something running right now. */
 export interface ActivityItem {
-  kind: "chat" | "project_run" | "card" | "cron";
+  kind: "chat" | "project_run" | "card" | "cron" | "triage" | "sync";
   id: string;
   name: string;
   /** Unix seconds; the bar ticks the elapsed time locally from this. */
@@ -4100,7 +4100,7 @@ export interface ActivityItem {
   /** In-app page for the item, or null when there is none to open. */
   href: string | null;
   profile: string | null;
-  /** `running`, or `waiting` for a project run paused on a human. */
+  /** `running` (at work now), or `waiting` (unfinished project work that continues later). */
   status: string;
   /** Whose it is, when known (labels other people's in a wider "Viewing"). */
   owner_user_id?: string | null;

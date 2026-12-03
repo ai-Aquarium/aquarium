@@ -3,7 +3,7 @@ import Link from "next/link";
 import { LONG_RUN_MS, fmtElapsed } from "@/components/ui/useActivityRunning";
 import type { ActivityItem } from "@/types";
 
-import { ClockIcon, FolderIcon, MessageIcon, PlayIcon } from "@/components/ui/icons";
+import { ClockIcon, FolderIcon, MessageIcon, PlayIcon, RefreshIcon, SparklesIcon } from "@/components/ui/icons";
 
 export type WorkStatus = "running" | "waiting" | "long";
 
@@ -12,6 +12,8 @@ export const KIND_LABEL: Record<ActivityItem["kind"], string> = {
   project_run: "Project",
   card: "Card",
   cron: "Scheduled",
+  triage: "Triage",
+  sync: "Sync",
 };
 
 export const KIND_ICON: Record<ActivityItem["kind"], typeof FolderIcon> = {
@@ -19,6 +21,8 @@ export const KIND_ICON: Record<ActivityItem["kind"], typeof FolderIcon> = {
   project_run: FolderIcon,
   card: PlayIcon,
   cron: ClockIcon,
+  triage: SparklesIcon,
+  sync: RefreshIcon,
 };
 
 export const WORK_STATUS_TONE: Record<WorkStatus, { label: string; colour: string; dot: string }> = {
