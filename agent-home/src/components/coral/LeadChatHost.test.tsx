@@ -170,8 +170,45 @@ describe("LeadChatHost panel", () => {
     });
     expect(fetchMock.mock.calls.map((c) => c[0])).toContain("/api/chat/lead");
     expect(fetchMock.mock.calls.map((c) => c[0])).toContain(
-      "/api/chat/messages?sessionId=lead-abc",
+      "/api/chat/messages?sessionId=lead-abc&visible=1&limit=40",
     );
+  });
+
+  it("pages back past a compaction, one older page at a time", async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      const body = url.startsWith("/api/chat/lead")
+        ? { sessionId: "lead-abc" }
+        : url.startsWith("/api/chat/active")
+          ? { runId: null }
+          : url.includes("before=10")
+            ? { messages: [{ id: 3, role: "user", content: "Before the compaction" }], has_more: false }
+            : {
+                messages: [
+                  { id: 10, role: "user", content: "Latest question" },
+                  { id: 11, role: "assistant", content: "Latest answer" },
+                ],
+                has_more: true,
+              };
+      return { ok: true, json: async () => body };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<LeadChatHost />);
+    openLeadChat();
+    const load = await screen.findByRole("button", { name: /load earlier messages/i });
+    expect(screen.getByRole("dialog").textContent).not.toContain("Before the compaction");
+
+    fireEvent.click(load);
+
+    await waitFor(() => {
+      expect(screen.getByRole("dialog").textContent).toContain("Before the compaction");
+    });
+    expect(fetchMock.mock.calls.map((c) => c[0])).toContain(
+      "/api/chat/messages?sessionId=lead-abc&visible=1&limit=40&before=10",
+    );
+    const text = screen.getByRole("dialog").textContent ?? "";
+    expect(text.indexOf("Before the compaction")).toBeLessThan(text.indexOf("Latest question"));
+    expect(screen.queryByRole("button", { name: /load earlier messages/i })).toBeNull();
   });
 
   it("shows a steer delivered mid-turn as the user's own bubble after reload", async () => {

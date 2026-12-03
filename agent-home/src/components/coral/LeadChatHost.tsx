@@ -1,6 +1,12 @@
 "use client";
 
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import Link from "next/link";
 
 import { ApprovalModal } from "@/components/chat/ApprovalModal";
@@ -37,7 +43,7 @@ import {
   type ChatRunChain,
   type ChatStreamHandlers,
 } from "@/lib/chat/stream";
-import { visibleTurns } from "@/lib/chat/transcript";
+import { CHAT_PAGE_SIZE, mergeOlderPage, visibleTurns } from "@/lib/chat/transcript";
 import {
   decisionText,
   deriveActivity,
@@ -85,6 +91,18 @@ const EDGE = 8;
  * chosen position and size are persisted (`agent-home:leadchat-rect`) and
  * restored the next time it opens.
  */
+
+/** Older pages start loading this far before the top edge comes into view. */
+const OLDER_ROOT_MARGIN = "600px 0px 0px 0px";
+
+/** The newest page of the lead session's visible turns (before `before`). */
+function leadPageUrl(sessionId: string, before?: number): string {
+  return (
+    `/api/chat/messages?sessionId=${encodeURIComponent(sessionId)}&visible=1&limit=${CHAT_PAGE_SIZE}` +
+    (before != null ? `&before=${before}` : "")
+  );
+}
+
 export function LeadChatHost({
   storageEnabled = false,
   hideFabOnPhone = false,
@@ -109,6 +127,15 @@ export function LeadChatHost({
   );
   const [dragRect, setDragRect] = useState<LeadChatRect | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  // Older pages of the lead session (compacted turns included), fetched as the
+  // top of the transcript comes near — never the whole history at once.
+  const [hasOlder, setHasOlder] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [olderFailed, setOlderFailed] = useState(false);
+  const olderBusyRef = useRef(false);
+  const olderSentinelRef = useRef<HTMLDivElement>(null);
+  /** scrollHeight before a page is prepended, so the rows on screen stay put. */
+  const prependAnchorRef = useRef<number | null>(null);
   // The transcript fetch records which session it last completed; the spinner
   // derives from that instead of a synchronous setState inside the effect.
   const [loadedFor, setLoadedFor] = useState<string | null>(null);
@@ -165,13 +192,19 @@ export function LeadChatHost({
     // it answers with; applying it would erase what the user just sent.
     const turnsAtStart = turnsRef.current;
     const stale = () => cancelled || turnsRef.current !== turnsAtStart;
-    fetch(`/api/chat/messages?sessionId=${encodeURIComponent(leadSession)}`)
+    fetch(leadPageUrl(leadSession))
       .then((res) => (res.ok ? res.json() : { messages: [] }))
-      .then((data: { messages?: ChatMessage[] }) => {
-        if (!stale()) setMessages(visibleTurns(data.messages ?? []));
+      .then((data: { messages?: ChatMessage[]; has_more?: boolean }) => {
+        if (stale()) return;
+        setMessages(visibleTurns(data.messages ?? []));
+        setHasOlder(data.has_more === true);
+        setOlderFailed(false);
       })
       .catch(() => {
-        if (!stale()) setMessages([]);
+        if (!stale()) {
+          setMessages([]);
+          setHasOlder(false);
+        }
       })
       .finally(() => {
         if (!cancelled) setLoadedFor(leadSession);
@@ -202,10 +235,62 @@ export function LeadChatHost({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, leadSession, sending]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = scrollRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
+    if (!el) return;
+    const before = prependAnchorRef.current;
+    if (before !== null) {
+      // An older page went on top: keep the rows on screen where they were.
+      prependAnchorRef.current = null;
+      el.scrollTop += el.scrollHeight - before;
+      return;
+    }
+    el.scrollTop = el.scrollHeight;
   }, [messages, streamText, turn, approval, secretRequest, note, error, open]);
+
+  /** Prepend the next older page of the lead session. */
+  async function loadOlder() {
+    const sid = leadSession;
+    const before = messages.find((m) => m.id != null)?.id;
+    if (!sid || before == null || olderBusyRef.current) return;
+    olderBusyRef.current = true;
+    setLoadingOlder(true);
+    try {
+      const res = await fetch(leadPageUrl(sid, before));
+      if (!res.ok) throw new Error("older page failed");
+      const data = (await res.json()) as { messages?: ChatMessage[]; has_more?: boolean };
+      prependAnchorRef.current = scrollRef.current?.scrollHeight ?? null;
+      setMessages((prev) => {
+        const next = mergeOlderPage(prev, visibleTurns(data.messages ?? []));
+        if (next === prev) prependAnchorRef.current = null;
+        return next;
+      });
+      setHasOlder(data.has_more === true);
+      setOlderFailed(false);
+    } catch {
+      setOlderFailed(true);
+    } finally {
+      olderBusyRef.current = false;
+      setLoadingOlder(false);
+    }
+  }
+
+  const autoOlder = open && hasOlder && !loadingOlder && !olderFailed && !sending;
+  useEffect(() => {
+    const root = scrollRef.current;
+    const target = olderSentinelRef.current;
+    if (!autoOlder || !root || !target || typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) void loadOlder();
+      },
+      { root, rootMargin: OLDER_ROOT_MARGIN },
+    );
+    io.observe(target);
+    return () => io.disconnect();
+    // loadOlder is re-created each render; re-observe after each page.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoOlder, messages.length]);
 
   // Wall clock, ticked only while a turn is in flight, so the elapsed counter,
   // long-task hint and stall warning advance.
@@ -726,7 +811,33 @@ export function LeadChatHost({
                 running from there.
               </p>
             ) : (
-              messages.map((m, i) => <MessageBubble key={i} message={m} msgIndex={i} />)
+              <>
+                {hasOlder ? (
+                  <div data-component="LoadEarlier" className="flex flex-col items-center gap-1">
+                    <div ref={olderSentinelRef} aria-hidden="true" className="h-px w-full" />
+                    {loadingOlder ? (
+                      <span role="status" className="flex items-center gap-2 text-xs text-[var(--color-muted)]">
+                        <span
+                          aria-hidden="true"
+                          className="h-4 w-4 animate-spin rounded-full border-2 border-[var(--color-border)] border-t-[var(--color-accent)]"
+                        />
+                        <span className="sr-only">Loading earlier messages…</span>
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => void loadOlder()}
+                        className="rounded-full px-3 py-1 text-xs text-[var(--color-muted)] hover:bg-[var(--color-surface-2)] hover:text-[var(--color-fg)]"
+                      >
+                        {olderFailed ? "Couldn't load earlier messages — retry" : "Load earlier messages"}
+                      </button>
+                    )}
+                  </div>
+                ) : null}
+                {messages.map((m, i) => (
+                  <MessageBubble key={m.id ?? `live-${i}`} message={m} msgIndex={i} />
+                ))}
+              </>
             )}
             {streamText ? (
               <ReplyReader
