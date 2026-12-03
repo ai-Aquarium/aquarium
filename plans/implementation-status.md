@@ -20,6 +20,21 @@ Status: **COMPLETE — all 7 PRs merged to develop** — updated 2026-12-03
 | 6 | Activate/Decline endpoints + per-type executors behind human-act gates | **merged** (#1248) — `goal_activations.py`, `_require_human` seam + `_record_change` audit, suggested→observed edge flip, DecisionList ActionButtons + confirms |
 | 7 | `goal_graph_versions` + compare overlay + view/restore-copy-forward | **merged** (#1250) — append-only versions on activate, rail live, view read-only + ⇄ delta overlay, restore copies forward |
 
+Follow-ups shipped after the series: Graph page goal cards link to the
+atlas (#1254); deploys + `hermes goal atlas --all --record-version` seeding
+done on both boxes (hermes + hsd).
+
+## Goal measurements UI + unlinked-project suggestions
+
+Plan: `plans/2026-12-03-goal-measurements-and-project-linking.md` (**3 PRs**)
+Status: **PRs 1+3 merged · PR2 in PR (#1257)** — updated 2026-12-03
+
+| PR | Scope | Status |
+|----|-------|--------|
+| 1 | `goal_measurements_api` — metric CRUD + `child_weights` rollup weights (evaluation-method JSON, user-only+audited) + `remove_metric` + suggest | **merged** (#1255) |
+| 2 | `GoalMeasurementsSection` on settings/entity-goal — goal picker, metric rows, sub-goal weights editor (live sum=100 + Suggest) | **in PR** (#1257) |
+| 3 | Unlinked-project arm in `run_suggestion_pass` — active projects w/o goal link → `link_project` or `new_sub_goal` landing spot | **merged** (#1256) |
+
 ## Data dictionary: adopt NVIDIA auto-ontology techniques
 
 Plan: `plans/2026-12-01-auto-ontology-adoption.md`
