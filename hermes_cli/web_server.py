@@ -12195,6 +12195,46 @@ async def get_session_latest_descendant(
         "changed": bool(path and latest != path[0]),
     }
 
+def _visible_history_page(db, sid: str, *, limit: Optional[int], before: Optional[int]) -> dict:
+    """The visible page of a compacted conversation: the turns compaction
+    archived are included, each once, with a summary row where each run of
+    compactions happened (shown as a divider)."""
+    from agent.context_compressor import SUMMARY_PREFIX, ContextCompressor
+    from hermes_state import without_compaction_copies
+
+    raw: list[dict] = []
+    rows = db.get_messages_page(
+        sid, visible_only=True, include_compacted=True, tool_calls=True
+    )["messages"]
+    for m in rows:
+        calls = {
+            c.get("id") or c.get("call_id")
+            for c in (m.pop("tool_calls", None) or [])
+            if isinstance(c, dict)
+        } - {None, ""}
+        if calls:
+            raw.append({"calls": calls})
+        content = m.get("content")
+        text = content if isinstance(content, str) else ""
+        if not text.strip() and not (m.get("reasoning") or "").strip() and not (
+            content and not isinstance(content, str)
+        ):
+            continue
+        if ContextCompressor._is_context_summary_content(content):
+            raw.append({**m, "content": SUMMARY_PREFIX, "reasoning": None, "summary": True})
+            continue
+        raw.append(m)
+    kept = without_compaction_copies(raw, adopt_copy_ids=False, keep_summaries=True)
+    for m in kept:
+        m.pop("summary", None)
+    if before is not None:
+        kept = [m for m in kept if m["id"] < int(before)]
+    if limit is None:
+        return {"messages": kept, "has_more": False}
+    limit = max(1, min(int(limit), db._PAGE_LIMIT_MAX))
+    return {"messages": kept[-limit:], "has_more": len(kept) > limit}
+
+
 @app.get("/api/sessions/{session_id}/messages")
 def get_session_messages(
     session_id: str,
@@ -12220,9 +12260,12 @@ def get_session_messages(
         if not visible and limit is None and before is None:
             messages = db.get_messages(sid)
             return {"session_id": sid, "messages": messages}
-        page = db.get_messages_page(
-            sid, visible_only=visible, limit=limit, before=before
-        )
+        if visible and db.has_compacted_messages(sid):
+            page = _visible_history_page(db, sid, limit=limit, before=before)
+        else:
+            page = db.get_messages_page(
+                sid, visible_only=visible, limit=limit, before=before
+            )
         return {
             "session_id": sid,
             "messages": page["messages"],

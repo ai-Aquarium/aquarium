@@ -995,6 +995,84 @@ END;
 """
 
 
+
+def without_compaction_copies(
+    raw: List[Dict[str, Any]], *, adopt_copy_ids: bool = True, keep_summaries: bool = False
+) -> List[Dict[str, Any]]:
+    """Drop the rows a compaction copied (``raw`` holds a ``{"summary": True}``
+    marker where each summary was). A compaction writes a batch of copies of
+    earlier rows around its summary: the ones just before it and the run just
+    after it. Copies may be re-stamped, so they match their original on text;
+    the same text sent again with no compaction in between is kept. A tool
+    call made again under its old call id (``{"calls": ids}`` markers) is a
+    copy too, as are the repeated rows just before it.
+
+    ``adopt_copy_ids`` gives an original the id of its newest copy; without it
+    every kept row keeps its own id, so ids stay in order. ``keep_summaries``
+    keeps one summary marker per run of summaries, where it was."""
+    kept: List[Dict[str, Any]] = []
+    first: Dict[tuple, Dict[str, Any]] = {}
+    twin_of: Dict[int, Dict[str, Any]] = {}  # id(kept row) -> the earlier row it repeats
+    gen: List[Dict[str, Any]] = []  # the current generation's rows, as their originals
+    seen_calls: set = set()
+    copying = False
+    for r in raw:
+        if "calls" in r:
+            if r["calls"] <= seen_calls:
+                while kept and id(kept[-1]) in twin_of:
+                    copy = kept.pop()
+                    original = twin_of.pop(id(copy))
+                    if adopt_copy_ids:
+                        original["id"] = copy["id"]
+                    gen.pop()
+                copying = True
+            else:
+                seen_calls |= r["calls"]
+                copying = False
+            continue
+        if r.get("summary"):
+            # Copies before a summary repeat the generation's first rows, in order.
+            run = 0
+            while run < len(kept) and id(kept[-1 - run]) in twin_of:
+                run += 1
+            head = next(
+                (
+                    k
+                    for k in range(min(run, len(gen) // 2), 0, -1)
+                    if all(twin_of[id(kept[len(kept) - k + i])] is gen[i] for i in range(k))
+                ),
+                0,
+            )
+            for _ in range(head):
+                copy = kept.pop()
+                original = twin_of.pop(id(copy))
+                if adopt_copy_ids:
+                    original["id"] = copy["id"]
+            gen = gen[:head]
+            copying = True
+            if keep_summaries and not (kept and kept[-1].get("summary")):
+                kept.append(r)
+            continue
+        content = r["content"]
+        if not isinstance(content, str):
+            content = json.dumps(content, sort_keys=True, default=str)
+        key = (r["role"], content, r.get("reasoning") or "", bool(r.get("sent_while_working")))
+        twin = first.get(key)
+        if twin is not None and copying:
+            if adopt_copy_ids:
+                twin["id"] = r["id"]
+            gen.append(twin)
+            continue
+        copying = False
+        if twin is None:
+            first[key] = r
+        else:
+            twin_of[id(r)] = twin
+        kept.append(r)
+        gen.append(r)
+    return kept
+
+
 class SessionDB:
     """
     SQLite-backed session storage with FTS5 search.
@@ -4508,6 +4586,15 @@ class SessionDB:
                     msg["tool_calls"] = []
             result.append(msg)
         return {"messages": result, "has_more": has_more}
+
+    def has_compacted_messages(self, session_id: str) -> bool:
+        """Whether context compaction archived any of the session's rows."""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT 1 FROM messages WHERE session_id = ? AND compacted = 1 LIMIT 1",
+                (session_id,),
+            ).fetchone()
+        return row is not None
 
     def get_messages_around(
         self,

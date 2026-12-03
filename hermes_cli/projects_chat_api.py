@@ -46,6 +46,7 @@ from agent.context_compressor import ContextCompressor
 from agent.prompt_builder import STEER_MARKER_CLOSE, STEER_MARKER_OPEN
 from hermes_cli import projects_api, projects_db, ref_mentions
 from hermes_cli.projects_api import _require_read, _require_write
+from hermes_state import without_compaction_copies
 
 logger = logging.getLogger(__name__)
 
@@ -348,68 +349,7 @@ def _session_rows(db, sid: str) -> list[dict]:
                     "timestamp": float(m.get("timestamp") or 0),
                 }
             )
-    return _without_compaction_copies(raw)
-
-
-def _without_compaction_copies(raw: list[dict]) -> list[dict]:
-    """Drop the rows a compaction copied (``raw`` holds a ``{"summary": True}``
-    marker where each summary was). A compaction writes a batch of copies of
-    earlier rows around its summary: the ones just before it and the run just
-    after it. Copies may be re-stamped, so they match their original on text;
-    the same text sent again with no compaction in between is kept. A tool
-    call made again under its old call id (``{"calls": ids}`` markers) is a
-    copy too, as are the repeated rows just before it."""
-    kept: list[dict] = []
-    first: dict[tuple, dict] = {}
-    twin_of: dict[int, dict] = {}  # id(kept row) -> the earlier row it repeats
-    gen: list[dict] = []  # the current generation's rows, as their originals
-    seen_calls: set = set()
-    copying = False
-    for r in raw:
-        if "calls" in r:
-            if r["calls"] <= seen_calls:
-                while kept and id(kept[-1]) in twin_of:
-                    copy = kept.pop()
-                    twin_of.pop(id(copy))["id"] = copy["id"]
-                    gen.pop()
-                copying = True
-            else:
-                seen_calls |= r["calls"]
-                copying = False
-            continue
-        if r.get("summary"):
-            # Copies before a summary repeat the generation's first rows, in order.
-            run = 0
-            while run < len(kept) and id(kept[-1 - run]) in twin_of:
-                run += 1
-            head = next(
-                (
-                    k
-                    for k in range(min(run, len(gen) // 2), 0, -1)
-                    if all(twin_of[id(kept[len(kept) - k + i])] is gen[i] for i in range(k))
-                ),
-                0,
-            )
-            for _ in range(head):
-                copy = kept.pop()
-                twin_of.pop(id(copy))["id"] = copy["id"]
-            gen = gen[:head]
-            copying = True
-            continue
-        key = (r["role"], r["content"], bool(r.get("sent_while_working")))
-        twin = first.get(key)
-        if twin is not None and copying:
-            twin["id"] = r["id"]
-            gen.append(twin)
-            continue
-        copying = False
-        if twin is None:
-            first[key] = r
-        else:
-            twin_of[id(r)] = twin
-        kept.append(r)
-        gen.append(r)
-    return kept
+    return without_compaction_copies(raw)
 
 
 def _group_sessions(links: list[dict], enrolled: dict[str, set[str]]) -> list[dict]:
