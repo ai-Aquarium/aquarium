@@ -1,6 +1,13 @@
 "use client";
 
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  Fragment,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 import { SecretRequestPrompt } from "@/components/chat/SecretRequestPrompt";
 import { ApprovalCard } from "@/components/chat/thread/ApprovalCard";
@@ -15,6 +22,19 @@ import {
   assistantIsEmpty,
   type ChatConversation,
 } from "@/components/chat/useChatConversation";
+
+/** Paging back through a long transcript (the project chat's timeline). */
+export interface OlderHistory {
+  hasMore: boolean;
+  loading: boolean;
+  /** The last page failed: wait for a click instead of retrying on scroll. */
+  failed?: boolean;
+  onLoad: () => void;
+  labels: { load: string; loading: string; failed: string };
+}
+
+/** Older pages start loading this far before the top edge comes into view. */
+const OLDER_ROOT_MARGIN = "600px 0px 0px 0px";
 
 /**
  * The open conversation's transcript, live activity, approval card, error
@@ -35,7 +55,10 @@ export function ChatConversationView({
   onComposerTextChange,
   readOnly,
   isFromOther,
+  older,
 }: {
+  /** Older turns load as the top of the transcript comes near. */
+  older?: OlderHistory;
   /** A group chat's other people's messages (shown on the left). */
   isFromOther?: (message: ChatMessage) => boolean;
   /** Shown instead of the composer: the reader may not post here. */
@@ -86,6 +109,51 @@ export function ChatConversationView({
     highlightTerm,
   } = conv;
   const live = liveActivity[selKey];
+
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
+  const autoOlder = Boolean(older?.hasMore && !older.loading && !older.failed && !selBusy);
+  const loadOlder = older?.onLoad;
+  // Re-created after each page, so a sentinel still in range keeps paging.
+  useEffect(() => {
+    const root = threadRef.current;
+    const target = sentinelRef.current;
+    if (!autoOlder || !loadOlder || !root || !target || typeof IntersectionObserver === "undefined") {
+      return;
+    }
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) loadOlder();
+      },
+      { root, rootMargin: OLDER_ROOT_MARGIN },
+    );
+    io.observe(target);
+    return () => io.disconnect();
+  }, [autoOlder, loadOlder, threadRef, messages.length]);
+
+  // A page added on top keeps the rows on screen where they were.
+  const first = messages[0];
+  const firstKey = first ? String(first.id ?? first.clientKey ?? first.timestamp) : null;
+  const anchor = useRef<{ key: string | null; height: number }>({ key: null, height: 0 });
+  const paged = older !== undefined;
+  useLayoutEffect(() => {
+    const el = threadRef.current;
+    if (!el || !paged) return;
+    const prev = anchor.current;
+    if (prev.key !== null && firstKey !== prev.key && el.scrollHeight > prev.height) {
+      el.scrollTop += el.scrollHeight - prev.height;
+    }
+    anchor.current = { key: firstKey, height: el.scrollHeight };
+  });
+  useEffect(() => {
+    const el = threadRef.current;
+    if (!el || !paged) return;
+    const onScroll = () => {
+      anchor.current = { ...anchor.current, height: el.scrollHeight };
+    };
+    el.addEventListener("scroll", onScroll, { passive: true });
+    return () => el.removeEventListener("scroll", onScroll);
+  }, [paged, threadRef]);
+
   const canCopy =
     messages.length > 0 || (live?.tools.length ?? 0) > 0 || (live?.reasoning ?? "") !== "";
 
@@ -110,6 +178,28 @@ export function ChatConversationView({
         ref={threadRef}
         className="min-h-0 flex-1 space-y-3 overflow-y-auto rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-3"
       >
+        {older?.hasMore && messages.length > 0 && !loadingThread ? (
+          <div data-component="LoadEarlier" className="flex flex-col items-center gap-1">
+            <div ref={sentinelRef} aria-hidden="true" className="h-px w-full" />
+            {older.loading ? (
+              <span role="status" className="flex items-center gap-2 text-xs text-[var(--color-muted)]">
+                <span
+                  aria-hidden="true"
+                  className="h-4 w-4 animate-spin rounded-full border-2 border-[var(--color-border)] border-t-[var(--color-accent)]"
+                />
+                <span className="sr-only">{older.labels.loading}</span>
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={older.onLoad}
+                className="rounded-full px-3 py-1 text-xs text-[var(--color-muted)] hover:bg-[var(--color-surface-2)] hover:text-[var(--color-fg)]"
+              >
+                {older.failed ? older.labels.failed : older.labels.load}
+              </button>
+            )}
+          </div>
+        ) : null}
         {loadingThread ? (
           <p className="py-8 text-center text-sm text-[var(--color-muted)]">
             Loading conversation…

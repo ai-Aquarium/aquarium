@@ -208,7 +208,9 @@
       "catchUpNext": "Catching up {profile} on {count} messages: a summary goes at the top of your next message.",
       "seedNext": "{profile} starts with the project brief, active playbook and last run's retro.",
       "empty": "Plan this project with your agents. Pick who answers; everyone's turns show here in order.",
-      "olderHidden": "Older messages are not shown.",
+      "loadEarlier": "Load earlier messages",
+      "loadingEarlier": "Loading earlier messages…",
+      "loadEarlierFailed": "Couldn't load earlier messages. Try again",
       "switchBusy": "Wait for the reply before switching profile.",
       "proposal": {
         "title": "Playbook v{rev}",

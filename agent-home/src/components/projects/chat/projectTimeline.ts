@@ -3,7 +3,81 @@ import type {
   ProfileSummary,
   ProjectChatProposal,
   ProjectChatTimeline,
+  ProjectChatTurn,
 } from "@/types";
+
+/** Pages loaded above the newest one, oldest first. */
+export interface OlderTurns {
+  messages: ProjectChatTurn[];
+  proposals: ProjectChatProposal[];
+  hasMore: boolean;
+}
+
+/** The newest page (re-read by polls) plus the older pages scrolled back to. */
+export interface PagedTimeline {
+  live: ProjectChatTimeline;
+  older: OlderTurns;
+}
+
+const NO_OLDER: OlderTurns = { messages: [], proposals: [], hasMore: false };
+
+function mergeProposals(
+  a: ProjectChatProposal[],
+  b: ProjectChatProposal[],
+): ProjectChatProposal[] {
+  const byRev = new Map<number, ProjectChatProposal>();
+  for (const p of [...a, ...b]) byRev.set(p.rev, p);
+  return [...byRev.values()].sort((x, y) => x.rev - y.rev);
+}
+
+/**
+ * A new newest page replaces the live one. Turns that fell out of it (new
+ * turns pushed them out) join the older pages, so nothing shown disappears.
+ */
+export function takeLatest(prev: PagedTimeline | null, next: ProjectChatTimeline): PagedTimeline {
+  if (!prev) return { live: next, older: NO_OLDER };
+  const start = next.messages[0]?.timestamp ?? Number.POSITIVE_INFINITY;
+  const messages = [...prev.older.messages, ...prev.live.messages].filter(
+    (m) => m.timestamp < start,
+  );
+  if (!messages.length) return { live: next, older: NO_OLDER };
+  const proposals = mergeProposals(prev.older.proposals, prev.live.proposals).filter(
+    (p) => (p.created_at ?? Number.POSITIVE_INFINITY) < start,
+  );
+  const hasMore = prev.older.messages.length ? prev.older.hasMore : prev.live.truncated;
+  return { live: next, older: { messages, proposals, hasMore } };
+}
+
+/** An older page (read with `before` = the oldest shown stamp) goes on top. */
+export function prependOlder(prev: PagedTimeline, page: ProjectChatTimeline): PagedTimeline {
+  const oldest = oldestStamp(prev) ?? Number.POSITIVE_INFINITY;
+  const messages = page.messages.filter((m) => m.timestamp < oldest);
+  return {
+    live: prev.live,
+    older: {
+      messages: [...messages, ...prev.older.messages],
+      proposals: mergeProposals(page.proposals, prev.older.proposals),
+      hasMore: page.truncated,
+    },
+  };
+}
+
+/** The stamp to page back from, or null with nothing shown. */
+export function oldestStamp(p: PagedTimeline): number | null {
+  return p.older.messages[0]?.timestamp ?? p.live.messages[0]?.timestamp ?? null;
+}
+
+/** Every loaded page as one timeline; `truncated` = older turns remain. */
+export function pagedView(p: PagedTimeline): ProjectChatTimeline {
+  if (!p.older.messages.length) return p.live;
+  return {
+    ...p.live,
+    messages: [...p.older.messages, ...p.live.messages],
+    truncated: p.older.hasMore,
+    // The live page's copy of a proposal is the current one.
+    proposals: mergeProposals(p.older.proposals, p.live.proposals),
+  };
+}
 
 /** The merged timeline as chat rows, each carrying its profile. */
 export function timelineMessages(timeline: ProjectChatTimeline | null): ChatMessage[] {

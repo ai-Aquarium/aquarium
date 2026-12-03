@@ -11,7 +11,8 @@ left out ("Ask agent" off) lives in ``project_chat_messages``.
 * ``GET /{slug}/chat/timeline`` — every member's linked conversations and
   members-only messages merged into one time-ordered list, each turn
   labelled with its person and profile, plus the playbook revisions
-  proposed while the chat ran.
+  proposed while the chat ran. It returns the newest page of turns; ``before``
+  (a timestamp) and ``limit`` page back through older ones.
 * ``POST /{slug}/chat/prepare`` — called by agent-home right before a turn is
   streamed: links a new conversation and returns the text to send. The
   project context (first turn only) and a catch-up digest of everything the
@@ -41,6 +42,7 @@ from urllib.parse import urlencode
 
 from fastapi import APIRouter, HTTPException, Request
 
+from agent.context_compressor import ContextCompressor
 from agent.prompt_builder import STEER_MARKER_CLOSE, STEER_MARKER_OPEN
 from hermes_cli import projects_api, projects_db, ref_mentions
 from hermes_cli.projects_api import _require_read, _require_write
@@ -61,6 +63,7 @@ CATCH_UP_HEADER = "Catch-up:"
 CONTEXT_HEADER = "Project context:"
 
 TIMELINE_MAX_MESSAGES = 300
+TIMELINE_PAGE_MESSAGES = 60
 CATCH_UP_MAX_TURNS = 8
 CATCH_UP_TURN_CHARS = 280
 CONTEXT_FIELD_CHARS = 600
@@ -294,36 +297,56 @@ def _session_chain(db, sid: str) -> list[str]:
 
 def _session_rows(db, sid: str) -> list[dict]:
     """A conversation's visible turns: user/assistant rows and each steer
-    delivered inside a tool result, as the person's own row."""
+    delivered inside a tool result, as the person's own row.
+
+    Turns archived by context compaction are included; rewound turns and
+    compaction summaries are not. Compaction carries recent turns forward
+    as new rows (the last request re-stamped), so a carried copy is listed
+    once: at the original's place and time, under the newest copy's id."""
     rows: list[dict] = []
+    first: dict[tuple, dict] = {}
+    last_user: Optional[dict] = None
     for part in _session_chain(db, sid):
-        for m in db.get_messages(part):
+        page = db.get_messages_page(
+            part, visible_only=True, include_compacted=True, tool_containing=STEER_MARKER_OPEN
+        )
+        for m in page["messages"]:
             if m.get("role") == "tool":
                 steers = split_steers(_text(m.get("content")))
-                if steers:
-                    rows.append(
-                        {
-                            "id": m.get("id"),
-                            "role": "user",
-                            "content": "\n\n".join(steers),
-                            "timestamp": float(m.get("timestamp") or 0),
-                            "sent_while_working": True,
-                        }
-                    )
-                continue
-            if m.get("role") not in ("user", "assistant"):
-                continue
-            text = _text(m.get("content"))
-            if not text.strip():
-                continue
-            rows.append(
-                {
+                if not steers:
+                    continue
+                row = {
+                    "id": m.get("id"),
+                    "role": "user",
+                    "content": "\n\n".join(steers),
+                    "timestamp": float(m.get("timestamp") or 0),
+                    "sent_while_working": True,
+                }
+            else:
+                text = _text(m.get("content"))
+                if not text.strip() or ContextCompressor._is_context_summary_content(text):
+                    continue
+                row = {
                     "id": m.get("id"),
                     "role": m["role"],
                     "content": text,
                     "timestamp": float(m.get("timestamp") or 0),
                 }
-            )
+            key = (row["role"], row["timestamp"], row["content"])
+            again = first.get(key)
+            if again is None and row["role"] == "user" and not row.get("sent_while_working"):
+                # A re-stamped carry of the latest request: nothing answered in between.
+                if last_user is not None and last_user["content"] == row["content"]:
+                    again = last_user
+            if again is not None:
+                again["id"] = row["id"]
+                continue
+            first[key] = row
+            rows.append(row)
+            if row["role"] == "assistant":
+                last_user = None
+            elif not row.get("sent_while_working"):
+                last_user = row
     return rows
 
 
@@ -822,13 +845,26 @@ def _timeline_sync(
     enrolled: dict[str, set[str]],
     names: dict[str, str],
     spans: Spans,
+    before: Optional[float] = None,
+    limit: int = TIMELINE_PAGE_MESSAGES,
 ) -> dict:
+    """The newest *limit* turns (older than *before* when given), plus
+    whether older ones exist, for the chat to page back through."""
     sessions = _group_sessions_of(project, enrolled, spans)
     sessions += _private_sessions(project.id, user_id, enrolled.get(user_id, set()))
     timeline = merge_timeline(sessions, _member_notes(project.id, spans, user_id), names)
-    since = timeline[0]["timestamp"] if timeline else None
+    page = [r for r in timeline if before is None or r["timestamp"] < before]
+    start = max(len(page) - limit, 0)
+    # A page never splits rows sharing a stamp: the next cursor would skip them.
+    while 0 < start < len(page) and page[start - 1]["timestamp"] == page[start]["timestamp"]:
+        start -= 1
+    has_more = start > 0
+    page = page[start:]
+    since = page[0]["timestamp"] if page else None
     with projects_db.connect_closing() as conn:
         proposals = proposals_since(conn, project.id, since)
+    if before is not None:
+        proposals = [p for p in proposals if (p.get("created_at") or 0) < before]
     latest: dict[str, str] = {}
     for s in _owned_sessions(_chat_links(project.id, user_id), user_id, enrolled.get(user_id, set())):
         latest.setdefault(s["profile"], s["session_id"])
@@ -841,11 +877,8 @@ def _timeline_sync(
         "me": user_id,
         "people": [{"user_id": u, "name": names.get(u, u)} for u in people],
         "sessions": [{"profile": p, "session_id": sid} for p, sid in latest.items()],
-        "messages": [
-            {k: v for k, v in r.items() if k != "typed"}
-            for r in timeline[-TIMELINE_MAX_MESSAGES:]
-        ],
-        "truncated": len(timeline) > TIMELINE_MAX_MESSAGES,
+        "messages": [{k: v for k, v in r.items() if k != "typed"} for r in page],
+        "truncated": has_more,
         "proposals": proposals,
         "last_profile": last_profile,
     }
@@ -854,9 +887,16 @@ def _timeline_sync(
 @router.get("/{slug}/chat/timeline")
 async def chat_timeline(request: Request) -> dict[str, Any]:
     project, role, _profiles, principal = await _require_read(request)
+    try:
+        raw_before = request.query_params.get("before")
+        before = float(raw_before) if raw_before else None
+        limit = int(request.query_params.get("limit") or TIMELINE_PAGE_MESSAGES)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="before and limit must be numbers")
+    limit = max(1, min(limit, TIMELINE_MAX_MESSAGES))
     enrolled, names, spans = await _group(project, role, principal)
     out = await asyncio.to_thread(
-        _timeline_sync, project, principal.user_id, enrolled, names, spans
+        _timeline_sync, project, principal.user_id, enrolled, names, spans, before, limit
     )
     out["can_post"] = _can_post(project, role, principal)
     return out
