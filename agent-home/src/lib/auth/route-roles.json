@@ -112,6 +112,8 @@
   "POST /api/get-ready/[item]/test": "signed-in",
   "GET /api/get-ready/people": "admin",
   "GET /api/goals/[goalId]/atlas": "signed-in",
+  "POST /api/goals/atlas/suggest-run": "signed-in",
+  "GET /api/goals/atlas/suggest-run/status": "signed-in",
   "POST /api/goals/[goalId]/atlas/suggestions/[sid]/activate": "signed-in",
   "POST /api/goals/[goalId]/atlas/suggestions/[sid]/decline": "signed-in",
   "GET /api/goals/[goalId]/atlas/versions/[v]": "signed-in",

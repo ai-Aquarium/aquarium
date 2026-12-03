@@ -823,3 +823,59 @@ async def test_restoring_a_missing_version_is_a_404(
     with pytest.raises(HTTPException) as excinfo:
         await goals_atlas_api.restore_goal_atlas_version(FOCUS, 9, _Request())
     assert excinfo.value.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_suggest_run_needs_a_verified_human(
+    wired: _Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _bind(monkeypatch, OWNER)
+
+    async def _refuse(request, act: str) -> str:
+        raise HTTPException(status_code=403, detail=f"{act} is a human act")
+
+    monkeypatch.setattr(goals_atlas_api, "_require_human", _refuse)
+    with pytest.raises(HTTPException) as excinfo:
+        await goals_atlas_api.run_suggestion_pass_now(_Request())
+    assert excinfo.value.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_suggest_run_spawns_the_cli_action(
+    wired: _Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import hermes_cli.web_server as web_server
+
+    _bind(monkeypatch, OWNER)
+    _human(monkeypatch)
+    spawned: list = []
+
+    class _Proc:
+        pid = 4242
+
+    def _spawn(argv, name):
+        spawned.append((list(argv), name))
+        return _Proc()
+
+    monkeypatch.setattr(web_server, "_spawn_hermes_action", _spawn)
+    out = await goals_atlas_api.run_suggestion_pass_now(_Request())
+    assert out == {"ok": True, "name": "goal-suggest", "pid": 4242}
+    assert spawned == [(["goal", "suggest"], "goal-suggest")]
+
+
+@pytest.mark.asyncio
+async def test_suggest_run_spawn_failure_is_a_500(
+    wired: _Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import hermes_cli.web_server as web_server
+
+    _bind(monkeypatch, OWNER)
+    _human(monkeypatch)
+
+    def _boom(argv, name):
+        raise OSError("venv missing")
+
+    monkeypatch.setattr(web_server, "_spawn_hermes_action", _boom)
+    with pytest.raises(HTTPException) as excinfo:
+        await goals_atlas_api.run_suggestion_pass_now(_Request())
+    assert excinfo.value.status_code == 500

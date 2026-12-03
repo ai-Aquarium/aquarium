@@ -500,8 +500,46 @@ def goal_command(args: argparse.Namespace) -> int:
                 record_version=args.record_version,
             )
         )
+    if action == "suggest":
+        return _run(_suggest_now(actor, deliver=not args.no_deliver))
     print(f"Unknown goal action: {action}", file=sys.stderr)
     return 2
+
+
+async def _suggest_now(actor: Optional[str], *, deliver: bool) -> int:
+    """``hermes goal suggest`` — one suggestion pass, on demand.
+
+    Mirrors the review-pass atlas step: run-close marks refresh their goals'
+    correlations first (drained only after the refresh succeeds), then the
+    full generator set runs over every active goal — including the
+    project-centric arm for unlinked projects.
+    """
+    from hermes_cli.goal_correlations import (
+        GoalCorrelationStore,
+        marked_goal_ids,
+    )
+    from hermes_cli.goal_suggestions import run_suggestion_pass
+
+    tree, principal = await _resolve(actor)
+    corr = GoalCorrelationStore(tree.registry._store)
+    marked = marked_goal_ids(drain=False)
+    refreshed = 0
+    goals = await tree.registry.list_goals(principal, status="active")
+    if marked:
+        await corr.initialize()
+        for goal in goals:
+            if str(goal.id) in marked:
+                await corr.refresh_goal(goal)
+                refreshed += 1
+        marked_goal_ids(drain=True)
+    written = await run_suggestion_pass(
+        tree.registry._store, goals, marked=marked, deliver=deliver
+    )
+    print(
+        f"Refreshed {refreshed} marked goal(s); "
+        f"wrote {written} new suggestion(s) over {len(goals)} active goal(s)."
+    )
+    return 0
 
 
 async def _atlas_refresh(
@@ -756,6 +794,23 @@ def register_goal_tree_subparser(subparsers: argparse._SubParsersAction) -> None
             "After refreshing, append a goal_graph_versions row per target "
             "(seeds v1 so compare has a baseline)"
         ),
+    )
+
+    suggest = sub.add_parser(
+        "suggest",
+        help="Run the Goal Atlas suggestion pass now",
+        description=(
+            "Refreshes correlations for run-close marked goals, then runs the "
+            "suggestion generators over every active goal — coverage gaps, "
+            "outcome attribution, embeddings, and the unlinked-project arm. "
+            "The weekly review-pass and the nightly hermes-goal-suggest timer "
+            "run the same pass; this is the on-demand form."
+        ),
+    )
+    suggest.add_argument(
+        "--no-deliver",
+        action="store_true",
+        help="Write rows but skip the needs-you raises (a dry-ish run)",
     )
 
     parser.set_defaults(func=goal_command)

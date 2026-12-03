@@ -1,0 +1,16 @@
+; Nightly, off-peak for the owner's timezone (18:40 UTC = 02:40 HKT; the box
+; runs UTC), with jitter so a restart storm does not align the runs.
+
+[Unit]
+Description=Nightly Hermes goal suggestion pass
+
+[Timer]
+OnCalendar=*-*-* 18:40:00
+RandomizedDelaySec=15m
+; A box that was off at 18:40 still runs the pass, once, rather than skipping
+; a night.
+Persistent=true
+Unit=hermes-goal-suggest.service
+
+[Install]
+WantedBy=timers.target

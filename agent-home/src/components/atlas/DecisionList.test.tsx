@@ -8,6 +8,11 @@ import { DecisionList } from "@/components/atlas/DecisionList";
 import type { AtlasSuggestion } from "@/components/atlas/atlas-model";
 
 const fetchMock = vi.hoisted(() => vi.fn());
+const refreshMock = vi.hoisted(() => vi.fn());
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ refresh: refreshMock, push: vi.fn(), replace: vi.fn() }),
+}));
 
 afterEach(() => {
   cleanup();
@@ -142,5 +147,34 @@ describe("DecisionList decisions", () => {
     await waitFor(() =>
       expect(screen.getByText("No pending suggestions.")).toBeTruthy(),
     );
+  });
+
+  it("Evaluate now spawns the pass, polls until it exits, then refreshes", async () => {
+    fetchMock.mockImplementation((url) => {
+      const u = String(url);
+      const body = u.endsWith("/status")
+        ? { name: "goal-suggest", running: false, exit_code: 0, pid: 1, lines: [] }
+        : { ok: true, name: "goal-suggest", pid: 1 };
+      return Promise.resolve(
+        new Response(JSON.stringify(body), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderList([suggestion({ sid: "3" })]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Evaluate now" }));
+
+    await waitFor(() => expect(refreshMock).toHaveBeenCalled(), {
+      timeout: 8000,
+    });
+    const [spawnUrl, spawnInit] = fetchMock.mock.calls[0];
+    expect(spawnUrl).toBe("/api/goals/atlas/suggest-run");
+    expect((spawnInit as RequestInit).method).toBe("POST");
+    expect(
+      screen.getByText("Pass complete — suggestions refreshed."),
+    ).toBeTruthy();
   });
 });
