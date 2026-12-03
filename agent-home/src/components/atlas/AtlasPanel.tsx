@@ -1,5 +1,7 @@
 "use client";
 
+import type { ReactNode } from "react";
+
 import { useT } from "@/i18n/client";
 import type { GoalAtlasPayload, GoalAtlasVersionDetail } from "@/types";
 
@@ -51,6 +53,7 @@ export function AtlasPanel({
   compare,
   onViewVersion,
   onToggleCompare,
+  headerAction,
 }: {
   payload: GoalAtlasPayload;
   agent: string | null;
@@ -67,6 +70,8 @@ export function AtlasPanel({
   onViewVersion: (version: number | null) => void;
   /** Toggle the ⇄ overlay (latest version's own stepwise delta). */
   onToggleCompare: () => void;
+  /** Trailing control in the toolbar — the panel's maximize toggle. */
+  headerAction?: ReactNode;
 }) {
   const t = useT("goalAtlas");
   const { edges, goal } = payload;
@@ -190,6 +195,7 @@ export function AtlasPanel({
         >
           {compare ? t("panel.compareExit") : t("panel.compare")}
         </button>
+        {headerAction}
       </div>
 
       {/* PR7 mode banners */}

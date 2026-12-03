@@ -152,5 +152,7 @@
   "restoreTitle": "還原 v{version}？",
   "restoreBody": "v{version} 的快照會複製為一個全新版本 — 歷史永不被改寫，現有邊亦維持不變。",
   "versionFailed": "版本操作失敗：{detail}"
- }
+ },
+ "maximize": "最大化",
+ "restore": "還原"
 }

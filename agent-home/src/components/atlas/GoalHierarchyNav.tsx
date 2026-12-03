@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { useMemo, type ReactNode } from "react";
 
 import { Pill } from "@/components/ui/Pill";
 import { useT } from "@/i18n/client";
@@ -188,6 +188,7 @@ export function GoalHierarchyNav({
   collapsed,
   onToggle,
   onFocus,
+  headerAction,
 }: {
   payload: GoalAtlasPayload;
   suggestions: AtlasSuggestion[];
@@ -196,6 +197,8 @@ export function GoalHierarchyNav({
   collapsed: ReadonlySet<string>;
   onToggle: (id: string) => void;
   onFocus: (id: string) => void;
+  /** Trailing control in the card header — the panel's maximize toggle. */
+  headerAction?: ReactNode;
 }) {
   const t = useT("goalAtlas");
   const rows = buildTreeRows(payload.tree, suggestions, collapsed);
@@ -220,6 +223,7 @@ export function GoalHierarchyNav({
         <h2 className="text-xs font-semibold uppercase tracking-wide text-[var(--color-muted)]">
           {t("tree.title")}
         </h2>
+        {headerAction}
         <ModeToggle mode={mode} onMode={onMode} />
       </div>
 

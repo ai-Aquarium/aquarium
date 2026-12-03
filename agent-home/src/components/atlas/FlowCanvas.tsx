@@ -534,7 +534,7 @@ export function FlowCanvas({
           nodesConnectable={false}
           elementsSelectable={false}
           colorMode="dark"
-          minZoom={0.2}
+          minZoom={0.05}
         >
           <Background gap={24} size={1} color="var(--color-border)" />
           {spec.nodes.length <= 1 && emptyText ? (

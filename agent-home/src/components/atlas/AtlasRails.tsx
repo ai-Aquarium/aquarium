@@ -26,10 +26,13 @@ import {
 function RailCard({
   title,
   component,
+  action,
   children,
 }: {
   title: string;
   component: string;
+  /** Trailing control in the card header — the rail's maximize toggle. */
+  action?: React.ReactNode;
   children: React.ReactNode;
 }) {
   return (
@@ -38,9 +41,12 @@ function RailCard({
       aria-label={title}
       className="flex flex-col gap-2 rounded-[var(--radius-xl)] border border-[var(--color-border)] bg-[var(--color-surface)] p-3"
     >
-      <h2 className="text-xs font-semibold uppercase tracking-wide text-[var(--color-muted)]">
-        {title}
-      </h2>
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-xs font-semibold uppercase tracking-wide text-[var(--color-muted)]">
+          {title}
+        </h2>
+        {action}
+      </div>
       {children}
     </section>
   );
@@ -50,14 +56,17 @@ function JumpRail({
   suggestions,
   treeById,
   onGo,
+  action,
 }: {
   suggestions: AtlasSuggestion[];
   treeById: Map<string, GoalAtlasTreeNode>;
   onGo: (goalId: string) => void;
+  /** Trailing control in the card header — the rail's maximize toggle. */
+  action?: React.ReactNode;
 }) {
   const t = useT("goalAtlas");
   return (
-    <RailCard title={t("rails.jump")} component="AtlasJumpRail">
+    <RailCard title={t("rails.jump")} component="AtlasJumpRail" action={action}>
       {suggestions.length === 0 ? (
         <p className="text-sm text-[var(--color-muted)]">{t("rails.jumpEmpty")}</p>
       ) : (
@@ -329,6 +338,7 @@ export function AtlasRails({
   onView,
   onCompare,
   onRestore,
+  headerAction,
 }: {
   payload: GoalAtlasPayload;
   suggestions: AtlasSuggestion[];
@@ -341,10 +351,17 @@ export function AtlasRails({
   onView?: (version: number | null) => unknown;
   onCompare?: (version: number) => unknown;
   onRestore?: (version: number) => unknown;
+  /** Trailing control on the top rail card — the rail's maximize toggle. */
+  headerAction?: React.ReactNode;
 }) {
   return (
     <div data-component="AtlasRails" className="flex flex-col gap-4">
-      <JumpRail suggestions={suggestions} treeById={treeById} onGo={onGo} />
+      <JumpRail
+        suggestions={suggestions}
+        treeById={treeById}
+        onGo={onGo}
+        action={headerAction}
+      />
       <AgentsRail payload={payload} />
       <VersionsRail
         payload={payload}
