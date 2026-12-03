@@ -24,6 +24,11 @@ Generators (all read-only collectors + pure ranking):
   ``attach_goal_id``; unlinked bound-task titles greedily clustered at
   cosine ≥0.8 → ``new_sub_goal``; profile capability descriptions matched
   to unassigned bound work → ``assign_agent``.
+* **Unlinked projects** (project-centric, every pass): an active project
+  with recent runs but no ``project_links(kind='goal')`` row ranks the
+  visible goals by term overlap + (when configured) embedding cosine →
+  ``link_project`` at the best goal, or a ``new_sub_goal`` landing spot
+  under the best-fit (else entity/root) goal.
 
 ``declined`` rows are tombstones — a candidate whose
 ``(goal_id, type, attach_goal_id, attach_ref-or-title)`` was declined is
@@ -46,6 +51,7 @@ import logging
 import math
 import re
 import sqlite3
+import time
 from dataclasses import dataclass, field
 from typing import (
     Any,
@@ -100,6 +106,23 @@ ORPHAN_TASK_MIN = 3
 PLAYBOOK_MIN_RUNS = 2
 PLAYBOOK_MIN_SCORE = 4.0
 _MAX_LINK_CANDIDATES = 3
+
+#: the unlinked-project arm: a project counts as active when a run
+#: started or ended inside this window — anything older is dormant, not
+#: "unlinked". Matches the review pass's monthly-ish sweep scale.
+UNLINKED_PROJECT_WINDOW_DAYS = 30
+
+#: shared terms that count as a full-strength token match before the
+#: overlap half of the unlinked-project score saturates at 1.0 (one
+#: shared term scores 1/3 — a candidate below the link floor; two score
+#: 2/3 — a link).
+UNLINKED_LINK_OVERLAP_SCALE = 3
+
+#: combined score (embedding cosine or shared/UNLINKED_LINK_OVERLAP_SCALE,
+#: whichever is stronger) at which the unlinked-project arm proposes a
+#: ``link_project`` rather than a landing ``new_sub_goal`` — the same
+#: floor the per-goal embedding link arm uses.
+UNLINKED_LINK_SCORE = MATCH_COSINE
 
 _SCHEMA_SQL = f"""
 CREATE TABLE IF NOT EXISTS {GOAL_SUGGESTIONS_TABLE} (
@@ -184,6 +207,9 @@ class Suggestion:
     attach_ref: Optional[str] = None
     evidence: Dict[str, Any] = field(default_factory=dict)
     confidence: float = 0.5
+    #: extra ``payload_json`` keys (e.g. ``project_slug`` on a landing
+    #: ``new_sub_goal``) — the core keys always win on collision.
+    payload_extra: Dict[str, Any] = field(default_factory=dict)
 
     @property
     def dedupe_key(self) -> Tuple[str, Optional[str], str]:
@@ -196,6 +222,7 @@ class Suggestion:
     @property
     def payload(self) -> Dict[str, Any]:
         return {
+            **self.payload_extra,
             "title": self.title,
             "description": self.description,
             "target": self.target,
@@ -705,6 +732,179 @@ def _profiles() -> List[Dict[str, Any]]:
 
 
 # ---------------------------------------------------------------------------
+# Unlinked-project arm (project-centric scan)
+# ---------------------------------------------------------------------------
+
+
+def _unlinked_projects(
+    pconn: sqlite3.Connection,
+    *,
+    days: int = UNLINKED_PROJECT_WINDOW_DAYS,
+) -> List[Dict[str, Any]]:
+    """Active projects doing work but claimed by no goal.
+
+    "Active" is a ``project_runs`` row started or ended inside the
+    window; ``project_run_cards`` activity rides on its run's clock —
+    cards carry no timestamp of their own. Any ``project_links`` row of
+    ``kind='goal'`` (hand-linked or activated) takes the project out of
+    this arm entirely.
+    """
+    cutoff = int(time.time()) - days * 86400
+    rows = pconn.execute(
+        """
+        SELECT p.id, p.slug, p.name, p.description,
+               MAX(COALESCE(pr.ended_at, pr.started_at)) AS last_activity
+        FROM projects p
+        JOIN project_runs pr ON pr.project_id = p.id
+        WHERE p.archived = 0
+          AND (pr.started_at >= ? OR pr.ended_at >= ?)
+          AND NOT EXISTS (
+              SELECT 1 FROM project_links pl
+              WHERE pl.project_id = p.id AND pl.kind = 'goal'
+          )
+        GROUP BY p.id
+        ORDER BY last_activity DESC
+        """,
+        (cutoff, cutoff),
+    ).fetchall()
+    return [
+        {
+            "slug": str(r["slug"]),
+            "name": str(r["name"]),
+            "description": str(r["description"] or ""),
+            "last_activity": r["last_activity"],
+        }
+        for r in rows
+    ]
+
+
+def _root_goal(goals: Iterable[Any]) -> Optional[Any]:
+    """The goal an orphaned landing spot hangs under: the locally
+    authored entity goal, else the first parentless goal in pass order.
+    Published copies are skipped — a suggestion belongs on the authored
+    root, not a read-only mirror."""
+    pool = [
+        g for g in goals if not getattr(g, "published_from_profile", None)
+    ] or list(goals)
+    for goal in pool:
+        if str(getattr(goal, "tier", "")) == "entity":
+            return goal
+    for goal in pool:
+        if not getattr(goal, "parent_goal_id", None):
+            return goal
+    return None
+
+
+def _landing_suggestion(
+    project: Mapping[str, Any],
+    parent: Any,
+    *,
+    evidence: Dict[str, Any],
+) -> Suggestion:
+    """The ``new_sub_goal`` fallback: a landing spot for the project."""
+    name = str(project["name"])
+    slug = str(project["slug"])
+    parent_title = str(getattr(parent, "title", "") or "the goal tree")
+    return Suggestion(
+        type="new_sub_goal",
+        attach_goal_id=str(parent.id),
+        attach_ref=slug,
+        title=f"Sub-goal: {name}",
+        description=(
+            f"{name} is doing work but no goal claims it — a sub-goal "
+            f"under “{parent_title}” becomes its landing spot so the "
+            "project can be linked."
+        ),
+        payload_extra={
+            "project_slug": slug,
+            "note": (
+                "activating creates this project's landing spot — "
+                "link the project to it"
+            ),
+        },
+        evidence={"project_slug": slug, "via": "unlinked_scan", **evidence},
+        confidence=0.45,
+    )
+
+
+def _decide_unlinked_project(
+    project: Mapping[str, Any],
+    contexts: Sequence[Mapping[str, Any]],
+    *,
+    cosines: Optional[Sequence[float]] = None,
+) -> Optional[Tuple[Any, Suggestion]]:
+    """Rank the visible goals for one unlinked project and decide.
+
+    ``contexts`` carries ``{"goal", "tokens"}`` per visible goal in pass
+    order; ``cosines`` (same order, when an embedder ran) is the
+    project↔goal similarity. Returns ``(owning_goal, suggestion)`` — the
+    row hangs off the goal it attaches to — or ``None`` when no goal can
+    own a suggestion at all.
+    """
+    ptokens = _goal_tokens(project["name"], project.get("description"))
+    ranked: List[Tuple[float, int, float, Set[str], Any]] = []
+    for i, ctx in enumerate(contexts):
+        shared = ptokens & ctx["tokens"]
+        cosine = cosines[i] if cosines else 0.0
+        # A goal is a candidate on either signal: a shared term, or a
+        # semantic match at the floor the other arms use.
+        if not shared and cosine < MATCH_COSINE:
+            continue
+        score = max(
+            cosine,
+            min(1.0, len(shared) / UNLINKED_LINK_OVERLAP_SCALE),
+        )
+        ranked.append((score, len(shared), cosine, shared, ctx["goal"]))
+    if not ranked:
+        root = _root_goal(ctx["goal"] for ctx in contexts)
+        if root is None:
+            return None
+        return root, _landing_suggestion(
+            project, root, evidence={"reason": "no_goal_match"}
+        )
+    ranked.sort(key=lambda r: (-r[0], -r[1], str(r[4].id)))
+    score, overlap, cosine, shared, goal = ranked[0]
+    slug = str(project["slug"])
+    name = str(project["name"])
+    if score >= UNLINKED_LINK_SCORE:
+        goal_title = str(getattr(goal, "title", "") or goal.id)
+        reasons = []
+        if shared:
+            reasons.append("shares " + ", ".join(sorted(shared)[:5]))
+        if cosine >= MATCH_COSINE:
+            reasons.append(f"semantic match (cosine {cosine:.2f})")
+        return goal, Suggestion(
+            type="link_project",
+            attach_goal_id=str(goal.id),
+            attach_ref=slug,
+            title=f"Link {name} to “{goal_title}”",
+            description=(
+                f"{name} is doing work but is linked to no goal; it "
+                f"{' and '.join(reasons)} with “{goal_title}”."
+            ),
+            evidence={
+                "project_slug": slug,
+                "shared_terms": sorted(shared),
+                "cosine": round(cosine, 4),
+                "score": round(score, 4),
+                "via": "unlinked_scan",
+            },
+            confidence=min(0.9, 0.5 + 0.4 * score),
+        )
+    # Below the link floor but a nonzero candidate exists: land the
+    # project as a sub-goal under the best fit anyway.
+    return goal, _landing_suggestion(
+        project,
+        goal,
+        evidence={
+            "shared_terms": sorted(shared),
+            "cosine": round(cosine, 4),
+            "score": round(score, 4),
+        },
+    )
+
+
+# ---------------------------------------------------------------------------
 # Postgres store
 # ---------------------------------------------------------------------------
 
@@ -1054,28 +1254,136 @@ class GoalSuggestionStore:
                 facts, embed_fn=embed_fn, full=full
             )
             created = await self._write(conn, goal_row, candidates)
-            if notifications is not None:
-                for sid, s in created:
-                    await notifications.create(
-                        kind="proactive_ask",
-                        target_user_id=goal_row.owner_user_id,
-                        title=f"Goal idea: {s.title}",
-                        body=s.description,
-                        command="hermes goal atlas",
-                        reversible=True,
-                        dedupe_key=(
-                            f"{NEEDS_YOU_SOURCE}:{goal_row.id}:{sid}"
-                        ),
-                        context={
-                            "goal_id": str(goal_row.id),
-                            "sid": sid,
-                            "type": s.type,
-                        },
-                        connection=conn,
-                    )
+            await self._raise_needs_you(
+                conn, notifications, goal_row, created
+            )
         finally:
             await conn.close()
         return len(created)
+
+    async def _raise_needs_you(
+        self,
+        conn: "Any",
+        notifications: Optional["Any"],
+        goal_row: "Any",
+        created: List[Tuple[str, Suggestion]],
+    ) -> None:
+        """One ``goal_atlas`` needs-you entry per newly written row."""
+        if notifications is None:
+            return
+        for sid, s in created:
+            await notifications.create(
+                kind="proactive_ask",
+                target_user_id=goal_row.owner_user_id,
+                title=f"Goal idea: {s.title}",
+                body=s.description,
+                command="hermes goal atlas",
+                reversible=True,
+                dedupe_key=f"{NEEDS_YOU_SOURCE}:{goal_row.id}:{sid}",
+                context={
+                    "goal_id": str(goal_row.id),
+                    "sid": sid,
+                    "type": s.type,
+                },
+                connection=conn,
+            )
+
+    async def generate_unlinked_project_suggestions(
+        self,
+        goals: Sequence["Any"],
+        *,
+        embed_fn: Optional[EmbedFn] = None,
+        notifications: Optional["Any"] = None,
+        pconn: Optional[sqlite3.Connection] = None,
+    ) -> int:
+        """Project-centric arm: unlinked projects with recent activity.
+
+        The inverse of the goal-centric generators — each unlinked-but-
+        active project ranks the *visible* goals (``goals`` is the same
+        principal-resolved set the per-goal pass runs over) and produces
+        at most one row: ``link_project`` at the best goal when the match
+        clears :data:`UNLINKED_LINK_SCORE`, else a ``new_sub_goal``
+        landing spot under the best-fit (or root) goal. Rows hang off the
+        goal they attach to, so dedupe, ``S#`` sequencing, needs-you
+        entries and ``suggested`` correlation mirrors are exactly the
+        per-goal path's.
+        """
+        from hermes_cli import projects_db
+
+        goals = list(goals)
+        if not goals:
+            return 0
+        own = pconn is None
+        conn_sqlite = pconn or projects_db.connect()
+        try:
+            projects = _unlinked_projects(conn_sqlite)
+        finally:
+            if own:
+                conn_sqlite.close()
+        if not projects:
+            return 0
+
+        conn = await self._connect()
+        try:
+            goal_ids = [str(g.id) for g in goals]
+            metric_rows = await conn.fetch(
+                "SELECT goal_id, name FROM goal_metrics "
+                "WHERE goal_id = ANY($1::uuid[])",
+                goal_ids,
+            )
+            metrics_by_goal: Dict[str, List[str]] = {}
+            for m in metric_rows:
+                metrics_by_goal.setdefault(str(m["goal_id"]), []).append(
+                    str(m["name"])
+                )
+            contexts: List[Dict[str, Any]] = []
+            for goal in goals:
+                names = metrics_by_goal.get(str(goal.id), [])
+                text = (
+                    f"{goal.title} "
+                    f"{getattr(goal, 'description', '') or ''} "
+                    f"{' '.join(names)}"
+                )
+                contexts.append(
+                    {"goal": goal, "tokens": _tokens(text), "text": text}
+                )
+
+            cosine_map: Dict[str, List[float]] = {}
+            if embed_fn is not None:
+                texts = [
+                    f"{p['name']} {p['description']}" for p in projects
+                ] + [ctx["text"] for ctx in contexts]
+                vecs = await embed_fn(texts)
+                if vecs:
+                    goal_vecs = vecs[len(projects) :]
+                    for i, project in enumerate(projects):
+                        cosine_map[project["slug"]] = [
+                            _cosine(vecs[i], gvec) for gvec in goal_vecs
+                        ]
+
+            by_owner: Dict[str, Tuple[Any, List[Suggestion]]] = {}
+            for project in projects:
+                decided = _decide_unlinked_project(
+                    project,
+                    contexts,
+                    cosines=cosine_map.get(project["slug"]),
+                )
+                if decided is None:
+                    continue
+                owner, suggestion = decided
+                bucket = by_owner.setdefault(str(owner.id), (owner, []))
+                bucket[1].append(suggestion)
+
+            total = 0
+            for owner, sugs in by_owner.values():
+                created = await self._write(conn, owner, sugs)
+                await self._raise_needs_you(
+                    conn, notifications, owner, created
+                )
+                total += len(created)
+            return total
+        finally:
+            await conn.close()
 
 
 async def run_suggestion_pass(
@@ -1092,6 +1400,9 @@ async def run_suggestion_pass(
     goal gets the cheap deterministic coverage arms. ``marked`` is *peeked*
     when not supplied: the drain belongs to the correlations writer.
     ``deliver=False`` still writes rows but skips the needs-you raise.
+    After the per-goal passes the project-centric arm runs once over the
+    same goal set: unlinked projects with recent activity → link or
+    landing ``new_sub_goal`` suggestions.
     """
     goals = list(goals)
     if not goals:
@@ -1117,6 +1428,12 @@ async def run_suggestion_pass(
             embed_fn=embed_fn,
             notifications=notifications,
         )
+    # Project-centric arm (same cadence, after the per-goal passes):
+    # unlinked projects with recent activity get a link or a landing
+    # sub-goal suggestion on the goal they best match.
+    total += await suggestions.generate_unlinked_project_suggestions(
+        goals, embed_fn=embed_fn, notifications=notifications
+    )
     return total
 
 
@@ -1128,6 +1445,9 @@ __all__ = [
     "SUGGESTION_EDGE_KINDS",
     "SUGGESTION_STATUSES",
     "SUGGESTION_TYPES",
+    "UNLINKED_LINK_OVERLAP_SCALE",
+    "UNLINKED_LINK_SCORE",
+    "UNLINKED_PROJECT_WINDOW_DAYS",
     "GoalFacts",
     "GoalSuggestionStore",
     "Suggestion",
