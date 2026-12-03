@@ -6,6 +6,7 @@ import { ErrorState } from "@/components/ui/ErrorState";
 import { apiClientForRequest, requirePrincipal } from "@/lib/auth/principal";
 import { readSession } from "@/lib/auth/session";
 import { isTriageSession } from "@/lib/chat/categorize";
+import { CHAT_PAGE_SIZE } from "@/lib/chat/transcript";
 import { storageConfigured } from "@/lib/env";
 import type { ChatMessage, SessionSummary } from "@/types";
 
@@ -68,6 +69,7 @@ export default async function Page({
   let sessions: SessionSummary[] = [];
   let sessionId: string | null = null;
   let messages: ChatMessage[] = [];
+  let hasOlder = false;
   let error: string | null = null;
   try {
     const client = await apiClientForRequest({ profile });
@@ -84,8 +86,13 @@ export default async function Page({
       sessionId = sessions.find((s) => !isTriageSession(s))?.id ?? null;
     }
     if (sessionId) {
-      const transcript = await client.sessionMessages(sessionId);
+      // The newest page only; older pages load as the user scrolls up.
+      const transcript = await client.sessionMessages(sessionId, {
+        visible: true,
+        limit: CHAT_PAGE_SIZE,
+      });
       messages = transcript.messages;
+      hasOlder = transcript.has_more === true;
     }
   } catch (err) {
     error = err instanceof Error ? err.message : "Failed to load conversations";
@@ -112,6 +119,7 @@ export default async function Page({
           initialSessions={sessions}
           initialSessionId={sessionId}
           initialMessages={messages}
+          initialHasOlder={hasOlder}
           storageEnabled={storageConfigured()}
           profile={profile}
           initialDraft={(draft ?? "").trim() || undefined}

@@ -15,6 +15,9 @@
  */
 import type { ChatMessage } from "@/types";
 
+/** Rows per chat-page transcript page; older pages load as the user scrolls up. */
+export const CHAT_PAGE_SIZE = 40;
+
 export const COMPACTION_PREFIXES = [
   "[CONTEXT COMPACTION — REFERENCE ONLY]",
   "[CONTEXT COMPACTION - REFERENCE ONLY]",
