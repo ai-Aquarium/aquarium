@@ -1432,3 +1432,52 @@ async def test_unlinked_project_arm_links_lands_and_tombstones(
     tombstone = [r for r in rows2 if r["sid"] == links[0]["sid"]]
     assert [r["status"] for r in tombstone] == ["declined"]
     pconn.close()
+
+
+@pytest.mark.asyncio
+async def test_pending_cap_limits_new_rows_per_type() -> None:
+    """The write path's per-type ceiling: 25 candidates in one pass land
+    only the top-confidence 20; a re-pass writes nothing new."""
+    from hermes_cli.goal_suggestions import (
+        Suggestion,
+        _MAX_PENDING_PER_TYPE,
+    )
+
+    goal = _record("11111111-1111-1111-1111-111111111111", "Acme corp")
+    conn = _FakeConn([goal])
+    store = GoalSuggestionStore(_FakeStore(conn))
+    cands = [
+        Suggestion(
+            type="adopt_input",
+            attach_ref=f"ref-{i}",
+            title=f"Adopt ref-{i}",
+            confidence=0.4 + i * 0.01,  # later candidates score higher
+        )
+        for i in range(25)
+    ]
+    created = await store._write(conn, goal, cands)
+    assert len(created) == _MAX_PENDING_PER_TYPE
+    # Best-first ordering: the 20 highest-confidence candidates survived.
+    kept = {s.attach_ref for (_sid, s) in created}
+    assert kept == {f"ref-{i}" for i in range(5, 25)}
+    assert len(conn.suggestions) == _MAX_PENDING_PER_TYPE
+
+    # A second pass finds every slot taken — updates pending rows in
+    # place, creates nothing.
+    created2 = await store._write(conn, goal, cands)
+    assert created2 == []
+    assert len(conn.suggestions) == _MAX_PENDING_PER_TYPE
+
+    # Other types have their own budget.
+    created3 = await store._write(
+        conn,
+        goal,
+        [
+            Suggestion(
+                type="new_metric",
+                attach_ref="margin",
+                title="Track margin",
+            )
+        ],
+    )
+    assert len(created3) == 1

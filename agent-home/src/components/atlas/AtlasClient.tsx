@@ -3,6 +3,8 @@
 import { useRouter } from "next/navigation";
 import { useCallback, useMemo, useState } from "react";
 
+import { useT } from "@/i18n/client";
+
 import type {
   GoalAtlasPayload,
   GoalAtlasTreeNode,
@@ -22,6 +24,7 @@ import {
   type FilterKind,
 } from "./atlas-model";
 import { AtlasPanel } from "./AtlasPanel";
+import { MaximizeButton } from "./MaximizeButton";
 import { AtlasRails } from "./AtlasRails";
 import { DecisionList } from "./DecisionList";
 import { GoalHierarchyNav } from "./GoalHierarchyNav";
@@ -52,6 +55,7 @@ export function AtlasClient({
   agent?: string | null;
 }) {
   const router = useRouter();
+  const t = useT("goalAtlas");
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const [filters, setFilters] = useState<AtlasFilters>(DEFAULT_ATLAS_FILTERS);
   const [treeMode, setTreeMode] = useState<"tree" | "graph">("tree");
@@ -62,6 +66,15 @@ export function AtlasClient({
     base: number;
     delta: EdgeDelta;
   } | null>(null);
+  // One column may take the whole grid row — the others hide until restore.
+  const [maximized, setMaximized] = useState<"nav" | "panel" | "rails" | null>(
+    null,
+  );
+  const toggleMaximize = useCallback(
+    (col: "nav" | "panel" | "rails") =>
+      setMaximized((m) => (m === col ? null : col)),
+    [],
+  );
 
   const suggestions = useMemo(() => suggestionsOf(payload), [payload]);
   const versions = useMemo(() => versionsOf(payload), [payload]);
@@ -182,17 +195,36 @@ export function AtlasClient({
   return (
     <div data-component="GoalAtlas" className="flex flex-col gap-4 pb-24 lg:pb-8">
       <AtlasHero payload={payload} suggestions={suggestions} />
-      <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[17rem_minmax(0,1fr)_18rem]">
-        <GoalHierarchyNav
-          payload={payload}
-          suggestions={suggestions}
-          mode={treeMode}
-          onMode={setTreeMode}
-          collapsed={collapsed}
-          onToggle={toggleCollapse}
-          onFocus={focus}
-        />
-        <div className="flex min-w-0 flex-col gap-4">
+      <div
+        className={`grid grid-cols-1 items-start gap-4 ${
+          maximized
+            ? "xl:grid-cols-1"
+            : "xl:grid-cols-[17rem_minmax(0,1fr)_18rem]"
+        }`}
+      >
+        <div className={maximized && maximized !== "nav" ? "hidden" : undefined}>
+          <GoalHierarchyNav
+            payload={payload}
+            suggestions={suggestions}
+            mode={treeMode}
+            onMode={setTreeMode}
+            collapsed={collapsed}
+            onToggle={toggleCollapse}
+            onFocus={focus}
+            headerAction={
+              <MaximizeButton
+                maximized={maximized === "nav"}
+                onToggle={() => toggleMaximize("nav")}
+                hint={t("tree.title")}
+              />
+            }
+          />
+        </div>
+        <div
+          className={`flex min-w-0 flex-col gap-4 ${
+            maximized && maximized !== "panel" ? "hidden" : ""
+          }`}
+        >
           <AtlasPanel
             payload={payload}
             agent={agent}
@@ -205,6 +237,13 @@ export function AtlasClient({
             compare={compare}
             onViewVersion={handleViewVersion}
             onToggleCompare={handleToggleCompare}
+            headerAction={
+              <MaximizeButton
+                maximized={maximized === "panel"}
+                onToggle={() => toggleMaximize("panel")}
+                hint={t("panel.title")}
+              />
+            }
           />
           {/* A recorded snapshot takes no decisions — hidden while viewing. */}
           {viewVersion === null ? (
@@ -216,17 +255,26 @@ export function AtlasClient({
             />
           ) : null}
         </div>
-        <AtlasRails
-          payload={payload}
-          suggestions={suggestions}
-          treeById={treeById}
-          onGo={focus}
-          viewing={viewVersion?.version ?? null}
-          comparing={compare?.base ?? null}
-          onView={handleViewVersion}
-          onCompare={handleCompareVersion}
-          onRestore={handleRestoreVersion}
-        />
+        <div className={maximized && maximized !== "rails" ? "hidden" : undefined}>
+          <AtlasRails
+            payload={payload}
+            suggestions={suggestions}
+            treeById={treeById}
+            onGo={focus}
+            viewing={viewVersion?.version ?? null}
+            comparing={compare?.base ?? null}
+            onView={handleViewVersion}
+            onCompare={handleCompareVersion}
+            onRestore={handleRestoreVersion}
+            headerAction={
+              <MaximizeButton
+                maximized={maximized === "rails"}
+                onToggle={() => toggleMaximize("rails")}
+                hint={t("rails.jump")}
+              />
+            }
+          />
+        </div>
       </div>
     </div>
   );

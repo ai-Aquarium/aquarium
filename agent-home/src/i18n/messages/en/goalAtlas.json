@@ -152,5 +152,7 @@
   "restoreTitle": "Restore v{version}?",
   "restoreBody": "v{version}'s snapshot is copied forward as a brand-new version — history is never rewritten and the live edges stay as they are.",
   "versionFailed": "Version action failed: {detail}"
- }
+ },
+ "maximize": "Maximize",
+ "restore": "Restore"
 }

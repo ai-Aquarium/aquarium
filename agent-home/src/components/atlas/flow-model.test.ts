@@ -289,6 +289,30 @@ describe("buildFlowElements", () => {
     const plain = spec();
     expect(plain.nodes.some((n) => n.id.startsWith("gone:"))).toBe(false);
   });
+
+  it("caps a column at MAX_COLUMN_NODES with a +N more overflow node", () => {
+    const many = {
+      projects: [],
+      skills: [],
+      agents: [],
+      playbooks: [],
+      data: Array.from({ length: 30 }, (_, i) =>
+        edge({ ref: `ref-${i}`, kind: "data" as const }),
+      ),
+    };
+    const { nodes, edges } = spec({
+      edges: many,
+      filtered: filterAtlasEdges(many, DEFAULT_ATLAS_FILTERS),
+    });
+    const column = nodes.filter((n) => n.columnIndex === 3);
+    // 24 kept + 1 overflow, not 30.
+    expect(column).toHaveLength(25);
+    const ov = column.find((n) => n.id === "ov:data")!;
+    expect(ov.data.label).toBe("+6 more");
+    // No orphan edges — every edge target is a kept node.
+    const ids = new Set(nodes.map((n) => n.id));
+    expect(edges.every((e) => ids.has(e.target))).toBe(true);
+  });
 });
 
 describe("buildHierarchyFlowElements", () => {

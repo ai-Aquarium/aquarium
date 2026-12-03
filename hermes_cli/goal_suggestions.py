@@ -106,6 +106,11 @@ ORPHAN_TASK_MIN = 3
 PLAYBOOK_MIN_RUNS = 2
 PLAYBOOK_MIN_SCORE = 4.0
 _MAX_LINK_CANDIDATES = 3
+# Hard ceiling on pending rows per (goal, suggestion type) — enforced at
+# write time so a prolific arm (one adopt_input per data_ref was 353 rows in
+# a single pass) can never flood the decision list. Updates to existing
+# pending rows don't consume slots; only new inserts do.
+_MAX_PENDING_PER_TYPE = 20
 
 #: the unlinked-project arm: a project counts as active when a run
 #: started or ended inside this window — anything older is dormant, not
@@ -1142,9 +1147,17 @@ class GoalSuggestionStore:
             )
             seen[key] = (str(r["sid"]), str(r["status"]))
 
+        pending_by_type: Dict[str, int] = {}
+        for r in rows:
+            if r["status"] == "suggested":
+                k = str(r["type"])
+                pending_by_type[k] = pending_by_type.get(k, 0) + 1
+
         created: List[Tuple[str, Suggestion]] = []
+        capped = 0
         async with conn.transaction():
-            for s in suggestions:
+            # Best-first so limited slots go to the highest-confidence rows.
+            for s in sorted(suggestions, key=lambda c: -c.confidence):
                 existing = seen.get(s.dedupe_key)
                 if existing is not None:
                     sid, status = existing
@@ -1167,6 +1180,9 @@ class GoalSuggestionStore:
                     await self._write_edge(
                         conn, goal_row, sid, s
                     )
+                    continue
+                if pending_by_type.get(s.type, 0) >= _MAX_PENDING_PER_TYPE:
+                    capped += 1
                     continue
                 next_n += 1
                 sid = f"S{next_n}"
@@ -1191,7 +1207,13 @@ class GoalSuggestionStore:
                 )
                 seen[s.dedupe_key] = (sid, "suggested")
                 await self._write_edge(conn, goal_row, sid, s)
+                pending_by_type[s.type] = pending_by_type.get(s.type, 0) + 1
                 created.append((sid, s))
+        if capped:
+            logger.info(
+                "goal suggestions: %s capped %d candidate(s) at %d pending/type",
+                goal_id, capped, _MAX_PENDING_PER_TYPE,
+            )
         return created
 
     async def _write_edge(

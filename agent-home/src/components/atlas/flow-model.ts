@@ -215,6 +215,12 @@ const DELTA_COLUMN: Record<string, ResourceColumn> = {
   playbook: "playbooks",
 };
 
+/** Node budget per column — an unbounded column (hundreds of data edges or
+ * pending suggestions) needs a zoom the canvas clamps far below, so the
+ * whole graph renders black. Beyond this a single `+N more` placeholder
+ * keeps the count honest. */
+export const MAX_COLUMN_NODES = 24;
+
 export function buildFlowElements({
   goal,
   edges,
@@ -305,6 +311,8 @@ export function buildFlowElements({
   }
 
   for (const column of RESOURCE_COLUMNS) {
+    const nodeStart = nodes.length;
+    const edgeStart = flowEdges.length;
     const col = filtered[column];
     for (const edge of col.visible) {
       const id = `res:${column}:${edge.ref}`;
@@ -452,6 +460,42 @@ export function buildFlowElements({
           kind: "placeholder",
           column,
           label,
+          sids: [],
+          agents: [],
+          suggested: false,
+          locked: false,
+          newInVersion: null,
+          goTo: null,
+        },
+      });
+      flowEdges.push({
+        id: `e:${goalId}->${id}`,
+        source: goalId,
+        target: id,
+        variant: "filtered",
+      });
+    }
+
+    // Node budget: keep the first N (observed edges land first, so the
+    // most informative nodes survive), collapse the rest into `+N more`.
+    const columnCount = nodes.length - nodeStart;
+    if (columnCount > MAX_COLUMN_NODES) {
+      const overflow = columnCount - MAX_COLUMN_NODES;
+      nodes.length = nodeStart + MAX_COLUMN_NODES;
+      const kept = new Set(nodes.map((n) => n.id));
+      const keptEdges = flowEdges.splice(edgeStart).filter((e) => kept.has(e.target));
+      flowEdges.push(...keptEdges);
+      const id = `ov:${column}`;
+      nodes.push({
+        id,
+        type: "placeholderNode",
+        columnIndex: COLUMN_INDEX[column],
+        column,
+        ...SIZE.placeholder,
+        data: {
+          kind: "placeholder",
+          column,
+          label: `+${overflow} more`,
           sids: [],
           agents: [],
           suggested: false,
