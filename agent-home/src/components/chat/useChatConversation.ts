@@ -236,7 +236,10 @@ export function useChatConversation({
   const selBusy = sendingKeys.includes(selKey);
   const selApproval = approvals[selKey] ?? null;
   const selSecretRequest = secretRequests[selKey] ?? null;
-  const selDecision = decisions[selKey] ?? null;
+  // An approval or secret note describes the running turn; once it ends the
+  // reply supersedes it. A Stop note stays until the next turn.
+  const rawDecision = decisions[selKey] ?? null;
+  const selDecision = rawDecision && (selBusy || rawDecision === STOPPED_NOTE) ? rawDecision : null;
   const selTurn = selBusy ? (liveActivity[selKey] ?? null) : null;
   const selRunningTool = runningTool(selTurn);
   const selPending = selBusy ? (pendingInputs[selKey] ?? []) : [];
