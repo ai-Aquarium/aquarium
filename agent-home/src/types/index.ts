@@ -2458,6 +2458,90 @@ export interface GoalSuggestionActivateInput {
   primary?: boolean;
 }
 
+// ── Goal measurements (plans/2026-12-03-goal-measurements-and-project-linking.md) ──
+// Mirrors `hermes_cli/goal_measurements_api.py`: the metric rows are FG-04
+// `goal_metrics`; the weight maps live inside the goal's evaluation method.
+
+/** One goal row as the goal picker sees it — `GET /api/comms/goals` items. */
+export interface GoalSummary {
+  id: string;
+  title: string;
+  /** Who may write it besides the owner (`_require_writable`). */
+  owner_user_id: string;
+  visibility: string;
+  tier: string;
+  parent_goal_id: string | null;
+  priority: string;
+  status: string;
+}
+
+/** `GET /api/comms/goals` — every goal the principal may read. */
+export interface GoalsListResponse {
+  configured: boolean;
+  principal: string;
+  goals: GoalSummary[];
+}
+
+/** A `goal_metrics` row — `target: null` is an unmeasured metric. */
+export interface GoalMeasurementMetric {
+  name: string;
+  target: number | null;
+  current: number | null;
+  unit: string;
+  source_query: string;
+  cadence: string;
+  /** `at_least` | `at_most`. */
+  direction: string;
+  /** Emitted once the API surfaces it; absent on older rows. */
+  last_measured_at?: string | null;
+  primary: boolean;
+}
+
+/** The goal's evaluation method block, weight maps only. */
+export interface GoalMeasurementsMethod {
+  measurable: boolean;
+  /** metric name → pct (sums to 100 when non-empty). */
+  weights: Record<string, number>;
+  /** child goal id → pct (sums to 100 when non-empty). */
+  child_weights: Record<string, number>;
+  has_method: boolean;
+}
+
+/** One direct child in the parent's rollup — `weight` is the stored pct, or
+ * the `priority`-normalised fallback (`weight_source` says which). */
+export interface GoalMeasurementChild {
+  id: string;
+  title: string;
+  score: number | null;
+  weight: number | null;
+  weight_source: "stored" | "priority";
+}
+
+/** `GET …/measurements` — the settings card payload. */
+export interface GoalMeasurementsResponse {
+  metrics: GoalMeasurementMetric[];
+  method: GoalMeasurementsMethod;
+  children: GoalMeasurementChild[];
+}
+
+/** `GET …/measurements/suggest` — deterministic agent-proposed defaults. */
+export interface GoalMeasurementsSuggest {
+  weights: Record<string, number>;
+  child_weights: Record<string, number>;
+}
+
+/** Fields a metric create/patch may carry (PATCH is a partial update;
+ * `target: null` clears). */
+export interface GoalMetricInput {
+  name?: string;
+  target?: number | null;
+  current?: number | null;
+  unit?: string;
+  source_query?: string;
+  cadence?: string;
+  direction?: string;
+}
+
 // ── Projects (design ed.3.2 §2–§9, §12) ─────────────────────────────────────
 
 /** ``needs_completion`` is the L2 quarantine for legacy-imported rows —

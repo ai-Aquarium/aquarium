@@ -193,6 +193,7 @@ export function ChatConversationView({
               <button
                 type="button"
                 onClick={older.onLoad}
+                data-appmcp-hint={older.labels.load}
                 className="rounded-full px-3 py-1 text-xs text-[var(--color-muted)] hover:bg-[var(--color-surface-2)] hover:text-[var(--color-fg)]"
               >
                 {older.failed ? older.labels.failed : older.labels.load}
