@@ -68,6 +68,12 @@ import type {
   GoalAtlasPayload,
   GoalAtlasRestoreResult,
   GoalAtlasVersionDetail,
+  GoalMeasurementsMethod,
+  GoalMeasurementsResponse,
+  GoalMeasurementsSuggest,
+  GoalMetricInput,
+  GoalMeasurementMetric,
+  GoalsListResponse,
   GoalSuggestionActivateInput,
   GoalSuggestionDecision,
   GtsGraphResponse,
@@ -2502,6 +2508,98 @@ export class HermesApiClient {
       method: "PATCH",
       json: payload,
     });
+  }
+
+  // ── Goal measurements (plans/2026-12-03, mirrors goal_measurements_api) ──
+
+  /**
+   * Every goal the caller may read (the settings goal picker). `/api/comms/goals`
+   * is the only read that lists them all — the atlas `tree` only expands the
+   * focused goal's own path.
+   */
+  async listGoals(opts: { status?: string } = {}): Promise<GoalsListResponse> {
+    const params = new URLSearchParams();
+    if (opts.status) params.set("status", opts.status);
+    const qs = params.toString();
+    return this.request(`/api/comms/goals${qs ? `?${qs}` : ""}`);
+  }
+
+  /** Metrics, stored weight maps and the children's rollup weights for one
+   * goal. A goal the caller cannot read is a 404 upstream (C2). */
+  async getGoalMeasurements(goalId: string): Promise<GoalMeasurementsResponse> {
+    return this.request(
+      `/api/registry/goals/${encodeURIComponent(goalId)}/measurements`,
+    );
+  }
+
+  /** Deterministic agent-proposed weight defaults — adopting them never
+   * moves a score (equal split / priority-normalised). */
+  async suggestGoalMeasurements(
+    goalId: string,
+  ): Promise<GoalMeasurementsSuggest> {
+    return this.request(
+      `/api/registry/goals/${encodeURIComponent(goalId)}/measurements/suggest`,
+    );
+  }
+
+  /** Merge metric `weights` and/or `child_weights` into the goal's evaluation
+   * method (each normalised to sum=100 upstream). A §8.1 human act. */
+  async putGoalMeasurements(
+    goalId: string,
+    payload: {
+      weights?: Record<string, number>;
+      child_weights?: Record<string, number>;
+    },
+  ): Promise<{ method: GoalMeasurementsMethod }> {
+    return this.request(
+      `/api/registry/goals/${encodeURIComponent(goalId)}/measurements`,
+      { method: "PUT", json: payload },
+    );
+  }
+
+  /** Attach a metric to a goal (upsert by name). A §8.1 human act. */
+  async addGoalMetric(
+    goalId: string,
+    input: GoalMetricInput & { name: string },
+  ): Promise<{ metric: GoalMeasurementMetric }> {
+    return this.request(
+      `/api/registry/goals/${encodeURIComponent(goalId)}/metrics`,
+      { method: "POST", json: input },
+    );
+  }
+
+  /** Patch one metric's fields (`target: null` clears it). A §8.1 human act. */
+  async updateGoalMetric(
+    goalId: string,
+    name: string,
+    patch: GoalMetricInput,
+  ): Promise<{ metric: GoalMeasurementMetric }> {
+    return this.request(
+      `/api/registry/goals/${encodeURIComponent(goalId)}/metrics/${encodeURIComponent(name)}`,
+      { method: "PATCH", json: patch },
+    );
+  }
+
+  /** Delete a metric; a `primary_metric` pointing at it is cleared upstream. */
+  async deleteGoalMetric(
+    goalId: string,
+    name: string,
+  ): Promise<{ deleted: string }> {
+    return this.request(
+      `/api/registry/goals/${encodeURIComponent(goalId)}/metrics/${encodeURIComponent(name)}`,
+      { method: "DELETE" },
+    );
+  }
+
+  /** Designate the goal's one comparable measure. A §8.1 human act. */
+  async setGoalPrimaryMetric(
+    goalId: string,
+    name: string,
+  ): Promise<{ primary: string }> {
+    return this.request(
+      `/api/registry/goals/${encodeURIComponent(goalId)}/metrics/${encodeURIComponent(name)}/primary`,
+      { method: "POST", json: {} },
+    );
   }
 
   // ── Projects (design ed.3.2 §12 — BFF mirror of /api/registry/projects) ──

@@ -8,6 +8,7 @@ import { AppsSettings, UploadsSettings } from "@/components/settings/AppsSetting
 import { AquariumIdleSetting, CreaturePicker } from "@/components/settings/AquariumSettings";
 import { BoxIdentitySection } from "@/components/settings/BoxIdentitySection";
 import { EntityGoalSection } from "@/components/settings/EntityGoalSection";
+import { GoalMeasurementsSection } from "@/components/settings/GoalMeasurementsSection";
 import { MenuSection } from "@/components/settings/MenuSection";
 import { AccountsSettings } from "@/components/settings/AccountsSettings";
 import { ModelTimeoutsSettings } from "@/components/settings/ModelTimeoutsSettings";
@@ -52,7 +53,7 @@ import {
   type IconProps,
 } from "@/components/ui/icons";
 import { Spinner } from "@/components/ui/Spinner";
-import type { EntityGoal, SessionTag } from "@/types";
+import type { EntityGoal, GoalSummary, SessionTag } from "@/types";
 import {
   applyTheme,
   DEFAULT_THEME,
@@ -95,6 +96,9 @@ export function SettingsView({
   section,
   entityGoal = null,
   entityGoalReadOnly = false,
+  goalSummaries = [],
+  userId = "",
+  isViewer = false,
   canManageMembers = true,
   canManageTools = true,
   isOwner = false,
@@ -104,6 +108,11 @@ export function SettingsView({
   section?: SettingsSectionId;
   entityGoal?: EntityGoal | null;
   entityGoalReadOnly?: boolean;
+  /** The measurements picker's options on the entity-goal page. */
+  goalSummaries?: GoalSummary[];
+  /** The caller — measurements writes need the goal's owner (or the owner). */
+  userId?: string;
+  isViewer?: boolean;
   /** Owner/admin may link and unlink Telegram ids; others see a note. */
   canManageMembers?: boolean;
   /** Owner/admin may change Tools & Integrations; others may only view. */
@@ -123,6 +132,9 @@ export function SettingsView({
         section={section}
         entityGoal={entityGoal}
         entityGoalReadOnly={entityGoalReadOnly}
+        goalSummaries={goalSummaries}
+        userId={userId}
+        isViewer={isViewer}
         canManageMembers={canManageMembers}
         isOwner={isOwner}
       />
@@ -260,12 +272,18 @@ function SettingsSection({
   section,
   entityGoal,
   entityGoalReadOnly,
+  goalSummaries,
+  userId,
+  isViewer,
   canManageMembers,
   isOwner,
 }: {
   section: SettingsSectionId;
   entityGoal: EntityGoal | null;
   entityGoalReadOnly: boolean;
+  goalSummaries: GoalSummary[];
+  userId: string;
+  isViewer: boolean;
   canManageMembers: boolean;
   isOwner: boolean;
 }) {
@@ -299,7 +317,18 @@ function SettingsSection({
     case "menu":
       return <MenuSection />;
     case "entity-goal":
-      return <EntityGoalSection goal={entityGoal} readOnly={entityGoalReadOnly} />;
+      return (
+        <div className="flex flex-col gap-6">
+          <EntityGoalSection goal={entityGoal} readOnly={entityGoalReadOnly} />
+          <GoalMeasurementsSection
+            goals={goalSummaries}
+            defaultGoalId={entityGoal?.id ?? null}
+            userId={userId}
+            isOwner={isOwner}
+            isViewer={isViewer}
+          />
+        </div>
+      );
     case "tags":
       return <TagsSection />;
     case "aquarium":

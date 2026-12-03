@@ -6,7 +6,7 @@ import { SettingsView } from "@/components/settings/SettingsView";
 import { getT } from "@/i18n/server";
 import { apiClientForRequest, requirePrincipal } from "@/lib/auth/principal";
 import { canManageTools } from "@/lib/auth/roles";
-import type { EntityGoal } from "@/types";
+import type { EntityGoal, GoalSummary } from "@/types";
 
 export const dynamic = "force-dynamic";
 
@@ -29,10 +29,14 @@ export default async function Page({ params }: { params: Promise<{ section: stri
   if (!isDetailSection(section) || !canOpenSettingsSection(section, access)) notFound();
 
   let entityGoal: EntityGoal | null = null;
+  let goalSummaries: GoalSummary[] = [];
   if (section === "entity-goal") {
     try {
       const client = await apiClientForRequest();
       entityGoal = (await client.entityGoal()).goal;
+      // Every active goal the caller may read — the measurements picker's
+      // option list (the comms read is the only list-all-goals endpoint).
+      goalSummaries = (await client.listGoals({ status: "active" })).goals ?? [];
     } catch {
       // No registry (or it is unreachable): the section says so.
     }
@@ -43,6 +47,9 @@ export default async function Page({ params }: { params: Promise<{ section: stri
         section={section}
         entityGoal={entityGoal}
         entityGoalReadOnly={!principal.is_owner}
+        goalSummaries={goalSummaries}
+        userId={principal.user_id}
+        isViewer={principal.role === "viewer"}
         {...access}
         isOwner={principal.is_owner}
       />
