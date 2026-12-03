@@ -221,4 +221,16 @@ describe("paged timeline", () => {
     p = takeLatest(p, page([5, 6], true, [proposal(2, 5, true)]));
     expect(pagedView(p).proposals).toEqual([proposal(2, 5, true)]);
   });
+
+  it("drops a discarded older proposal and updates one that went live", () => {
+    let p = takeLatest(null, page([5, 6], true, [proposal(2, 5), proposal(3, 5)]));
+    p = takeLatest(p, {
+      ...page([7, 8], true),
+      playbook_revs: [
+        { rev: 1, active: false },
+        { rev: 3, active: true },
+      ],
+    });
+    expect(pagedView(p).proposals).toEqual([proposal(3, 5, true)]);
+  });
 });
