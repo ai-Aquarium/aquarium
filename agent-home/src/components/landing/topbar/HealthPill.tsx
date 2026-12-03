@@ -23,7 +23,6 @@ import {
   CoinsIcon,
   CpuIcon,
   HardDriveIcon,
-  PlayIcon,
   RefreshIcon,
 } from "@/components/ui/icons";
 import { usePopover } from "./usePopover";
@@ -41,7 +40,6 @@ function readings(status: Status) {
     disk: fmtPct(s?.disk_pct),
     tokens: tokensTotal !== null ? `${fmtTokens(tokensTotal)} / mo` : null,
     cost: cost ? `$${cost.toFixed(2)} / mo` : null,
-    live: s ? String((s.active_conversations ?? 0) + (s.running_cards ?? 0)) : "—",
   };
 }
 
@@ -179,7 +177,6 @@ export function HealthReadings({ status, activity }: { status: Status; activity?
             title={t("status.tokensTitle")}
           />
         ) : null}
-        <ReadingRow label="Live work" value={r.live} title={t("status.tasksTitle")} />
       </dl>
       {activity ? (
         <section aria-label="Running now" className="flex flex-col gap-1">
@@ -293,7 +290,6 @@ export function HealthPill({
               className="hidden xl:inline-flex"
             />
           ) : null}
-          <Metric icon={<PlayIcon size={14} />} label="Live" value={r.live} />
         </button>
         <span data-fit-hide="updated" className="contents">
           <Freshness status={status} />
