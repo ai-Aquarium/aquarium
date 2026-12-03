@@ -668,15 +668,31 @@ def rollup_score(children: Sequence[Tuple[float, str]]) -> float:
     the parent's score harder (weights from
     :func:`hermes_cli.goals.priority_weight`). Empty → ``0``. Clamped.
     """
-    if not children:
-        return 0.0
-    total_weight = 0
+    return rollup_score_weighted(
+        [(score, float(priority_weight(priority))) for score, priority in children]
+    )
+
+
+def rollup_score_weighted(children: Sequence[Tuple[float, float]]) -> float:
+    """Roll child scores up to a parent as a weighted mean of ``(score,
+    weight)`` pairs.
+
+    The caller picks each child's weight — a stored ``child_weights``
+    percentage from the parent's evaluation method when present, else the
+    ``priority_weight`` fallback. Non-positive weights contribute nothing;
+    the mean is normalised over the weights that remain (scale-invariant),
+    so stored pcts and raw priority weights mix safely. Empty → ``0``.
+    Clamped.
+    """
+    total_weight = 0.0
     accumulated = 0.0
-    for score, priority in children:
-        weight = priority_weight(priority)
+    for score, weight in children:
+        weight = float(weight)
+        if weight <= 0.0:
+            continue
         total_weight += weight
         accumulated += weight * clamp_score(score)
-    if total_weight <= 0:
+    if total_weight <= 0.0:
         return 0.0
     return clamp_score(accumulated / total_weight)
 
@@ -2725,14 +2741,26 @@ class GtsCentre:
         )
         if children:
             # Roll up only the measurable children (those with a real score).
-            child_scores: List[Tuple[float, str]] = []
+            # The parent's stored ``child_weights`` pct wins when present;
+            # an unlisted child falls back to its priority weight.
+            method = await self._method_json(conn, "goal", goal_id)
+            stored_weights = _method_child_weights(method)
+            weighted_children: List[Tuple[float, float]] = []
             for child in children:
                 child_score = await self._recompute_goal_score(
                     principal, child.id, conn
                 )
-                if child_score is not None:
-                    child_scores.append((child_score, child.priority))
-            score = rollup_score(child_scores) if child_scores else None
+                if child_score is None:
+                    continue
+                weight = stored_weights.get(
+                    child.id, priority_weight(child.priority)
+                )
+                weighted_children.append((child_score, weight))
+            score = (
+                rollup_score_weighted(weighted_children)
+                if weighted_children
+                else None
+            )
         else:
             method = await self._method_json(conn, "goal", goal_id)
             if not method_is_measurable(method):
@@ -3040,6 +3068,24 @@ def _method_weights(method: Mapping[str, object]) -> Dict[str, float]:
     return resolved
 
 
+def _method_child_weights(method: Mapping[str, object]) -> Dict[str, float]:
+    """The parent's stored ``child_weights`` map (``child_goal_id → pct``).
+
+    How a parent weights its children lives on its own evaluation method —
+    the same user-owned, agent-locked, audited home as the metric ``weights``
+    rubric. An unknown/non-numeric value is dropped.
+    """
+    weights = method.get("child_weights")
+    if not isinstance(weights, Mapping):
+        return {}
+    resolved: Dict[str, float] = {}
+    for child_id, value in weights.items():
+        number = _as_float(value)
+        if number is not None:
+            resolved[str(child_id)] = number
+    return resolved
+
+
 def _method_state_scores(method: Mapping[str, object]) -> Dict[str, float]:
     scores = method.get("state_scores")
     if not isinstance(scores, Mapping):
@@ -3109,6 +3155,7 @@ __all__ = [
     "parse_observation",
     "render_gts_block",
     "rollup_score",
+    "rollup_score_weighted",
     "score_from_metrics",
     "score_from_progress",
     "validate_evaluation_method",

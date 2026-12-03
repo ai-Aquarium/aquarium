@@ -303,6 +303,54 @@ async def test_score_is_computed_clamped_and_rolls_up(postgres_dsn: str) -> None
 
 
 @pytest.mark.asyncio
+async def test_stored_child_weights_override_the_priority_rollup(
+    postgres_dsn: str,
+) -> None:
+    """The parent's ``child_weights`` (stored on its evaluation method) beat
+    the ``priority_weight`` rollup default; unlisted children still fall back
+    to their priority weight — the two mix in one normalised mean."""
+    centre = await _fresh_centre(postgres_dsn)
+    alice = _principal("alice")
+
+    top = await centre.create_goal(alice, "OKR", actor="user")
+    hi = await centre.create_goal(
+        alice, "Critical child", actor="agent", parent_goal_id=top.id,
+        priority="critical",
+    )
+    lo = await centre.create_goal(
+        alice, "Low child", actor="agent", parent_goal_id=top.id, priority="low"
+    )
+    await centre.goals.add_metric(alice, hi.id, GoalMetric("m", target=10, current=10))
+    await centre.goals.add_metric(alice, lo.id, GoalMetric("m", target=10, current=0))
+
+    # No method → priority rollup: (8*100 + 1*0)/9 ≈ 88.9.
+    assert await centre.recompute_goal_score(alice, top.id) == pytest.approx(
+        800.0 / 9.0
+    )
+
+    # Stored child_weights on the parent's method win: (10*100 + 90*0)/100.
+    await centre.set_evaluation_method(
+        alice, "goal", top.id,
+        {"child_weights": {hi.id: 10.0, lo.id: 90.0}},
+        actor="user",
+    )
+    assert await centre.recompute_goal_score(alice, top.id) == pytest.approx(10.0)
+
+    # A child absent from child_weights falls back to its priority weight —
+    # (10*100 + 90*0 + 2*100)/102 ≈ 11.8; stored pcts and raw weights mix.
+    mid = await centre.create_goal(
+        alice, "Medium child", actor="agent", parent_goal_id=top.id,
+        priority="medium",
+    )
+    await centre.goals.add_metric(
+        alice, mid.id, GoalMetric("m", target=10, current=10)
+    )
+    assert await centre.recompute_goal_score(alice, top.id) == pytest.approx(
+        1200.0 / 102.0
+    )
+
+
+@pytest.mark.asyncio
 async def test_observe_measure_model_scoring_rollup_and_authority(
     postgres_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

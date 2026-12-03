@@ -467,6 +467,7 @@ from hermes_cli.fleet_api import router as _fleet_router  # noqa: E402
 from hermes_cli.security_basics_api import router as _security_basics_router  # noqa: E402
 from hermes_cli.goals_api import router as _goals_router  # noqa: E402
 from hermes_cli.goals_atlas_api import router as _goals_atlas_router  # noqa: E402
+from hermes_cli.goal_measurements_api import router as _goal_measurements_router  # noqa: E402
 from hermes_cli.projects_api import router as _projects_router  # noqa: E402
 from hermes_cli.refs_api import router as _refs_router  # noqa: E402
 from hermes_cli.projects_categories_api import router as _projects_categories_router  # noqa: E402
@@ -521,6 +522,7 @@ app.include_router(_fleet_router)
 app.include_router(_security_basics_router)
 app.include_router(_goals_router)
 app.include_router(_goals_atlas_router)
+app.include_router(_goal_measurements_router)
 app.include_router(_projects_router)
 app.include_router(_refs_router)
 app.include_router(_projects_categories_router)
