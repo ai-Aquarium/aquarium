@@ -2,6 +2,8 @@
 
 import { createContext, useContext, useState, type ReactNode } from "react";
 
+import Link from "next/link";
+
 import { AdvancedSwitch, useAdvanced } from "@/components/system/Advanced";
 import { useT } from "@/i18n/client";
 
@@ -210,7 +212,16 @@ function GoalCard({
             grants={goal.grants}
           />
         </div>
-        <ScoreBadge score={goal.score} />
+        <div className="flex items-center gap-3">
+          <Link
+            href={`/goals/${encodeURIComponent(goal.id)}/atlas`}
+            data-appmcp-hint={`Open the Goal atlas for ${goal.title}: its metrics, correlated work and pending suggestions`}
+            className="inline-flex min-h-11 items-center text-sm font-medium text-[var(--color-accent)] hover:underline"
+          >
+            {t("graph.atlas")}
+          </Link>
+          <ScoreBadge score={goal.score} />
+        </div>
       </div>
 
       {advanced ? (
