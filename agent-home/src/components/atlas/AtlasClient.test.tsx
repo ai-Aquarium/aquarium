@@ -240,15 +240,16 @@ describe("AtlasClient", () => {
     expect(replaceMock).toHaveBeenCalledWith("/goals/sib/atlas");
   });
 
-  it("filter math: unchecking a kind drops it to a placeholder and updates the count", async () => {
+  it("filter math: unchecking a kind hides its nodes and updates the count", async () => {
     render(<AtlasClient payload={payload()} />);
     // 4 p/s/d edges, locked off by default → showing 3 of 4 · 1 filtered.
     expect(screen.getByText("showing 3 of 4 · 1 filtered")).toBeTruthy();
-    // Placeholder nodes keep their slot on the React Flow canvas.
-    expect(await screen.findByText("legacy-csv — filtered out")).toBeTruthy();
+    // Filtered-out rows draw nothing — no ghost placeholder on canvas.
+    expect(screen.queryByText(/filtered out/)).toBeNull();
+    expect(screen.queryByText("legacy-csv")).toBeNull();
     fireEvent.click(screen.getByRole("checkbox", { name: /projects/ }));
     expect(screen.getByText("showing 1 of 4 · 3 filtered")).toBeTruthy();
-    expect(await screen.findByText("supplier-negotiation — filtered out")).toBeTruthy();
+    expect(screen.queryByText("supplier-negotiation")).toBeNull();
     // And locked back on reveals the locked node.
     fireEvent.click(screen.getByRole("checkbox", { name: /locked/ }));
     fireEvent.click(screen.getByRole("checkbox", { name: /projects/ }));

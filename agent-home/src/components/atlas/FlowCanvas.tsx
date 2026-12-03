@@ -333,18 +333,15 @@ function SuggestedNode({ data }: NodeProps<AtlasRFNode>) {
   );
 }
 
-/** `placeholderNode` — a filtered-out row that keeps its slot on the canvas. */
+/** `placeholderNode` — a column-overflow `+N more` node (MAX_COLUMN_NODES cap). */
 function PlaceholderNode({ data }: NodeProps<AtlasRFNode>) {
-  const t = useT("goalAtlas");
   return (
     <div
       data-component="AtlasFilteredNode"
       className="flex items-center rounded-[var(--radius-lg)] border border-dashed border-[var(--color-border)] px-2.5 py-2 text-xs text-[var(--color-muted)]"
     >
       <Handles dir={data.dir} />
-      <span className="min-w-0 truncate [overflow-wrap:anywhere]">
-        {t("panel.filteredOut", { ref: data.label })}
-      </span>
+      <span className="min-w-0 truncate [overflow-wrap:anywhere]">{data.label}</span>
     </div>
   );
 }
