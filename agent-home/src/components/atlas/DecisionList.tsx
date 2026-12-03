@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import { ActionButton } from "@/components/ui/ActionButton";
@@ -161,10 +162,14 @@ export function DecisionList({
 }) {
   const t = useT("goalAtlas");
   const { ask, askText, dialog } = useConfirm();
+  const router = useRouter();
   // Sids whose decision landed — removed optimistically; a refetch rebuilds.
   const [decided, setDecided] = useState<ReadonlySet<string>>(new Set());
   const [busySid, setBusySid] = useState<string | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  // "Evaluate now" — spawns the suggestion pass, polls it, then refreshes.
+  const [passBusy, setPassBusy] = useState(false);
+  const [passMsg, setPassMsg] = useState<string | null>(null);
 
   const visible = suggestions.filter((s) => !decided.has(s.sid));
 
@@ -193,6 +198,55 @@ export function DecisionList({
       }));
     } finally {
       setBusySid(null);
+    }
+  }
+
+  async function evaluateNow(): Promise<void> {
+    setPassBusy(true);
+    setPassMsg(null);
+    try {
+      const res = await fetch("/api/goals/atlas/suggest-run", {
+        method: "POST",
+      });
+      if (!res.ok) {
+        const body: { detail?: unknown } = await res.json().catch(() => ({}));
+        throw new Error(
+          typeof body?.detail === "string" ? body.detail : `HTTP ${res.status}`,
+        );
+      }
+      const deadline = Date.now() + 10 * 60 * 1000;
+      for (;;) {
+        await new Promise((r) => setTimeout(r, 2500));
+        const sres = await fetch("/api/goals/atlas/suggest-run/status");
+        if (!sres.ok) throw new Error(`HTTP ${sres.status}`);
+        const st: { running: boolean; exit_code: number | null } =
+          await sres.json();
+        if (!st.running) {
+          if (st.exit_code === 0) {
+            setPassMsg(t("decisions.evalDone"));
+            router.refresh();
+          } else {
+            setPassMsg(
+              t("decisions.evalFailed", {
+                code: String(st.exit_code ?? "?"),
+              }),
+            );
+          }
+          break;
+        }
+        if (Date.now() > deadline) {
+          setPassMsg(t("decisions.evalTimeout"));
+          break;
+        }
+      }
+    } catch (err) {
+      setPassMsg(
+        t("decisions.evalError", {
+          detail: err instanceof Error ? err.message : String(err),
+        }),
+      );
+    } finally {
+      setPassBusy(false);
     }
   }
 
@@ -241,9 +295,24 @@ export function DecisionList({
       aria-label={t("decisions.title")}
       className="flex flex-col gap-2 rounded-[var(--radius-xl)] border border-[var(--color-border)] bg-[var(--color-surface)] p-3 sm:p-4"
     >
-      <h2 className="text-xs font-semibold uppercase tracking-wide text-[var(--color-muted)]">
-        {t("decisions.title")}
-      </h2>
+      <div className="flex items-center gap-2">
+        <h2 className="text-xs font-semibold uppercase tracking-wide text-[var(--color-muted)]">
+          {t("decisions.title")}
+        </h2>
+        <span className="flex-1" />
+        <ActionButton
+          busy={passBusy}
+          title={t("decisions.evalNowHint")}
+          data-appmcp-hint="Run the goal suggestion pass now — the same pass the nightly timer runs — then refresh this list"
+          onAction={evaluateNow}
+          className="inline-flex min-h-7 items-center rounded-[var(--radius-md)] border border-[var(--color-border)] px-2 text-[11px] font-semibold text-[var(--color-accent)] disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          {passBusy ? t("decisions.evalRunning") : t("decisions.evalNow")}
+        </ActionButton>
+      </div>
+      {passMsg ? (
+        <p className="text-xs text-[var(--color-muted)]">{passMsg}</p>
+      ) : null}
       {visible.length === 0 ? (
         <p className="rounded-[var(--radius-lg)] border border-dashed border-[var(--color-border)] p-4 text-sm text-[var(--color-muted)]">
           {t("decisions.empty")}

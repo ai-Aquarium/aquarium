@@ -3079,6 +3079,7 @@ _ACTION_LOG_FILES: Dict[str, str] = {
     "skills-uninstall": "action-skills-uninstall.log",
     "skills-update": "action-skills-update.log",
     "curator-run": "action-curator-run.log",
+    "goal-suggest": "action-goal-suggest.log",
     "prompt-size": "action-prompt-size.log",
     "dump": "action-dump.log",
     "config-migrate": "action-config-migrate.log",

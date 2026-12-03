@@ -636,4 +636,26 @@ async def restore_goal_atlas_version(
         await conn.close()
 
 
+@router.post("/atlas/suggest-run")
+async def run_suggestion_pass_now(request: Request) -> Dict[str, Any]:
+    """Spawn ``hermes goal suggest`` in the background — a §8.1 human act.
+
+    The pass refreshes marked correlations and runs every suggestion
+    generator over the active goals (the same work the weekly review-pass
+    and the nightly ``hermes-goal-suggest`` timer perform). Tail progress
+    via ``/api/actions/goal-suggest/status``.
+    """
+    await _resolve_principal(request, allow_as=False)
+    await _require_human(request, "run the goal suggestion pass")
+    from hermes_cli.web_server import _spawn_hermes_action
+
+    try:
+        proc = _spawn_hermes_action(["goal", "suggest"], "goal-suggest")
+    except Exception as exc:  # noqa: BLE001 - spawn surface
+        raise HTTPException(
+            status_code=500, detail=f"Could not start the suggestion pass: {exc}"
+        ) from exc
+    return {"ok": True, "name": "goal-suggest", "pid": proc.pid}
+
+
 __all__ = ["router"]

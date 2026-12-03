@@ -2499,6 +2499,32 @@ export class HermesApiClient {
     );
   }
 
+  /** Spawn `hermes goal suggest` in the background — refreshes marked
+   * correlations and runs every suggestion generator over the active goals.
+   * A §8.1 human act upstream. Poll `getActionStatus("goal-suggest")`. */
+  async runGoalSuggestionPass(): Promise<{
+    ok: boolean;
+    name: string;
+    pid: number;
+  }> {
+    return this.request("/api/registry/goals/atlas/suggest-run", {
+      method: "POST",
+      json: {},
+    });
+  }
+
+  /** Liveness + log tail for a spawned background action
+   * (`curator-run`, `goal-suggest`, …). */
+  async getActionStatus(name: string): Promise<{
+    name: string;
+    running: boolean;
+    exit_code: number | null;
+    pid: number | null;
+    lines: string[];
+  }> {
+    return this.request(`/api/actions/${encodeURIComponent(name)}/status`);
+  }
+
   /** Edit the entity goal. Owner only, and effective in the next session. */
   async updateEntityGoal(payload: {
     title?: string;
