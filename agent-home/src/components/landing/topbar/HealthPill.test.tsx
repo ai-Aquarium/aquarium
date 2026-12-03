@@ -22,7 +22,8 @@ describe("HealthPill (desktop bar)", () => {
     expect(root.getAttribute("data-verdict")).toBe("ok");
     expect(screen.getByText("23%")).toBeTruthy();
     expect(screen.getByText("41%")).toBeTruthy();
-    expect(screen.getByText("4")).toBeTruthy(); // live: 2 chats + 2 cards
+    // The running strip shows live work in detail, so the bar has no "Live" count.
+    expect(screen.queryByText("Live")).toBeNull();
     // Scheduled moved to the running strip's button (scoped like the feed).
     expect(screen.queryByText("3 / 5")).toBeNull();
     expect(screen.queryByText("Scheduled")).toBeNull();
