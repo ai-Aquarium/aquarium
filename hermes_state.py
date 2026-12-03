@@ -1019,7 +1019,8 @@ def without_compaction_copies(
     for r in raw:
         if "calls" in r:
             if r["calls"] <= seen_calls:
-                while kept and id(kept[-1]) in twin_of:
+                # Only this generation's repeats; a summary already settled the rest.
+                while kept and gen and gen[-1] is kept[-1] and id(kept[-1]) in twin_of:
                     copy = kept.pop()
                     original = twin_of.pop(id(copy))
                     if adopt_copy_ids:
@@ -1039,7 +1040,11 @@ def without_compaction_copies(
                 (
                     k
                     for k in range(min(run, len(gen) // 2), 0, -1)
-                    if all(twin_of[id(kept[len(kept) - k + i])] is gen[i] for i in range(k))
+                    # gen[i] may itself repeat an earlier row; its copy points there.
+                    if all(
+                        twin_of[id(kept[len(kept) - k + i])] is twin_of.get(id(gen[i]), gen[i])
+                        for i in range(k)
+                    )
                 ),
                 0,
             )
