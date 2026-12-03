@@ -13659,6 +13659,8 @@ async def activity_running(request: Request):
         own_enrolled if interactive else await _enrolled_profiles(me)
     )
 
+    admin = _instance_admin(principal)
+
     def _theirs(rows: list) -> list:
         return [r for r in rows if r.get("owner_user_id") in others]
 
@@ -13687,6 +13689,8 @@ async def activity_running(request: Request):
             ]),
             ("projects", _projects),
             ("cron", _cron),
+            ("triage", lambda: act.triage_items(act.triage_dirs(), admin, me, whose)),
+            ("syncs", lambda: act.sync_items(admin, me, whose)),
         ):
             try:
                 items.extend(read())

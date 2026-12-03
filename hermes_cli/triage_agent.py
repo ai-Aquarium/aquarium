@@ -22,11 +22,12 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import re
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Mapping, Optional, Sequence
+from typing import Any, Callable, List, Mapping, Optional, Sequence
 
 from hermes_cli.source_registry import BOX_SCHEMA
 
@@ -427,6 +428,65 @@ def _resolve_owner(home: Path, owner_user_id: str) -> Optional[str]:
     return None
 
 
+#: Under a profile home: one "running since" marker per triage turn in
+#: flight, so the activity bar (another process) can list it.
+RUNNING_DIR = Path("triage") / "running"
+#: A marker older than this is a crashed turn's leftover.
+RUNNING_MAX_AGE_SECONDS = 6 * 3600
+
+
+def _mark_running(home: Path, kind: str, session_id: str, owner: str) -> Optional[Path]:
+    """Write the turn's marker; return its path (best-effort)."""
+    import socket
+    import tempfile
+    import time
+
+    try:
+        directory = home / RUNNING_DIR
+        directory.mkdir(parents=True, exist_ok=True)
+        path = directory / f"{re.sub(r'[^A-Za-z0-9_.-]', '_', session_id)}.json"
+        payload = {
+            "id": session_id, "name": f"{kind.capitalize()} triage",
+            "owner_user_id": owner, "started_at": time.time(),
+            "pid": os.getpid(), "host": socket.gethostname(),
+        }
+        fd, tmp = tempfile.mkstemp(dir=str(directory), suffix=".tmp", prefix=".run_")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(payload, f)
+        os.replace(tmp, path)
+        return path
+    except OSError as exc:
+        logger.debug("triage agent: no running marker: %s", exc)
+        return None
+
+
+def list_running_triage(directory: Path, *, now: Optional[float] = None) -> List[dict]:
+    """Live markers in a profile's ``RUNNING_DIR`` (a dead writer's are skipped)."""
+    import socket
+    import time
+
+    from cron.jobs import _marker_process_alive
+
+    now = time.time() if now is None else now
+    out: List[dict] = []
+    try:
+        entries = sorted(directory.glob("*.json"))
+    except OSError:
+        return []
+    for entry in entries:
+        try:
+            doc = json.loads(entry.read_text(encoding="utf-8"))
+            started = float(doc["started_at"])
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if now - started > RUNNING_MAX_AGE_SECONDS:
+            continue
+        if doc.get("host") == socket.gethostname() and not _marker_process_alive(doc.get("pid"), started):
+            continue
+        out.append(doc)
+    return out
+
+
 def run_profile_triage(
     kind: str,
     batch: Mapping[str, Any],
@@ -464,8 +524,13 @@ def run_profile_triage(
         prompt = build_triage_prompt(kind, batch, home=home, owner_user_id=owner, config=config)
         session_id = session_id_for(kind, _batch_id(kind, batch), profile)
         run = runner if runner is not None else _default_runner
-        raw = run(prompt, profile_home=home, owner_user_id=owner,
-                  session_id=session_id, config=config)
+        marker = _mark_running(home, kind, session_id, owner)
+        try:
+            raw = run(prompt, profile_home=home, owner_user_id=owner,
+                      session_id=session_id, config=config)
+        finally:
+            if marker is not None:
+                marker.unlink(missing_ok=True)
         result = parse_triage_reply(raw)
         if result is None:
             snippet = (raw or "").strip().replace("\n", " ")[:120]

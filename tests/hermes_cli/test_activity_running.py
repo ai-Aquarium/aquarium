@@ -141,11 +141,6 @@ def test_a_run_held_at_a_review_checkpoint_is_waiting(env, monkeypatch):
     assert _run_status(act.project_items(OWNER, set())) == "waiting"
 
 
-def test_a_run_with_a_card_at_work_stays_running(env):
-    _held_run(env, "running")
-    assert _run_status(act.project_items(OWNER, set())) == "running"
-
-
 def _marker(cron_dir, job_id, name):
     d = cron_dir / "running"
     d.mkdir(parents=True, exist_ok=True)
@@ -530,3 +525,116 @@ def test_a_widened_schedule_counts_only_the_picked_people(env, tmp_path):
         OWNER, set(), job_dirs=dirs, mine="leo", owners={"ada"},
     ))
     assert everyone[2] == 3 and picked[2] == 2
+
+
+# -- every running thing counts; waiting is unfinished project work ----------
+
+
+def test_a_running_card_outside_any_project_is_listed(env):
+    with kanban_db.connect_closing() as bconn:
+        card = kanban_db.create_task(bconn, title="Quick task")
+        bconn.execute("UPDATE tasks SET status = 'running' WHERE id = ?", (card,))
+        bconn.commit()
+    items = act.project_items(OWNER, set())
+    row = next(i for i in items if i["id"] == card)
+    assert (row["kind"], row["status"], row["href"]) == ("card", "running", None)
+
+
+def test_a_run_whose_card_is_at_work_is_not_counted_twice(env):
+    _held_run(env, "running")
+    items = act.project_items(OWNER, set())
+    assert [i["kind"] for i in items] == ["card"]
+    assert items[0]["status"] == "running"
+
+
+def test_a_run_between_cards_is_waiting(env):
+    _held_run(env, "done")
+    assert _run_status(act.project_items(OWNER, set())) == "waiting"
+
+
+def test_a_run_with_a_card_about_to_start_is_running(env):
+    _held_run(env, "ready")
+    assert _run_status(act.project_items(OWNER, set())) == "running"
+
+
+def test_a_held_project_card_outside_a_run_is_waiting(env):
+    project = _create(env)
+    _activate(env, project)
+    with kanban_db.connect_closing() as bconn:
+        card = kanban_db.create_task(bconn, title="Sign the contract", project_id=project["id"])
+        bconn.execute("UPDATE tasks SET status = 'blocked' WHERE id = ?", (card,))
+        bconn.commit()
+    items = act.project_items(OWNER, set())
+    assert [(i["id"], i["status"]) for i in items] == [(card, "waiting")]
+    assert act.project_items(STRANGER, set()) == []
+
+
+def test_a_held_card_of_an_open_run_is_counted_by_the_run(env):
+    _held_run(env, "blocked", "needs_input")
+    items = act.project_items(OWNER, set())
+    assert [(i["kind"], i["status"]) for i in items] == [("project_run", "waiting")]
+
+
+def test_triage_turns_are_their_owner_s(tmp_path):
+    from hermes_cli import triage_agent
+
+    marker = triage_agent._mark_running(tmp_path, "email", "triage_email_1", "bob")
+    assert marker is not None and marker.exists()
+    dirs = [("default", tmp_path / triage_agent.RUNNING_DIR)]
+    assert [i["name"] for i in act.triage_items(dirs, False, "bob")] == ["Email triage"]
+    assert act.triage_items(dirs, False, "carol") == []
+    assert len(act.triage_items(dirs, True, "carol")) == 1
+    assert act.triage_items(dirs, True, "carol", whose={"carol"}) == []
+
+
+def test_a_triage_turn_clears_its_marker(tmp_path, monkeypatch):
+    from hermes_cli import profiles, triage_agent
+
+    seen = []
+
+    def runner(prompt, **kw):
+        seen.append(triage_agent.list_running_triage(tmp_path / triage_agent.RUNNING_DIR))
+        return '{"action": "ignore"}'
+
+    monkeypatch.setattr(profiles, "profile_exists", lambda name: True)
+    monkeypatch.setattr(profiles, "get_profile_dir", lambda name: tmp_path)
+    monkeypatch.setattr(triage_agent, "_resolve_owner", lambda home, owner: None)
+    monkeypatch.setattr(triage_agent, "build_triage_prompt", lambda *a, **k: "p")
+    triage_agent.run_profile_triage(
+        "email", {"id": "m1"}, profile="default", owner_user_id="bob", runner=runner,
+    )
+    assert len(seen) == 1 and len(seen[0]) == 1
+    assert triage_agent.list_running_triage(tmp_path / triage_agent.RUNNING_DIR) == []
+
+
+def test_a_dead_triage_writer_is_not_running(tmp_path):
+    from hermes_cli import triage_agent
+
+    d = tmp_path / triage_agent.RUNNING_DIR
+    d.mkdir(parents=True)
+    (d / "x.json").write_text(json.dumps({
+        "id": "x", "started_at": time.time(), "pid": 999_999_999,
+        "host": socket.gethostname(),
+    }))
+    assert triage_agent.list_running_triage(d) == []
+
+
+def test_folder_syncs_list_while_they_run(monkeypatch):
+    import asyncio
+
+    from hermes_cli import folder_links
+
+    link = folder_links.FolderLink(
+        id="l1", owner_user_id="bob", source_kind="box", source_id="/x", label="Tenders",
+        project_id=None,
+    )
+    during = []
+
+    async def fake(rag, principal, link, *, limit):
+        during.append(act.sync_items(False, "bob"))
+        return {}
+
+    monkeypatch.setattr(folder_links, "_sync_link", fake)
+    asyncio.run(folder_links.sync_link(None, None, link))
+    assert [i["name"] for i in during[0]] == ["Sync · Tenders"]
+    assert act.sync_items(False, "carol") == [] and act.sync_items(True, "bob") == []

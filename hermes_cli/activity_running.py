@@ -1,16 +1,22 @@
 """What is running right now — the feed behind agent-home's activity bar.
 
 ``GET /api/activity/running`` (wired in ``web_server``) returns one compact
-row per live item: agent-home chat turns, project runs, running kanban cards
-and cron jobs. Each source is read by *status* (never by walking every
-project) and scoped exactly like the page the row links to:
+row per live item: agent-home chat turns, project runs, kanban cards (in a
+project or not), cron jobs, triage turns and folder syncs. ``running`` is
+anything working right now; ``waiting`` is unfinished project work that
+continues later (a run with nothing at work, a card blocked or in review).
+A run whose card is listed as running is not listed again. Each source is
+read by *status* (never by walking every project) and scoped exactly like
+the page the row links to:
 
 * chats — the caller's chat scope (``_chat_scope_for``: the owner sees all,
   everyone else only the conversations they own);
 * project runs and cards — ``projects_api._can_read`` on the project, and the
   board's principal card filter (a private card is its owner's alone);
 * cron jobs — owner/admin see every job; anyone else only a job driving a
-  project they can read.
+  project they can read;
+* cards outside any project — the board's principal card filter;
+* triage turns and folder syncs — their owner, and the owner/admin.
 
 ``GET /api/activity/scheduled`` counts what waits on time with the same
 helpers (``scheduled_summary``).
@@ -131,8 +137,15 @@ def chat_items(
 # ---------------------------------------------------------------------------
 
 
-def _running_cards(principal) -> list[dict]:
-    """Running project cards on every board, principal-filtered like
+#: Card statuses that mean the card is about to run (the dispatcher or the
+#: specifier picks it up next), so its run is still at work.
+_STARTING = ("running", "ready", "triage")
+#: Project card statuses that continue later, on someone's say-so.
+_HELD = ("blocked", "review")
+
+
+def _board_cards(principal, statuses: tuple[str, ...], project_only: bool) -> list[dict]:
+    """Cards in ``statuses`` on every board, principal-filtered like
     ``kanban_db.list_tasks`` (one indexed status query per board)."""
     from hermes_cli import kanban_db
 
@@ -141,14 +154,17 @@ def _running_cards(principal) -> list[dict]:
     except Exception:
         logger.debug("activity: board discovery failed", exc_info=True)
         boards = [kanban_db.DEFAULT_BOARD]
+    marks = ",".join("?" for _ in statuses)
     sql = (
-        "SELECT t.id, t.title, t.project_id, t.assignee, "
+        "SELECT t.id, t.title, t.project_id, t.assignee, t.status, t.owner_user_id, "
         "COALESCE((SELECT MAX(r.started_at) FROM task_runs r "
         "          WHERE r.task_id = t.id AND r.status = 'running'), "
         "         t.started_at, t.created_at) AS started_at "
-        "FROM tasks t WHERE t.status = 'running' AND t.project_id IS NOT NULL"
+        f"FROM tasks t WHERE t.status IN ({marks})"
     )
-    params: list[Any] = []
+    params: list[Any] = list(statuses)
+    if project_only:
+        sql += " AND t.project_id IS NOT NULL"
     if principal is not None and not getattr(principal, "is_owner", False):
         sql += " AND (t.visibility = 'shared' OR t.visibility = ?)"
         params.append(principal.private_visibility)
@@ -166,38 +182,53 @@ def _running_cards(principal) -> list[dict]:
     return out
 
 
-def _run_status(pconn, project, run: dict) -> str:
-    """``waiting`` for a ``running`` run that nothing is working on and that
-    is held on a person: a card blocked on them, or a checkpoint awaiting
-    their review. The row itself stays ``running`` while it is held, so the
-    bar would otherwise count it as live work forever."""
-    if run["status"] != "running":
-        return run["status"]
+def _running_cards(principal) -> list[dict]:
+    """Running cards on every board, in a project or not."""
+    return _board_cards(principal, ("running",), project_only=False)
+
+
+def _run_state(pconn, project, run: dict) -> tuple[str, set[str], set[str]]:
+    """``(status, running card ids, all card ids)`` of an open run.
+
+    ``running`` while a card of the run is at work, or — unless the run is
+    held on a person (a blocked card, a review checkpoint) — about to start,
+    or before it has cards (being planned). Otherwise it is unfinished with
+    nothing at work: ``waiting`` to continue later."""
     from hermes_cli import kanban_db, projects_run
 
+    if run["status"] != "running":
+        return run["status"], set(), set()
     try:
         with kanban_db.connect_closing(board=project.board_slug or None) as bconn:
             cards = projects_run.run_cards_brief(pconn, bconn, run)
-            if not cards or any(c["status"] in ("running", "ready") for c in cards):
-                return "running"
-            if projects_run.run_human_waits(bconn, [c["task_id"] for c in cards]):
-                return "waiting"
-            if projects_run.checkpoint_wait_info(pconn, project, run, cards):
-                return "waiting"
+            ids = {c["task_id"] for c in cards}
+            at_work = {c["task_id"] for c in cards if c["status"] == "running"}
+            if at_work:
+                return "running", at_work, ids
+            if cards and (
+                projects_run.run_human_waits(bconn, list(ids))
+                or projects_run.checkpoint_wait_info(pconn, project, run, cards)
+            ):
+                return "waiting", at_work, ids
     except Exception:
         logger.debug("activity: run %s hold check failed", run.get("id"), exc_info=True)
-    return "running"
+        return "running", set(), set()
+    if not cards or any(c["status"] in _STARTING for c in cards):
+        return "running", at_work, ids
+    return "waiting", at_work, ids
 
 
 def project_items(principal, enrolled: Iterable[str]) -> list[dict]:
-    """Running/waiting project runs and running cards in projects the
-    caller can read. Only projects that actually have live work are loaded
-    and permission-checked."""
+    """Project runs, running cards (a card outside any project too) and held
+    project cards the caller can read. Only projects that actually have live
+    work are loaded and permission-checked."""
     from hermes_cli import kanban_db, projects_db
     from hermes_cli.projects_api import _can_read, _member_role_sync
 
     enrolled_set = set(enrolled)
     cards = _running_cards(principal)
+    held = _board_cards(principal, _HELD, project_only=True)
+    out: list[dict] = []
     with projects_db.connect_closing() as conn:
         runs = [
             dict(r)
@@ -207,7 +238,10 @@ def project_items(principal, enrolled: Iterable[str]) -> list[dict]:
                 f"ORDER BY started_at DESC LIMIT {_PER_SOURCE_LIMIT}"
             ).fetchall()
         ]
-        wanted = {r["project_id"] for r in runs} | {c["project_id"] for c in cards}
+        wanted = (
+            {r["project_id"] for r in runs}
+            | {c["project_id"] for c in cards + held if c["project_id"]}
+        )
         readable: dict[str, Any] = {}
         for pid in wanted:
             project = projects_db.get_project(conn, pid)
@@ -218,29 +252,53 @@ def project_items(principal, enrolled: Iterable[str]) -> list[dict]:
             if _can_read(project, role, principal, enrolled_set, profiles):
                 readable[project.id] = project
 
-        out: list[dict] = []
+        def _own_board(card: dict):
+            """The card's readable project, when the card is on its board."""
+            project = readable.get(card["project_id"])
+            # A card counts only on its project's own board.
+            if project is None or (project.board_slug or kanban_db.DEFAULT_BOARD) != card["board"]:
+                return None
+            return project
+
+        listed = [c for c in cards if not c["project_id"] or _own_board(c) is not None]
+        listed_ids = {c["id"] for c in listed}
+        in_runs: set[str] = set()
         for run in runs:
             project = readable.get(run["project_id"])
             if project is None:
+                continue
+            status, at_work, ids = _run_state(conn, project, run)
+            in_runs |= ids
+            # Its working card is listed; the run is not counted twice.
+            if at_work & listed_ids:
                 continue
             out.append(
                 _item(
                     "project_run", run["id"], f"{project.name} · run {run['run_no']}",
                     run["started_at"], _project_href(project.slug, "runs", run["run_no"]),
-                    run.get("profile"), _run_status(conn, project, run),
-                    project.owner_user_id,
+                    run.get("profile"), status, project.owner_user_id,
                 )
             )
-    for card in cards:
-        project = readable.get(card["project_id"])
-        # A card counts only on its project's own board.
-        if project is None or (project.board_slug or kanban_db.DEFAULT_BOARD) != card["board"]:
+    for card in listed:
+        project = _own_board(card) if card["project_id"] else None
+        out.append(
+            _item(
+                "card", card["id"], card["title"], card["started_at"],
+                _project_href(project.slug, "cards", card["id"]) if project else None,
+                card.get("assignee"), "running",
+                project.owner_user_id if project else card.get("owner_user_id"),
+            )
+        )
+    for card in held:
+        project = _own_board(card)
+        # A held card of an open run is counted by that run.
+        if project is None or card["id"] in in_runs:
             continue
         out.append(
             _item(
                 "card", card["id"], card["title"], card["started_at"],
                 _project_href(project.slug, "cards", card["id"]),
-                card.get("assignee"), "running", project.owner_user_id,
+                card.get("assignee"), "waiting", project.owner_user_id,
             )
         )
     return out
@@ -345,6 +403,81 @@ def cron_items(
                 "cron", f"{profile}:{job['job_id']}", job["name"], job["started_at"],
                 _project_href(project.slug) if project is not None else None,
                 profile, "running", owner,
+            )
+        )
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Triage turns and folder syncs
+# ---------------------------------------------------------------------------
+
+
+def _visible_to(owner: Optional[str], admin: bool, mine: Optional[str], whose: Optional[set]) -> bool:
+    """A person's own row; every row for the owner/admin (narrowed to the
+    picked people when ``whose`` is set)."""
+    if mine is not None and owner == mine:
+        return True
+    return admin and (whose is None or owner in whose)
+
+
+def triage_dirs() -> list[tuple[str, Path]]:
+    """``(profile, triage running dir)`` for every profile with one."""
+    from hermes_cli import profiles as profiles_mod
+    from hermes_cli.triage_agent import RUNNING_DIR
+
+    out: list[tuple[str, Path]] = []
+    try:
+        default = profiles_mod.get_profile_dir("default") / RUNNING_DIR
+        if default.is_dir():
+            out.append(("default", default))
+        root = profiles_mod._get_profiles_root()
+        if root.is_dir():
+            for child in sorted(root.iterdir()):
+                if (child / RUNNING_DIR).is_dir():
+                    out.append((child.name, child / RUNNING_DIR))
+    except Exception:
+        logger.debug("activity: triage dir scan failed", exc_info=True)
+    return out
+
+
+def triage_items(
+    dirs: Iterable[tuple[str, Path]],
+    admin: bool,
+    mine: Optional[str],
+    whose: Optional[set] = None,
+) -> list[dict]:
+    """Triage turns (email, WhatsApp, calendar, …) running right now."""
+    from hermes_cli.triage_agent import list_running_triage
+
+    out: list[dict] = []
+    for profile, directory in dirs:
+        for turn in list_running_triage(directory):
+            owner = turn.get("owner_user_id")
+            if not _visible_to(owner, admin, mine, whose):
+                continue
+            out.append(
+                _item(
+                    "triage", f"{profile}:{turn['id']}", turn.get("name") or "Triage",
+                    turn.get("started_at"), None, profile, "running", owner,
+                )
+            )
+    return out
+
+
+def sync_items(admin: bool, mine: Optional[str], whose: Optional[set] = None) -> list[dict]:
+    """Folder-link syncs (FG-40) running in this process right now."""
+    from hermes_cli.folder_links import active_syncs
+
+    out: list[dict] = []
+    for sync in active_syncs():
+        owner = sync.get("owner_user_id")
+        if not _visible_to(owner, admin, mine, whose):
+            continue
+        out.append(
+            _item(
+                "sync", sync["id"], f"Sync · {sync.get('label') or 'folder'}",
+                sync.get("started_at"), "/memory", None, "running", owner,
             )
         )
     return out
