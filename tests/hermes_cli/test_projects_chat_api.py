@@ -980,3 +980,54 @@ def test_original_chat_link_follows_the_chat_after_it_compacted(env, project):
         db.close()
     (note,) = _timeline(env, project["slug"])["messages"]
     assert note["seed"]["origin"]["url"] == "/chat?session=s-private-2&profile=default"
+
+
+def test_turns_archived_by_compaction_stay_on_the_timeline_once(env, project):
+    from agent.context_compressor import SUMMARY_PREFIX
+
+    slug = project["slug"]
+    sid = _session(env, "research", "s-long")
+    _turn(env, slug, "research", sid, "A", "a")
+    _turn(env, slug, "research", sid, "B", "b")
+    db = env[1]["db"]("research")
+    try:
+        tail = [
+            {"role": m["role"], "content": m["content"], "timestamp": m["timestamp"]}
+            for m in db.get_messages(sid)[-2:]
+        ]
+        db.archive_and_compact(sid, [{"role": "user", "content": f"{SUMMARY_PREFIX}\nA, a"}, *tail])
+    finally:
+        db.close()
+    _turn(env, slug, "research", sid, "C", "c")
+    _turn(env, slug, "research", sid, "D", "d")
+    db = env[1]["db"]("research")
+    try:
+        undone = db.get_messages(sid)[-2]["id"]
+        db.rewind_to_message(sid, undone)
+    finally:
+        db.close()
+    tl = _timeline(env, slug)
+    assert [m["content"] for m in tl["messages"]] == ["A", "a", "B", "b", "C", "c"]
+    assert not tl["truncated"]
+
+
+def test_timeline_pages_back_from_the_newest_turns(env, project):
+    slug = project["slug"]
+    sid = _session(env, "research", "s-pages")
+    for i in range(5):
+        _turn(env, slug, "research", sid, f"Q{i}", f"A{i}")
+    seen: list[str] = []
+    before = None
+    while True:
+        q = f"?limit=4&before={before}" if before is not None else "?limit=4"
+        resp = env[0].get(f"/api/registry/projects/{slug}/chat/timeline{q}")
+        assert resp.status_code == 200, resp.text
+        page = resp.json()
+        assert len(page["messages"]) <= 4
+        seen = [m["content"] for m in page["messages"]] + seen
+        if not page["truncated"]:
+            break
+        before = page["messages"][0]["timestamp"]
+    assert seen == [s for i in range(5) for s in (f"Q{i}", f"A{i}")]
+    bad = env[0].get(f"/api/registry/projects/{slug}/chat/timeline?before=x")
+    assert bad.status_code == 400

@@ -3,7 +3,7 @@
 import { MediaProjectContext } from "@/components/chat/MediaProject";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
-import { ChatConversationView } from "@/components/chat/ChatConversationView";
+import { ChatConversationView, type OlderHistory } from "@/components/chat/ChatConversationView";
 import { ComposerPrefillContext, useComposerPrefill } from "@/components/chat/composerPrefill";
 import type { ComposerDraft } from "@/components/chat/Composer";
 import { useChatConversation } from "@/components/chat/useChatConversation";
@@ -14,7 +14,12 @@ import {
   pickerProfiles,
   placeProposals,
   sessionFor,
+  oldestStamp,
+  pagedView,
+  prependOlder,
+  takeLatest,
   timelineMessages,
+  type PagedTimeline,
 } from "@/components/projects/chat/projectTimeline";
 import { useProjectAction } from "@/components/projects/useProjectAction";
 import { planDiff } from "@/components/projects/changes/planDiff";
@@ -103,7 +108,10 @@ export function ProjectChatPanel({
 }) {
   const t = useT("projects");
   const [profile, setProfile] = useState(chat?.profile ?? "default");
-  const [timeline, setTimeline] = useState(chat?.timeline ?? null);
+  const [paged, setPaged] = useState<PagedTimeline | null>(() =>
+    chat?.timeline ? takeLatest(null, chat.timeline) : null,
+  );
+  const timeline = useMemo(() => (paged ? pagedView(paged) : null), [paged]);
   const [busy, setBusy] = useState(false);
   const [askAgent, setAskAgent] = useState(true);
   // A page refresh (a plan saved, discarded or made active) brings a new
@@ -111,7 +119,8 @@ export function ProjectChatPanel({
   const [seenTimeline, setSeenTimeline] = useState(chat?.timeline);
   if (chat?.timeline !== seenTimeline) {
     setSeenTimeline(chat?.timeline);
-    if (chat?.timeline) setTimeline(chat.timeline);
+    const next = chat?.timeline;
+    if (next) setPaged((prev) => takeLatest(prev, next));
   }
   // What reaches the composer: a tab's "Discuss in chat" text, or the unsent
   // text carried over when the picker swaps the answering profile's pane.
@@ -148,11 +157,58 @@ export function ProjectChatPanel({
       if (!res.ok) return;
       const next = (await res.json()) as ProjectChatTimeline;
       // An unchanged poll keeps the same object: nothing re-renders.
-      setTimeline((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
+      setPaged((prev) =>
+        prev && JSON.stringify(prev.live) === JSON.stringify(next) ? prev : takeLatest(prev, next),
+      );
     } catch {
       // Keep the timeline on screen; the next turn re-reads it.
     }
   }, [slug]);
+
+  // Scrolling back: one older page at a time, only as the top comes near.
+  const pagedRef = useRef(paged);
+  pagedRef.current = paged;
+  const loadingOlderRef = useRef(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [olderFailed, setOlderFailed] = useState(false);
+  const loadOlder = useCallback(async () => {
+    const current = pagedRef.current;
+    const before = current ? oldestStamp(current) : null;
+    if (loadingOlderRef.current || !current || before === null || !pagedView(current).truncated) {
+      return;
+    }
+    loadingOlderRef.current = true;
+    setLoadingOlder(true);
+    try {
+      const res = await fetch(
+        `/api/projects/${encodeURIComponent(slug)}/chat/timeline?before=${before}`,
+        { cache: "no-store" },
+      );
+      if (!res.ok) throw new Error(String(res.status));
+      const page = (await res.json()) as ProjectChatTimeline;
+      setPaged((prev) => (prev ? prependOlder(prev, page) : prev));
+      setOlderFailed(false);
+    } catch {
+      setOlderFailed(true);
+    } finally {
+      loadingOlderRef.current = false;
+      setLoadingOlder(false);
+    }
+  }, [slug]);
+  const older = useMemo(
+    () => ({
+      hasMore: Boolean(timeline?.truncated),
+      loading: loadingOlder,
+      failed: olderFailed,
+      onLoad: () => void loadOlder(),
+      labels: {
+        load: t("dock.chat.loadEarlier"),
+        loading: t("dock.chat.loadingEarlier"),
+        failed: t("dock.chat.loadEarlierFailed"),
+      },
+    }),
+    [timeline?.truncated, loadingOlder, olderFailed, loadOlder, t],
+  );
 
   // Live: other members' turns arrive while the chat is on screen and idle.
   const polling = Boolean(chat?.timeline) && !hidden && !busy;
@@ -196,6 +252,7 @@ export function ProjectChatPanel({
               slug={slug}
               profile={profile}
               timeline={timeline}
+              older={older}
               storageEnabled={chat.storageEnabled}
               hidden={hidden}
               onMessageCount={onMessageCount}
@@ -267,6 +324,7 @@ function ProjectChatPane({
   slug,
   profile,
   timeline,
+  older,
   storageEnabled,
   hidden,
   onMessageCount,
@@ -286,6 +344,7 @@ function ProjectChatPane({
   slug: string;
   profile: string;
   timeline: ProjectChatTimeline;
+  older: OlderHistory;
   storageEnabled: boolean;
   hidden: boolean;
   onMessageCount: (count: number) => void;
@@ -425,7 +484,6 @@ function ProjectChatPane({
     const who = labelled(m);
     const before: ReactNode[] = [];
     if (i === 0) {
-      if (timeline.truncated) before.push(<Note key="older">{t("dock.chat.olderHidden")}</Note>);
       for (const p of cards.get(-1) ?? []) {
         before.push(
           <ProposedPlaybookCard key={`p${p.rev}`} slug={slug} proposal={p} playbook={playbook} />,
@@ -520,6 +578,7 @@ function ProjectChatPane({
         composerDraft={composerDraft}
         onComposerTextChange={onComposerText}
         renderAround={renderAround}
+        older={older}
         isFromOther={(m) => m.role === "user" && !mine(m)}
         emptyState={
           <div className="space-y-3">

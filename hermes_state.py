@@ -4429,28 +4429,40 @@ class SessionDB:
         visible_only: bool = False,
         limit: Optional[int] = None,
         before: Optional[int] = None,
+        include_compacted: bool = False,
+        tool_containing: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Load a page of active messages, newest-first paging, ascending output.
 
         ``visible_only`` keeps only user/assistant rows, drops assistant
         rows with blank content AND blank reasoning (tool-call-only steps)
-        and projects each row to ``id, role, content, timestamp, reasoning``.
+        and projects each row to ``id, role, content, timestamp, reasoning``;
+        ``tool_containing`` also keeps tool rows whose content contains it.
+        ``include_compacted`` adds rows archived by context compaction
+        (never rewound ones).
         ``limit`` (clamped to 1..500) returns the newest N matching rows;
         ``before`` restricts to ids strictly below it.
 
         Returns ``{"messages": [...], "has_more": bool}`` where ``has_more``
         is true when older matching rows exist before the first returned row.
         """
-        clauses = ["session_id = ?", "active = 1"]
+        clauses = [
+            "session_id = ?",
+            "(active = 1 OR compacted = 1)" if include_compacted else "active = 1",
+        ]
         params: List[Any] = [session_id]
         if visible_only:
             ws = self._SQL_WS
-            clauses.append("role IN ('user', 'assistant')")
-            clauses.append(
-                "NOT (role = 'assistant'"
+            visible = (
+                "(role IN ('user', 'assistant')"
+                " AND NOT (role = 'assistant'"
                 f" AND TRIM(COALESCE(content, ''), {ws}) = ''"
-                f" AND TRIM(COALESCE(reasoning, ''), {ws}) = '')"
+                f" AND TRIM(COALESCE(reasoning, ''), {ws}) = ''))"
             )
+            if tool_containing:
+                visible = f"({visible} OR (role = 'tool' AND instr(content, ?) > 0))"
+                params.append(tool_containing)
+            clauses.append(visible)
         if before is not None:
             clauses.append("id < ?")
             params.append(int(before))

@@ -3,9 +3,13 @@ import { describe, expect, it } from "vitest";
 import {
   isOwnTurn,
   missedCount,
+  oldestStamp,
+  pagedView,
   pickerProfiles,
   placeProposals,
+  prependOlder,
   sessionFor,
+  takeLatest,
   timelineMessages,
 } from "@/components/projects/chat/projectTimeline";
 import type { ChatMessage, ProjectChatProposal, ProjectChatTimeline } from "@/types";
@@ -153,5 +157,68 @@ describe("project chat timeline", () => {
     expect(rows[0].privateHistory).toBe(true);
     expect(isOwnTurn(rows[0], "research", "leo")).toBe(false);
     expect(missedCount(rows, "research", "leo")).toBe(1);
+  });
+});
+
+
+describe("paged timeline", () => {
+  const page = (
+    stamps: number[],
+    truncated: boolean,
+    proposals: ProjectChatProposal[] = [],
+  ): ProjectChatTimeline => ({
+    sessions: [],
+    messages: stamps.map((t) => turn("research", t % 2 ? "assistant" : "user", `m${t}`, t)),
+    truncated,
+    proposals,
+    last_profile: "research",
+  });
+  const stamps = (t: ProjectChatTimeline) => t.messages.map((m) => m.timestamp);
+  const proposal = (rev: number, created_at: number, active = false): ProjectChatProposal => ({
+    rev,
+    base_rev: rev - 1,
+    active,
+    created_at,
+    created_by: "leo",
+    note: null,
+    added: 0,
+    removed: 0,
+    changed: 0,
+    added_titles: [],
+  });
+
+  it("pages back from the oldest shown turn and stops when none remain", () => {
+    let p = takeLatest(null, page([5, 6, 7], true));
+    expect(oldestStamp(p)).toBe(5);
+    expect(pagedView(p).truncated).toBe(true);
+    p = prependOlder(p, page([3, 4], true));
+    p = prependOlder(p, page([1, 2], false));
+    expect(stamps(pagedView(p))).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    expect(pagedView(p).truncated).toBe(false);
+  });
+
+  it("keeps the turns a newer page pushed out, with no gap", () => {
+    let p = takeLatest(null, page([5, 6, 7], true, [proposal(2, 5)]));
+    p = prependOlder(p, page([3, 4], true));
+    p = takeLatest(p, page([7, 8, 9], true, [proposal(3, 8)]));
+    const view = pagedView(p);
+    expect(stamps(view)).toEqual([3, 4, 5, 6, 7, 8, 9]);
+    expect(view.truncated).toBe(true);
+    expect(view.proposals.map((x) => x.rev)).toEqual([2, 3]);
+  });
+
+  it("drops the older pages once the newest page holds everything", () => {
+    let p = takeLatest(null, page([5, 6], true));
+    p = prependOlder(p, page([3, 4], false));
+    p = takeLatest(p, page([3, 4, 5, 6, 7], false));
+    expect(stamps(pagedView(p))).toEqual([3, 4, 5, 6, 7]);
+    expect(p.older.messages).toEqual([]);
+  });
+
+  it("prefers the newest page's copy of a proposal", () => {
+    let p = takeLatest(null, page([5, 6], true, [proposal(2, 5)]));
+    p = prependOlder(p, page([3, 4], false, [proposal(2, 5)]));
+    p = takeLatest(p, page([5, 6], true, [proposal(2, 5, true)]));
+    expect(pagedView(p).proposals).toEqual([proposal(2, 5, true)]);
   });
 });

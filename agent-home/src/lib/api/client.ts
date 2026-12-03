@@ -4469,11 +4469,17 @@ export class HermesApiClient {
 
   // ── Projects redesign: project chat ──
 
+  /** The newest page of turns; `before` (a timestamp) pages back. */
   async projectChatTimeline(
     slug: string,
+    page: { before?: string | null; limit?: string | null } = {},
   ): Promise<import("@/types").ProjectChatTimeline> {
+    const q = new URLSearchParams();
+    if (page.before) q.set("before", page.before);
+    if (page.limit) q.set("limit", page.limit);
+    const qs = q.size ? `?${q}` : "";
     return this.request(
-      `/api/registry/projects/${encodeURIComponent(slug)}/chat/timeline`,
+      `/api/registry/projects/${encodeURIComponent(slug)}/chat/timeline${qs}`,
     );
   }
 
