@@ -203,8 +203,9 @@ export function suggestionColumn(
  * The v7 correlation graph: `FOCUSED GOAL → PROJECTS → SKILLS → DATA`
  * (+ PLAYBOOKS when rows exist). Every node hangs off the goal node — a
  * solid teal edge for observed rows, dashed amber for `edge_source:
- * "suggested"`, a dashed attach edge for ghost suggestion nodes, and a faint
- * edge for filtered-out placeholders so nothing vanishes silently.
+ * "suggested"`, and a dashed attach edge for ghost suggestion nodes.
+ * Filtered-out rows draw nothing: the filter hides items, it doesn't
+ * ghost them — an unchecked column renders no nodes at all.
  */
 /** correlation kind → the overlay's column (agent edges have no node —
  * they live in the rail, so a delta entry for one never lands on canvas). */
@@ -280,7 +281,6 @@ export function buildFlowElements({
   // node and label its incoming edge; unmatched ones become ghost nodes.
   const matchedSids = new Map<GoalAtlasEdge, string[]>();
   const ghostSuggestions = new Map<ResourceColumn, AtlasSuggestion[]>();
-  const filteredSuggestionLabels = new Map<ResourceColumn, string[]>();
   const allColumnEdges: { column: ResourceColumn; edge: GoalAtlasEdge }[] = [];
   for (const column of RESOURCE_COLUMNS) {
     const col = filtered[column];
@@ -298,16 +298,12 @@ export function buildFlowElements({
       matchedSids.set(matched.edge, list);
       continue;
     }
-    if (!column) continue; // structural/agent rows: tree + decision list only
-    if (suggestedOn) {
-      const list = ghostSuggestions.get(column) ?? [];
-      list.push(s);
-      ghostSuggestions.set(column, list);
-    } else {
-      const list = filteredSuggestionLabels.get(column) ?? [];
-      list.push(s.label);
-      filteredSuggestionLabels.set(column, list);
-    }
+    // Structural/agent rows (tree + decision list only) and suggestions
+    // filtered off draw nothing at all.
+    if (!column || !suggestedOn) continue;
+    const list = ghostSuggestions.get(column) ?? [];
+    list.push(s);
+    ghostSuggestions.set(column, list);
   }
 
   for (const column of RESOURCE_COLUMNS) {
@@ -392,33 +388,6 @@ export function buildFlowElements({
         variant: "removed",
       });
     }
-    for (const edge of col.filtered) {
-      const id = `ph:${column}:${edge.ref}`;
-      nodes.push({
-        id,
-        type: "placeholderNode",
-        columnIndex: COLUMN_INDEX[column],
-        column,
-        ...SIZE.placeholder,
-        data: {
-          kind: "placeholder",
-          column,
-          label: edge.ref,
-          sids: [],
-          agents: [],
-          suggested: false,
-          locked: isLockedEdge(edge),
-          newInVersion: null,
-          goTo: null,
-        },
-      });
-      flowEdges.push({
-        id: `e:${goalId}->${id}`,
-        source: goalId,
-        target: id,
-        variant: "filtered",
-      });
-    }
     for (const s of ghostSuggestions.get(column) ?? []) {
       const id = `ghost:${s.sid}`;
       nodes.push({
@@ -448,34 +417,6 @@ export function buildFlowElements({
         label: sidLabel(s.sid),
       });
     }
-    for (const [i, label] of (filteredSuggestionLabels.get(column) ?? []).entries()) {
-      const id = `phg:${column}:${i}`;
-      nodes.push({
-        id,
-        type: "placeholderNode",
-        columnIndex: COLUMN_INDEX[column],
-        column,
-        ...SIZE.placeholder,
-        data: {
-          kind: "placeholder",
-          column,
-          label,
-          sids: [],
-          agents: [],
-          suggested: false,
-          locked: false,
-          newInVersion: null,
-          goTo: null,
-        },
-      });
-      flowEdges.push({
-        id: `e:${goalId}->${id}`,
-        source: goalId,
-        target: id,
-        variant: "filtered",
-      });
-    }
-
     // Node budget: keep the first N (observed edges land first, so the
     // most informative nodes survive), collapse the rest into `+N more`.
     const columnCount = nodes.length - nodeStart;

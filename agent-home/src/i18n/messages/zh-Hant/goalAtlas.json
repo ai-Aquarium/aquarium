@@ -82,7 +82,6 @@
   "graphLoading": "正在排版圖形…",
   "graphEmpty": "此目標暫未觀察到相關工作。",
   "newInVersion": "v{version} 新增",
-  "filteredOut": "{ref} — 已篩走",
   "lockedTag": "已鎖定",
   "suggestedTag": "建議邊 — 連接到焦點",
   "runs": "{count} 次運行",

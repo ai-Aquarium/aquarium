@@ -82,7 +82,6 @@
   "graphLoading": "Laying out the graph…",
   "graphEmpty": "No correlated work observed for this goal yet.",
   "newInVersion": "NEW in v{version}",
-  "filteredOut": "{ref} — filtered out",
   "lockedTag": "locked",
   "suggestedTag": "suggested edge — attaches to focus",
   "runs": "{count} runs",

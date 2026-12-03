@@ -157,12 +157,11 @@ describe("buildFlowElements", () => {
     expect(sugEdge.variant).toBe("suggested");
   });
 
-  it("keeps filtered-out rows as placeholder nodes with faint edges", () => {
+  it("draws nothing for filtered-out rows — the filter hides, it doesn't ghost", () => {
     const { nodes, edges } = spec();
-    const ph = nodes.filter((n) => n.type === "placeholderNode");
-    expect(ph.map((n) => n.data.label)).toEqual(["legacy-csv"]);
-    const fe = edges.find((e) => e.target === ph[0].id)!;
-    expect(fe.variant).toBe("filtered");
+    // legacy-csv is locked ⇒ filtered out ⇒ no node, no edge at all.
+    expect(nodes.some((n) => n.data.label === "legacy-csv")).toBe(false);
+    expect(edges.some((e) => e.target.includes("legacy-csv"))).toBe(false);
   });
 
   it("badges a node when a suggestion row's attach_ref matches its ref", () => {
@@ -215,7 +214,7 @@ describe("buildFlowElements", () => {
     expect(attach.label).toBe("S4");
   });
 
-  it("suggestions off ⇒ suggestion rows collapse to filtered placeholders", () => {
+  it("suggestions off ⇒ suggestion rows draw nothing at all", () => {
     const s = sug({
       sid: "4",
       type: "link_project",
@@ -225,9 +224,8 @@ describe("buildFlowElements", () => {
     });
     const { nodes } = spec({ suggestions: [s], suggestedOn: false });
     expect(nodes.filter((n) => n.type === "suggestedNode")).toHaveLength(0);
-    const ph = nodes.filter((n) => n.type === "placeholderNode");
-    expect(ph.map((n) => n.data.label).sort()).toEqual(
-      ["legacy-csv", "Link totally-new-project"].sort(),
+    expect(nodes.some((n) => n.data.label === "Link totally-new-project")).toBe(
+      false,
     );
   });
 
@@ -238,7 +236,8 @@ describe("buildFlowElements", () => {
     ];
     const { nodes } = spec({ suggestions: s });
     expect(nodes.filter((n) => n.type === "suggestedNode")).toHaveLength(0);
-    expect(nodes.filter((n) => n.type === "placeholderNode")).toHaveLength(1);
+    // Structural/agent rows produce no canvas nodes at all.
+    expect(nodes.every((n) => n.type !== "placeholderNode" || n.id.startsWith("ov:"))).toBe(true);
   });
 
   it("carries the PR7 NEW-in-vN flag from edge evidence", () => {
