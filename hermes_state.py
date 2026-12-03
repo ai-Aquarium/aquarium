@@ -4431,6 +4431,7 @@ class SessionDB:
         before: Optional[int] = None,
         include_compacted: bool = False,
         tool_containing: Optional[str] = None,
+        tool_calls: bool = False,
     ) -> Dict[str, Any]:
         """Load a page of active messages, newest-first paging, ascending output.
 
@@ -4438,6 +4439,8 @@ class SessionDB:
         rows with blank content AND blank reasoning (tool-call-only steps)
         and projects each row to ``id, role, content, timestamp, reasoning``;
         ``tool_containing`` also keeps tool rows whose content contains it.
+        ``tool_calls`` keeps the tool-call-only assistant steps too and adds
+        their parsed ``tool_calls`` column.
         ``include_compacted`` adds rows archived by context compaction
         (never rewound ones).
         ``limit`` (clamped to 1..500) returns the newest N matching rows;
@@ -4457,7 +4460,9 @@ class SessionDB:
                 "(role IN ('user', 'assistant')"
                 " AND NOT (role = 'assistant'"
                 f" AND TRIM(COALESCE(content, ''), {ws}) = ''"
-                f" AND TRIM(COALESCE(reasoning, ''), {ws}) = ''))"
+                f" AND TRIM(COALESCE(reasoning, ''), {ws}) = ''"
+                + (" AND COALESCE(tool_calls, '') IN ('', '[]')" if tool_calls else "")
+                + "))"
             )
             if tool_containing:
                 visible = f"({visible} OR (role = 'tool' AND instr(content, ?) > 0))"
@@ -4468,6 +4473,8 @@ class SessionDB:
             params.append(int(before))
         where = " AND ".join(clauses)
         columns = self._VISIBLE_COLUMNS if visible_only else "*"
+        if visible_only and tool_calls:
+            columns += ", tool_calls"
 
         if limit is not None:
             limit = max(1, min(int(limit), self._PAGE_LIMIT_MAX))
@@ -4491,7 +4498,7 @@ class SessionDB:
             msg = dict(row)
             if "content" in msg:
                 msg["content"] = self._decode_content(msg["content"])
-            if not visible_only and msg.get("tool_calls"):
+            if (tool_calls or not visible_only) and msg.get("tool_calls"):
                 try:
                     msg["tool_calls"] = json.loads(msg["tool_calls"])
                 except (json.JSONDecodeError, TypeError):

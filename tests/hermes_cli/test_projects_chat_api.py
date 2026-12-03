@@ -1068,6 +1068,42 @@ def test_repeated_compactions_keep_each_turn_once_in_order(env, project):
     assert ts == sorted(ts)
 
 
+def test_a_reply_repeated_just_before_a_compaction_stays(env, project):
+    slug = project["slug"]
+    sid = _session(env, "research", "s-again")
+    _turn(env, slug, "research", sid, "A", "Done")
+    _turn(env, slug, "research", sid, "B", "Done")
+    _compact(env, "research", sid, head=0, tail=0)
+    _turn(env, slug, "research", sid, "C", "c")
+    tl = _timeline(env, slug)
+    assert [m["content"] for m in tl["messages"]] == ["A", "Done", "B", "Done", "C", "c"]
+
+
+def test_a_tool_loop_compacted_without_a_summary_is_listed_once(env, project):
+    slug = project["slug"]
+    sid = _session(env, "research", "s-loop")
+    out = _prepare(env, slug, "research", sid, "Read the tender")
+    db = env[1]["db"]("research")
+    try:
+        call = [{"id": "call_1", "type": "function", "function": {"name": "x", "arguments": "{}"}}]
+        db.append_message(sid, "user", out["message"])
+        db.append_message(sid, "assistant", "", tool_calls=call)
+        db.append_message(sid, "tool", "ok", tool_call_id="call_1")
+        db.archive_and_compact(
+            sid,
+            [
+                {"role": "user", "content": out["message"]},
+                {"role": "assistant", "content": "", "tool_calls": call},
+                {"role": "tool", "content": "ok", "tool_call_id": "call_1"},
+            ],
+        )
+        db.append_message(sid, "assistant", "Read it")
+    finally:
+        db.close()
+    tl = _timeline(env, slug)
+    assert [m["content"] for m in tl["messages"]] == ["Read the tender", "Read it"]
+
+
 def test_timeline_pages_back_from_the_newest_turns(env, project):
     slug = project["slug"]
     sid = _session(env, "research", "s-pages")
