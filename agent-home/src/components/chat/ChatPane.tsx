@@ -54,6 +54,8 @@ export interface ChatPaneProps {
   initialSessions: SessionSummary[];
   initialSessionId: string | null;
   initialMessages: ChatMessage[];
+  /** `initialMessages` is the newest page and older rows exist. */
+  initialHasOlder?: boolean;
   storageEnabled: boolean;
   /** The session's profile (FG-28) — its sessions, and its brain. Switching
    * is the header's profile switcher, which re-renders this page. */
@@ -88,6 +90,7 @@ export function ChatPane({
   initialSessions,
   initialSessionId,
   initialMessages,
+  initialHasOlder,
   storageEnabled,
   profile,
   initialDraft,
@@ -125,6 +128,7 @@ export function ChatPane({
     profile,
     initialSessionId,
     initialMessages,
+    initialHasOlder,
     initialHighlight,
     initialDraft,
     autoSend,

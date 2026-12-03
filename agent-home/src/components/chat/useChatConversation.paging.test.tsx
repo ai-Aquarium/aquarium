@@ -57,4 +57,24 @@ describe("useChatConversation — paged history", () => {
     await waitFor(() => expect(result.current.messages.map((m) => m.id)).toEqual([1, 2, 3, 4]));
     expect(result.current.older.hasMore).toBe(false);
   });
+
+  it("pages back from a server-rendered newest page", async () => {
+    const { result } = renderHook(() =>
+      useChatConversation({
+        profile: "default",
+        initialSessionId: "s1",
+        initialMessages: [
+          { id: 3, role: "user", content: "second question" },
+          { id: 4, role: "assistant", content: "second answer" },
+        ],
+        initialHasOlder: true,
+        findSession: () => undefined,
+        onSessionsStale: () => {},
+      }),
+    );
+    expect(result.current.older.hasMore).toBe(true);
+    await act(async () => result.current.older.onLoad());
+    await waitFor(() => expect(result.current.messages.map((m) => m.id)).toEqual([1, 2, 3, 4]));
+    expect(result.current.older.hasMore).toBe(false);
+  });
 });

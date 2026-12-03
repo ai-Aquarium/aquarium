@@ -43,7 +43,12 @@ import {
   type TurnActivity,
 } from "@/lib/chat/turn-activity";
 import { notifySessionsChanged } from "@/lib/chat/sessions-changed";
-import { mergeOlderPage, reconcileTail, visibleTurns } from "@/lib/chat/transcript";
+import {
+  CHAT_PAGE_SIZE,
+  mergeOlderPage,
+  reconcileTail,
+  visibleTurns,
+} from "@/lib/chat/transcript";
 import { describeError } from "@/lib/error-message";
 import { mayGetAutoTitle, waitForAutoTitle } from "@/lib/landing/titles";
 import { useAction } from "@/lib/use-action";
@@ -60,8 +65,6 @@ import type {
 
 /** Map key for a not-yet-created ("New conversation") session. */
 export const NEW_KEY = "__new__";
-/** Rows per transcript page; older pages load as the user scrolls up. */
-const PAGE_SIZE = 40;
 /** Page size when the whole history is needed (in-chat search). */
 const LOAD_ALL_PAGE_SIZE = 500;
 export const keyOf = (id: string | null): string => id ?? NEW_KEY;
@@ -95,6 +98,8 @@ export interface ChatConversationOptions {
   profile: string;
   initialSessionId: string | null;
   initialMessages: ChatMessage[];
+  /** `initialMessages` is the newest page and older rows exist. */
+  initialHasOlder?: boolean;
   /** Words to highlight on arrival (a message-search hit). */
   initialHighlight?: string;
   /** Fetch the transcript on mount instead of using `initialMessages`. */
@@ -127,6 +132,7 @@ export function useChatConversation({
   profile,
   initialSessionId,
   initialMessages,
+  initialHasOlder = false,
   initialHighlight,
   loadOnMount = false,
   initialDraft,
@@ -149,7 +155,7 @@ export function useChatConversation({
   hiddenRef.current = hidden;
   const messagesRef = useRef(messages);
   messagesRef.current = messages;
-  const [hasOlder, setHasOlder] = useState(false);
+  const [hasOlder, setHasOlder] = useState(initialHasOlder);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [olderFailed, setOlderFailed] = useState(false);
   const olderBusyRef = useRef(false);
@@ -344,7 +350,7 @@ export function useChatConversation({
     // Show any buffered live turn for this session immediately.
     setMessages(withLiveTurn([], liveRef.current.get(keyOf(id))));
     try {
-      const page = await fetchPage(id, PAGE_SIZE);
+      const page = await fetchPage(id, CHAT_PAGE_SIZE);
       // Re-read the buffer (it may have grown while the transcript loaded) and
       // overlay it onto the persisted history.
       if (selectedRef.current === id) {
@@ -369,7 +375,7 @@ export function useChatConversation({
    */
   async function reloadTranscript(id: string) {
     try {
-      const page = await fetchPage(id, PAGE_SIZE);
+      const page = await fetchPage(id, CHAT_PAGE_SIZE);
       if (selectedRef.current === id) {
         const persisted = messagesRef.current.filter((m) => m.id != null);
         const next = reconcileTail(persisted, page.messages, { pageHasMore: page.hasMore });
@@ -392,7 +398,7 @@ export function useChatConversation({
     try {
       let more = true;
       while (more && before != null) {
-        const page = await fetchPage(id, all ? LOAD_ALL_PAGE_SIZE : PAGE_SIZE, before);
+        const page = await fetchPage(id, all ? LOAD_ALL_PAGE_SIZE : CHAT_PAGE_SIZE, before);
         if (selectedRef.current !== id) return;
         setMessages((prev) => mergeOlderPage(prev, page.messages));
         setHasOlder(page.hasMore);
