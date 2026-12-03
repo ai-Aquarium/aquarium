@@ -22,10 +22,9 @@ review-pass.
    **18:40 UTC + ≤15m jitter = 02:40 HKT** (the `hermes-rag-ingest`
    convention, box runs UTC), `Persistent=true`, same hardening block as
    `hermes-review-pass.service`, `User=hermes`,
-   `HERMES_HOME=/opt/data/hermes-home-staging`. Installed manually on
-   Leo's box — HSD runs no hermes timers, so the timer is Leo's-box only;
-   `deploy_state.py`'s `hermes-*` glob picks the installed files up for
-   drift checking.
+   `HERMES_HOME=/opt/data/hermes-home-staging`. Installed on both boxes as part of the timer-parity pass (HSD had
+   never received any timer units — see below); `deploy_state.py`'s
+   `hermes-*` glob picks the installed files up for drift checking.
 4. **"Evaluate now" in the atlas Decision list** (`DecisionList.tsx`) —
    header `ActionButton` → BFF `POST /api/goals/atlas/suggest-run` → poll
    `GET …/status` every 2.5s until the spawned process exits →

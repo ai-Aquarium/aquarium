@@ -33,7 +33,10 @@ Type=oneshot
 User=hermes
 Group=hermes
 WorkingDirectory=/opt/data/hermes-agent
-Environment=HERMES_HOME=/opt/data/hermes-home-staging
+Environment=HERMES_HOME=/opt/data/hermes-home
+# Per-box override — a box whose home differs declares it in
+# /etc/aquarium/hermes-home.env (EnvironmentFile wins over Environment=).
+EnvironmentFile=-/etc/aquarium/hermes-home.env
 ExecStart=/opt/data/hermes-agent/.venv/bin/hermes promotion review-pass
 
 ; The pass calls the aux LLM for suggestion naming and reads the whole goal
@@ -46,7 +49,7 @@ NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectSystem=strict
 ProtectHome=yes
-ReadWritePaths=/opt/data/hermes-home-staging /opt/data/hermes-agent
+ReadWritePaths=/opt/data/hermes-home /opt/data/hermes-home-staging /opt/data/hermes-agent
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
