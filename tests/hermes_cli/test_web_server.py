@@ -1192,6 +1192,47 @@ class TestWebServerEndpoints:
         assert payload["has_more"] is False
         assert [m["content"] for m in payload["messages"]] == ["after compression", "reply"]
 
+    def test_get_session_messages_pages_back_through_compacted_turns(self):
+        from agent.context_compressor import SUMMARY_PREFIX
+        from hermes_state import SessionDB
+
+        db = SessionDB()
+        try:
+            db.create_session(session_id="page-compacted", source="cli")
+            call = [{"id": "c1", "type": "function", "function": {"name": "x", "arguments": "{}"}}]
+            for i in range(3):
+                db.append_message(session_id="page-compacted", role="user", content=f"q{i}")
+                db.append_message(session_id="page-compacted", role="assistant", content=f"a{i}")
+            db.append_message(session_id="page-compacted", role="user", content="q3")
+            db.append_message(session_id="page-compacted", role="assistant", content="", tool_calls=call)
+            db.append_message(session_id="page-compacted", role="tool", content="ok", tool_call_id="c1")
+            db.archive_and_compact(
+                "page-compacted",
+                [
+                    {"role": "user", "content": "q0"},
+                    {"role": "user", "content": f"{SUMMARY_PREFIX}\nearlier turns"},
+                    {"role": "user", "content": "q3"},
+                    {"role": "assistant", "content": "", "tool_calls": call},
+                    {"role": "tool", "content": "ok", "tool_call_id": "c1"},
+                ],
+            )
+            db.append_message(session_id="page-compacted", role="assistant", content="a3")
+        finally:
+            db.close()
+
+        first = self.client.get("/api/sessions/page-compacted/messages?visible=1&limit=4").json()
+        assert first["has_more"] is True
+        assert [m["content"] for m in first["messages"]] == ["a2", "q3", SUMMARY_PREFIX, "a3"]
+        older = self.client.get(
+            f"/api/sessions/page-compacted/messages?visible=1&limit=4&before={first['messages'][0]['id']}"
+        ).json()
+        assert older["has_more"] is True
+        assert [m["content"] for m in older["messages"]] == ["a0", "q1", "a1", "q2"]
+        ids = [m["id"] for m in older["messages"] + first["messages"]]
+        assert ids == sorted(ids)
+        for m in first["messages"]:
+            assert set(m) == {"id", "role", "content", "timestamp", "reasoning"}
+
     def test_get_sessions_archived_is_boolean(self):
         from hermes_state import SessionDB
 
