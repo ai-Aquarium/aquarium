@@ -767,6 +767,50 @@ class GoalRegistryStore:
             if own:
                 await conn.close()
 
+    async def remove_metric(
+        self,
+        principal: Principal,
+        goal_id: str,
+        name: str,
+        *,
+        connection: Optional["asyncpg.Connection"] = None,
+    ) -> None:
+        """Delete a metric from a goal ``principal`` can read.
+
+        Also clears ``goals.primary_metric`` when it pointed at the deleted
+        row — a dangling primary reference would mark a metric that no longer
+        exists. ``KeyError`` when the metric is absent (the route maps it to
+        a 404).
+        """
+        own = connection is None
+        conn = connection or await self._connect()
+        try:
+            await self._require_readable(principal, goal_id, conn)
+            async with conn.transaction():
+                row = await conn.fetchrow(
+                    """
+                    DELETE FROM goal_metrics
+                    WHERE goal_id = $1 AND name = $2
+                    RETURNING name
+                    """,
+                    goal_id,
+                    name,
+                )
+                if row is None:
+                    raise KeyError(f"Metric {name!r} not found on goal {goal_id}")
+                await conn.execute(
+                    f"""
+                    UPDATE {GOALS_TABLE}
+                    SET primary_metric = NULL
+                    WHERE id = $1 AND primary_metric = $2
+                    """,
+                    goal_id,
+                    name,
+                )
+        finally:
+            if own:
+                await conn.close()
+
     async def record_progress(
         self,
         principal: Principal,

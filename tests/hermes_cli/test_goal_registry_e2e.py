@@ -41,6 +41,7 @@ from hermes_cli.goal_registry import (
     GoalRegistryStore,
     schedule_turn_budget,
 )
+from hermes_cli.goal_tree import GoalTreeStore
 from hermes_cli.goals import (
     GoalMetric,
     render_metrics_block,
@@ -238,6 +239,34 @@ async def test_measurement_loop_end_to_end(postgres_dsn: str) -> None:
     assert verdict_for_metrics(metrics) == ("done", "all metrics achieved")
     block = render_metrics_block(metrics)
     assert "1000" in block and "ACHIEVED" in block
+
+
+@pytest.mark.asyncio
+async def test_remove_metric_deletes_and_clears_primary(postgres_dsn: str) -> None:
+    store = await _fresh_store(postgres_dsn)
+    tree = GoalTreeStore(store)
+    alice = _principal("alice")
+    goal = await store.create_goal(alice, "Track churn", visibility="shared")
+    await store.add_metric(alice, goal.id, GoalMetric("churn", target=5, current=8))
+    await store.add_metric(alice, goal.id, GoalMetric("nps", target=50, current=40))
+    await tree.set_primary_metric(alice, goal.id, "churn")
+    assert (await store.get_goal(alice, goal.id)).primary_metric == "churn"
+
+    await store.remove_metric(alice, goal.id, "churn")
+    names = {m.name for m in await store.list_metrics(alice, goal.id)}
+    assert names == {"nps"}
+    # A deleted metric cannot stay designated as the primary measure.
+    assert (await store.get_goal(alice, goal.id)).primary_metric is None
+
+    with pytest.raises(KeyError):
+        await store.remove_metric(alice, goal.id, "churn")
+
+    # C2 write boundary: an invisible goal's metrics are not reachable.
+    bob = _principal("bob")
+    secret = await store.create_goal(bob, "Bob private")
+    await store.add_metric(bob, secret.id, GoalMetric("m", target=1))
+    with pytest.raises(PermissionError):
+        await store.remove_metric(alice, secret.id, "m")
 
 
 @pytest.mark.asyncio

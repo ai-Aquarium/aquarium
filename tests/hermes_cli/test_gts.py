@@ -28,6 +28,7 @@ from hermes_cli.gts import (
     parse_observation,
     render_gts_block,
     rollup_score,
+    rollup_score_weighted,
     score_from_metrics,
     score_from_progress,
     validate_evaluation_method,
@@ -124,6 +125,20 @@ def test_rollup_equal_priority_is_plain_mean_and_clamped() -> None:
 
 def test_rollup_of_no_children_is_zero() -> None:
     assert rollup_score([]) == 0.0
+
+
+def test_rollup_score_weighted_honours_stored_pcts() -> None:
+    # A stored 90/10 split beats the priority default (8/1 → ~88.9).
+    assert rollup_score_weighted([(100.0, 90.0), (0.0, 10.0)]) == pytest.approx(
+        90.0
+    )
+    # Non-positive weights contribute nothing — the mean normalises over
+    # the weights that remain (scale-invariant, so pcts and raw weights mix).
+    assert rollup_score_weighted([(100.0, 0.0), (50.0, 10.0)]) == pytest.approx(
+        50.0
+    )
+    assert rollup_score_weighted([]) == 0.0
+    assert rollup_score_weighted([(100.0, 0.0)]) == 0.0
 
 
 # --- cache-safe surfacing ---------------------------------------------------
