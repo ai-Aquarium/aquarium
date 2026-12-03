@@ -22,6 +22,8 @@ import {
   attachChatStream,
   cancelChatTurn,
   streamChatTurn,
+  RECONNECT_NOTES,
+  reconnectText,
   type ChatStreamHandlers,
 } from "@/lib/chat/stream";
 import { mergeOlderPage, reconcileTail, visibleTurns } from "@/lib/chat/transcript";
@@ -753,6 +755,11 @@ export class ChatController {
       },
       onError: (message) => {
         if (on()) this.patch(key, { error: message });
+      },
+      onReconnect: (state) => {
+        if (!on()) return;
+        if (state) this.patch(key, { note: reconnectText(state) });
+        else if (RECONNECT_NOTES.has(this.thread(key).snap.note ?? "")) this.patch(key, { note: null });
       },
     };
   }

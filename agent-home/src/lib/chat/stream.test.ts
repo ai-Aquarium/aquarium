@@ -121,8 +121,9 @@ describe("streamChatTurn", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () =>
+        // 502–504 are a restart and retried first (stream.reconnect.test.ts).
         new Response(JSON.stringify({ detail: "The AI layer could not be reached." }), {
-          status: 502,
+          status: 500,
           headers: { "content-type": "application/json" },
         }),
       ),

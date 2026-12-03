@@ -32,6 +32,8 @@ import {
   streamChatTurn,
   TurnInProgressError,
   type ChatRunChain,
+  RECONNECT_NOTES,
+  reconnectText,
   type ChatStreamHandlers,
 } from "@/lib/chat/stream";
 import {
@@ -496,6 +498,11 @@ export function useChatConversation({
         if (content) setLive(content);
       },
       onError: (message) => setError(message),
+      onReconnect: (state) =>
+        setDecisions((prev) => {
+          if (state) return { ...prev, [turnKey]: reconnectText(state) };
+          return RECONNECT_NOTES.has(prev[turnKey] ?? "") ? dropKey(prev, turnKey) : prev;
+        }),
       onInputAccepted: (input) =>
         updatePending(turnKey, (cur) =>
           upsertPending(cur, { ...input, status: initialStatus(input.mode) }),
@@ -773,7 +780,7 @@ export function useChatConversation({
 
     let busyRunId: string | null = null;
     try {
-      const { sessionId: landed } = await streamChatTurn(
+      const { sessionId: landed, interrupted } = await streamChatTurn(
         {
           sessionId: turnSessionId,
           message: text,
@@ -795,6 +802,8 @@ export function useChatConversation({
       // leave a blank reply bubble behind.
       if (onThisSession()) setMessages(dropTrailingEmptyAssistant);
       const landedSid = landed || turnSessionId;
+      // The reply's stream was cut by a restart: show what the server saved.
+      if (interrupted && landedSid && onThisSession()) void reloadTranscript(landedSid);
       if (landedSid) await followChain(turnKey, landedSid);
       sessionsStale();
       // The backend auto-titles a new chat a few seconds after its first reply.

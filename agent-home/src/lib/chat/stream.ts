@@ -56,6 +56,11 @@ export interface ChatStreamHandlers {
    * steer, or a Stop & send). Arrives before `done`; attach to `nextRunId`.
    */
   onRunChained?(chain: ChatRunChain): void;
+  /**
+   * The server dropped out mid-send (a restart): what the page is doing about
+   * it, or null once the turn is flowing again (see {@link reconnectText}).
+   */
+  onReconnect?(state: ReconnectState | null): void;
 }
 
 /** `run.chained`: the follow-up turn the server started on its own. */
@@ -97,6 +102,157 @@ function itemIdsOf(data: Record<string, unknown>): string[] {
 }
 
 const CHAIN_SOURCES: readonly ChatRunChain["source"][] = ["queue", "steer_leftover", "interrupt"];
+
+/**
+ * Recovering from the server dropping out (a deploy restarts agent-home and
+ * the AI layer): `waiting` for it to answer again, `resending` a message that
+ * never reached it, `reconnecting` to a reply that was already running.
+ */
+export type ReconnectState = "waiting" | "resending" | "reconnecting";
+
+export function reconnectText(state: ReconnectState): string {
+  if (state === "waiting") return "The server is restarting — your message will be resent when it is back…";
+  if (state === "resending") return "Resending your message…";
+  return "The connection dropped — reconnecting to the reply…";
+}
+
+/** Every {@link reconnectText}, so a caller clears only its own note. */
+export const RECONNECT_NOTES: ReadonlySet<string> = new Set(
+  (["waiting", "resending", "reconnecting"] as const).map(reconnectText),
+);
+
+/** The reply's stream was cut and its run is gone (e.g. the AI layer restarted). */
+export const REPLY_LOST_TEXT =
+  "The server restarted while the agent was replying. What was saved is shown — if the reply stops short, send “continue”.";
+
+/** How long a send keeps waiting for a restarting server before giving up. */
+export const RECONNECT_WINDOW_MS = 90_000;
+const RETRY_STATUSES = new Set([502, 503, 504]);
+
+function isNetworkError(err: unknown): boolean {
+  return err instanceof TypeError;
+}
+
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(new DOMException("Aborted", "AbortError"));
+    const t = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(t);
+      reject(new DOMException("Aborted", "AbortError"));
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+/**
+ * Poll until the server answers again (any non-5xx) or `deadline` passes.
+ * With a session, the probe is its `active` read, so the caller also learns
+ * whether a turn is running there (e.g. the one the dropped send started).
+ */
+async function waitForServer(
+  sessionId: string | null,
+  profile: string | undefined,
+  deadline: number,
+  signal?: AbortSignal,
+): Promise<{ up: boolean; runId: string | null }> {
+  const url = sessionId
+    ? `/api/chat/active?sessionId=${encodeURIComponent(sessionId)}` +
+      (profile ? `&profile=${encodeURIComponent(profile)}` : "")
+    : "/api/chat/profiles";
+  for (let attempt = 0; ; attempt++) {
+    await sleep(Math.min(1000 * 2 ** attempt, 4000), signal);
+    try {
+      const res = await fetch(url, { cache: "no-store", signal });
+      if (res.status < 500) {
+        if (!sessionId || !res.ok) return { up: true, runId: null };
+        const body = (await res.json().catch(() => ({}))) as { runId?: string | null };
+        return { up: true, runId: body.runId || null };
+      }
+    } catch (err) {
+      if (!isNetworkError(err)) throw err;
+    }
+    if (Date.now() >= deadline) return { up: false, runId: null };
+  }
+}
+
+/**
+ * Re-attaching replays a run's events from its start. Wrap the handlers once
+ * per turn so a replay only delivers what this page has not seen yet.
+ */
+function replayGuard(h: ChatStreamHandlers): ChatStreamHandlers {
+  let text = 0;
+  let thought = 0;
+  let textPos = 0;
+  let thoughtPos = 0;
+  const seen = new Set<string>();
+  const once = (key: string) => (seen.has(key) ? false : (seen.add(key), true));
+  const tail = (chunk: string, pos: number, delivered: number) =>
+    pos + chunk.length <= delivered ? "" : chunk.slice(Math.max(0, delivered - pos));
+  return {
+    ...h,
+    onReconnect: undefined,
+    onAccepted: (runId, sid) => {
+      textPos = 0;
+      thoughtPos = 0;
+      h.onAccepted?.(runId, sid);
+    },
+    onDelta: (d) => {
+      const out = tail(d, textPos, text);
+      textPos += d.length;
+      if (out) {
+        text = textPos;
+        h.onDelta?.(out);
+      }
+    },
+    onReasoning: (r) => {
+      const out = tail(r, thoughtPos, thought);
+      thoughtPos += r.length;
+      if (out) {
+        thought = thoughtPos;
+        h.onReasoning?.(out);
+      }
+    },
+    onToolStart: (t) => {
+      if (!t.id || once(`ts:${t.id}`)) h.onToolStart?.(t);
+    },
+    onToolComplete: (t) => {
+      if (!t.id || once(`tc:${t.id}`)) h.onToolComplete?.(t);
+    },
+    onApproval: (req) => {
+      if (once(`ap:${req.runId}:${req.command ?? ""}:${req.patternKey ?? ""}:${req.toolName ?? ""}`)) {
+        h.onApproval?.(req);
+      }
+    },
+    onSecretRequest: (req) => {
+      if (once(`sr:${req.requestId}`)) h.onSecretRequest?.(req);
+    },
+    onCancelled: () => {
+      if (once("cancelled")) h.onCancelled?.();
+    },
+    onError: (m) => {
+      if (once(`err:${m}`)) h.onError?.(m);
+    },
+    onInputAccepted: (i) => {
+      if (once(`ia:${i.itemId}`)) h.onInputAccepted?.(i);
+    },
+    onInputSteered: (id) => {
+      if (once(`is:${id}`)) h.onInputSteered?.(id);
+    },
+    onInputDeferred: (id) => {
+      if (once(`id:${id}`)) h.onInputDeferred?.(id);
+    },
+    onInputRemoved: (id) => {
+      if (once(`ir:${id}`)) h.onInputRemoved?.(id);
+    },
+    onRunChained: (c) => {
+      if (once(`rc:${c.nextRunId}`)) h.onRunChained?.(c);
+    },
+  };
+}
 
 /** A tool lifecycle event (id + name only — args/results stay server-side). */
 export interface ChatToolEvent {
@@ -173,17 +329,8 @@ export function parseSecretRequest(data: Record<string, unknown>): ChatSecretReq
   };
 }
 
-/**
- * Send one turn and stream the reply. Resolves to the session id the turn
- * landed on (a new conversation is created server-side when `sessionId` is
- * null). Rejects on transport failure; stream-level errors are delivered via
- * `onError`.
- */
-export async function streamChatTurn(
-  params: ChatStreamParams,
-  handlers: ChatStreamHandlers,
-): Promise<{ sessionId: string }> {
-  const res = await fetch("/api/chat/stream", {
+function postTurn(params: ChatStreamParams): Promise<Response> {
+  return fetch("/api/chat/stream", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
@@ -196,12 +343,88 @@ export async function streamChatTurn(
     }),
     signal: params.signal,
   });
+}
 
-  if (!res.ok || !res.body) {
+function postAttach(params: {
+  sessionId: string;
+  runId: string;
+  signal?: AbortSignal;
+  profile?: string;
+}): Promise<Response> {
+  return fetch("/api/chat/attach", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      sessionId: params.sessionId,
+      runId: params.runId,
+      ...(params.profile ? { profile: params.profile } : {}),
+    }),
+    signal: params.signal,
+  });
+}
+
+/**
+ * Send one turn and stream the reply. Resolves to the session id the turn
+ * landed on (a new conversation is created server-side when `sessionId` is
+ * null). Rejects on transport failure; stream-level errors are delivered via
+ * `onError`.
+ *
+ * A server restart is ridden out for up to {@link RECONNECT_WINDOW_MS}: a
+ * send that never reached the server is resent once it answers again, and a
+ * reply whose stream was cut is re-attached. `onReconnect` reports each step.
+ * `interrupted` means the reply's run was gone by then; the caller should
+ * reload the transcript.
+ */
+export async function streamChatTurn(
+  params: ChatStreamParams,
+  handlers: ChatStreamHandlers,
+): Promise<{ sessionId: string; interrupted?: boolean }> {
+  const guarded = replayGuard(handlers);
+  const deadline = Date.now() + RECONNECT_WINDOW_MS;
+  let reconnecting = false;
+  const report = (state: ReconnectState | null) => {
+    if (state === null && !reconnecting) return;
+    reconnecting = state !== null;
+    handlers.onReconnect?.(state);
+  };
+  let res: Response | null = null;
+  for (;;) {
+    let failure: unknown = null;
+    try {
+      res = await postTurn(params);
+      if (!RETRY_STATUSES.has(res.status)) break;
+    } catch (err) {
+      if (!isNetworkError(err)) throw err;
+      failure = err;
+      res = null;
+    }
+    if (Date.now() >= deadline) {
+      report(null);
+      if (failure) throw failure;
+      break;
+    }
+    report("waiting");
+    const server = await waitForServer(params.sessionId, params.profile, deadline, params.signal);
+    if (!server.up) {
+      report(null);
+      if (failure) throw failure;
+      break;
+    }
+    if (server.runId && params.sessionId) {
+      // The send did reach the server before the connection dropped: follow
+      // that reply instead of sending the message twice.
+      report("reconnecting");
+      return followRun(params.sessionId, server.runId, params, guarded, report);
+    }
+    report("resending");
+  }
+
+  if (!res || !res.ok || !res.body) {
+    report(null);
     let detail = "The message could not be sent.";
     try {
-      const body = (await res.json()) as { detail?: string; runId?: string };
-      if (res.status === 409 && body.runId) throw new TurnInProgressError(body.runId);
+      const body = (await res!.json()) as { detail?: string; runId?: string };
+      if (res!.status === 409 && body.runId) throw new TurnInProgressError(body.runId);
       if (body.detail) detail = body.detail;
     } catch (err) {
       if (err instanceof TurnInProgressError) throw err;
@@ -210,14 +433,67 @@ export async function streamChatTurn(
     throw new Error(detail);
   }
 
+  report(null);
   const sessionId = res.headers.get("x-hermes-session-id") || params.sessionId || "";
-  const { completedContent, landedSessionId } = await consumeStream(
-    res,
-    handlers,
-    sessionId,
-  );
-  handlers.onCompleted?.(completedContent, landedSessionId);
-  return { sessionId: landedSessionId };
+  let runId = "";
+  let sid = sessionId;
+  const tracked: ChatStreamHandlers = {
+    ...guarded,
+    onAccepted: (r, s) => {
+      runId = r || runId;
+      if (s) sid = s;
+      guarded.onAccepted?.(r, s);
+    },
+  };
+  try {
+    const { completedContent, landedSessionId } = await consumeStream(res, tracked, sessionId);
+    handlers.onCompleted?.(completedContent, landedSessionId);
+    return { sessionId: landedSessionId };
+  } catch (err) {
+    if (!isNetworkError(err) || !runId || !sid) throw err;
+  }
+  report("reconnecting");
+  return followRun(sid, runId, params, guarded, report);
+}
+
+/**
+ * After a dropped connection: wait for the server, then re-attach to `runId`.
+ * A run that is gone by then (finished or killed by the restart) resolves
+ * `interrupted` so the caller reloads what was saved.
+ */
+async function followRun(
+  sessionId: string,
+  runId: string,
+  params: ChatStreamParams,
+  handlers: ChatStreamHandlers,
+  report: (state: ReconnectState | null) => void,
+): Promise<{ sessionId: string; interrupted?: boolean }> {
+  const deadline = Date.now() + RECONNECT_WINDOW_MS;
+  for (;;) {
+    const server = await waitForServer(sessionId, params.profile, deadline, params.signal);
+    if (!server.up || server.runId !== runId) break;
+    let res: Response;
+    try {
+      res = await postAttach({ sessionId, runId, signal: params.signal, profile: params.profile });
+    } catch (err) {
+      if (!isNetworkError(err)) throw err;
+      continue;
+    }
+    if (!res.ok || !res.body) break;
+    report(null);
+    try {
+      const { completedContent, landedSessionId } = await consumeStream(res, handlers, sessionId);
+      handlers.onCompleted?.(completedContent, landedSessionId);
+      return { sessionId: landedSessionId };
+    } catch (err) {
+      if (!isNetworkError(err)) throw err;
+      report("reconnecting");
+    }
+    if (Date.now() >= deadline) break;
+  }
+  report(null);
+  handlers.onError?.(REPLY_LOST_TEXT);
+  return { sessionId, interrupted: true };
 }
 
 /**
@@ -229,16 +505,7 @@ export async function attachChatStream(
   params: { sessionId: string; runId: string; signal?: AbortSignal; profile?: string },
   handlers: ChatStreamHandlers,
 ): Promise<void> {
-  const res = await fetch("/api/chat/attach", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      sessionId: params.sessionId,
-      runId: params.runId,
-      ...(params.profile ? { profile: params.profile } : {}),
-    }),
-    signal: params.signal,
-  });
+  const res = await postAttach(params);
   if (!res.ok || !res.body) {
     throw new Error("That run can no longer be attached.");
   }
