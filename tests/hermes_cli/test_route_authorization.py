@@ -303,6 +303,13 @@ SIGNED_IN = {
     "GET /api/sites/{site_id}/tables/{entity}",
     "GET /api/sites/{site_id}/tables/{entity}/export",
     "GET /api/sites/{site_id}/history/{entity}/{key:path}",
+    # Sign in with live browser: the handler allows only the site's owner
+    "POST /api/sites/{site_id}/live-sign-in",
+    "GET /api/sites/{site_id}/live-sign-in",
+    "DELETE /api/sites/{site_id}/live-sign-in",
+    "GET /api/sites/{site_id}/live-sign-in/screen",
+    "POST /api/sites/{site_id}/live-sign-in/input",
+    "POST /api/sites/{site_id}/live-sign-in/save",
     # mssql_connections_api: the caller's own SQL Server connections
     "GET /api/mssql/connections",
     "PUT /api/mssql/connections/{name}",
