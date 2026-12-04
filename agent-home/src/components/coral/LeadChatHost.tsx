@@ -849,7 +849,7 @@ export function LeadChatHost({
                         <span className="sr-only">Loading earlier messages…</span>
                       </span>
                     ) : (
-                      <button data-appmcp-hint="Loads older Lead chat messages"
+                      <button
                         type="button"
                         data-appmcp-hint="Load earlier messages in lead chat"
                         onClick={() => void loadOlder()}
@@ -932,7 +932,7 @@ export function LeadChatHost({
           />
         </div>
       ) : null}
-      <button data-appmcp-hint="Opens or closes Lead chat"
+      <button
         ref={fabRef}
         type="button"
         data-appmcp-hint="Open or close lead chat"

@@ -195,7 +195,7 @@ export function PromptNavigator({
     <div data-component="PromptNavigator" className="pointer-events-none sticky top-0 z-20 flex h-0 justify-end">
       <div ref={boxRef} className="pointer-events-auto relative">
         <div className="flex items-center gap-1 rounded-full border border-[var(--color-border)] bg-[var(--color-surface)] py-0.5 pl-2.5 pr-0.5 text-xs shadow-sm">
-          <button data-appmcp-hint="Opens the list of your earlier prompts"
+          <button
             type="button"
             data-action="prompt-nav-open"
             data-appmcp-hint="Open the list of your prompts in this chat"
@@ -239,7 +239,7 @@ export function PromptNavigator({
           >
             <div className="space-y-2 p-3 pb-2">
               <p className="text-sm font-semibold text-[var(--color-fg)]">{t("promptNav.list")}</p>
-              <input data-appmcp-hint="Searches your earlier prompts"
+              <input
                 type="search"
                 data-appmcp-hint="Filter your prompts by text"
                 value={query}
@@ -255,7 +255,7 @@ export function PromptNavigator({
               ) : (
                 listed.map((p) => (
                   <li key={p.i}>
-                    <button data-appmcp-hint="Jumps to this prompt in the chat"
+                    <button
                       type="button"
                       data-action="prompt-nav-jump"
                       data-appmcp-hint="Scroll the chat to this prompt"
@@ -275,7 +275,7 @@ export function PromptNavigator({
               )}
             </ul>
             {older?.hasMore ? (
-              <button data-appmcp-hint="Loads earlier prompts from older history"
+              <button
                 type="button"
                 data-action="prompt-nav-load-earlier"
                 data-appmcp-hint="Load earlier prompts in this chat"

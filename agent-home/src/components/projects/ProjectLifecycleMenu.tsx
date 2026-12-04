@@ -320,7 +320,7 @@ export function ProjectLifecycleMenu({
               </label>
               <ActionError action={archiveAction} />
               <div className="mt-3 flex justify-end gap-2">
-                <button data-appmcp-hint="Cancels archiving"
+                <button
                   type="button"
                   data-appmcp-hint="Close this dialog without changing the project"
                   onClick={closeAll}
@@ -329,7 +329,7 @@ export function ProjectLifecycleMenu({
                 >
                   Cancel
                 </button>
-                <ActionButton data-appmcp-hint="Archives this project"
+                <ActionButton
                   busy={archiveAction.busy}
                   pendingLabel="Archiving…"
                   data-appmcp-hint="Archive this project"
@@ -360,7 +360,7 @@ export function ProjectLifecycleMenu({
               </p>
               <label className="mt-3 flex flex-col gap-1 text-sm">
                 <span>Name</span>
-                <input data-appmcp-hint="Name of the duplicated project"
+                <input
                   value={copyName}
                   data-appmcp-hint="Name for the copy of this project"
                   onChange={(e) => setCopyName(e.target.value)}
@@ -370,7 +370,7 @@ export function ProjectLifecycleMenu({
               </label>
               <ActionError action={duplicateAction} />
               <div className="mt-3 flex justify-end gap-2">
-                <button data-appmcp-hint="Cancels duplicating"
+                <button
                   type="button"
                   data-appmcp-hint="Close this dialog without changing the project"
                   onClick={closeAll}
@@ -379,7 +379,7 @@ export function ProjectLifecycleMenu({
                 >
                   Cancel
                 </button>
-                <ActionButton data-appmcp-hint="Duplicates this project with an empty record"
+                <ActionButton
                   busy={duplicateAction.busy || navigating}
                   pendingLabel="Duplicating…"
                   data-appmcp-hint="Create the copy of this project"
@@ -489,7 +489,7 @@ export function ProjectLifecycleMenu({
                   Type <code className="font-mono">{project.slug}</code> to
                   confirm
                 </span>
-                <input data-appmcp-hint="Type the project slug to confirm deletion"
+                <input
                   value={typedSlug}
                   data-appmcp-hint="Type the project slug to confirm deletion"
                   onChange={(e) => setTypedSlug(e.target.value)}
@@ -499,7 +499,7 @@ export function ProjectLifecycleMenu({
               </label>
               <ActionError action={deleteAction} />
               <div className="mt-3 flex justify-end gap-2">
-                <button data-appmcp-hint="Cancels deleting"
+                <button
                   type="button"
                   data-appmcp-hint="Close this dialog without changing the project"
                   onClick={closeAll}
