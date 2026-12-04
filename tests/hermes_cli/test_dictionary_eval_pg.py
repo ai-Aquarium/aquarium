@@ -149,3 +149,61 @@ def test_run_eval_measures_the_lift(env, tmp_path):
     from tests.hermes_cli.test_data_dictionary_pg import _logged
 
     assert _logged(source.id) == []
+
+
+def test_test_questions_typed_in_by_a_person(env):
+    """Improve dictionary › Test questions: add, refuse a duplicate, edit, delete."""
+    import hermes_cli.dictionary_improve as di
+    import hermes_cli.site_sources as ss
+
+    profile, _site = env
+    source = app_source(profile)
+    assert run(di.availability(source))["eval"] == {"available": False, "questions": 0}
+    added = run(dev.add_eval_question(source, " How many orders? ", "3"))
+    assert added["question"] == "How many orders?" and added["expected"] == "3"
+    with pytest.raises(ss.SiteError) as dup:
+        run(dev.add_eval_question(source, "how many orders?", "4"))
+    assert dup.value.status == 409
+    other = run(dev.add_eval_question(source, "Paid total?", "SELECT sum(amount) FROM orders"))
+    with pytest.raises(ss.SiteError):
+        run(dev.update_eval_question(source, other["id"], "HOW MANY ORDERS?", "1"))
+    edited = run(dev.update_eval_question(source, other["id"], "Paid total in HKD?", "30"))
+    assert edited["question"] == "Paid total in HKD?" and edited["expected"] == "30"
+    assert run(di.availability(source))["eval"] == {"available": True, "questions": 2}
+    with pytest.raises(ss.SiteError) as missing:
+        run(dev.update_eval_question(source, "not-a-uuid", "q", "1"))
+    assert missing.value.status == 404
+    assert run(dev.delete_eval_question(source, added["id"])) is True
+    assert run(dev.delete_eval_question(source, added["id"])) is False
+    assert [q["question"] for q in run(dev.eval_questions(source))] == ["Paid total in HKD?"]
+
+
+def test_button_joins_land_in_the_draft_not_approved(env):
+    import hermes_cli.dictionary_joins as dj
+
+    profile, _site = env
+    source = app_source(profile)
+    before = run(dd.dictionary(source, draft=True))
+    high = {"from_table": "tasks", "from_col": "project_id", "to_table": "projects",
+            "to_col": "id", "containment": 1.0, "confidence": "high"}
+    out = run(dj.propose_suggested(source, [high], by=ALICE.user_id))
+    after = run(dd.dictionary(source, draft=True))
+    assert out["status"] == "draft"
+    assert (after["approved"] or {}).get("version") == (before["approved"] or {}).get("version")
+    joins = after["draft"]["entries"]["tables"]["tasks"]["joins"]
+    assert joins[-1]["on"] == "tasks.project_id = projects.id"
+    assert run(dj.propose_suggested(source, [], by=ALICE.user_id)) is None
+
+
+def test_button_joins_leave_a_pending_removal_alone(env):
+    import hermes_cli.dictionary_joins as dj
+
+    profile, _site = env
+    source = app_source(profile)
+    gone = "orders"
+    run(dd.auto_approve(source, tables={gone: ORDERS}, origin="chat", note="seed", by=ALICE.user_id))
+    run(dd.propose(source, remove=[gone], origin="chat", note="drop", by=ALICE.user_id))
+    high = {"from_table": gone, "from_col": "x_id", "to_table": "other", "to_col": "id",
+            "containment": 1.0, "confidence": "high"}
+    assert run(dj.propose_suggested(source, [high], by=ALICE.user_id)) is None
+    assert gone not in run(dd.dictionary(source, draft=True))["draft"]["entries"]["tables"]

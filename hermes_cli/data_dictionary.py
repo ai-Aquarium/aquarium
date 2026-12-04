@@ -285,6 +285,18 @@ def _name(value: Any, field: str) -> str:
     return name
 
 
+def removed_in_draft(found: Mapping[str, Any]) -> set:
+    """Tables the open draft removes (``-table`` changes still absent from it);
+    tools adding to the draft must leave them out so the removal stands."""
+    draft = found.get("draft") or {}
+    tables = (draft.get("entries") or {}).get("tables") or {}
+    return {
+        str(c.get("table"))[1:]
+        for c in draft.get("changes") or []
+        if str(c.get("table") or "").startswith("-")
+    } - set(tables)
+
+
 def validate_entry(table: str, raw: Any) -> Dict[str, Any]:
     """A normalised table entry, or :class:`SiteError`."""
     if not isinstance(raw, Mapping):

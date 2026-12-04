@@ -437,6 +437,98 @@ async def add_eval_questions(
     return {"added": len(todo), "skipped": len(rows) - len(todo)}
 
 
+def _question_pair(question: Any, expected: Any) -> Tuple[str, str]:
+    question, expected = str(question or "").strip(), str(expected or "").strip()
+    if not question:
+        raise dd.SiteError("Give the question.")
+    if not expected:
+        raise dd.SiteError("Give the answer you expect: a value or a SQL query.")
+    if len(question) > QUESTION_CHARS:
+        raise dd.SiteError(f"A question can be at most {QUESTION_CHARS} characters.")
+    if len(expected) > EXPECTED_CHARS:
+        raise dd.SiteError(f"An expected answer can be at most {EXPECTED_CHARS} characters.")
+    return question, expected
+
+
+def _question_view(row: Mapping[str, Any]) -> Dict[str, Any]:
+    return {
+        "id": str(row["id"]),
+        "question": row["question"],
+        "expected": row["expected"],
+        "created_at": dd.jsonable(row["created_at"]),
+    }
+
+
+async def add_eval_question(
+    source: dd.Source, question: Any, expected: Any, *, db: Any = None
+) -> Dict[str, Any]:
+    """One test question typed in by a person; the same question text twice is refused."""
+    question, expected = _question_pair(question, expected)
+    async with dd._Conn(db) as conn:
+        dup = await conn.fetchval(
+            "SELECT 1 FROM public.eval_questions WHERE source_id = $1::uuid "
+            "AND lower(btrim(question)) = lower($2)",
+            source.id,
+            question,
+        )
+        if dup:
+            raise dd.SiteError("That question is already in the list.", 409)
+        row = await conn.fetchrow(
+            "INSERT INTO public.eval_questions (id, source_id, question, expected) "
+            "VALUES ($1, $2::uuid, $3, $4) RETURNING id, question, expected, created_at",
+            uuid.uuid4(),
+            source.id,
+            question,
+            expected,
+        )
+    return _question_view(row)
+
+
+async def update_eval_question(
+    source: dd.Source, question_id: str, question: Any, expected: Any, *, db: Any = None
+) -> Dict[str, Any]:
+    question, expected = _question_pair(question, expected)
+    try:
+        qid = uuid.UUID(str(question_id))
+    except ValueError:
+        raise dd.SiteError("No such test question.", 404) from None
+    async with dd._Conn(db) as conn:
+        dup = await conn.fetchval(
+            "SELECT 1 FROM public.eval_questions WHERE source_id = $1::uuid AND id <> $2 "
+            "AND lower(btrim(question)) = lower($3)",
+            source.id,
+            qid,
+            question,
+        )
+        if dup:
+            raise dd.SiteError("That question is already in the list.", 409)
+        row = await conn.fetchrow(
+            "UPDATE public.eval_questions SET question = $3, expected = $4 "
+            "WHERE source_id = $1::uuid AND id = $2 RETURNING id, question, expected, created_at",
+            source.id,
+            qid,
+            question,
+            expected,
+        )
+    if row is None:
+        raise dd.SiteError("No such test question.", 404)
+    return _question_view(row)
+
+
+async def delete_eval_question(source: dd.Source, question_id: str, *, db: Any = None) -> bool:
+    try:
+        qid = uuid.UUID(str(question_id))
+    except ValueError:
+        return False
+    async with dd._Conn(db) as conn:
+        result = await conn.execute(
+            "DELETE FROM public.eval_questions WHERE source_id = $1::uuid AND id = $2",
+            source.id,
+            qid,
+        )
+    return str(result).endswith(" 1")
+
+
 async def seed_eval(
     source: dd.Source,
     *,
@@ -696,7 +788,9 @@ def register_eval_subparsers(sub: argparse._SubParsersAction) -> None:
 __all__ = [
     "EVAL_MAX_ROWS",
     "SEED_QUESTIONS",
+    "add_eval_question",
     "add_eval_questions",
+    "delete_eval_question",
     "eval_command",
     "eval_questions",
     "expected_sql",
@@ -707,4 +801,5 @@ __all__ = [
     "score",
     "seed_command",
     "seed_eval",
+    "update_eval_question",
 ]

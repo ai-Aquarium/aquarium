@@ -12,6 +12,8 @@ from typing import Any, Dict, Tuple
 from fastapi import APIRouter, HTTPException, Request
 
 from hermes_cli import data_dictionary as dd
+from hermes_cli import dictionary_eval as dev
+from hermes_cli import dictionary_improve as di
 from hermes_cli import site_sources as ss
 
 router = APIRouter(prefix="/api/data")
@@ -68,17 +70,24 @@ async def _run(coro):
         raise _fail(exc) from exc
 
 
+def _improve_flags(item: Dict[str, Any], principal: Any) -> Dict[str, Any]:
+    item["can_improve"] = di.can_improve(item.get("access"), principal)
+    item["improving"] = item["can_improve"] and di.is_running(item["id"])
+    return item
+
+
 @router.get("/sources")
 async def list_sources(request: Request):
     principal = await _caller(request)
-    return {"sources": await _run(dd.list_sources(principal, ss.current_profile()))}
+    sources = await _run(dd.list_sources(principal, ss.current_profile()))
+    return {"sources": [_improve_flags(s, principal) for s in sources]}
 
 
 @router.get("/sources/{source_id}")
 async def get_source(source_id: str, request: Request):
-    _p, source, access = await _source_for(request, source_id)
+    principal, source, access = await _source_for(request, source_id)
     found = await _run(dd.dictionary(source, draft=dd.allows(access, "propose")))
-    return {"source": source.view(access), **found}
+    return {"source": _improve_flags(source.view(access), principal), **found}
 
 
 @router.get("/sources/{source_id}/versions")
@@ -246,3 +255,75 @@ async def check_schema(source_id: str, request: Request):
     drift = await _run(dd.check_source(source))
     fresh = await _run(dd.get_source(source.id))
     return {"source": (fresh or source).view(access), "schema_drift": drift}
+
+
+# -- Improve dictionary: the tools by hand, review first -------------------------------
+
+
+async def _improver(request: Request, source_id: str) -> Tuple[Any, Any, str]:
+    principal, source, access = await _source_for(request, source_id)
+    if not di.can_improve(access, principal):
+        raise HTTPException(403, di.NOT_ALLOWED)
+    return principal, source, access
+
+
+def _run_view(source_id: str) -> Any:
+    run = di.current(source_id)
+    return run.view() if run else None
+
+
+@router.get("/sources/{source_id}/improve")
+async def improve_state(source_id: str, request: Request):
+    """The latest run (or none) and whether each tool has anything to work on."""
+    _p, source, access = await _improver(request, source_id)
+    tools = await _run(di.availability(source))
+    return {"source": source.view(access), "run": _run_view(source.id), "tools": tools}
+
+
+@router.post("/sources/{source_id}/improve", status_code=202)
+async def improve_start(source_id: str, request: Request):
+    principal, source, access = await _improver(request, source_id)
+    body = await _body(request)
+    tools = await _run(di.availability(source))
+    try:
+        run = di.start(source, principal, body.get("tools"), schemas=body.get("schemas"), available=tools)
+    except ss.SiteError as exc:
+        raise _fail(exc) from exc
+    return {"source": source.view(access), "run": run.view(), "tools": tools}
+
+
+@router.delete("/sources/{source_id}/improve")
+async def improve_stop(source_id: str, request: Request):
+    _p, source, _a = await _improver(request, source_id)
+    run = di.stop(source.id)
+    return {"run": run.view() if run else None}
+
+
+@router.get("/sources/{source_id}/eval-questions")
+async def list_eval_questions(source_id: str, request: Request):
+    _p, source, _a = await _improver(request, source_id)
+    rows = await _run(dev.eval_questions(source))
+    return {"questions": [dev._question_view(r) for r in rows]}
+
+
+@router.post("/sources/{source_id}/eval-questions", status_code=201)
+async def add_eval_question(source_id: str, request: Request):
+    _p, source, _a = await _improver(request, source_id)
+    body = await _body(request)
+    return {"question": await _run(dev.add_eval_question(source, body.get("question"), body.get("expected")))}
+
+
+@router.put("/sources/{source_id}/eval-questions/{question_id}")
+async def update_eval_question(source_id: str, question_id: str, request: Request):
+    _p, source, _a = await _improver(request, source_id)
+    body = await _body(request)
+    return {"question": await _run(dev.update_eval_question(
+        source, question_id, body.get("question"), body.get("expected")))}
+
+
+@router.delete("/sources/{source_id}/eval-questions/{question_id}")
+async def delete_eval_question(source_id: str, question_id: str, request: Request):
+    _p, source, _a = await _improver(request, source_id)
+    if not await _run(dev.delete_eval_question(source, question_id)):
+        raise HTTPException(404, "No such test question.")
+    return {"deleted": True}

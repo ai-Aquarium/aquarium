@@ -160,13 +160,15 @@ async def suggest_joins(
     db: Any = None,
     reranker: Any = "config",
     llm_pick: Any = None,
+    on_progress: Any = None,
 ) -> Dict[str, Any]:
     """Verified join suggestions for ``source``: ``{"suggested": [...], "rejected": [...]}``.
 
     ``verify=False`` skips the containment sampling entirely (a data-only
     grantee sees a site source's structure, not its rows) — every suggestion
     then lands ``low`` for owner review. ``tables`` limits the candidate
-    columns to the named tables.
+    columns to the named tables. ``on_progress(done, total)`` is called as
+    each candidate column is settled.
     """
     if reranker == "config":
         reranker = get_reranker()
@@ -182,9 +184,10 @@ async def suggest_joins(
                 joined.add(f"{t}.{c}")
     suggested: List[Dict[str, Any]] = []
     rejected: List[Dict[str, Any]] = []
-    for table, col, ctype in await _key_columns(
-        adapter, schema, joined, limit=MAX_FK_COLUMNS
-    ):
+    candidates = await _key_columns(adapter, schema, joined, limit=MAX_FK_COLUMNS)
+    for done, (table, col, ctype) in enumerate(candidates):
+        if on_progress is not None:
+            on_progress(done, len(candidates))
         try:
             hits = await dds.catalog_rank(
                 source, f"{col} {ctype or ''}".strip(), top_k=SHORTLIST, db=db
@@ -277,6 +280,8 @@ async def suggest_joins(
         else:
             i, ratio = best
             rejected.append(_suggestion(table, col, targets[i], ratio, "failed"))
+    if on_progress is not None:
+        on_progress(len(candidates), len(candidates))
     return {"suggested": suggested, "rejected": rejected}
 
 
@@ -313,9 +318,12 @@ async def _join_entries(
     found = await dd.dictionary(source, draft=draft, db=db)
     base = (found.get("draft") if draft else None) or found.get("approved") or {}
     tables = (base.get("entries") or {}).get("tables") or {}
+    removed = dd.removed_in_draft(found) if draft else set()
     out: Dict[str, Any] = {}
     for s in suggestions:
         name = str(s["from_table"])
+        if name in removed:
+            continue
         out[name] = _merge_join(out.get(name) or tables.get(name) or {}, s)
     return out
 
@@ -341,10 +349,11 @@ async def emit_suggested(
             by="auto:suggest_joins",
             db=db,
         )
-    if low:
+    drafted = await _join_entries(source, low, draft=True, db=db) if low else {}
+    if drafted:
         out["proposed"] = await dd.propose(
             source,
-            tables=await _join_entries(source, low, draft=True, db=db),
+            tables=drafted,
             origin="study",
             note="suggest_joins candidates for owner review",
             by=by,
@@ -353,11 +362,34 @@ async def emit_suggested(
     return out
 
 
+async def propose_suggested(
+    source: dd.Source,
+    suggested: Sequence[Mapping[str, Any]],
+    *,
+    by: str,
+    note: str = "suggest_joins candidates for owner review",
+    db: Any = None,
+) -> Optional[Dict[str, Any]]:
+    """Land every suggestion, ``high`` included, in the open draft for review."""
+    tables = await _join_entries(source, suggested, draft=True, db=db) if suggested else {}
+    if not tables:
+        return None
+    return await dd.propose(
+        source,
+        tables=tables,
+        origin="study",
+        note=note,
+        by=by,
+        db=db,
+    )
+
+
 __all__ = [
     "CONTAINMENT_MIN",
     "DISTINCT_LIMIT",
     "SHORTLIST",
     "emit_suggested",
     "get_reranker",
+    "propose_suggested",
     "suggest_joins",
 ]

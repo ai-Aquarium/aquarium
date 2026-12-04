@@ -260,6 +260,11 @@ async def _llm_labels(
     return {}
 
 
+# A logged statement longer than the dictionary's sql field can't be stored;
+# skipping it here keeps the slot for the next candidate.
+_SQL_CHARS = dict(dd._LISTS["examples"])["sql"]
+
+
 def mined_tables(
     clusters: Sequence[Mapping[str, Any]],
     existing: Optional[Mapping[str, Any]] = None,
@@ -299,19 +304,25 @@ def mined_tables(
                 while f"expr_{n}" in known:
                     n += 1
                 name = f"expr_{n}"
+            if len(metric["sql"]) > _SQL_CHARS:
+                continue
             key = sql_signature(metric["sql"])
             if key in known or name.lower() in known:
                 continue
             known.update((key, name.lower()))
             slot["metrics"].append({
                 "name": name[:120],
-                "definition": str(extra.get("definition") or metric["sql"]),
+                "definition": str(extra.get("definition") or metric["sql"])[:1000],
                 "sql": metric["sql"],
             })
         seen = seen_example.setdefault(
             table, {sql_signature(e.get("sql")) for e in entry.get("examples") or []}
         )
-        if len(slot["examples"]) < limit and cluster["signature"] not in seen:
+        if (
+            len(slot["examples"]) < limit
+            and cluster["signature"] not in seen
+            and len(cluster["sql"]) <= _SQL_CHARS
+        ):
             seen.add(cluster["signature"])
             question = str(label.get("question") or "").strip() or (
                 f"Query used {cluster['count']} times over {', '.join(cluster['tables'])}"
@@ -330,7 +341,8 @@ def merge_mined(entry: Mapping[str, Any], mined: Mapping[str, Any]) -> Dict[str,
     for key in ("metrics", "examples"):
         items = [dict(i) for i in out.get(key) or []]
         items.extend(
-            {k: v for k, v in i.items() if k != "count"} for i in mined.get(key) or []
+            {k: v for k, v in i.items() if k != "count"}
+            for i in mined.get(key) or []
         )
         out[key] = items[-dd._MAX_ITEMS :]
     return out
@@ -379,9 +391,14 @@ async def mine_queries(
     found = await dd.dictionary(source, draft=True, db=db)
     base = (found.get("draft") or found.get("approved") or {}).get("entries") or {}
     existing = base.get("tables") or {}
-    mined = mined_tables(
-        clusters, existing, limit=limit, min_count=min_count, labels=labels
-    )
+    removed = dd.removed_in_draft(found)
+    mined = {
+        t: m
+        for t, m in mined_tables(
+            clusters, existing, limit=limit, min_count=min_count, labels=labels
+        ).items()
+        if t not in removed
+    }
     tables = {
         t: merge_mined(existing.get(t) or {}, m)
         for t, m in mined.items()
