@@ -505,7 +505,19 @@ async def create_change_route(request: Request) -> dict[str, Any]:
 
             stopped_run: Optional[int] = None
             if apply == "now":
-                for open_row in projects_db.list_open_project_runs(conn, project.id):
+                # Stop only the run the person named (or the newest): other
+                # runs live beside it and keep working.
+                open_rows = projects_db.list_open_project_runs(conn, project.id)
+                try:
+                    named = int(body["run_no"]) if body.get("run_no") is not None else None
+                except (TypeError, ValueError):
+                    raise HTTPException(status_code=422, detail="run_no must be a number")
+                targets = (
+                    [r for r in open_rows if int(r["run_no"]) == named]
+                    if named is not None
+                    else open_rows[-1:]
+                )
+                for open_row in targets:
                     run = projects_db.get_project_run(
                         conn, project.id, open_row["run_no"]
                     )
@@ -614,16 +626,10 @@ async def approve_change_route(request: Request, change_id: str) -> dict[str, An
                     status_code=404, detail=f"playbook revision {rev} not found"
                 )
             if start:
-                open_runs = projects_db.list_open_project_runs(conn, project.id)
-                if open_runs:
-                    n = open_runs[0]["run_no"]
-                    raise HTTPException(
-                        status_code=409,
-                        detail=(
-                            f"Run {n} is still open. Let it finish or stop it, "
-                            "then start the next iteration."
-                        ),
-                    )
+                try:
+                    projects_db.check_active_run_room(conn, project.id)
+                except projects_db.RunAlreadyOpen as exc:
+                    raise HTTPException(status_code=409, detail=str(exc))
             projects_api._attach_plan_profiles_sync(
                 conn, project.id, rev, principal, accessible
             )

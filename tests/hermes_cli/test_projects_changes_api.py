@@ -380,6 +380,10 @@ def _drafted_change(cenv, *, apply="next", run_open=False):
     project = _active_project(cenv)
     _save_and_activate_playbook(cenv, project)
     if run_open:
+        with projects_db.connect_closing() as conn:
+            projects_db.update_project_fields(
+                conn, projects_db.get_project(conn, project["id"]).id, {"max_active_runs": 1}
+            )
         _start_run(client, project)
     body = _change(client, project, apply).json()
     state = _wait_draft(client, project)
@@ -409,12 +413,28 @@ def test_approve_after_now_stopped_the_run_starts_iteration_two(cenv, model):
     assert resp.json()["run"]["run_no"] == 2
 
 
+def test_apply_now_stops_only_the_named_run(cenv, model):
+    client, _ = cenv
+    project = _active_project(cenv)
+    _save_and_activate_playbook(cenv, project)
+    _start_run(client, project)
+    _start_run(client, project)
+    resp = client.post(
+        _url(project, "/changes"),
+        json={"text": "Add a Chinese edition", "kinds": ["add"], "apply": "now", "run_no": 1},
+    )
+    assert resp.status_code == 200, resp.text
+    runs = {r["run_no"]: r["status"] for r in client.get(_url(project, "/runs")).json()["runs"]}
+    assert runs[1] not in ("running", "waiting")
+    assert runs[2] in ("running", "waiting")
+
+
 def test_approve_is_409_while_a_run_is_open_and_changes_nothing(cenv, model):
     client, _ = cenv
     project, change, rev = _drafted_change(cenv, apply="next", run_open=True)
     resp = client.post(_url(project, f"/changes/{change['id']}/approve"), json={"rev": rev})
     assert resp.status_code == 409
-    assert "Run 1 is still open" in resp.json()["detail"]
+    assert "run 1 is still running" in resp.json()["detail"]
     assert client.get(_url(project, "/playbook")).json()["active"]["rev"] == 1
     runs = client.get(_url(project, "/runs")).json()["runs"]
     assert len(runs) == 1

@@ -290,9 +290,35 @@ def clear_project_schedule(
     projects_db.update_project_fields(
         conn,
         project.id,
-        {"schedule": None, "cron_job_id": None, "next_run_at": None},
+        {
+            "schedule": None, "cron_job_id": None, "next_run_at": None,
+            "schedule_pending_at": None,
+        },
     )
     return removed
+
+
+def scheduled_run_refusal(conn: sqlite3.Connection, project) -> Optional[str]:
+    """Why a waiting scheduled run may no longer start, or ``None``.
+
+    The run starts outside the cron path, so it re-checks what that path
+    checks: the schedule still exists and its owner is still an active
+    person (``cron.scheduler.resolve_run_principal``)."""
+    host = _host_profile_for(conn, project.id)
+    if not project.cron_job_id or not host:
+        return "the project no longer has a schedule"
+    try:
+        from cron import jobs as cron_jobs
+        from cron.scheduler import resolve_run_principal
+
+        with _cron_in_profile(host):
+            job = cron_jobs.get_job(project.cron_job_id)
+            if job is None:
+                return "the project's schedule was removed"
+            _principal, refusal = resolve_run_principal(job.get("owner_user_id"))
+    except Exception as exc:  # noqa: BLE001 — fail closed
+        return f"could not check the schedule's owner ({exc})"
+    return refusal
 
 
 def detach_project_schedule(
@@ -316,7 +342,8 @@ def detach_project_schedule(
                 exc_info=True,
             )
     projects_db.update_project_fields(
-        conn, project.id, {"cron_job_id": None, "next_run_at": None}
+        conn, project.id,
+        {"cron_job_id": None, "next_run_at": None, "schedule_pending_at": None},
     )
     if changed_by:
         try:
@@ -733,8 +760,6 @@ def doctor_findings(
         )
         if len(waits) > 1:
             detail += f" (and {len(waits) - 1} more card(s))"
-        if cadence == "repeatable" and getattr(project, "cron_job_id", None):
-            detail += ". Scheduled runs are skipped until then"
         _add("waiting_on_you", detail)
 
     return findings

@@ -38,7 +38,7 @@ import sqlite3
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterable, List, Optional
+from typing import Any, Iterable, List, Optional, Sequence
 from urllib.parse import urlparse
 
 from hermes_cli.sqlite_util import add_column_if_missing as _add_column_if_missing, write_txn
@@ -654,6 +654,8 @@ _PROJECT_COLUMN_MIGRATIONS: tuple[tuple[str, str], ...] = (
     ("review_every", "review_every TEXT"),
     ("autonomy", "autonomy TEXT NOT NULL DEFAULT 'supervised'"),
     ("max_in_progress", "max_in_progress INTEGER NOT NULL DEFAULT 1"),
+    ("max_active_runs", "max_active_runs INTEGER NOT NULL DEFAULT 3"),
+    ("schedule_pending_at", "schedule_pending_at INTEGER"),
     ("budget_usd_per_run", "budget_usd_per_run REAL"),
     ("definition_of_done", "definition_of_done TEXT"),
     ("target_audience", "target_audience TEXT"),
@@ -867,6 +869,21 @@ def _validate_max_in_progress(value) -> int:
     return n
 
 
+MAX_ACTIVE_RUNS_LIMIT = 10
+
+
+def _validate_max_active_runs(value) -> int:
+    try:
+        n = int(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("max_active_runs must be an integer") from exc
+    if not 1 <= n <= MAX_ACTIVE_RUNS_LIMIT:
+        raise ValueError(
+            f"max_active_runs must be between 1 and {MAX_ACTIVE_RUNS_LIMIT}"
+        )
+    return n
+
+
 def _opt_str(value) -> Optional[str]:
     if value is None:
         return None
@@ -932,6 +949,8 @@ class Project:
     review_every: Optional[str] = None
     autonomy: str = "supervised"
     max_in_progress: int = 1
+    max_active_runs: int = 3
+    schedule_pending_at: Optional[int] = None
     budget_usd_per_run: Optional[float] = None
     definition_of_done: Optional[str] = None
     target_audience: Optional[str] = None
@@ -972,6 +991,8 @@ class Project:
             "review_every": self.review_every,
             "autonomy": self.autonomy,
             "max_in_progress": self.max_in_progress,
+            "max_active_runs": self.max_active_runs,
+            "schedule_pending_at": self.schedule_pending_at,
             "budget_usd_per_run": self.budget_usd_per_run,
             "definition_of_done": self.definition_of_done,
             "target_audience": self.target_audience,
@@ -1017,6 +1038,8 @@ def _project_from_row(row: sqlite3.Row) -> Project:
         review_every=_row_get(row, "review_every"),
         autonomy=_row_get(row, "autonomy", "supervised") or "supervised",
         max_in_progress=int(_row_get(row, "max_in_progress", 1) or 1),
+        max_active_runs=int(_row_get(row, "max_active_runs", 3) or 3),
+        schedule_pending_at=_row_get(row, "schedule_pending_at"),
         budget_usd_per_run=_row_get(row, "budget_usd_per_run"),
         definition_of_done=_row_get(row, "definition_of_done"),
         target_audience=_row_get(row, "target_audience"),
@@ -1322,6 +1345,8 @@ def update_project_fields(
         "visibility": _validate_visibility,
         "definition_of_done": _opt_str,
         "max_in_progress": _validate_max_in_progress,
+        "max_active_runs": _validate_max_active_runs,
+        "schedule_pending_at": _opt_int,
         "budget_usd_per_run": _opt_float,
         "autonomy": lambda v: _validate_autonomy(v),
         # §4.1 instruments: stored as comma lists; the narrowing
@@ -4027,15 +4052,51 @@ VALID_RUN_STATUSES = (
 
 
 class RunAlreadyOpen(ValueError):
-    """A project holds at most one ``running``/``waiting`` run at a time."""
+    """The project already has ``max_active_runs`` active runs.
 
-    def __init__(self, run_no: int, status: str):
+    Active means ``running`` or ``waiting``; a ``blocked`` run does not
+    count. ``run_no``/``status`` name the oldest active run."""
+
+    def __init__(self, run_no: int, status: str, *, limit: int = 1,
+                 active: Sequence[int] = ()):
         self.run_no = run_no
         self.status = status
-        state = "is still running" if status == "running" else "is waiting for you"
-        super().__init__(
-            f"run {run_no} {state} — finish, continue or cancel it before "
-            "starting another"
+        self.limit = limit
+        self.active = list(active) or [run_no]
+        if limit <= 1:
+            state = "is still running" if status == "running" else "is waiting for you"
+            msg = (
+                f"run {run_no} {state} — finish, continue or cancel it before "
+                "starting another"
+            )
+        else:
+            runs = ", ".join(f"run {n}" for n in self.active)
+            msg = (
+                f"{len(self.active)} of {limit} runs are active ({runs}) — the "
+                "most this project allows. Let one finish or cancel it, or "
+                "raise the limit in the project settings"
+            )
+        super().__init__(msg)
+
+
+def project_active_run_limit(conn: sqlite3.Connection, project_id: str) -> int:
+    row = conn.execute(
+        "SELECT max_active_runs FROM projects WHERE id = ?", (project_id,)
+    ).fetchone()
+    try:
+        return max(1, int(row["max_active_runs"])) if row else 1
+    except (TypeError, ValueError, IndexError, KeyError):
+        return 1
+
+
+def check_active_run_room(conn: sqlite3.Connection, project_id: str) -> None:
+    """Raise :class:`RunAlreadyOpen` when no active-run slot is free."""
+    open_runs = list_open_project_runs(conn, project_id)
+    limit = project_active_run_limit(conn, project_id)
+    if len(open_runs) >= limit:
+        raise RunAlreadyOpen(
+            open_runs[0]["run_no"], open_runs[0]["status"], limit=limit,
+            active=[r["run_no"] for r in open_runs],
         )
 
 
@@ -4056,9 +4117,9 @@ def open_project_run(
 ) -> dict:
     """Open the run row: ``run_no = max+1``, status ``running`` (§6).
 
-    Raises :class:`RunAlreadyOpen` while another run of the project is
-    ``running`` or ``waiting``; checked inside the write transaction so two
-    concurrent starts cannot both open one. ``first_only`` opens run 1 or
+    Raises :class:`RunAlreadyOpen` while the project already has
+    ``max_active_runs`` runs ``running`` or ``waiting``; checked inside the
+    write transaction so two concurrent starts cannot overshoot the limit. ``first_only`` opens run 1 or
     nothing (:class:`FirstRunTaken`), checked in the same transaction.
     ``activate`` (with ``first_only``) also makes ``playbook_rev`` and the
     project active there (:func:`_start_first_run_locked`)."""
@@ -4075,9 +4136,7 @@ def open_project_run(
             ).fetchone()
             if taken["n"] is not None:
                 raise FirstRunTaken(int(taken["n"]))
-        open_runs = list_open_project_runs(conn, project_id)
-        if open_runs:
-            raise RunAlreadyOpen(open_runs[0]["run_no"], open_runs[0]["status"])
+        check_active_run_room(conn, project_id)
         if activate:
             if not first_only or playbook_rev is None:
                 raise ValueError("activate opens a first run of a given revision")

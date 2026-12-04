@@ -168,7 +168,7 @@ def reconcile_all_open_runs(now: Optional[int] = None) -> List[Dict[str, Any]]:
     Returns one dict per run touched (refilled or failed) — empty when
     nothing needed anything, which is the common case on a healthy box.
     """
-    from hermes_cli import projects_run
+    from hermes_cli import kanban_db, projects_run
 
     now = int(now if now is not None else _time.time())
     cfg = projects_run.projects_runtime_config()
@@ -184,6 +184,25 @@ def reconcile_all_open_runs(now: Optional[int] = None) -> List[Dict[str, Any]]:
             log.warning("projects: reconcile sweep could not list projects", exc_info=True)
             return results
         for project in projects:
+            if getattr(project, "schedule_pending_at", None):
+                try:
+                    with kanban_db.connect_closing(
+                        board=project.board_slug or None
+                    ) as bconn:
+                        started = projects_run.start_pending_scheduled_run(
+                            pconn, bconn, project=project
+                        )
+                    if started:
+                        results.append({
+                            "project": project.slug,
+                            "run_no": (started.get("run") or {}).get("run_no"),
+                            "action": "started_waiting_schedule",
+                        })
+                except Exception:  # noqa: BLE001
+                    log.warning(
+                        "projects: could not start the waiting scheduled run of %s",
+                        project.slug, exc_info=True,
+                    )
             try:
                 runs = [
                     r

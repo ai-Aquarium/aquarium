@@ -7,7 +7,7 @@ Behaviour contracts, not change detectors:
 - autonomy is enforced in the project's own promotion step: ``manual``
   never promotes, ``supervised`` holds checkpoint successors,
   ``autonomous`` holds nothing (§4);
-- ``max_in_progress`` caps promotion by counting running + ready (§4);
+- ``max_in_progress`` caps promotion per run by counting running + ready (§4);
 - guidance compiles once, at spawn, outputs before instructions, capped,
   attributed, empty sections omitted with their headings (§5.2);
 - toolsets/skills are a narrowing filter — intersection, drops recorded
@@ -382,13 +382,14 @@ def test_continue_never_unblocks_a_non_checkpoint_card(stores):
         assert kanban_db.get_task(bconn, gather).status == "blocked"
 
 
-def test_max_in_progress_caps_promotion(stores):
+def test_max_in_progress_is_per_run(stores):
+    """A card already running for another run of the project does not use
+    this run's slots: the cap counts this run's own cards only."""
     project, _ = _make_project(autonomy="autonomous", max_in_progress=1)
     steps = [{"key": f"s{i}", "title": f"Step {i}"} for i in range(3)]
     _save_playbook(project.id, steps)
     with projects_db.connect_closing() as conn:
         projects_db.activate_playbook_rev(conn, project.id, 1)
-        # One card already running for the project: the cap is full.
         with kanban_db.connect_closing() as bconn:
             busy = kanban_db.create_task(
                 bconn, title="busy", created_by="leo", triage=True,
@@ -398,10 +399,13 @@ def test_max_in_progress_caps_promotion(stores):
             bconn.execute("UPDATE tasks SET status = 'running' WHERE id = ?",
                           (busy,))
     result = _start(project.id)
-    assert result["promoted"] == []  # cap: running+ready already at 1
+    assert len(result["promoted"]) == 1  # this run's own cap of 1
     with kanban_db.connect_closing() as bconn:
-        for tid in result["cards"].values():
-            assert kanban_db.get_task(bconn, tid).status == "triage"
+        held = [
+            tid for tid in result["cards"].values()
+            if kanban_db.get_task(bconn, tid).status == "triage"
+        ]
+    assert len(held) == 2
 
 
 def test_promotion_prefers_the_dependency_free_root_over_a_blocked_sibling(stores):
@@ -1439,8 +1443,10 @@ def test_default_spawn_publishes_the_run_s_reasoning_and_tool_names(
 
 
 @pytest.mark.parametrize("held", ["running", "waiting"])
-def test_a_project_holds_one_open_run_at_a_time(stores, held):
+def test_max_active_runs_one_keeps_one_open_run_at_a_time(stores, held):
     project, _ = _make_project()
+    with projects_db.connect_closing() as conn:
+        projects_db.update_project_fields(conn, project.id, {"max_active_runs": 1})
     _save_playbook(project.id, [{"key": "one", "title": "One"}])
     with projects_db.connect_closing() as conn:
         projects_db.activate_playbook_rev(conn, project.id, 1)
@@ -1450,7 +1456,7 @@ def test_a_project_holds_one_open_run_at_a_time(stores, held):
     with kanban_db.connect_closing() as bconn:
         cards_before = bconn.execute("SELECT COUNT(*) FROM tasks").fetchone()[0]
     with pytest.raises(projects_db.RunAlreadyOpen) as excinfo:
-        _start(project.id, trigger="schedule")
+        _start(project.id)
     assert (excinfo.value.run_no, excinfo.value.status) == (1, held)
     with projects_db.connect_closing() as conn:
         runs = projects_db.list_project_runs(conn, project.id)
@@ -1458,13 +1464,46 @@ def test_a_project_holds_one_open_run_at_a_time(stores, held):
     with kanban_db.connect_closing() as bconn:
         assert bconn.execute("SELECT COUNT(*) FROM tasks").fetchone()[0] == cards_before
 
-    for closed in ("done", "failed", "cancelled"):
+    for closed in ("done", "failed", "cancelled", "blocked"):
         with projects_db.connect_closing() as conn:
             projects_db.update_project_run(conn, first["run"]["id"], status=closed)
         nxt = _start(project.id)
         assert nxt["run"]["run_no"] >= 2
         with projects_db.connect_closing() as conn:
             projects_db.update_project_run(conn, nxt["run"]["id"], status="done")
+
+
+def test_runs_overlap_up_to_max_active_runs(stores):
+    """Default limit 3: three runs are live at once, each with its own
+    cards; the fourth is refused; a blocked run frees its slot."""
+    project, _ = _make_project()
+    assert project.max_active_runs == 3
+    _save_playbook(project.id, [{"key": "one", "title": "One"}])
+    with projects_db.connect_closing() as conn:
+        projects_db.activate_playbook_rev(conn, project.id, 1)
+    started = [_start(project.id) for _ in range(3)]
+    assert [r["run"]["run_no"] for r in started] == [1, 2, 3]
+    card_sets = [set(r["cards"].values()) for r in started]
+    assert not (card_sets[0] & card_sets[1]) and not (card_sets[1] & card_sets[2])
+    with projects_db.connect_closing() as conn:
+        projects_db.update_project_run(conn, started[1]["run"]["id"], status="waiting")
+    with pytest.raises(projects_db.RunAlreadyOpen) as excinfo:
+        _start(project.id)
+    assert excinfo.value.limit == 3 and excinfo.value.active == [1, 2, 3]
+    assert "3 of 3 runs are active" in str(excinfo.value)
+    with projects_db.connect_closing() as conn:
+        projects_db.update_project_run(conn, started[0]["run"]["id"], status="blocked")
+    assert _start(project.id)["run"]["run_no"] == 4
+
+
+def test_max_active_runs_is_validated(stores):
+    project, _ = _make_project()
+    with projects_db.connect_closing() as conn:
+        for bad in (0, 11, "x"):
+            with pytest.raises(ValueError, match="max_active_runs"):
+                projects_db.update_project_fields(
+                    conn, project.id, {"max_active_runs": bad}
+                )
 
 
 def _human_blocked_card(project_id, title="Connect the Folder Bridge session"):
@@ -1480,50 +1519,65 @@ def _human_blocked_card(project_id, title="Connect the Folder Bridge session"):
     return tid
 
 
-def test_scheduled_run_is_skipped_while_a_card_waits_on_a_person(stores):
-    """Folder Bridge: every daily run stalled on the same human-only card.
-    The schedule now skips (409-style refusal + one deduped approval)
-    instead of opening another run that will hit the same wait — and a run
-    started by hand still runs."""
+def test_a_card_waiting_on_a_person_does_not_stop_a_scheduled_run(stores):
+    """Card states never block a new run, scheduled ones included."""
     project, _ = _make_project()
+    _save_playbook(project.id, [{"key": "one", "title": "One"}])
+    with projects_db.connect_closing() as conn:
+        projects_db.activate_playbook_rev(conn, project.id, 1)
+    _human_blocked_card(project.id)
+    assert _start(project.id, trigger="schedule")["run"]["run_no"] == 1
+
+
+def test_scheduled_run_at_the_limit_waits_for_a_free_slot(stores, monkeypatch):
+    from hermes_cli import projects_schedule
+
+    monkeypatch.setattr(projects_schedule, "scheduled_run_refusal", lambda *_: None)
+    project, _ = _make_project()
+    with projects_db.connect_closing() as conn:
+        projects_db.update_project_fields(conn, project.id, {"max_active_runs": 1})
     _save_playbook(project.id, [{"key": "one", "title": "One"}])
     with projects_db.connect_closing() as conn:
         projects_db.activate_playbook_rev(conn, project.id, 1)
     first = _start(project.id)
-    with projects_db.connect_closing() as conn:
-        projects_run.close_run(
-            conn, run=first["run"], status="failed", outcome="stalled",
-        )
-    tid = _human_blocked_card(project.id)
-    APPROVALS.calls.clear()
-
-    with pytest.raises(projects_run.ScheduledRunSkipped) as excinfo:
+    with pytest.raises(projects_run.ScheduledRunWaiting):
         _start(project.id, trigger="schedule")
-    assert excinfo.value.wait["task_id"] == tid
-    assert "Connect the Folder Bridge session" in str(excinfo.value)
-    assert "waiting on you" in str(excinfo.value)
     with projects_db.connect_closing() as conn:
-        assert [r["run_no"] for r in projects_db.list_project_runs(conn, project.id)] == [1]
-    assert len(APPROVALS.calls) == 1
-    assert "A scheduled run was skipped" in APPROVALS.calls[0]["body"]
-    assert "Open a live Folder Bridge browser session" in APPROVALS.calls[0]["body"]
+        assert projects_db.get_project(conn, project.id).schedule_pending_at
+        with kanban_db.connect_closing() as bconn:
+            fresh = projects_db.get_project(conn, project.id)
+            assert projects_run.start_pending_scheduled_run(
+                conn, bconn, project=fresh
+            ) is None  # still full
+            projects_db.update_project_run(conn, first["run"]["id"], status="done")
+            started = projects_run.start_pending_scheduled_run(
+                conn, bconn, project=fresh
+            )
+        assert started["run"]["run_no"] == 2
+        assert started["run"]["trigger"] == "schedule"
+        assert projects_db.get_project(conn, project.id).schedule_pending_at is None
 
-    manual = _start(project.id, trigger="manual")
-    assert manual["run"]["run_no"] == 2
 
-
-def test_scheduled_run_starts_once_the_wait_is_answered(stores):
+def test_a_waiting_scheduled_run_is_dropped_once_its_schedule_is_gone(stores):
     project, _ = _make_project()
+    with projects_db.connect_closing() as conn:
+        projects_db.update_project_fields(conn, project.id, {"max_active_runs": 1})
     _save_playbook(project.id, [{"key": "one", "title": "One"}])
     with projects_db.connect_closing() as conn:
         projects_db.activate_playbook_rev(conn, project.id, 1)
-    tid = _human_blocked_card(project.id)
-    with pytest.raises(projects_run.ScheduledRunSkipped):
+    first = _start(project.id)
+    with pytest.raises(projects_run.ScheduledRunWaiting):
         _start(project.id, trigger="schedule")
-
-    with kanban_db.connect_closing() as bconn:
-        assert kanban_db.unblock_task(bconn, tid)
-    assert _start(project.id, trigger="schedule")["run"]["run_no"] == 1
+    with projects_db.connect_closing() as conn:
+        projects_db.update_project_run(conn, first["run"]["id"], status="done")
+        fresh = projects_db.get_project(conn, project.id)
+        assert fresh.cron_job_id is None
+        with kanban_db.connect_closing() as bconn:
+            assert projects_run.start_pending_scheduled_run(
+                conn, bconn, project=fresh
+            ) is None
+        assert projects_db.get_project(conn, project.id).schedule_pending_at is None
+        assert len(projects_db.list_project_runs(conn, project.id)) == 1
 
 
 def test_a_dependency_or_transient_block_does_not_skip_the_schedule(stores):
@@ -1539,8 +1593,10 @@ def test_a_dependency_or_transient_block_does_not_skip_the_schedule(stores):
     assert _start(project.id, trigger="schedule")["run"]["run_no"] == 1
 
 
-def test_resume_refuses_while_another_run_is_open(stores):
+def test_resume_refuses_at_the_active_run_limit(stores):
     project, _ = _make_project()
+    with projects_db.connect_closing() as conn:
+        projects_db.update_project_fields(conn, project.id, {"max_active_runs": 1})
     _save_playbook(project.id, [{"key": "one", "title": "One"}])
     with projects_db.connect_closing() as conn:
         projects_db.activate_playbook_rev(conn, project.id, 1)

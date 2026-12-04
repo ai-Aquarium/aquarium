@@ -65,13 +65,13 @@ async def _json_object(request: Request) -> dict:
 
 @router.get("/{slug}/board/context")
 async def board_context(request: Request) -> dict[str, Any]:
-    """``{card_runs: {task_id: run_no}, open_run: {...} | null}``.
+    """``{card_runs, open_runs: [...], open_run: {...} | null, max_active_runs}``.
 
     ``card_runs`` names the run that *created* each caller-visible card
-    (the earliest, should a card ever be linked to two). ``open_run`` is
-    the newest running/waiting run with its card ids, the number of
-    blocked tasks in its dependency tree and the server's ``stalled``
-    verdict.
+    (the earliest, should a card ever be linked to two). ``open_runs`` is
+    every running/waiting run, newest first, each with its card ids, the
+    number of blocked tasks in its dependency tree and the server's
+    ``stalled`` verdict. ``open_run`` is the newest of them (or null).
     """
     project, _role, _profiles, principal = await _require_read(request)
 
@@ -96,17 +96,17 @@ async def board_context(request: Request) -> dict[str, Any]:
                     for r in projects_db.list_project_runs(conn, project.id)
                     if r.get("status") in _OPEN_RUN_STATUSES
                 ]
-                run = open_runs[0] if open_runs else None
-                run_cards = (
-                    projects_db.get_run_cards(conn, run["id"]) if run else []
-                )
+                runs_cards = [
+                    (run, projects_db.get_run_cards(conn, run["id"]))
+                    for run in open_runs
+                ]
             card_runs = {
                 r["task_id"]: int(r["run_no"])
                 for r in rows
                 if r["task_id"] in visible
             }
-            open_run: Optional[dict] = None
-            if run is not None:
+            summaries: list[dict] = []
+            for run, run_cards in runs_cards:
                 cards = []
                 for rc in run_cards:
                     task = kanban_db.get_task(bconn, rc["task_id"])
@@ -117,18 +117,24 @@ async def board_context(request: Request) -> dict[str, Any]:
                         }
                     )
                 blocked = _run_blocked_tasks(bconn, cards)
-                open_run = {
+                summaries.append({
                     "run_no": run["run_no"],
                     "status": run["status"],
                     "started_at": run.get("started_at"),
+                    "playbook_rev": run.get("playbook_rev"),
                     "card_ids": [
                         c["task_id"] for c in cards if c["task_id"] in visible
                     ],
                     "blocked_tree_count": len(blocked),
                     "stalled": _run_stalled(run, cards, blocked),
                     "auto_approve": bool(run.get("auto_approve")),
-                }
-        return {"card_runs": card_runs, "open_run": open_run}
+                })
+        return {
+            "card_runs": card_runs,
+            "open_runs": summaries,
+            "open_run": summaries[0] if summaries else None,
+            "max_active_runs": project.max_active_runs,
+        }
 
     return await asyncio.to_thread(_sync)
 

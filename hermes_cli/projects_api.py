@@ -1563,6 +1563,8 @@ async def start_quick_task_route(request: Request) -> dict[str, Any]:
 
     def _plan_sync():
         with projects_db.connect_closing() as conn:
+            # A quick task launches once: its plan approval starts THE run,
+            # never a second one beside it.
             open_run = any(
                 r.get("status") in ("running", "waiting", "blocked")
                 for r in projects_db.list_project_runs(conn, project.id)
@@ -1589,7 +1591,7 @@ async def start_quick_task_route(request: Request) -> dict[str, Any]:
         started = await asyncio.to_thread(
             _launch_task_sync, project.id, rev, principal, accessible
         )
-    except (projects_db.RunAlreadyOpen, projects_run.ScheduledRunSkipped) as exc:
+    except (projects_db.RunAlreadyOpen, projects_run.ScheduledRunWaiting) as exc:
         raise HTTPException(status_code=409, detail=str(exc))
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
@@ -1842,7 +1844,7 @@ async def patch_project(request: Request) -> dict[str, Any]:
     extra_fields = (
         "cadence", "due_at", "review_every", "target_audience", "score_rubric",
         "visibility", "definition_of_done", "max_in_progress",
-        "budget_usd_per_run",
+        "max_active_runs", "budget_usd_per_run",
     )
 
     def _patch_sync() -> dict:
@@ -5538,9 +5540,9 @@ async def start_run_route(request: Request) -> dict[str, Any]:
                     )
                 except projects_run.AssigneeNotAccessible as exc:
                     raise HTTPException(status_code=403, detail=str(exc))
-                except (
-                    projects_db.RunAlreadyOpen, projects_run.ScheduledRunSkipped
-                ) as exc:
+                except projects_run.ScheduledRunWaiting as exc:
+                    return {"status": "waiting_for_slot", "detail": str(exc)}
+                except projects_db.RunAlreadyOpen as exc:
                     raise HTTPException(status_code=409, detail=str(exc))
                 except ValueError as exc:
                     detail = str(exc)
