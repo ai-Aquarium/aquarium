@@ -618,13 +618,14 @@ export function LiveStatusBar({
 
   const [stop, setStop] = useState<StopRequest | null>(null);
   const [pendingMode, setPendingMode] = useState<StopMode>("now");
-  const [dialogOpen, setDialogOpen] = useState(false);
+  // The run the Stop dialog was opened for; it never retargets.
+  const [dialogRun, setDialogRun] = useState<number | null>(null);
   const stopAll = useProjectAction();
   const [stoppedTasks, setStoppedTasks] = useState<Record<string, LiveTask>>({});
 
   const effectiveStop: StopRequest | null =
-    stopAll.phase === "pending" && open
-      ? { runNo: open.run_no, mode: pendingMode, phase: "pending" }
+    stopAll.phase === "pending" && dialogRun != null
+      ? { runNo: dialogRun, mode: pendingMode, phase: "pending" }
       : stop;
   const state = liveState(project, board, {
     run: runDetail,
@@ -642,15 +643,18 @@ export function LiveStatusBar({
   }, []);
 
   const confirmStop = (mode: StopMode) => {
-    if (!open) return;
-    const runNo = open.run_no;
+    const runNo = dialogRun;
+    if (runNo == null || !liveRuns.some((r) => r.run_no === runNo)) {
+      setDialogRun(null);
+      return;
+    }
     setPendingMode(mode);
     void stopAll.run(
       `/api/projects/${encodeURIComponent(slug)}/runs/${runNo}/${mode === "now" ? "stop" : "cancel"}`,
       {
         onSuccess: () => {
           setStop({ runNo, mode, phase: "done" });
-          setDialogOpen(false);
+          setDialogRun(null);
         },
       },
     );
@@ -761,7 +765,7 @@ export function LiveStatusBar({
           stopBusy={stopAll.busy}
           onStopAll={() => {
             stopAll.clearError();
-            setDialogOpen(true);
+            setDialogRun(open?.run_no ?? null);
           }}
         />
       </div>
@@ -819,16 +823,16 @@ export function LiveStatusBar({
         </>
       ) : null}
 
-      {dialogOpen && open ? (
+      {dialogRun != null ? (
         <StopAllDialog
-          runNo={open.run_no}
+          runNo={dialogRun}
           runningCount={state.running.length + (state.inlineRunning ? 1 : 0)}
           doneCount={state.done}
           busy={stopAll.busy}
           error={stopAll.error}
           onConfirm={confirmStop}
           onRetry={() => void stopAll.retry()}
-          onClose={() => setDialogOpen(false)}
+          onClose={() => setDialogRun(null)}
         />
       ) : null}
     </section>
