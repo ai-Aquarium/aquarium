@@ -2,6 +2,9 @@
 
 import { useCallback, useRef, useSyncExternalStore } from "react";
 
+/** Values whose `localStorage` write failed, so the page still sees them until reload. */
+const unsaved = new Map<string, string>();
+
 /**
  * A `localStorage`-backed value exposed as React state. Uses
  * `useSyncExternalStore` (not a `setState`-in-effect) so it hydrates cleanly
@@ -38,11 +41,13 @@ export function usePersistentState<T>(
   );
 
   const getSnapshot = useCallback((): T => {
-    let raw: string | null;
-    try {
-      raw = window.localStorage.getItem(key);
-    } catch {
-      return fallback;
+    let raw: string | null = unsaved.get(key) ?? null;
+    if (raw === null) {
+      try {
+        raw = window.localStorage.getItem(key);
+      } catch {
+        raw = null;
+      }
     }
     const cache = cacheRef.current;
     if (cache && cache.raw === raw) return cache.value;
@@ -60,10 +65,13 @@ export function usePersistentState<T>(
 
   const setValue = useCallback(
     (next: T) => {
+      const raw = serialize(next);
       try {
-        window.localStorage.setItem(key, serialize(next));
+        window.localStorage.setItem(key, raw);
+        unsaved.delete(key);
       } catch {
-        // A blocked localStorage still notifies listeners for this page.
+        // Blocked or full storage: keep the value for this page instead.
+        unsaved.set(key, raw);
       }
       window.dispatchEvent(new Event(eventName));
     },
