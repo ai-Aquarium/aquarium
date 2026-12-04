@@ -181,7 +181,7 @@ export function liveState(
   const followRun = activeRunsOf(project).length > 1 && open ? open.run_no : null;
   const running: LiveTask[] = tasks
     .filter((t) => t.status === "running")
-    .filter((t) => followRun == null || t.run_no == null || t.run_no === followRun)
+    .filter((t) => followRun == null || t.run_no === followRun)
     .map((t) => ({
       id: t.id,
       title: t.title,
