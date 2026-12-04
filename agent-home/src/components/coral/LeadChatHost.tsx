@@ -14,6 +14,7 @@ import { SecretRequestPrompt } from "@/components/chat/SecretRequestPrompt";
 import { Composer } from "@/components/chat/Composer";
 import { LiveActivity } from "@/components/chat/LiveActivity";
 import { MessageBubble } from "@/components/chat/MessageBubble";
+import { PromptNavigator } from "@/components/chat/PromptNavigator";
 import { ReplyReader } from "@/components/chat/ReplyReader";
 import { StatusIndicator } from "@/components/chat/StatusIndicator";
 import {
@@ -823,6 +824,10 @@ export function LeadChatHost({
               effectiveRect ? { maxHeight: "none", flex: 1, minHeight: 0 } : undefined
             }
           >
+            <PromptNavigator
+              scrollRef={scrollRef}
+              older={{ hasMore: hasOlder, loading: loadingOlder, onLoad: () => void loadOlder() }}
+            />
             {loading ? (
               <p className="text-xs text-[var(--color-muted)]">Loading the conversation…</p>
             ) : messages.length === 0 && !streamText ? (
