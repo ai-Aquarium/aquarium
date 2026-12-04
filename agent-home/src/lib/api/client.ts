@@ -227,6 +227,11 @@ import type {
   SecretLinkInfo,
   SecretLinkResult,
   SecretLinkSubmit,
+  ProjectTemplate,
+  ProjectTemplateDetail,
+  ProjectTemplateInput,
+  ProjectTemplateMethod,
+  ProjectTemplatesResponse,
   SeminarSurveyState,
   SeminarSurveySubmitResult,
   GetReadyItem,
@@ -2798,6 +2803,75 @@ export class HermesApiClient {
     return this.request(
       `/api/registry/projects/${encodeURIComponent(slug)}/duplicate`,
       { method: "POST", json: name ? { name } : {} },
+    );
+  }
+
+  /** Project templates the caller may use; `agent` narrows to one profile. */
+  async projectTemplates(
+    opts: { agent?: string; archived?: boolean } = {},
+  ): Promise<ProjectTemplatesResponse> {
+    const p = new URLSearchParams();
+    if (opts.agent) p.set("agent", opts.agent);
+    if (opts.archived) p.set("archived", "true");
+    const qs = p.toString();
+    return this.request(`/api/registry/project-templates${qs ? `?${qs}` : ""}`);
+  }
+
+  /** One template with its method, versions and the projects started from it. */
+  async projectTemplate(ref: string): Promise<ProjectTemplateDetail> {
+    return this.request(`/api/registry/project-templates/${encodeURIComponent(ref)}`);
+  }
+
+  /** Create a template: blank (`method`) or from a project (`from_project`).
+   * Owner/admin only. */
+  async createProjectTemplate(body: {
+    name?: string;
+    owner_profile?: string;
+    from_project?: string;
+    method?: Partial<ProjectTemplateMethod>;
+    inputs?: ProjectTemplateInput[];
+    shared_with?: string[];
+  }): Promise<ProjectTemplate> {
+    return this.request("/api/registry/project-templates", {
+      method: "POST",
+      json: body,
+    });
+  }
+
+  /** Rename or change the method; a changed method becomes a new version. */
+  async updateProjectTemplate(
+    ref: string,
+    body: { name?: string; method?: Partial<ProjectTemplateMethod>; note?: string },
+  ): Promise<ProjectTemplate & { new_rev: number | null }> {
+    return this.request(`/api/registry/project-templates/${encodeURIComponent(ref)}`, {
+      method: "PATCH",
+      json: body,
+    });
+  }
+
+  async archiveProjectTemplate(ref: string, archived: boolean): Promise<ProjectTemplate> {
+    return this.request(
+      `/api/registry/project-templates/${encodeURIComponent(ref)}/${archived ? "archive" : "restore"}`,
+      { method: "POST", json: {} },
+    );
+  }
+
+  /** Replace the agents (besides its owner) a template is shared with. */
+  async shareProjectTemplate(ref: string, profiles: string[]): Promise<ProjectTemplate> {
+    return this.request(
+      `/api/registry/project-templates/${encodeURIComponent(ref)}/profiles`,
+      { method: "PUT", json: { profiles } },
+    );
+  }
+
+  /** Start a fresh project from a template (lands in `planning`). */
+  async useProjectTemplate(
+    ref: string,
+    body: { name?: string; host_profile?: string; values?: Record<string, string> },
+  ): Promise<Project> {
+    return this.request(
+      `/api/registry/project-templates/${encodeURIComponent(ref)}/use`,
+      { method: "POST", json: body },
     );
   }
 

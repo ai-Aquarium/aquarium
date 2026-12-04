@@ -95,6 +95,41 @@ function openMenu(getByLabelText: (l: string) => HTMLElement) {
   fireEvent.click(getByLabelText("Project actions"));
 }
 
+describe("ProjectLifecycleMenu save as template", () => {
+  it("is offered to owners and admins only", () => {
+    const { getByLabelText, queryByText } = render(
+      <ProjectLifecycleMenu project={PROJECT({})} callerUserId="leo_owner" isInstanceAdmin={false} />,
+    );
+    openMenu(getByLabelText);
+    expect(queryByText("Save as template…")).toBeNull();
+  });
+
+  it("saves the project's method and opens the template", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse(200, { slug: "monday-digest" }));
+    vi.stubGlobal("fetch", fetchMock);
+    const { getByLabelText, getByText, getByPlaceholderText } = render(
+      <ProjectLifecycleMenu project={PROJECT({})} callerUserId="leo_owner" isInstanceAdmin />,
+    );
+    openMenu(getByLabelText);
+    fireEvent.click(getByText("Save as template…"));
+    expect(getByText(/Runs, cards, chat, deliveries, input files, schedule/)).toBeTruthy();
+    fireEvent.change(getByPlaceholderText("Raw auction workbook"), {
+      target: { value: "Last week's notes\n\n" },
+    });
+    fireEvent.click(getByText("Save template"));
+    await waitFor(() =>
+      expect(router.push).toHaveBeenCalledWith("/projects/templates/monday-digest"),
+    );
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe("/api/project-templates");
+    expect(JSON.parse(init.body)).toEqual({
+      from_project: "monday-digest",
+      name: "Send the Monday digest",
+      inputs: [{ title: "Last week's notes", required: true }],
+    });
+  });
+});
+
 describe("ProjectLifecycleMenu handlers", () => {
   it("duplicates through the route and opens the new project", async () => {
     const fetchMock = vi

@@ -43,6 +43,7 @@ export default async function Page({
     membersRes,
     needsRes,
     usageRes,
+    templatesRes,
   ] = await Promise.allSettled([
     client.profileInfos(),
     client.profileStats(30),
@@ -57,6 +58,7 @@ export default async function Page({
     bound.request<MembersResponse>("/api/comms/members?limit=100"),
     bound.request<NeedsYouResponse>("/api/needs-you"),
     bound.request<SkillUsageList>("/api/skills/usage?days=90"),
+    client.projectTemplates({ agent: profileName, archived: true }),
   ]);
 
   if (infos.status !== "fulfilled") {
@@ -87,6 +89,9 @@ export default async function Page({
   const members = pick(membersRes)?.members ?? [];
   const needsYou = pick(needsRes)?.items ?? [];
   const skillUses = pick(usageRes)?.skills ?? [];
+  const templates = pick(templatesRes)?.items ?? [];
+  const templatesError =
+    templatesRes.status === "rejected" ? "Project templates could not be loaded." : null;
 
   return (
     <MobileShell
@@ -108,6 +113,9 @@ export default async function Page({
         needsYou={needsYou}
         skillUses={skillUses}
         projects={projects}
+        templates={templates}
+        templatesError={templatesError}
+        allProfiles={profiles.map((p) => p.name)}
       />
     </MobileShell>
   );
