@@ -11,6 +11,7 @@ export const SECTION_IDS = {
   rightNow: "profile-right-now",
   skills: "profile-skills",
   reach: "profile-reach",
+  templates: "profile-templates",
   history: "profile-history",
   personality: "profile-personality",
   people: "profile-people",

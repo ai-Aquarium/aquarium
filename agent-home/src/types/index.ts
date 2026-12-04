@@ -2602,6 +2602,9 @@ export interface ProjectFolder {
 export interface Project {
   id: string;
   slug: string;
+  /** The project template (and its version) this project was started from. */
+  template_id?: string | null;
+  template_rev?: number | null;
   /** Short ref (`P12`, FG-36): a stable display handle; `slug`/`id` stay authoritative. */
   ref?: string | null;
   name: string;
@@ -5316,4 +5319,74 @@ export interface ProfileStatsResponse {
   generated_at: number;
   profiles: Record<string, ProfileStats>;
   totals: { tokens: number; cost_usd: number; projects_done: number; working: number; needs_you: number };
+}
+
+/** One file a project template asks for each time it is used. */
+export interface ProjectTemplateInput {
+  title: string;
+  required: boolean;
+  accept?: string | null;
+}
+
+/** A template's method: everything a project started from it gets. */
+export interface ProjectTemplateMethod {
+  goal: string;
+  description: string;
+  outputs: string[];
+  playbook?: {
+    body?: string;
+    steps?: { key: string; title: string; detail?: string }[];
+  } | null;
+  guidance: string[];
+  settings: Record<string, unknown>;
+  inputs: ProjectTemplateInput[];
+}
+
+export interface ProjectTemplate {
+  id: string;
+  slug: string;
+  name: string;
+  icon: string | null;
+  owner_profile: string;
+  shared_with: string[];
+  /** Owner first, then the agents it is shared with. */
+  profiles: string[];
+  rev: number;
+  archived: boolean;
+  archived_at: number | null;
+  source_project_id: string | null;
+  created_by: string | null;
+  created_at: number;
+  updated_at: number;
+  goal: string | null;
+  description: string | null;
+  step_count: number;
+  output_count: number;
+  inputs: ProjectTemplateInput[];
+  /** `{field}` placeholders the brief asks for when the template is used. */
+  fields: string[];
+  cadence: string;
+  autonomy: string;
+  used_count: number;
+  last_used_at: number | null;
+}
+
+export interface ProjectTemplatesResponse {
+  items: ProjectTemplate[];
+  can_manage: boolean;
+}
+
+export interface ProjectTemplateDetail extends ProjectTemplate {
+  method: ProjectTemplateMethod;
+  revs: { rev: number; note: string | null; created_by: string | null; created_at: number }[];
+  projects: {
+    id: string;
+    slug: string;
+    name: string;
+    status: string;
+    archived: boolean;
+    created_at: number;
+    template_rev: number | null;
+  }[];
+  can_manage: boolean;
 }

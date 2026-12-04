@@ -157,6 +157,8 @@ function renderPage(over: Partial<Parameters<typeof ProfilePage>[0]> = {}) {
       needsYou={[]}
       skillUses={[]}
       projects={[]}
+      templates={[]}
+      allProfiles={["scout"]}
       {...over}
     />,
   );

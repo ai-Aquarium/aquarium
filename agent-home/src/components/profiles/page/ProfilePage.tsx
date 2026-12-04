@@ -19,6 +19,7 @@ import { RefBadge } from "@/components/refs/RefBadge";
 import { SkillsGrowth } from "@/components/profiles/page/SkillsGrowth";
 import { Connectors } from "@/components/profiles/page/Connectors";
 import { HistoryTabs } from "@/components/profiles/page/HistoryTabs";
+import { ProjectTemplatesSection } from "@/components/projects/templates/ProjectTemplatesSection";
 import {
   ProfileSummary,
   scrollToSection,
@@ -56,6 +57,7 @@ import type {
   ProfileInfo,
   ProfileStats,
   Project,
+  ProjectTemplate,
   SessionSummary,
   SkillLibrary,
   Source,
@@ -76,6 +78,9 @@ export interface ProfilePageProps {
   needsYou: NeedsYouEntry[];
   skillUses: SkillUsageRow[];
   projects: Project[];
+  templates: ProjectTemplate[];
+  templatesError?: string | null;
+  allProfiles: string[];
 }
 
 export function ProfilePage({
@@ -92,6 +97,9 @@ export function ProfilePage({
   needsYou,
   skillUses,
   projects,
+  templates,
+  templatesError,
+  allProfiles,
 }: ProfilePageProps) {
   const router = useRouter();
   const [name, setName] = useState(profile.name);
@@ -133,6 +141,12 @@ export function ProfilePage({
       section: "reach",
       label: "Ways to reach it",
       count: summary.sourceCount ? `${summary.routedOn}/${summary.sourceCount}` : "0",
+      tone: "muted",
+    },
+    {
+      section: "templates",
+      label: "Project templates",
+      count: String(templates.filter((t) => !t.archived).length),
       tone: "muted",
     },
     { section: "history", label: "What it\u2019s been doing" },
@@ -207,6 +221,16 @@ export function ProfilePage({
           sources={sources}
           mcpServers={mcpServers}
           gatewayRunning={gatewayRunning}
+        />
+      </div>
+      <div id={SECTION_IDS.templates} className="scroll-mt-20">
+        <ProjectTemplatesSection
+          profile={name}
+          templates={templates}
+          canManage
+          projects={projects}
+          allProfiles={allProfiles}
+          error={templatesError}
         />
       </div>
       <div id={SECTION_IDS.history} className="scroll-mt-20">

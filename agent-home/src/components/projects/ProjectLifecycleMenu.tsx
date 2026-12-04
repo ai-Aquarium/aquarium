@@ -13,7 +13,8 @@ import type { ProjectDetail } from "@/types";
  * The `[⋯]` overflow menu in the detail header (§13) — never bare buttons
  * in the header: archive is the ordinary verb, restore only exists on the
  * shelf, and delete is the narrow exception (decision 17). Duplicate starts
- * a new project with the same method and an empty record (lead or member).
+ * a new project with the same method and an empty record (lead or member);
+ * Save as template (owners and admins) makes the method reusable.
  *
  * Who sees what: a viewer sees none of the three; a member who is not a
  * lead sees Archive disabled with the reason — "why can't I" is a better
@@ -36,9 +37,11 @@ export function ProjectLifecycleMenu({
 }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
-  const [dialog, setDialog] = useState<null | "archive" | "delete" | "duplicate">(
-    null,
-  );
+  const [dialog, setDialog] = useState<
+    null | "archive" | "delete" | "duplicate" | "template"
+  >(null);
+  const [templateName, setTemplateName] = useState("");
+  const [templateInputs, setTemplateInputs] = useState("");
   const [copyName, setCopyName] = useState("");
   const [reason, setReason] = useState("");
   const [typedSlug, setTypedSlug] = useState("");
@@ -46,12 +49,14 @@ export function ProjectLifecycleMenu({
   const restoreAction = useProjectAction();
   const deleteAction = useProjectAction();
   const duplicateAction = useProjectAction<{ slug: string }>();
+  const templateAction = useProjectAction<{ slug: string }>();
   const [navigating, startNavigation] = useTransition();
   const busy =
     archiveAction.busy ||
     restoreAction.busy ||
     deleteAction.busy ||
     duplicateAction.busy ||
+    templateAction.busy ||
     navigating;
   const [memoryCounts, setMemoryCounts] = useState<{
     memories: number | null;
@@ -114,7 +119,10 @@ export function ProjectLifecycleMenu({
     setReason("");
     setTypedSlug("");
     setCopyName("");
+    setTemplateName("");
+    setTemplateInputs("");
     duplicateAction.clearError();
+    templateAction.clearError();
     archiveAction.clearError();
     restoreAction.clearError();
     deleteAction.clearError();
@@ -136,6 +144,24 @@ export function ProjectLifecycleMenu({
       skipRefresh: true,
       // The row is gone — leave before the detail page renders a ghost.
       onSuccess: () => startNavigation(() => router.push("/projects")),
+    });
+
+  const saveTemplate = () =>
+    templateAction.run("/api/project-templates", {
+      body: {
+        from_project: project.slug,
+        name: templateName.trim(),
+        inputs: templateInputs
+          .split("\n")
+          .map((title) => title.trim())
+          .filter(Boolean)
+          .map((title) => ({ title, required: true })),
+      },
+      skipRefresh: true,
+      onSuccess: (data) =>
+        startNavigation(() =>
+          router.push(`/projects/templates/${encodeURIComponent(data.slug)}`),
+        ),
     });
 
   const duplicate = () =>
@@ -240,6 +266,19 @@ export function ProjectLifecycleMenu({
               Duplicate project…
             </button>
           ) : null}
+          {isInstanceAdmin ? (
+            <button
+              type="button"
+              onClick={() => {
+                setTemplateName(project.name);
+                setDialog("template");
+              }}
+              disabled={busy}
+              className={itemClass}
+            >
+              Save as template…
+            </button>
+          ) : null}
           {canLead && deleteEligible ? (
             <button
               type="button"
@@ -281,7 +320,7 @@ export function ProjectLifecycleMenu({
               </label>
               <ActionError action={archiveAction} />
               <div className="mt-3 flex justify-end gap-2">
-                <button
+                <button data-appmcp-hint="Cancels archiving"
                   type="button"
                   onClick={closeAll}
                   disabled={busy}
@@ -289,7 +328,7 @@ export function ProjectLifecycleMenu({
                 >
                   Cancel
                 </button>
-                <ActionButton
+                <ActionButton data-appmcp-hint="Archives this project"
                   busy={archiveAction.busy}
                   pendingLabel="Archiving…"
                   onClick={() => void archive()}
@@ -319,7 +358,7 @@ export function ProjectLifecycleMenu({
               </p>
               <label className="mt-3 flex flex-col gap-1 text-sm">
                 <span>Name</span>
-                <input
+                <input data-appmcp-hint="Name of the duplicated project"
                   value={copyName}
                   onChange={(e) => setCopyName(e.target.value)}
                   maxLength={60}
@@ -328,7 +367,7 @@ export function ProjectLifecycleMenu({
               </label>
               <ActionError action={duplicateAction} />
               <div className="mt-3 flex justify-end gap-2">
-                <button
+                <button data-appmcp-hint="Cancels duplicating"
                   type="button"
                   onClick={closeAll}
                   disabled={busy}
@@ -336,7 +375,7 @@ export function ProjectLifecycleMenu({
                 >
                   Cancel
                 </button>
-                <ActionButton
+                <ActionButton data-appmcp-hint="Duplicates this project with an empty record"
                   busy={duplicateAction.busy || navigating}
                   pendingLabel="Duplicating…"
                   onClick={() => void duplicate()}
@@ -344,6 +383,79 @@ export function ProjectLifecycleMenu({
                   className="rounded-xl bg-[var(--color-accent)] px-4 py-2 text-sm font-medium text-[var(--color-accent-fg)] disabled:opacity-50"
                 >
                   Duplicate
+                </ActionButton>
+              </div>
+            </div>
+          </div>
+        ) : null}
+
+        {dialog === "template" ? (
+          <div
+            data-component="SaveTemplateDialog"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Save as template"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          >
+            <div className="w-full max-w-md rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4">
+              <h2 className="text-base font-semibold">Save as a template?</h2>
+              <p className="mt-1 text-sm text-[var(--color-muted)]">
+                {project.host_profile ?? "default"} can then start new projects
+                with this method in one step.
+              </p>
+              <div className="mt-3 grid grid-cols-1 gap-2 text-xs sm:grid-cols-2">
+                <div className="rounded-xl bg-[var(--color-surface-2)] p-2">
+                  <p className="font-semibold">Included</p>
+                  <p className="text-[var(--color-muted)]">
+                    Brief, active plan, guidance, outputs (as pending) and
+                    settings.
+                  </p>
+                </div>
+                <div className="rounded-xl bg-[var(--color-surface-2)] p-2">
+                  <p className="font-semibold">Not included</p>
+                  <p className="text-[var(--color-muted)]">
+                    Runs, cards, chat, deliveries, input files, schedule and
+                    project memory.
+                  </p>
+                </div>
+              </div>
+              <label className="mt-3 flex flex-col gap-1 text-sm">
+                <span>Template name</span>
+                <input data-appmcp-hint="Name for the new project template"
+                  value={templateName}
+                  onChange={(e) => setTemplateName(e.target.value)}
+                  maxLength={60}
+                  className="w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm outline-none focus:border-[var(--color-accent)]"
+                />
+              </label>
+              <label className="mt-3 flex flex-col gap-1 text-sm">
+                <span>Files to ask for each time (one per line, optional)</span>
+                <textarea data-appmcp-hint="Files the template asks for each time, one per line"
+                  value={templateInputs}
+                  onChange={(e) => setTemplateInputs(e.target.value)}
+                  rows={3}
+                  placeholder="Raw auction workbook"
+                  className="w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm outline-none focus:border-[var(--color-accent)]"
+                />
+              </label>
+              <ActionError action={templateAction} />
+              <div className="mt-3 flex justify-end gap-2">
+                <button data-appmcp-hint="Cancels saving as a template"
+                  type="button"
+                  onClick={closeAll}
+                  disabled={busy}
+                  className="rounded-xl border border-[var(--color-border)] px-4 py-2 text-sm disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <ActionButton data-appmcp-hint="Saves this project as a reusable template"
+                  busy={templateAction.busy || navigating}
+                  pendingLabel="Saving…"
+                  onClick={() => void saveTemplate()}
+                  disabled={busy || !templateName.trim()}
+                  className="rounded-xl bg-[var(--color-accent)] px-4 py-2 text-sm font-medium text-[var(--color-accent-fg)] disabled:opacity-50"
+                >
+                  Save template
                 </ActionButton>
               </div>
             </div>
@@ -372,7 +484,7 @@ export function ProjectLifecycleMenu({
                   Type <code className="font-mono">{project.slug}</code> to
                   confirm
                 </span>
-                <input
+                <input data-appmcp-hint="Type the project slug to confirm deletion"
                   value={typedSlug}
                   onChange={(e) => setTypedSlug(e.target.value)}
                   autoComplete="off"
@@ -381,7 +493,7 @@ export function ProjectLifecycleMenu({
               </label>
               <ActionError action={deleteAction} />
               <div className="mt-3 flex justify-end gap-2">
-                <button
+                <button data-appmcp-hint="Cancels deleting"
                   type="button"
                   onClick={closeAll}
                   disabled={busy}

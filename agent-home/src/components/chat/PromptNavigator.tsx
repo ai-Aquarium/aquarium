@@ -189,13 +189,13 @@ export function PromptNavigator({
   const total = older?.hasMore ? t("promptNav.more", { count: prompts.length }) : String(prompts.length);
   const position = current >= 0 ? t("promptNav.position", { current: current + 1, total }) : total;
   const iconBtn =
-    "flex h-6 w-6 items-center justify-center rounded-full bg-[var(--color-accent-soft,var(--color-surface-2))] text-[var(--color-accent)] hover:brightness-95 disabled:opacity-40";
+    "flex h-6 w-6 items-center justify-center rounded-full bg-[var(--color-surface-2)] text-[var(--color-accent)] hover:brightness-95 disabled:opacity-40";
 
   return (
     <div data-component="PromptNavigator" className="pointer-events-none sticky top-0 z-20 flex h-0 justify-end">
       <div ref={boxRef} className="pointer-events-auto relative">
         <div className="flex items-center gap-1 rounded-full border border-[var(--color-border)] bg-[var(--color-surface)] py-0.5 pl-2.5 pr-0.5 text-xs shadow-sm">
-          <button
+          <button data-appmcp-hint="Opens the list of your earlier prompts"
             type="button"
             data-action="prompt-nav-open"
             aria-expanded={open}
@@ -238,7 +238,7 @@ export function PromptNavigator({
           >
             <div className="space-y-2 p-3 pb-2">
               <p className="text-sm font-semibold text-[var(--color-fg)]">{t("promptNav.list")}</p>
-              <input
+              <input data-appmcp-hint="Searches your earlier prompts"
                 type="search"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
@@ -253,7 +253,7 @@ export function PromptNavigator({
               ) : (
                 listed.map((p) => (
                   <li key={p.i}>
-                    <button
+                    <button data-appmcp-hint="Jumps to this prompt in the chat"
                       type="button"
                       data-action="prompt-nav-jump"
                       aria-current={p.i === current ? "true" : undefined}
@@ -272,7 +272,7 @@ export function PromptNavigator({
               )}
             </ul>
             {older?.hasMore ? (
-              <button
+              <button data-appmcp-hint="Loads earlier prompts from older history"
                 type="button"
                 data-action="prompt-nav-load-earlier"
                 disabled={older.loading}
