@@ -194,7 +194,12 @@ export function ChangeRequestSheet({
 
   const submit = () =>
     void create.run(`${base}/changes`, {
-      body: { text: text.trim(), kinds, apply },
+      body: {
+        text: text.trim(),
+        kinds,
+        apply,
+        ...(apply === "now" && openRun !== null ? { run_no: openRun } : {}),
+      },
       onSuccess: (data) => {
         setFrozen({ openRun, nextNo });
         setResult(data);

@@ -21,6 +21,7 @@ import {
   elapsedLabel,
   lastLines,
   liveState,
+  activeRunsOf,
   openRunOf,
   progressSegments,
   silenceLevel,
@@ -604,7 +605,9 @@ export function LiveStatusBar({
 }) {
   const slug = project.slug;
   const now = useNow();
-  const open = openRunOf(project);
+  const liveRuns = activeRunsOf(project);
+  const [followed, setFollowed] = useState<number | null>(null);
+  const open = openRunOf(project, followed);
   const [streamedRun, setStreamedRun] = useState<ProjectRun | null>(null);
   const runDetail =
     streamedRun && streamedRun.run_no === open?.run_no ? streamedRun : initialRun;
@@ -615,18 +618,20 @@ export function LiveStatusBar({
 
   const [stop, setStop] = useState<StopRequest | null>(null);
   const [pendingMode, setPendingMode] = useState<StopMode>("now");
-  const [dialogOpen, setDialogOpen] = useState(false);
+  // The run the Stop dialog was opened for; it never retargets.
+  const [dialogRun, setDialogRun] = useState<number | null>(null);
   const stopAll = useProjectAction();
   const [stoppedTasks, setStoppedTasks] = useState<Record<string, LiveTask>>({});
 
   const effectiveStop: StopRequest | null =
-    stopAll.phase === "pending" && open
-      ? { runNo: open.run_no, mode: pendingMode, phase: "pending" }
+    stopAll.phase === "pending" && dialogRun != null
+      ? { runNo: dialogRun, mode: pendingMode, phase: "pending" }
       : stop;
   const state = liveState(project, board, {
     run: runDetail,
     inlineActive,
     stop: effectiveStop,
+    runNo: open?.run_no ?? null,
   });
 
   const scrolled = useScrolledPast(COLLAPSE_AFTER_PX);
@@ -638,15 +643,18 @@ export function LiveStatusBar({
   }, []);
 
   const confirmStop = (mode: StopMode) => {
-    if (!open) return;
-    const runNo = open.run_no;
+    const runNo = dialogRun;
+    if (runNo == null || !liveRuns.some((r) => r.run_no === runNo)) {
+      setDialogRun(null);
+      return;
+    }
     setPendingMode(mode);
     void stopAll.run(
       `/api/projects/${encodeURIComponent(slug)}/runs/${runNo}/${mode === "now" ? "stop" : "cancel"}`,
       {
         onSuccess: () => {
           setStop({ runNo, mode, phase: "done" });
-          setDialogOpen(false);
+          setDialogRun(null);
         },
       },
     );
@@ -712,6 +720,43 @@ export function LiveStatusBar({
           </span>
         </button>
         {steps ? <span className="text-sm">{steps}</span> : null}
+        {liveRuns.length > 1 ? (
+          <div
+            role="tablist"
+            aria-label={`${liveRuns.length} runs live`}
+            data-component="LiveRunSwitcher"
+            className="flex max-w-full items-center gap-1 overflow-x-auto"
+          >
+            <span className="whitespace-nowrap text-xs text-[var(--color-muted)]">
+              {liveRuns.length} runs live
+            </span>
+            {liveRuns.map((r) => {
+              const on = r.run_no === open?.run_no;
+              return (
+                <button
+                  key={r.run_no}
+                  type="button"
+                  role="tab"
+                  aria-selected={on}
+                  data-run={r.run_no}
+                  data-appmcp-hint="Follows this run in the live bar; Stop acts on it only"
+                  title={r.status === "waiting" ? `R${r.run_no} is waiting for you` : `R${r.run_no} is running`}
+                  onClick={() => {
+                    if (!on) setFollowed(r.run_no);
+                  }}
+                  className={`whitespace-nowrap rounded-full border px-2 py-0.5 text-xs font-semibold ${
+                    on
+                      ? "border-[var(--color-accent)] bg-[var(--color-accent)]/15 text-[var(--color-accent)]"
+                      : "border-[var(--color-border)] text-[var(--color-muted)]"
+                  }`}
+                >
+                  R{r.run_no}
+                  {r.status === "waiting" ? " · needs you" : ""}
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
         <PrimaryAction
           state={state}
           slug={slug}
@@ -720,7 +765,7 @@ export function LiveStatusBar({
           stopBusy={stopAll.busy}
           onStopAll={() => {
             stopAll.clearError();
-            setDialogOpen(true);
+            setDialogRun(open?.run_no ?? null);
           }}
         />
       </div>
@@ -778,16 +823,16 @@ export function LiveStatusBar({
         </>
       ) : null}
 
-      {dialogOpen && open ? (
+      {dialogRun != null ? (
         <StopAllDialog
-          runNo={open.run_no}
+          runNo={dialogRun}
           runningCount={state.running.length + (state.inlineRunning ? 1 : 0)}
           doneCount={state.done}
           busy={stopAll.busy}
           error={stopAll.error}
           onConfirm={confirmStop}
           onRetry={() => void stopAll.retry()}
-          onClose={() => setDialogOpen(false)}
+          onClose={() => setDialogRun(null)}
         />
       ) : null}
     </section>

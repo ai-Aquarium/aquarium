@@ -367,7 +367,11 @@
     "notePlaceholder": "What should this run know? e.g. which input file is the raw workbook",
     "inFlightRunning": "Run {run} is still running — finish, continue or cancel it before starting another.",
     "inFlightWaiting": "Run {run} is waiting for you — finish, continue or cancel it before starting another.",
-    "viewRun": "Open the run"
+    "viewRun": "Open the run",
+    "besideRuns": "{runs} active — this run starts beside them ({count} of {limit} run slots in use). Each run keeps its own cards.",
+    "atLimit": "{count} of {limit} runs are active — the most this project allows. Let one finish, or cancel it, or raise the limit in Settings.",
+    "runRunning": "running",
+    "runWaiting": "needs you"
   },
   "reqDoc": {
     "title": "Requirements",

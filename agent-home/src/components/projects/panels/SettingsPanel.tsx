@@ -4,6 +4,10 @@ import { useState } from "react";
 
 import { ActionButton } from "@/components/projects/ActionButton";
 import { ActionError } from "@/components/projects/ActionError";
+import {
+  activeRunLimit,
+  DEFAULT_MAX_ACTIVE_RUNS,
+} from "@/components/projects/live/liveState";
 import { useProjectAction } from "@/components/projects/useProjectAction";
 import type { ProjectAutonomy, ProjectDetail } from "@/types";
 import { useTimeLabel } from "@/components/projects/useTimeLabel";
@@ -38,6 +42,8 @@ interface ScheduleAnswer {
 
 const SCHEDULE_EXAMPLES = ["every 60m", "every 1d", "0 9 * * 1"];
 
+const LIMIT_OPTIONS = [1, 2, 3, 4, 5, 6, 8, 10];
+
 /**
  * How and when the project runs: the schedule (repeatable projects only —
  * `PUT/DELETE /schedule`) and the autonomy level (`PATCH /autonomy`). Both
@@ -60,7 +66,16 @@ export function SettingsPanel({
   const scheduleAction = useProjectAction<ScheduleAnswer>();
   const clearAction = useProjectAction<ScheduleAnswer>();
   const autonomyAction = useProjectAction();
-  const busy = scheduleAction.busy || clearAction.busy || autonomyAction.busy;
+  const limitsAction = useProjectAction();
+  const savedLimits = {
+    runs: activeRunLimit(project),
+    cards: project.max_in_progress ?? 1,
+  };
+  const [limits, setLimits] = useState(savedLimits);
+  const limitsChanged =
+    limits.runs !== savedLimits.runs || limits.cards !== savedLimits.cards;
+  const busy =
+    scheduleAction.busy || clearAction.busy || autonomyAction.busy || limitsAction.busy;
   const [invalid, setInvalid] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
   // The write answers with the new schedule (or its removal); showing it
@@ -120,6 +135,15 @@ export function SettingsPanel({
       method: "PATCH",
       body: { autonomy },
       onSuccess: () => setSaved("Autonomy updated."),
+    });
+  };
+
+  const saveLimits = () => {
+    setSaved(null);
+    void limitsAction.run(slugPath, {
+      method: "PATCH",
+      body: { max_active_runs: limits.runs, max_in_progress: limits.cards },
+      onSuccess: () => setSaved("Run limits saved."),
     });
   };
 
@@ -264,6 +288,66 @@ export function SettingsPanel({
         )}
       </div>
 
+      <div className="mt-4 flex flex-col gap-1" data-component="RunLimitsControl">
+        <span className="text-sm font-medium">Runs at the same time</span>
+        <p className="text-xs text-[var(--color-muted)]">
+          Several runs can work at once, each with its own cards and plan
+          version. A run counts while it is running or waiting for you; a
+          blocked run doesn&apos;t use a slot. A scheduled run that finds every
+          slot taken waits for a free one, then starts.
+        </p>
+        <div className="mt-1 grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <label className="flex flex-col gap-1 text-xs text-[var(--color-muted)]">
+            Active runs at the same time
+            <select
+              value={limits.runs}
+              disabled={readOnly || busy}
+              onChange={(e) => setLimits((l) => ({ ...l, runs: Number(e.target.value) }))}
+              aria-label="Active runs at the same time"
+              className={inputClass}
+            >
+              {LIMIT_OPTIONS.map((n) => (
+                <option key={n} value={n}>
+                  {n === 1 ? "1 — one run at a time" : n === DEFAULT_MAX_ACTIVE_RUNS ? `${n} (default)` : n}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="flex flex-col gap-1 text-xs text-[var(--color-muted)]">
+            Cards working at the same time, per run
+            <select
+              value={limits.cards}
+              disabled={readOnly || busy}
+              onChange={(e) => setLimits((l) => ({ ...l, cards: Number(e.target.value) }))}
+              aria-label="Cards working at the same time, per run"
+              className={inputClass}
+            >
+              {LIMIT_OPTIONS.map((n) => (
+                <option key={n} value={n}>
+                  {n === 1 ? "1 — one card after another" : n}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        {project.schedule_pending_at ? (
+          <p className="text-xs text-[var(--color-warn-text)]">
+            A scheduled run is waiting for a free slot.
+          </p>
+        ) : null}
+        {!readOnly && limitsChanged ? (
+          <ActionButton
+            busy={limitsAction.busy}
+            pendingLabel="Saving…"
+            onClick={saveLimits}
+            disabled={busy}
+            className="mt-1 self-start rounded-lg bg-[var(--color-accent)] px-3 py-1.5 text-sm font-medium text-[var(--color-accent-fg)] disabled:opacity-50"
+          >
+            Save run limits
+          </ActionButton>
+        ) : null}
+      </div>
+
       {invalid ? (
         <p role="alert" className="mt-2 text-sm text-[var(--color-danger)]">
           {invalid}
@@ -272,6 +356,7 @@ export function SettingsPanel({
       <ActionError action={scheduleAction} />
       <ActionError action={clearAction} />
       <ActionError action={autonomyAction} />
+      <ActionError action={limitsAction} />
       {saved ? (
         <p role="status" className="mt-2 text-sm text-emerald-400">
           {saved}

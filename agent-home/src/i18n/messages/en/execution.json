@@ -102,7 +102,9 @@
     "reportFromDelivery": "From the delivery note",
     "reportFromCard": "From card “{card}”",
     "reportMore": "Show all",
-    "reportLess": "Show less"
+    "reportLess": "Show less",
+    "liveNow": "Live now · {count} of {limit}",
+    "liveNowHint": "Runs running or waiting for you. Blocked runs don't use a slot."
   },
   "compare": {
     "heading": "Compare runs {runs}",

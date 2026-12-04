@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { ActionError } from "@/components/projects/ActionError";
 import { readRunHistory } from "@/components/projects/execution/runData";
 import { durationLabel } from "@/components/projects/format";
+import { activeRunLimit, activeRunsOf } from "@/components/projects/live/liveState";
 import {
   groupInputLinks,
   inputCount,
@@ -68,15 +69,12 @@ export function StartRunSheet({
         .sort((a, b) => b.started_at - a.started_at)[0] ?? null,
     [project.runs],
   );
-  // A project holds one open run at a time (the API's RunAlreadyOpen —
-  // `running`/`waiting`). Saying so here beats discovering it on submit.
-  const openRun = useMemo(
-    () =>
-      project.runs.find(
-        (r) => r.status === "running" || r.status === "waiting",
-      ) ?? null,
-    [project.runs],
-  );
+  // Runs may overlap up to the project's active-run limit (the API's
+  // RunAlreadyOpen — `running`/`waiting`; blocked runs don't count).
+  // Saying so here beats discovering it on submit.
+  const activeRuns = useMemo(() => activeRunsOf(project), [project]);
+  const limit = activeRunLimit(project);
+  const atLimit = activeRuns.length >= limit;
   const newSince = useMemo(() => {
     if (!lastRun) return 0;
     return allInputs.filter((l) => l.added_at > lastRun.started_at).length;
@@ -193,21 +191,49 @@ export function StartRunSheet({
 
         <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
 
-        {openRun ? (
+        {activeRuns.length > 0 ? (
           <div
             data-component="StartRunInFlight"
-            className="rounded-[var(--radius-md)] border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm"
+            data-at-limit={atLimit || undefined}
+            className={`rounded-[var(--radius-md)] border px-3 py-2 text-sm ${
+              atLimit
+                ? "border-amber-500/30 bg-amber-500/10"
+                : "border-[var(--color-accent)]/30 bg-[var(--color-accent)]/10"
+            }`}
           >
-            {openRun.status === "waiting"
-              ? t("startRun.inFlightWaiting", { run: openRun.run_no })
-              : t("startRun.inFlightRunning", { run: openRun.run_no })}{" "}
-            <Link
-              data-appmcp-hint="Open the run already in progress"
-              href={`/projects/${encodeURIComponent(project.slug)}/runs/${openRun.run_no}`}
-              className="font-semibold text-[var(--color-accent)]"
-            >
-              {t("startRun.viewRun")}
-            </Link>
+            <p>
+              {atLimit
+                ? limit === 1
+                  ? activeRuns[0].status === "waiting"
+                    ? t("startRun.inFlightWaiting", { run: activeRuns[0].run_no })
+                    : t("startRun.inFlightRunning", { run: activeRuns[0].run_no })
+                  : t("startRun.atLimit", { count: activeRuns.length, limit })
+                : t("startRun.besideRuns", {
+                    runs: activeRuns.map((r) => `R${r.run_no}`).join(", "),
+                    count: activeRuns.length,
+                    limit,
+                  })}
+            </p>
+            <ul className="mt-1.5 flex flex-wrap gap-1.5">
+              {activeRuns.map((r) => (
+                <li key={r.run_no}>
+                  <Link
+                    data-appmcp-hint="Open a run already in progress"
+                    href={`/projects/${encodeURIComponent(project.slug)}/runs/${r.run_no}`}
+                    className="inline-flex items-center gap-1 rounded-full border border-[var(--color-border)] bg-[var(--color-surface)] px-2 py-0.5 text-xs font-semibold text-[var(--color-accent)]"
+                  >
+                    R{r.run_no}
+                    <span className="font-normal text-[var(--color-muted)]">
+                      {r.status === "waiting"
+                        ? t("startRun.runWaiting")
+                        : t("startRun.runRunning")}
+                      {r.playbook_rev != null ? ` · v${r.playbook_rev}` : ""}
+                      {r.batch_title ? ` · ${r.batch_title}` : ""}
+                    </span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
           </div>
         ) : null}
 
@@ -367,7 +393,7 @@ export function StartRunSheet({
             <button
               type="button"
               onClick={() => void start()}
-              disabled={action.busy || openRun != null}
+              disabled={action.busy || atLimit}
               data-action="confirm-start-run"
               data-appmcp-hint="Start the run with the chosen plan version"
               className="rounded-[var(--radius-md)] bg-[var(--color-accent)] px-4 py-2 text-sm font-semibold text-[var(--color-accent-fg)] disabled:opacity-50"

@@ -2623,7 +2623,12 @@ export interface Project {
   /** Standing projects: review period like "30d" / "2w" / "1m". */
   review_every: string | null;
   autonomy: ProjectAutonomy;
+  /** Cards running or ready at once, per run. */
   max_in_progress: number;
+  /** Runs `running`/`waiting` at once (blocked runs don't count). Default 3. */
+  max_active_runs?: number;
+  /** A scheduled run found every slot taken and starts when one frees. */
+  schedule_pending_at?: number | null;
   budget_usd_per_run: number | null;
   definition_of_done: string | null;
   target_audience: string | null;
@@ -4426,11 +4431,12 @@ export interface ProjectChangesHistory {
 
 // ── Projects redesign: board ──
 
-/** The newest open (running/waiting) run as the board context sees it. */
+/** An open (running/waiting) run as the board context sees it. */
 export interface ProjectBoardOpenRun {
   run_no: number;
   status: string;
   started_at: number | null;
+  playbook_rev?: number | null;
   /** The run's cards the caller can see. */
   card_ids: string[];
   /** Blocked tasks anywhere in the run's dependency tree. */
@@ -4445,7 +4451,11 @@ export interface ProjectBoardOpenRun {
 export interface ProjectBoardContext {
   /** task id → the run number that created the card. */
   card_runs: Record<string, number>;
+  /** Every running/waiting run, newest first. */
+  open_runs?: ProjectBoardOpenRun[];
+  /** The newest of `open_runs`. */
   open_run: ProjectBoardOpenRun | null;
+  max_active_runs?: number;
 }
 
 /** One card's outcome in `POST /{slug}/cards/approve`. */
