@@ -172,13 +172,13 @@ describe("SessionModal", () => {
     });
 
     it("renders a Category select with the current value pre-selected", () => {
-      const html = render({ category: "daily", onSetCategory: async () => {} });
+      const html = render({ category: "others", onSetCategory: async () => {} });
       expect(html).toContain('id="session-category"');
       expect(html).toContain("Kanban");
-      expect(html).toContain("Daily");
       expect(html).toContain("Scheduled");
       expect(html).toContain("Others");
-      expect(html).toContain('<option value="daily" selected="">');
+      expect(html).not.toContain('value="daily"');
+      expect(html).toContain('<option value="others" selected="">');
     });
 
     it("disables the Category select when onSetCategory is not provided", () => {

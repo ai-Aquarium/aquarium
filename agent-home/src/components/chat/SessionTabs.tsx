@@ -19,7 +19,7 @@ function titleOf(s: SessionSummary): string {
 
 /**
  * The principal's conversations at the top of the chat page: a "Category"
- * dropdown (Kanban / Daily / Scheduled / Others — see `lib/chat/categorize.ts`)
+ * dropdown (Kanban / Scheduled / Triage / Others — see `lib/chat/categorize.ts`)
  * plus a single horizontally-scrollable row of chips for whichever category
  * is selected. Tapping a non-active chip switches to that conversation;
  * tapping the *active* chip opens its details popup (rename + stats). A
@@ -70,15 +70,7 @@ export function SessionTabs({
   const newBusy = busyKeys.includes(NEW_KEY);
   const showNew = newActive || newBusy;
 
-  // Categorized once per render of the same session list, so a drag
-  // interaction and its resulting reorder-rebuild agree on categories even
-  // right at a local-day boundary.
-  const now = useMemo(
-    () => new Date(),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [sessions],
-  );
-  const groups = useMemo(() => groupSessionsByCategory(sessions, now), [sessions, now]);
+  const groups = useMemo(() => groupSessionsByCategory(sessions), [sessions]);
   const availableCategories = useMemo(
     () => CHAT_CATEGORY_ORDER.filter((c) => groups[c].length > 0),
     [groups],
@@ -86,7 +78,7 @@ export function SessionTabs({
 
   const [selectedCategory, setSelectedCategory] = useState<ChatCategory>(() => {
     const activeSession = sessions.find((s) => s.id === activeId);
-    if (activeSession) return categorizeSession(activeSession, now);
+    if (activeSession) return categorizeSession(activeSession);
     return availableCategories[0] ?? "others";
   });
 
@@ -103,7 +95,7 @@ export function SessionTabs({
     const activeSession = sessions.find((s) => s.id === activeId);
     if (activeSession) {
       setSyncedActiveId(activeId);
-      setSelectedCategory(categorizeSession(activeSession, now));
+      setSelectedCategory(categorizeSession(activeSession));
     }
   }
 
@@ -131,7 +123,7 @@ export function SessionTabs({
     // id exactly where it was.
     let catPos = 0;
     const newOrder = sessions.map((s) => {
-      if (categorizeSession(s, now) !== effectiveCategory) return s.id;
+      if (categorizeSession(s) !== effectiveCategory) return s.id;
       const id = catIds[catPos];
       catPos += 1;
       return id;

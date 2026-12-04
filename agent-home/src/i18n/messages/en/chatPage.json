@@ -8,15 +8,13 @@
   "categoryHint": {
     "all": "Tick to show every category; untick to clear them all",
     "kanban": "Chats where an agent worked on a Kanban card",
-    "daily": "Chats started today that aren't Kanban, Scheduled or Triage. They move to Others tomorrow.",
     "scheduled": "Chats started by a scheduled job",
     "triage": "Email, WhatsApp and Telegram triage batches the agent ran for you",
-    "others": "Chats started before today"
+    "others": "Chats people started that aren't Kanban, Scheduled or Triage"
   },
   "category": {
     "all": "All",
     "kanban": "Kanban",
-    "daily": "Daily",
     "scheduled": "Scheduled",
     "triage": "Triage",
     "others": "Others"

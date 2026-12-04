@@ -9,12 +9,15 @@ export const CHAT_CATEGORIES_KEY = "aquarium:chat-categories:v1";
 
 /** Ticked until the user changes it: only chats people start themselves. Kanban,
  * Scheduled and Triage chats are started by the agent. */
-export const DEFAULT_CHAT_CATEGORIES: readonly ChatCategory[] = ["daily", "others"];
+export const DEFAULT_CHAT_CATEGORIES: readonly ChatCategory[] = ["others"];
 
 export function parseChatCategories(raw: string): readonly ChatCategory[] {
   const value: unknown = JSON.parse(raw);
   if (!Array.isArray(value)) throw new Error("not a list");
-  return CHAT_CATEGORY_ORDER.filter((c) => value.includes(c));
+  // "daily" was retired into Others.
+  return CHAT_CATEGORY_ORDER.filter(
+    (c) => value.includes(c) || (c === "others" && value.includes("daily")),
+  );
 }
 
 export function serializeChatCategories(value: readonly ChatCategory[]): string {
