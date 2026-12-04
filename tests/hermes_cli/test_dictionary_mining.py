@@ -376,11 +376,14 @@ def test_mine_unknown_source(monkeypatch, capsys):
     assert "No data sources match 'nowhere'" in capsys.readouterr().err
 
 
-def test_merge_mined_skips_items_over_the_field_caps():
-    long_sql = "SELECT " + "x, " * 2000 + "1"
-    out = dm.merge_mined({}, {"metrics": [], "examples": [
-        {"question": "big", "sql": long_sql, "count": 3},
-        {"question": "small", "sql": "SELECT 1", "count": 2},
-    ]})
-    assert [e["question"] for e in out["examples"]] == ["small"]
-    dd.validate_entry("t", out)
+
+def test_mined_tables_skips_statements_too_long_to_store():
+    long_sql = "SELECT " + "x, " * 2000 + "1 FROM t"
+    clusters = [
+        {"count": 5, "tables": ["t"], "signature": "long", "sql": long_sql, "metrics": [{"name": "", "sql": long_sql}]},
+        {"count": 3, "tables": ["t"], "signature": "short", "sql": "SELECT count(*) FROM t", "metrics": []},
+    ]
+    out = dm.mined_tables(clusters, {}, limit=1)
+    assert [e["sql"] for e in out["t"]["examples"]] == ["SELECT count(*) FROM t"]
+    assert out["t"]["metrics"] == []
+    dd.validate_entry("t", dm.merge_mined({}, out["t"]))
