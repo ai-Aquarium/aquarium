@@ -1561,6 +1561,9 @@ def _import_playwright() -> Tuple[Any, Any]:
     return sync_playwright, PlaywrightTimeout
 
 
+_LAUNCH_ARGS = ("--disable-blink-features=AutomationControlled",)
+
+
 def _browser_user_agent(version: str) -> str:
     """A regular Chrome user agent for the running engine.
 
@@ -1679,16 +1682,20 @@ class PlaywrightDriver(Driver):
             guard.signing_in = False
 
     def _launch(self, headless: bool) -> Any:
-        try:
-            return self._pw.chromium.launch(headless=headless)
-        except Exception as first:
-            for exe in _chromium_candidates():
-                try:
-                    return self._pw.chromium.launch(headless=headless, executable_path=exe)
-                except Exception:
-                    continue
-            line = next((ln.strip() for ln in str(first).splitlines() if ln.strip()), "")
-            raise BrowserNotInstalled(f"Chromium does not start: {line[:200]}") from None
+        """Start Chromium without the automation marker (``navigator.webdriver``)
+        that bot checks such as Cloudflare hold on forever. Headless prefers the
+        full Chromium build (new headless) over the stripped headless shell."""
+        attempts: List[Dict[str, Any]] = [{"channel": "chromium"}] if headless else []
+        attempts.append({})
+        attempts += [{"executable_path": exe} for exe in _chromium_candidates()]
+        first: Optional[Exception] = None
+        for extra in attempts:
+            try:
+                return self._pw.chromium.launch(headless=headless, args=list(_LAUNCH_ARGS), **extra)
+            except Exception as exc:
+                first = first or exc
+        line = next((ln.strip() for ln in str(first).splitlines() if ln.strip()), "")
+        raise BrowserNotInstalled(f"Chromium does not start: {line[:200]}") from None
 
     # -- helpers -------------------------------------------------------------
 
