@@ -644,7 +644,8 @@ export function LiveStatusBar({
 
   const confirmStop = (mode: StopMode) => {
     const runNo = dialogRun;
-    if (runNo == null || !liveRuns.some((r) => r.run_no === runNo)) {
+    // A blocked run can still be stopped; only a finished one cannot.
+    if (runNo == null || openRunOf(project, runNo)?.run_no !== runNo) {
       setDialogRun(null);
       return;
     }
