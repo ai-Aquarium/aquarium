@@ -178,8 +178,8 @@ export function ChatsPanel({
   const t = useT("chatPage");
   const [categories, setCategories] = useChatCategories();
   const ticked = new Set(categories);
-  // Triage-agent turns are not chats anyone started: they show only while
-  // "Triage" is ticked, and never in a list without the category filter.
+  // Kanban, Scheduled and Triage chats are started by the agent: they start
+  // unticked, and triage turns never show in a list without the category filter.
   const inCategory = (s: LandingSession) =>
     categoryFilter ? ticked.has(categorizeSession(s)) : !isTriageSession(s);
   const categoryCounts = useMemo(() => {

@@ -118,11 +118,16 @@ describe("ChatsSidebar", () => {
     const view = render(<ChatsSidebar profiles={profiles} categoryFilter />);
     await screen.findByRole("region", { name: "Recent chats" });
     expect(box("triage").checked).toBe(false);
+    expect(box("kanban").checked).toBe(false);
+    expect(box("scheduled").checked).toBe(false);
+    expect(box("daily").checked).toBe(true);
     expect(box("others").checked).toBe(true);
     expect(box("all").checked).toBe(false);
     expect(box("all").indeterminate).toBe(true);
 
     fireEvent.click(box("triage"));
+    fireEvent.click(box("kanban"));
+    fireEvent.click(box("scheduled"));
     expect(box("all").checked).toBe(true);
     await waitFor(() => expect(screen.getByText("Email triage batch")).toBeTruthy());
     fireEvent.click(box("others"));
