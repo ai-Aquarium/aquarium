@@ -3,6 +3,16 @@
   "newChat": "New chat",
   "categories": "Chat categories",
   "categoryEmpty": "No chats in this category yet.",
+  "categoryNone": "Tick at least one category above to see chats.",
+  "categoriesSaved": "Your ticks are remembered on this device.",
+  "categoryHint": {
+    "all": "Tick to show every category; untick to clear them all",
+    "kanban": "Chats where an agent worked on a Kanban card",
+    "daily": "Chats started today that aren't Kanban, Scheduled or Triage. They move to Others tomorrow.",
+    "scheduled": "Chats started by a scheduled job",
+    "triage": "Email, WhatsApp and Telegram triage batches the agent ran for you",
+    "others": "Chats started before today"
+  },
   "category": {
     "all": "All",
     "kanban": "Kanban",

@@ -17,12 +17,9 @@ import { SessionSearch } from "./SessionSearch";
 import { useLandingChats } from "./useLandingChats";
 import { useUndoToast } from "@/components/ui/UndoToast";
 import { useT } from "@/i18n";
-import {
-  CHAT_CATEGORY_ORDER,
-  categorizeSession,
-  isTriageSession,
-  type ChatCategory,
-} from "@/lib/chat/categorize";
+import { categorizeSession, isTriageSession } from "@/lib/chat/categorize";
+import { DEFAULT_CHAT_CATEGORIES, useChatCategories } from "@/lib/chat/category-filter";
+import { ChatCategoryFilter } from "./ChatCategoryFilter";
 
 /** Recent rows shown before "All chats" takes over. */
 export const RECENT_LIMIT = 30;
@@ -56,7 +53,7 @@ export interface ChatsPanelProps {
   /** `page`: the full-page All chats view — controls on one row, chats as a grid of cards. */
   layout?: "list" | "page";
   fetchImpl?: typeof fetch;
-  /** Show category chips (All / Kanban / Daily / Scheduled / Others) that filter the list. */
+  /** Show category checkboxes (All / Kanban / Daily / Scheduled / Triage / Others), remembered on this device. */
   categoryFilter?: boolean;
   /** Also search inside every conversation's messages (needs `onOpenMessageHit`). */
   messageSearch?: MessageSearchFn;
@@ -179,19 +176,18 @@ export function ChatsPanel({
     [searching, chats.pinned, chats.recent, query],
   );
   const t = useT("chatPage");
-  const [category, setCategory] = useState<ChatCategory | "all">("all");
-  // Triage-agent turns are not chats anyone started: they only show under
-  // their own "Triage" chip, never in "All", the recent list or as the resume row.
+  const [categories, setCategories] = useChatCategories();
+  const ticked = new Set(categories);
+  // Triage-agent turns are not chats anyone started: they show only while
+  // "Triage" is ticked, and never in a list without the category filter.
   const inCategory = (s: LandingSession) =>
-    categoryFilter && category !== "all"
-      ? categorizeSession(s) === category
-      : !isTriageSession(s);
+    categoryFilter ? ticked.has(categorizeSession(s)) : !isTriageSession(s);
   const categoryCounts = useMemo(() => {
     const counts: Record<string, number> = { all: 0 };
     if (!categoryFilter) return counts;
     for (const s of [...chats.pinned, ...chats.recent]) {
       const c = categorizeSession(s);
-      if (!isTriageSession(s)) counts.all += 1;
+      counts.all += 1;
       counts[c] = (counts[c] ?? 0) + 1;
     }
     return counts;
@@ -215,7 +211,10 @@ export function ChatsPanel({
   const recent = showAll ? recentInCategory : recentInCategory.slice(0, RECENT_LIMIT);
   const empty = !chats.loading && chats.sessions.filter((s) => !s.archived).length === 0;
   const resumeId =
-    highlightLatest && !activeSessionId && !searching && (!categoryFilter || category === "all")
+    highlightLatest &&
+    !activeSessionId &&
+    !searching &&
+    (!categoryFilter || DEFAULT_CHAT_CATEGORIES.every((c) => ticked.has(c)))
       ? latestSession([...pinned, ...recent])?.id ?? null
       : null;
 
@@ -256,31 +255,12 @@ export function ChatsPanel({
       </div>
 
       {categoryFilter && !searching ? (
-        <div
-          role="group"
-          aria-label={t("categories")}
-          data-component="ChatCategoryFilter"
-          className="flex flex-wrap gap-1.5"
-        >
-          {(["all", ...CHAT_CATEGORY_ORDER] as const).map((c) => (
-            <button
-              key={c}
-              type="button"
-              data-action="filter-category"
-              data-category={c}
-              aria-pressed={category === c}
-              onClick={() => setCategory(c)}
-              className={`inline-flex h-8 items-center gap-1 rounded-full border px-2.5 text-xs font-medium ${
-                category === c
-                  ? "border-[var(--color-accent)] bg-[var(--color-surface-2)] text-[var(--color-fg)]"
-                  : "border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-muted)]"
-              }`}
-            >
-              {t(`category.${c}`)}
-              <span className="tabular-nums opacity-70">{categoryCounts[c] ?? 0}</span>
-            </button>
-          ))}
-        </div>
+        <ChatCategoryFilter
+          selected={categories}
+          counts={categoryCounts}
+          onChange={setCategories}
+          showSavedNote={page}
+        />
       ) : null}
 
       {chats.error ? (
@@ -348,7 +328,9 @@ export function ChatsPanel({
               </section>
             ) : null}
             {categoryFilter && !pinned.length && !recent.length ? (
-              <p className="px-3 py-2 text-xs text-[var(--color-muted)]">{t("categoryEmpty")}</p>
+              <p className="px-3 py-2 text-xs text-[var(--color-muted)]">
+                {t(categories.length ? "categoryEmpty" : "categoryNone")}
+              </p>
             ) : null}
           </>
         )}

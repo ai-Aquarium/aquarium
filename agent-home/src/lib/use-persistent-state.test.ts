@@ -7,7 +7,7 @@
  * object-valued persistent state loop forever ("Maximum update depth").
  */
 import { cleanup, renderHook, act } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { usePersistentState } from "@/lib/use-persistent-state";
 
@@ -56,5 +56,20 @@ describe("usePersistentState", () => {
     // Same reference — a fresh parse per call would loop useSyncExternalStore.
     expect(result.current[0]).toBe(first);
     expect(first).toEqual({ x: 3, y: 4 });
+  });
+
+  it("keeps a write for this page when localStorage refuses it", () => {
+    const spy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("QuotaExceededError");
+    });
+    try {
+      const { result } = renderHook(() =>
+        usePersistentState<string>("test:blocked", "a", (raw) => raw, (v) => v),
+      );
+      act(() => result.current[1]("b"));
+      expect(result.current[0]).toBe("b");
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

@@ -52,7 +52,10 @@ function rowNames(section: string) {
 }
 
 describe("ChatsSidebar", () => {
-  beforeEach(() => push.mockReset());
+  beforeEach(() => {
+    push.mockReset();
+    localStorage.clear();
+  });
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
@@ -88,7 +91,7 @@ describe("ChatsSidebar", () => {
     expect(screen.getByText(/No chats match/)).toBeTruthy();
   });
 
-  it("keeps triage-agent turns out of All and Recent, under their own Triage chip", async () => {
+  it("keeps triage-agent turns out of Recent until Triage is ticked", async () => {
     const triage = { ...sessions[2], id: "s-triage", source: "triage", title: "Email triage batch", last_active: NOW / 1000, pinned_at: null };
     install({
       "GET /api/chat/sessions": () => json({ sessions: [...sessions, triage] }),
@@ -97,12 +100,45 @@ describe("ChatsSidebar", () => {
     render(<ChatsSidebar profiles={profiles} categoryFilter />);
     await screen.findByRole("region", { name: "Recent chats" });
     expect(rowNames("Recent chats")).not.toContain("Email triage batch");
-    const chip = (c: string) =>
-      document.querySelector(`[data-action="filter-category"][data-category="${c}"]`) as HTMLButtonElement;
-    expect(chip("all").textContent).toContain(String(sessions.filter((s) => !s.archived).length));
+    const chip = (c: string) => document.querySelector(`label[data-category="${c}"]`) as HTMLLabelElement;
+    expect(chip("all").textContent).toContain(String(sessions.filter((s) => !s.archived).length + 1));
     expect(chip("triage").textContent).toMatch(/Triage\s*1/);
-    fireEvent.click(chip("triage"));
+    fireEvent.click(chip("triage").querySelector("input")!);
     await waitFor(() => expect(screen.getByText("Email triage batch")).toBeTruthy());
+  });
+
+  it("filters with checkboxes and remembers the ticks for next time", async () => {
+    const triage = { ...sessions[2], id: "s-triage", source: "triage", title: "Email triage batch", last_active: NOW / 1000, pinned_at: null };
+    install({
+      "GET /api/chat/sessions": () => json({ sessions: [...sessions, triage] }),
+      "GET /api/chat/pin-suggestions": () => json({ items: [], generated_at: 1 }),
+    });
+    const box = (c: string) =>
+      document.querySelector(`input[data-action="filter-category"][data-category="${c}"]`) as HTMLInputElement;
+    const view = render(<ChatsSidebar profiles={profiles} categoryFilter />);
+    await screen.findByRole("region", { name: "Recent chats" });
+    expect(box("triage").checked).toBe(false);
+    expect(box("others").checked).toBe(true);
+    expect(box("all").checked).toBe(false);
+    expect(box("all").indeterminate).toBe(true);
+
+    fireEvent.click(box("triage"));
+    expect(box("all").checked).toBe(true);
+    await waitFor(() => expect(screen.getByText("Email triage batch")).toBeTruthy());
+    fireEvent.click(box("others"));
+    expect(box("others").checked).toBe(false);
+    expect(JSON.parse(localStorage.getItem("aquarium:chat-categories:v1") ?? "[]")).not.toContain("others");
+
+    view.unmount();
+    render(<ChatsSidebar profiles={profiles} categoryFilter />);
+    await screen.findByText("Email triage batch");
+    expect(box("triage").checked).toBe(true);
+    expect(box("others").checked).toBe(false);
+
+    fireEvent.click(box("all"));
+    fireEvent.click(box("all"));
+    expect(box("kanban").checked).toBe(false);
+    expect(screen.getByText(/Tick at least one category/)).toBeTruthy();
   });
 
   it("pins both suggested chats", async () => {
