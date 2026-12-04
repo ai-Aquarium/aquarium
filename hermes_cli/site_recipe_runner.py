@@ -26,7 +26,8 @@ Recipe shape (``version`` 1)::
                "password_field": "input[name=password]",
                "submit": "button[type=submit]",
                "success": {"selector": "a[href*=logout]"},
-               "failure_text": "Invalid"},
+               "failure_text": "Invalid",
+               "hosts": ["sso.partner.example"]},
      "entities": {
        "orders": {"kind": "variable", "key": ["order_no"], "cursor": "created_on",
                   "steps": [
@@ -71,7 +72,7 @@ import re
 import shutil
 import sys
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Iterable, Iterator, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 from urllib.parse import parse_qsl, urlencode, urljoin, urlparse, urlunparse
@@ -606,6 +607,10 @@ def recipe_problems(recipe: Any) -> List[str]:
                 or not any(success.get(k) for k in ("selector", "text", "url_contains", "url_not_contains"))
             ):
                 problems.append("login.success: needs 'selector', 'text', 'url_contains' or 'url_not_contains'")
+            hosts = login.get("hosts")
+            if hosts is not None and (not isinstance(hosts, list)
+                                      or not all(isinstance(h, str) and h.strip() for h in hosts)):
+                problems.append("login.hosts: needs a list of host names (other hosts the sign-in passes through)")
     entities = recipe.get("entities")
     if not isinstance(entities, dict) or not entities:
         problems.append("entities must be a non-empty object {name: {...}}")
@@ -966,6 +971,11 @@ def json_shape(value: Any) -> Dict[str, Any]:
 
 class Driver:
     """What the runner needs from a browser. :class:`PlaywrightDriver` implements it."""
+
+    @contextmanager
+    def signing_in(self) -> Iterator[None]:
+        """While the login form is being filled in (the guard allows sign-in hosts)."""
+        yield
 
     def goto(self, url: str) -> None:
         raise NotImplementedError
@@ -1536,6 +1546,19 @@ def _import_playwright() -> Tuple[Any, Any]:
     return sync_playwright, PlaywrightTimeout
 
 
+def _browser_user_agent(version: str) -> str:
+    """A regular Chrome user agent for the running engine.
+
+    Headless Chromium announces itself as ``HeadlessChrome``, which bot
+    protection (e.g. Cloudflare) refuses outright.
+    """
+    major = (version or "").split(".")[0] or "0"
+    platform = {"darwin": "Macintosh; Intel Mac OS X 10_15_7", "win32": "Windows NT 10.0; Win64; x64"}.get(
+        sys.platform, "X11; Linux x86_64")
+    return (f"Mozilla/5.0 ({platform}) AppleWebKit/537.36 (KHTML, like Gecko) "
+            f"Chrome/{major}.0.0.0 Safari/537.36")
+
+
 class PlaywrightDriver(Driver):
     """Headless Chromium through the Playwright sync API.
 
@@ -1553,7 +1576,9 @@ class PlaywrightDriver(Driver):
         self._pw = sync_playwright().start()
         try:
             self._browser = self._launch(headless)
-            self._context = self._browser.new_context(accept_downloads=False)
+            self._guard = guard
+            self._context = self._browser.new_context(accept_downloads=False,
+                                                      user_agent=_browser_user_agent(self._browser.version))
             self._context.set_default_timeout(timeout_ms)
             self._call_max_bytes = call_max_bytes
             if call_max_bytes:
@@ -1561,7 +1586,7 @@ class PlaywrightDriver(Driver):
             if guard is not None:
                 def _route(route: Any) -> None:
                     req = route.request
-                    reason = guard(req.url, req.resource_type, req.method)
+                    reason = guard(req.url, self._resource_type(req), req.method)
                     if reason:
                         if on_blocked:
                             on_blocked(f"{req.method} {req.url}: {reason}")
@@ -1586,6 +1611,30 @@ class PlaywrightDriver(Driver):
         except Exception:
             self._pw.stop()
             raise
+
+    def _resource_type(self, req: Any) -> str:
+        """``subdocument`` for an iframe's page (a security check, an embedded
+        widget): the guard keeps only the tab's own page on the source site."""
+        kind = req.resource_type
+        if kind == "document":
+            try:
+                if req.frame.parent_frame is not None:
+                    return "subdocument"
+            except Exception:
+                pass
+        return kind
+
+    @contextmanager
+    def signing_in(self) -> Iterator[None]:
+        guard = self._guard
+        if not isinstance(guard, _NetworkGuard):
+            yield
+            return
+        guard.signing_in = True
+        try:
+            yield
+        finally:
+            guard.signing_in = False
 
     def _launch(self, headless: bool) -> Any:
         try:
@@ -1996,6 +2045,11 @@ class _Run:
             self.sleep(pause)
 
     def login(self) -> None:
+        signing_in = getattr(self.driver, "signing_in", None)
+        with signing_in() if signing_in else nullcontext():
+            self._login()
+
+    def _login(self) -> None:
         spec = self.recipe.get("login")
         if not spec:
             return
@@ -2546,35 +2600,83 @@ def _dig(value: Any, path: Any) -> Any:
     return value
 
 
-def _network_guard(base_url: str, allow_private: bool) -> Callable[..., Optional[str]]:
-    origin = urlparse(base_url)
-    host_ok: Dict[str, bool] = {}
+def _login_domain(host: str) -> Optional[str]:
+    """The domain whose subdomains may serve a site's sign-in pages.
 
-    def _safe_host(url: str) -> bool:
+    ``www.shop.test`` -> ``shop.test`` (so ``accounts.shop.test`` may host the
+    login). Without a public-suffix list, a parent that may itself be a public
+    suffix (``co.uk``, ``com.au``) is refused and only the exact host is used.
+    """
+    labels = host.lower().rstrip(".").split(".")
+    if len(labels) < 2 or all(x.isdigit() for x in labels):
+        return None
+    parent = labels[1:] if len(labels) >= 3 else labels
+    if len(parent) < 2 or (len(parent) == 2 and len(parent[0]) <= 3):
+        return None if len(labels) >= 3 else ".".join(labels)
+    return ".".join(parent)
+
+
+class _NetworkGuard:
+    """The read-only and SSRF network guard of a recipe browser.
+
+    Page loads stay on the source site, except while :meth:`_Run.login` runs:
+    sign-in may then pass through another host of the site's own domain (an
+    ``accounts.`` / SSO host) or a host the recipe lists in ``login.hosts``.
+    """
+
+    def __init__(self, base_url: str, allow_private: bool, login_hosts: Sequence[str] = ()):
+        self.origin = urlparse(base_url)
+        self.allow_private = allow_private
+        self.login_domain = _login_domain(self.origin.hostname or "")
+        self.login_hosts = {str(h).lower().rstrip(".") for h in login_hosts if h}
+        self.signing_in = False
+        self._host_ok: Dict[str, bool] = {}
+
+    def _safe_host(self, url: str) -> bool:
         host = urlparse(url).hostname or ""
-        if host not in host_ok:
+        if host not in self._host_ok:
             try:
                 from tools.url_safety import is_safe_url
 
-                host_ok[host] = bool(is_safe_url(url))
+                self._host_ok[host] = bool(is_safe_url(url))
             except Exception:
-                host_ok[host] = False
-        return host_ok[host]
+                self._host_ok[host] = False
+        return self._host_ok[host]
 
-    def guard(url: str, resource_type: str, method: str) -> Optional[str]:
+    def sign_in_host(self, parsed: Any) -> bool:
+        if parsed.scheme != self.origin.scheme:
+            return False
+        host = (parsed.hostname or "").lower().rstrip(".")
+        if host in self.login_hosts:
+            return True
+        domain = self.login_domain
+        return bool(domain) and (host == domain or host.endswith("." + domain))
+
+    def __call__(self, url: str, resource_type: str, method: str) -> Optional[str]:
         parsed = urlparse(url)
         if parsed.scheme in ("data", "blob", "about"):
             return None
-        same_site = (parsed.scheme, parsed.netloc) == (origin.scheme, origin.netloc)
-        if resource_type in ("document", "xhr", "fetch") and is_forbidden_url(url):
+        same_site = (parsed.scheme, parsed.netloc) == (self.origin.scheme, self.origin.netloc)
+        if resource_type in ("document", "subdocument", "xhr", "fetch") and is_forbidden_url(url):
             return "looks like a data-changing action"
-        if resource_type == "document" and not same_site:
+        if resource_type == "document" and not same_site and not (self.signing_in and self.sign_in_host(parsed)):
             return "navigation off the source site"
-        if not same_site and not allow_private and not _safe_host(url):
+        if not same_site and not self.allow_private and not self._safe_host(url):
             return "private/internal address"
         return None
 
-    return guard
+
+def _network_guard(base_url: str, allow_private: bool, login_hosts: Sequence[str] = ()) -> _NetworkGuard:
+    return _NetworkGuard(base_url, allow_private, login_hosts)
+
+
+def _login_hosts(recipe: Mapping[str, Any]) -> List[str]:
+    login = recipe.get("login") or {}
+    hosts = [h for h in (login.get("hosts") or []) if isinstance(h, str)]
+    url = login.get("url")
+    if isinstance(url, str) and urlparse(url).hostname:
+        hosts.append(urlparse(url).hostname)
+    return hosts
 
 
 @contextmanager
@@ -2593,7 +2695,7 @@ def _session(recipe: Mapping[str, Any], credential: Any, *, report: RunReport, d
     if driver is None:
         driver = PlaywrightDriver(
             timeout_ms=int(recipe.get("timeout_ms") or DEFAULT_TIMEOUT_MS),
-            guard=_network_guard(base_url, allow_private),
+            guard=_network_guard(base_url, allow_private, _login_hosts(recipe)),
             on_blocked=report.blocked_requests.append,
             call_max_bytes=call_max_bytes,
         )

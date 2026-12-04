@@ -4,6 +4,7 @@ a Chromium build is not installed)."""
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import datetime as dt
 import importlib.util
@@ -180,6 +181,83 @@ def test_network_guard_blocks_forbidden_urls_and_off_site_navigation():
     assert guard("https://evil.example.test/", "document", "GET")
     assert guard("https://cdn.example.test/app.js", "script", "GET") is None
 
+
+
+def test_login_domain_lets_sign_in_use_the_sites_own_domain_only():
+    assert srr._login_domain("www.backmarket.ie") == "backmarket.ie"
+    assert srr._login_domain("backmarket.ie") == "backmarket.ie"
+    assert srr._login_domain("shop.example.co.uk") == "example.co.uk"
+    assert srr._login_domain("www.co.uk") is None
+    assert srr._login_domain("127.0.0.1") is None
+    assert srr._login_domain("localhost") is None
+
+
+def test_network_guard_allows_sign_in_hosts_only_while_signing_in():
+    guard = srr._network_guard("https://www.shop.test/", allow_private=True, login_hosts=["sso.partner.test"])
+    for url in ("https://accounts.shop.test/oauth2/auth", "https://shop.test/login", "https://sso.partner.test/x"):
+        assert guard(url, "document", "GET") == "navigation off the source site"
+    guard.signing_in = True
+    for url in ("https://accounts.shop.test/oauth2/auth", "https://shop.test/login", "https://sso.partner.test/x"):
+        assert guard(url, "document", "GET") is None
+    assert guard("https://evil.test/", "document", "GET")
+    assert guard("https://accounts.notshop.test/", "document", "GET")
+    assert guard("http://accounts.shop.test/", "document", "GET")
+    assert guard("https://accounts.shop.test/logout", "document", "GET") == "looks like a data-changing action"
+
+
+
+def test_network_guard_lets_an_iframe_load_from_another_public_host():
+    # e.g. a Cloudflare security check embedded in the login page.
+    guard = srr._network_guard("https://www.shop.test/", allow_private=False)
+    guard._host_ok["challenges.example.com"] = True
+    guard._host_ok["10.0.0.5"] = False
+    assert guard("https://challenges.example.com/turnstile", "subdocument", "GET") is None
+    assert guard("https://challenges.example.com/turnstile", "document", "GET")
+    assert guard("http://10.0.0.5/", "subdocument", "GET") == "private/internal address"
+    assert guard("https://www.shop.test/logout", "subdocument", "GET") == "looks like a data-changing action"
+
+
+def test_login_hosts_come_from_the_recipe_and_its_login_url():
+    recipe = {"login": {"url": "https://id.shop.test/login", "hosts": ["sso.partner.test"]}}
+    assert srr._login_hosts(recipe) == ["sso.partner.test", "id.shop.test"]
+    assert srr._login_hosts({"login": {"url": "/login"}}) == []
+
+
+def test_recipe_problems_reject_bad_login_hosts():
+    recipe = fixture_recipe()
+    recipe["login"]["hosts"] = "accounts.shop.test"
+    assert any("login.hosts" in p for p in srr.recipe_problems(recipe))
+    recipe["login"]["hosts"] = ["accounts.shop.test"]
+    assert not any("login.hosts" in p for p in srr.recipe_problems(recipe))
+
+
+def test_browser_user_agent_does_not_announce_headless_chrome():
+    ua = srr._browser_user_agent("151.0.7922.34")
+    assert "Chrome/151.0.0.0" in ua and "Headless" not in ua
+
+
+def test_login_runs_inside_the_drivers_signing_in_window():
+    seen = []
+
+    class Recording(FakeDriver):
+        signing = False
+
+        @contextlib.contextmanager
+        def signing_in(self):
+            self.signing = True
+            try:
+                yield
+            finally:
+                self.signing = False
+
+        def fill(self, selector, value, *, secret=False):
+            seen.append(self.signing)
+            return super().fill(selector, value, secret=secret)
+
+    driver = Recording({})
+    run = srr._Run(fixture_recipe(), driver, "u", "p", RunReport())
+    run.login()
+    assert seen and all(seen) and driver.signing is False
 
 # --------------------------------------------------------------------------
 # templates + values
@@ -620,6 +698,26 @@ def test_e2e_network_guard_aborts_a_scripted_logout(site):
     assert items and site.state.forbidden_hits == []
     assert any("/logout" in b for b in report.blocked_requests)
 
+
+
+@needs_browser
+def test_e2e_sign_in_may_pass_through_a_login_host_only_while_signing_in(site):
+    # The fixture server answers on "localhost" too: a second host the sign-in passes through.
+    other = site.base_url.replace("127.0.0.1", "localhost")
+    report = RunReport()
+    driver = srr.PlaywrightDriver(timeout_ms=10_000, on_blocked=report.blocked_requests.append,
+                                  guard=srr._network_guard(site.base_url, True, ["localhost"]))
+    try:
+        with driver.signing_in():
+            driver.goto(other + "/about")
+            assert driver.current_url().startswith(other)
+            assert "Headless" not in driver._page.evaluate("navigator.userAgent")
+        assert not report.blocked_requests
+        with pytest.raises(Exception):
+            driver.goto(other + "/warehouses")
+    finally:
+        driver.close()
+    assert any("off the source site" in b for b in report.blocked_requests)
 
 def test_browse_rejects_forbidden_probe_steps_before_logging_in():
     with pytest.raises(ForbiddenTarget):
