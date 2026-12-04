@@ -268,7 +268,7 @@ async def _eval(run: Run, source: dd.Source, principal: Any, *, db: Any = None) 
                 "question": i["question"],
                 "with": bool(i["with"]["passed"]),
                 "without": bool(i["without"]["passed"]),
-                **({"expected_error": i["expected_error"]} if i.get("expected_error") else {}),
+                "broken": bool(i.get("expected_error")),
             }
             for i in found["items"]
         ],

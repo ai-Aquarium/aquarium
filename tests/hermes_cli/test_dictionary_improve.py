@@ -263,7 +263,8 @@ def test_eval_flags_test_questions_whose_expected_sql_fails(monkeypatch):
     monkeypatch.setattr(dev, "run_eval", run_eval)
     run = di.Run(id="r", source_id=SID, tools=["eval"], started_by="alice")
     out = asyncio.run(di._eval(run, SOURCE, SimpleNamespace(user_id="alice")))
-    assert out["broken"] == 1 and out["items"][0]["expected_error"] == "no such table"
+    assert out["broken"] == 1 and out["items"][0]["broken"] is True
+    assert "no such table" not in repr(out)  # the database's message can quote row values
 
 
 def test_removed_in_draft_lists_only_tables_still_removed():
