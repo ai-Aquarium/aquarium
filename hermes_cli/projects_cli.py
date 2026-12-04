@@ -24,6 +24,7 @@ import sys
 from typing import Any, Optional
 
 _PREFIX = "/api/registry/projects"
+_TEMPLATES_PREFIX = "/api/registry/project-templates"
 
 #: Cadence glyphs — the same ones the /projects list renders (§13).
 _GLYPHS = {"one_off": "▣", "repeatable": "↻", "standing": "∞"}
@@ -65,7 +66,7 @@ class _Api:
         from fastapi import FastAPI
         from fastapi.testclient import TestClient
 
-        from hermes_cli import projects_api
+        from hermes_cli import project_templates_api, projects_api
 
         async def _as(request):
             return principal
@@ -87,6 +88,7 @@ class _Api:
             projects_api._interactive_subject = _subject  # noqa: SLF001
         app = FastAPI()
         app.include_router(projects_api.router)
+        app.include_router(project_templates_api.router)
         self.client = TestClient(app, raise_server_exceptions=False)
 
     def close(self) -> None:
@@ -108,6 +110,18 @@ class _Api:
     ):
         return self.client.request(
             method, _PREFIX + path, json=json_body, params=params
+        )
+
+    def templates_request(
+        self,
+        method: str,
+        path: str = "",
+        *,
+        json_body: Any = None,
+        params: Optional[dict] = None,
+    ):
+        return self.client.request(
+            method, _TEMPLATES_PREFIX + path, json=json_body, params=params
         )
 
 
@@ -475,6 +489,135 @@ def _cmd_archive(api: _Api, args) -> int:
     print(f"Archived {data.get('slug')} — restore it with "
           f"`hermes projects restore {data.get('slug')}`.")
     return 0
+
+
+def _template_line(t: dict) -> str:
+    shared = t.get("shared_with") or []
+    agents = t.get("owner_profile", "") + (f" (+{', '.join(shared)})" if shared else "")
+    flag = " [archived]" if t.get("archived") else ""
+    return (f"{t.get('slug')}  v{t.get('rev')}  {t.get('name')}{flag} — {agents}; "
+            f"{t.get('step_count', 0)} steps, {t.get('output_count', 0)} outputs, "
+            f"used {t.get('used_count', 0)}×")
+
+
+def _parse_values(pairs: list) -> dict:
+    values = {}
+    for pair in pairs or []:
+        key, sep, val = str(pair).partition("=")
+        if not sep or not key.strip():
+            raise ValueError(f"--set wants FIELD=VALUE, got {pair!r}")
+        values[key.strip()] = val
+    return values
+
+
+def _cmd_template(api: _Api, args) -> int:
+    """Project templates: reusable methods an agent starts projects from."""
+    action = args.template_action
+    ref = args.ref or ""
+    if action != "list" and not ref:
+        print(f"projects: template {action} needs a template (or project) slug",
+              file=sys.stderr)
+        return 2
+    if action == "list":
+        params = {}
+        if args.profile:
+            params["profile"] = args.profile
+        if args.archived:
+            params["archived"] = "true"
+        resp = api.templates_request("GET", params=params)
+        if resp.status_code != 200:
+            return _fail(resp)
+        data = resp.json()
+        if args.json:
+            _print_json(data)
+            return 0
+        items = data.get("items") or []
+        if not items:
+            print("No project templates.")
+        for t in items:
+            print(_template_line(t))
+        return 0
+    if action == "show":
+        resp = api.templates_request("GET", f"/{ref}")
+        if resp.status_code != 200:
+            return _fail(resp)
+        data = resp.json()
+        if args.json:
+            _print_json(data)
+            return 0
+        print(_template_line(data))
+        print(f"  Goal: {data.get('goal')}")
+        if data.get("fields"):
+            print(f"  Fields: {', '.join(data['fields'])}")
+        for item in data.get("inputs") or []:
+            print(f"  Needs: {item.get('title')}"
+                  + (f" ({item['accept']})" if item.get("accept") else ""))
+        for p in data.get("projects") or []:
+            print(f"  Started: {p.get('slug')} (v{p.get('template_rev')}, {p.get('status')})")
+        return 0
+    if action == "save":
+        body: dict = {"from_project": ref}
+        if args.name:
+            body["name"] = args.name
+        if args.profile:
+            body["owner_profile"] = args.profile
+        if args.input:
+            body["inputs"] = [{"title": t} for t in args.input]
+        resp = api.templates_request("POST", json_body=body)
+        if resp.status_code != 200:
+            return _fail(resp)
+        data = resp.json()
+        if args.json:
+            _print_json(data)
+            return 0
+        print(f"Saved {ref} as template {data.get('slug')} for {data.get('owner_profile')} "
+              "— its method, none of its runs, chat or files.")
+        return 0
+    if action == "use":
+        try:
+            values = _parse_values(args.set)
+        except ValueError as exc:
+            print(f"projects: {exc}", file=sys.stderr)
+            return 2
+        body = {"values": values}
+        if args.name:
+            body["name"] = args.name
+        if args.profile:
+            body["host_profile"] = args.profile
+        resp = api.templates_request("POST", f"/{ref}/use", json_body=body)
+        if resp.status_code != 200:
+            return _fail(resp)
+        data = resp.json()
+        if args.json:
+            _print_json(data)
+            return 0
+        print(f"Created {data.get('slug')} from template {ref}. "
+              "Add its inputs, then start its first run.")
+        return 0
+    if action in ("archive", "restore"):
+        resp = api.templates_request("POST", f"/{ref}/{action}")
+        if resp.status_code != 200:
+            return _fail(resp)
+        if args.json:
+            _print_json(resp.json())
+            return 0
+        print(f"{'Archived' if action == 'archive' else 'Restored'} template {ref}.")
+        return 0
+    if action == "share":
+        resp = api.templates_request(
+            "PUT", f"/{ref}/profiles", json_body={"profiles": args.with_profile or []}
+        )
+        if resp.status_code != 200:
+            return _fail(resp)
+        data = resp.json()
+        if args.json:
+            _print_json(data)
+            return 0
+        shared = data.get("shared_with") or []
+        print(f"Template {ref} is shared with: {', '.join(shared) or 'no other agent'}.")
+        return 0
+    print(f"projects: unknown template action: {action}", file=sys.stderr)
+    return 2
 
 
 def _cmd_duplicate(api: _Api, args) -> int:
@@ -1540,6 +1683,8 @@ async def _dispatch(args: argparse.Namespace) -> int:
             return _cmd_restore(api, args)
         if verb == "duplicate":
             return _cmd_duplicate(api, args)
+        if verb == "template":
+            return _cmd_template(api, args)
         if verb == "delete":
             return _cmd_delete(api, args)
         print(f"projects: unknown command: {verb}", file=sys.stderr)
@@ -1873,6 +2018,42 @@ def register_projects_subparser(
         "--name", default=None, help="Name for the copy (default: '<name> (copy)')"
     )
     duplicate.add_argument("--json", **json_flag)
+
+    template = sub.add_parser(
+        "template",
+        help="Project templates: list, show, save a project as one, use one "
+             "to start a project, archive/restore, share with other agents",
+    )
+    template.add_argument(
+        "template_action",
+        choices=["list", "show", "save", "use", "archive", "restore", "share"],
+    )
+    template.add_argument(
+        "ref", nargs="?", default="",
+        help="Template slug (for save: the project slug to save)",
+    )
+    template.add_argument("--name", default=None, help="save/use: the new name")
+    template.add_argument(
+        "--profile", default=None,
+        help="list: one agent's templates; save: the owning agent; "
+             "use: the agent that hosts the new project",
+    )
+    template.add_argument(
+        "--set", action="append", default=[], metavar="FIELD=VALUE",
+        help="use: fill a {field} in the brief (repeatable)",
+    )
+    template.add_argument(
+        "--input", action="append", default=[], metavar="TITLE",
+        help="save: a file to ask for each time (repeatable)",
+    )
+    template.add_argument(
+        "--with", dest="with_profile", action="append", default=[],
+        metavar="PROFILE", help="share: an agent to share with (repeatable; "
+                                "replaces the list)",
+    )
+    template.add_argument("--archived", action="store_true",
+                          help="list: include archived templates")
+    template.add_argument("--json", **json_flag)
 
     delete = sub.add_parser(
         "delete",
