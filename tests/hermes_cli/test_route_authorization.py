@@ -67,6 +67,12 @@ PUBLIC = {
 
 #: The handler enforces the role itself: route -> (role, check in its source).
 HANDLER_CHECKED = {
+    # Project templates: only the agent's owners and admins manage them
+    "POST /api/registry/project-templates": ("admin", "_require_template_admin"),
+    "PATCH /api/registry/project-templates/{ref}": ("admin", "_require_template_admin"),
+    "POST /api/registry/project-templates/{ref}/archive": ("admin", "_require_template_admin"),
+    "POST /api/registry/project-templates/{ref}/restore": ("admin", "_require_template_admin"),
+    "PUT /api/registry/project-templates/{ref}/profiles": ("admin", "_require_template_admin"),
     # FG-03 P3: template layer = the profile's owner/admins; user layer = only the caller
     "PUT /api/triage/layers/file": ("member", "_require_layer_edit"),
     "POST /api/triage/layers/disable": ("member", "_require_layer_edit"),
@@ -369,6 +375,10 @@ SIGNED_IN = {
     "POST /api/registry/projects/{slug}/archive",
     "POST /api/registry/projects/{slug}/restore",
     "POST /api/registry/projects/{slug}/duplicate",
+    # Project templates: using one is gated on the agents it is shared with
+    "GET /api/registry/project-templates",
+    "GET /api/registry/project-templates/{ref}",
+    "POST /api/registry/project-templates/{ref}/use",
     "DELETE /api/registry/projects/{slug}",
     "POST /api/registry/projects/{slug}/outputs",
     "PATCH /api/registry/projects/{slug}/outputs/{output_id}",

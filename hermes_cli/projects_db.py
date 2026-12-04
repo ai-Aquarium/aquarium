@@ -517,6 +517,41 @@ CREATE TABLE IF NOT EXISTS project_activity (
 );
 CREATE INDEX IF NOT EXISTS idx_project_activity
     ON project_activity(project_id, created_at DESC);
+
+-- Project templates: a reusable method an agent can start a project from.
+-- The template belongs to one agent (``owner_profile``) and may be shared
+-- with others (project_template_profiles). Each edit of the method is a new
+-- immutable revision; a project keeps the revision it started from.
+CREATE TABLE IF NOT EXISTS project_templates (
+    id                TEXT PRIMARY KEY,
+    slug              TEXT NOT NULL UNIQUE,
+    name              TEXT NOT NULL,
+    icon              TEXT,
+    owner_profile     TEXT NOT NULL,
+    current_rev       INTEGER NOT NULL DEFAULT 0,
+    archived          INTEGER NOT NULL DEFAULT 0,
+    archived_at       INTEGER,
+    source_project_id TEXT,
+    created_by        TEXT,
+    created_at        INTEGER NOT NULL,
+    updated_at        INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS project_template_revs (
+    template_id  TEXT NOT NULL REFERENCES project_templates(id) ON DELETE CASCADE,
+    rev          INTEGER NOT NULL,
+    payload      TEXT NOT NULL,                -- JSON: the method (see project_templates)
+    note         TEXT,
+    created_by   TEXT,
+    created_at   INTEGER NOT NULL,
+    PRIMARY KEY (template_id, rev)
+);
+CREATE TABLE IF NOT EXISTS project_template_profiles (
+    template_id  TEXT NOT NULL REFERENCES project_templates(id) ON DELETE CASCADE,
+    profile      TEXT NOT NULL,
+    added_by     TEXT,
+    added_at     INTEGER NOT NULL,
+    PRIMARY KEY (template_id, profile)
+);
 """
 
 
@@ -682,6 +717,9 @@ _PROJECT_COLUMN_MIGRATIONS: tuple[tuple[str, str], ...] = (
     ("playbook_rev_seq", "playbook_rev_seq INTEGER NOT NULL DEFAULT 0"),
     # Highest requirements rev ever handed out (versions are never reused).
     ("requirement_rev_seq", "requirement_rev_seq INTEGER NOT NULL DEFAULT 0"),
+    # The project template (and its revision) this project was started from.
+    ("template_id", "template_id TEXT"),
+    ("template_rev", "template_rev INTEGER"),
 )
 
 
@@ -760,6 +798,9 @@ def _migrate_add_optional_columns(conn: sqlite3.Connection) -> None:
     # the ADD COLUMN above has run.
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_projects_category ON projects(category_id)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_projects_template ON projects(template_id)"
     )
     # One project per to-do: re-starting a to-do finds this row instead of
     # creating a second project, even when two starts race.
@@ -968,6 +1009,8 @@ class Project:
     category_id: Optional[str] = None
     # Stamped when the project moves to ``done``; cleared when it reopens.
     completed_at: Optional[int] = None
+    template_id: Optional[str] = None
+    template_rev: Optional[int] = None
 
     def to_dict(self) -> dict:
         return {
@@ -1009,6 +1052,8 @@ class Project:
             "imported_from_profile": self.imported_from_profile,
             "category_id": self.category_id,
             "completed_at": self.completed_at,
+            "template_id": self.template_id,
+            "template_rev": self.template_rev,
         }
 
 
@@ -1056,6 +1101,8 @@ def _project_from_row(row: sqlite3.Row) -> Project:
         imported_from_profile=_row_get(row, "imported_from_profile"),
         category_id=_row_get(row, "category_id"),
         completed_at=_row_get(row, "completed_at"),
+        template_id=_row_get(row, "template_id"),
+        template_rev=_row_get(row, "template_rev"),
     )
 
 
