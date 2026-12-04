@@ -28,7 +28,9 @@ export function useImprove(sourceId: string, enabled: boolean) {
     }
   }, [sourceId]);
   useEffect(() => {
-    if (enabled) void load();
+    if (!enabled) return;
+    const timer = setTimeout(() => void load(), 0);
+    return () => clearTimeout(timer);
   }, [enabled, load]);
   const running = state?.run?.status === "running";
   useEffect(() => {
