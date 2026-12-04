@@ -7,10 +7,9 @@ import { CHAT_CATEGORY_ORDER, type ChatCategory } from "./categorize";
 /** localStorage key for the ticked chat categories (All chats, chat sidebar, drawer). */
 export const CHAT_CATEGORIES_KEY = "aquarium:chat-categories:v1";
 
-/** Ticked until the user changes it: everything but Triage, which isn't a chat anyone started. */
-export const DEFAULT_CHAT_CATEGORIES: readonly ChatCategory[] = CHAT_CATEGORY_ORDER.filter(
-  (c) => c !== "triage",
-);
+/** Ticked until the user changes it: only chats people start themselves. Kanban,
+ * Scheduled and Triage chats are started by the agent. */
+export const DEFAULT_CHAT_CATEGORIES: readonly ChatCategory[] = ["daily", "others"];
 
 export function parseChatCategories(raw: string): readonly ChatCategory[] {
   const value: unknown = JSON.parse(raw);
