@@ -120,7 +120,7 @@ describe("ChatsSidebar", () => {
     expect(box("triage").checked).toBe(false);
     expect(box("kanban").checked).toBe(false);
     expect(box("scheduled").checked).toBe(false);
-    expect(box("daily").checked).toBe(true);
+    expect(box("daily")).toBeNull();
     expect(box("others").checked).toBe(true);
     expect(box("all").checked).toBe(false);
     expect(box("all").indeterminate).toBe(true);

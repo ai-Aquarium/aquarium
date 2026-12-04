@@ -1,10 +1,9 @@
 import type { SessionSummary, SessionTag } from "@/types";
 
-export type ChatCategory = "kanban" | "daily" | "scheduled" | "triage" | "others";
+export type ChatCategory = "kanban" | "scheduled" | "triage" | "others";
 
 export const CHAT_CATEGORY_LABELS: Record<ChatCategory, string> = {
   kanban: "Kanban",
-  daily: "Daily",
   scheduled: "Scheduled",
   triage: "Triage",
   others: "Others",
@@ -13,7 +12,6 @@ export const CHAT_CATEGORY_LABELS: Record<ChatCategory, string> = {
 /** Display order for category sections. */
 export const CHAT_CATEGORY_ORDER: ChatCategory[] = [
   "kanban",
-  "daily",
   "scheduled",
   "triage",
   "others",
@@ -53,6 +51,8 @@ export function categoryOverride(
     const name = tag.name.toLowerCase();
     if (!name.startsWith(CATEGORY_TAG_PREFIX)) continue;
     const value = name.slice(CATEGORY_TAG_PREFIX.length);
+    // "daily" was retired; a chat moved there now counts as Others.
+    if (value === "daily") return "others";
     if (CHAT_CATEGORY_ORDER.includes(value as ChatCategory)) {
       return value as ChatCategory;
     }
@@ -83,36 +83,24 @@ export function isTriageSession(session: Pick<SessionSummary, "source">): boolea
   return session.source === "triage";
 }
 
-function isSameLocalDay(epochSeconds: number | null, now: Date): boolean {
-  if (epochSeconds === null || !Number.isFinite(epochSeconds)) return false;
-  const d = new Date(epochSeconds * 1000);
-  return (
-    d.getFullYear() === now.getFullYear() &&
-    d.getMonth() === now.getMonth() &&
-    d.getDate() === now.getDate()
-  );
-}
-
 /**
  * Classify a session into one of the display categories.
  *
  * A manual category override (see `categoryOverride`) always wins — the
  * whole point of letting a user move a conversation to a different
  * category is that it stops being auto-derived. Absent an override, the
- * priority order is: a kanban-worker session is "kanban" even if it also
- * happened today; a cron-triggered session is "scheduled" even if today;
- * a triage-agent session is "triage" even if today; anything else from today is "daily"; everything older falls to "others".
+ * priority order is: a kanban-worker session is "kanban"; a cron-triggered
+ * session is "scheduled";
+ * a triage-agent session is "triage"; everything else is "others".
  */
 export function categorizeSession(
-  session: Pick<SessionSummary, "source" | "cwd" | "started_at" | "tags">,
-  now: Date = new Date(),
+  session: Pick<SessionSummary, "source" | "cwd" | "tags">,
 ): ChatCategory {
   const override = categoryOverride(session.tags);
   if (override) return override;
   if (isKanbanWorkspace(session.cwd)) return "kanban";
   if (session.source === "cron") return "scheduled";
   if (isTriageSession(session)) return "triage";
-  if (isSameLocalDay(session.started_at, now)) return "daily";
   return "others";
 }
 
@@ -120,17 +108,15 @@ export function categorizeSession(
  * category's relative order from the input array. */
 export function groupSessionsByCategory(
   sessions: SessionSummary[],
-  now: Date = new Date(),
 ): Record<ChatCategory, SessionSummary[]> {
   const groups: Record<ChatCategory, SessionSummary[]> = {
     kanban: [],
-    daily: [],
     scheduled: [],
     triage: [],
     others: [],
   };
   for (const s of sessions) {
-    groups[categorizeSession(s, now)].push(s);
+    groups[categorizeSession(s)].push(s);
   }
   return groups;
 }

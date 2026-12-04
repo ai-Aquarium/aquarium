@@ -81,20 +81,20 @@ describe("SessionTabs", () => {
   it("renders a Category dropdown with one option per non-empty category", () => {
     const html = renderToStaticMarkup(<SessionTabs {...baseProps} />);
     expect(html).toContain('id="chat-category"');
-    // s1/s2 -> Daily, s3 (cron) -> Scheduled, s4 (kanban cwd) -> Kanban.
+    // s1/s2 -> Others, s3 (cron) -> Scheduled, s4 (kanban cwd) -> Kanban.
     expect(html).toContain("Kanban (1)");
-    expect(html).toContain("Daily (2)");
+    expect(html).toContain("Others (2)");
     expect(html).toContain("Scheduled (1)");
-    // No session in this set is old/non-kanban/non-cron.
-    expect(html).not.toContain("Others (");
+    expect(html).not.toContain("Daily");
+    expect(html).not.toContain("Triage (");
   });
 
-  it("defaults to the active session's own category (s1 is Daily)", () => {
+  it("defaults to the active session's own category (s1 is Others)", () => {
     const html = renderToStaticMarkup(<SessionTabs {...baseProps} activeId="s1" />);
     expect(html).toContain("First chat");
     expect(html).toContain("Second chat");
     // Only the selected category's chips render — s3 (Scheduled) and s4
-    // (Kanban) must not appear alongside s1/s2 (Daily).
+    // (Kanban) must not appear alongside s1/s2 (Others).
     expect(html).not.toContain("Third chat");
     expect(html).not.toContain("Fourth chat");
   });

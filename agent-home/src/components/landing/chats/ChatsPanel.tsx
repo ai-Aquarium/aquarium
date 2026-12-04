@@ -53,7 +53,7 @@ export interface ChatsPanelProps {
   /** `page`: the full-page All chats view — controls on one row, chats as a grid of cards. */
   layout?: "list" | "page";
   fetchImpl?: typeof fetch;
-  /** Show category checkboxes (All / Kanban / Daily / Scheduled / Triage / Others), remembered on this device. */
+  /** Show category checkboxes (All / Kanban / Scheduled / Triage / Others), remembered on this device. */
   categoryFilter?: boolean;
   /** Also search inside every conversation's messages (needs `onOpenMessageHit`). */
   messageSearch?: MessageSearchFn;
