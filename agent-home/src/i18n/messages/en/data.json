@@ -383,5 +383,93 @@
       "owner": "Owner",
       "admin": "Admin"
     }
+  },
+  "improve": {
+    "label": "Improve dictionary",
+    "listButton": "Improve",
+    "listAbout": "Improve the dictionary of {name}",
+    "notAllowed": "Only the source's owner, an admin or the box owner can improve this dictionary.",
+    "running": "Improving…",
+    "runningAbout": "Improving the dictionary of {name}: see progress",
+    "hint": "Runs the dictionary tools on this source without a chat. Everything they find waits in Review draft.",
+    "title": "Improve dictionary — {name}",
+    "intro": "Pick the tools to run. They only read the source and never change it. Everything they find waits in Review draft until you approve it.",
+    "loading": "Checking which tools can run…",
+    "pickOne": "Pick at least one tool.",
+    "start": "Start",
+    "starting": "Starting…",
+    "cancel": "Cancel",
+    "tool": {
+      "joins": {
+        "title": "Find joins between tables",
+        "body": "Finds columns that link tables and checks them against the real values. Joins it confirms or finds likely go into the draft."
+      },
+      "mine": {
+        "title": "Learn from past questions",
+        "body": "Turns the SQL that answered past questions into metrics and examples in the draft.",
+        "count": "{n} past questions logged",
+        "off": "Nobody has asked about this source yet. Ask about it in chat first."
+      },
+      "eval": {
+        "title": "Measure answer accuracy",
+        "body": "Answers your test questions with and without the dictionary and compares them. It changes nothing.",
+        "count": "{n} test questions",
+        "off": "Add at least one test question first."
+      }
+    },
+    "schemas": "Schemas to check",
+    "schemasHint": "Leave them all unticked to check every schema.",
+    "manageQuestions": "Test questions ({n})",
+    "addQuestions": "Add test questions",
+    "card": {
+      "running": "Improving the dictionary",
+      "done": "Improve dictionary finished",
+      "failed": "Improve dictionary failed",
+      "stopped": "Improve dictionary stopped",
+      "step": {
+        "joins": "Finding joins",
+        "mine": "Learning from past questions",
+        "eval": "Measuring answer accuracy"
+      },
+      "progress": "{done} of {total} columns checked",
+      "leave": "You can leave this page. The run keeps going.",
+      "stop": "Stop",
+      "stopping": "Stopping…",
+      "by": "Started by {who}, {when}"
+    },
+    "result": {
+      "joins": "{confirmed} confirmed and {likely} likely joins are waiting for review.",
+      "joinsNone": "No new joins found.",
+      "leftOut": "Checked and left out ({n})",
+      "leftOutRow": "{from} → {to}: {pct}% of values matched",
+      "leftOutNoValues": "{from} → {to}: values couldn't be checked",
+      "mine": "{metrics} metrics and {examples} examples from {queries} past questions are waiting for review.",
+      "eval": "On {questions} test questions: {with}% right with the dictionary, {without}% without.",
+      "error": "{tool} didn't finish: {error}",
+      "review": "Review draft",
+      "reviewHint": "Nothing is approved until you approve the draft.",
+      "evalBroken": "{n} test questions have an expected query that failed, so they count as wrong. Fix them in Test questions."
+    },
+    "qs": {
+      "title": "Test questions — {name}",
+      "intro": "Optional. Add questions people ask, with the answer you expect. Only Measure answer accuracy uses them.",
+      "question": "Question",
+      "questionPlaceholder": "e.g. How many devices came in last week?",
+      "expected": "Expected answer",
+      "expectedHint": "A value (e.g. 42) or a SQL query that returns it.",
+      "add": "Add question",
+      "adding": "Adding…",
+      "save": "Save",
+      "saving": "Saving…",
+      "edit": "Edit",
+      "delete": "Delete",
+      "deleting": "Deleting…",
+      "editLabel": "Edit question: {q}",
+      "deleteLabel": "Delete question: {q}",
+      "empty": "No test questions yet.",
+      "loading": "Loading test questions…",
+      "done": "Done",
+      "cancel": "Cancel"
+    }
   }
 }

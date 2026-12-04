@@ -383,5 +383,93 @@
       "owner": "擁有人",
       "admin": "管理員"
     }
+  },
+  "improve": {
+    "label": "改進字典",
+    "listButton": "改進",
+    "listAbout": "改進 {name} 的字典",
+    "notAllowed": "只有資料來源的擁有者、管理員或主機擁有者可以改進這個字典。",
+    "running": "改進中…",
+    "runningAbout": "正在改進 {name} 的字典：查看進度",
+    "hint": "不經對話，直接在這個資料來源上執行字典工具。找到的一切都會在「審閱草稿」中等候。",
+    "title": "改進字典 — {name}",
+    "intro": "選擇要執行的工具。它們只讀取資料來源，絕不會更改它。找到的一切都會在「審閱草稿」中等候，直到你批准。",
+    "loading": "正在檢查可執行的工具…",
+    "pickOne": "請至少選擇一個工具。",
+    "start": "開始",
+    "starting": "正在開始…",
+    "cancel": "取消",
+    "tool": {
+      "joins": {
+        "title": "找出資料表之間的關聯",
+        "body": "找出連結資料表的欄位，並以實際數值核對。確認或可能的關聯會加入草稿。"
+      },
+      "mine": {
+        "title": "從過往問題中學習",
+        "body": "把回答過往問題的 SQL 轉為草稿中的指標和範例。",
+        "count": "已記錄 {n} 個過往問題",
+        "off": "還沒有人詢問過這個資料來源。請先在對話中提問。"
+      },
+      "eval": {
+        "title": "量度回答準確度",
+        "body": "分別在有字典和沒有字典的情況下回答你的測試問題並作比較。不會更改任何內容。",
+        "count": "{n} 個測試問題",
+        "off": "請先加入至少一個測試問題。"
+      }
+    },
+    "schemas": "要檢查的結構描述",
+    "schemasHint": "全部不勾選即檢查所有結構描述。",
+    "manageQuestions": "測試問題（{n}）",
+    "addQuestions": "加入測試問題",
+    "card": {
+      "running": "正在改進字典",
+      "done": "改進字典已完成",
+      "failed": "改進字典失敗",
+      "stopped": "改進字典已停止",
+      "step": {
+        "joins": "正在找出關聯",
+        "mine": "正在從過往問題中學習",
+        "eval": "正在量度回答準確度"
+      },
+      "progress": "已檢查 {done} / {total} 個欄位",
+      "leave": "你可以離開這個頁面，執行會繼續進行。",
+      "stop": "停止",
+      "stopping": "正在停止…",
+      "by": "由 {who} 於 {when} 開始"
+    },
+    "result": {
+      "joins": "{confirmed} 個已確認及 {likely} 個可能的關聯正等候審閱。",
+      "joinsNone": "沒有找到新的關聯。",
+      "leftOut": "已檢查但未採用（{n}）",
+      "leftOutRow": "{from} → {to}：{pct}% 的數值相符",
+      "leftOutNoValues": "{from} → {to}：無法核對數值",
+      "mine": "來自 {queries} 個過往問題的 {metrics} 個指標和 {examples} 個範例正等候審閱。",
+      "eval": "{questions} 個測試問題中：有字典時 {with}% 正確，沒有字典時 {without}%。",
+      "error": "{tool} 未能完成：{error}",
+      "review": "審閱草稿",
+      "reviewHint": "在你批准草稿之前，不會有任何內容被批准。",
+      "evalBroken": "{n} 個測試問題的預期查詢執行失敗，因此被計為錯誤。請在「測試問題」中修正。"
+    },
+    "qs": {
+      "title": "測試問題 — {name}",
+      "intro": "可選。加入大家會問的問題和你預期的答案。只有「量度回答準確度」會使用它們。",
+      "question": "問題",
+      "questionPlaceholder": "例如：上星期有多少部裝置入倉？",
+      "expected": "預期答案",
+      "expectedHint": "一個數值（例如 42）或傳回該數值的 SQL 查詢。",
+      "add": "加入問題",
+      "adding": "正在加入…",
+      "save": "儲存",
+      "saving": "正在儲存…",
+      "edit": "編輯",
+      "delete": "刪除",
+      "deleting": "正在刪除…",
+      "editLabel": "編輯問題：{q}",
+      "deleteLabel": "刪除問題：{q}",
+      "empty": "還沒有測試問題。",
+      "loading": "正在載入測試問題…",
+      "done": "完成",
+      "cancel": "取消"
+    }
   }
 }

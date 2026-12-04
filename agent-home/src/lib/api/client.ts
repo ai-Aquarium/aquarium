@@ -39,7 +39,7 @@ import type {
   SiteTableQuery,
   SiteTableRows,
 } from "@/types/sites";
-import type { DataGrant, DataGrantLevel, DataSource, DataSourceDoc, DictionaryVersion } from "@/types/data";
+import type { DataGrant, DataGrantLevel, DataSource, DataSourceDoc, DictionaryVersion, EvalQuestion, ImproveRun, ImproveState } from "@/types/data";
 import type {
   ChatInputMode,
   ActivityItem,
@@ -4295,6 +4295,34 @@ export class HermesApiClient {
 
   async putStudySchemas(id: string, schemas: string[]): Promise<{ chosen: string[] }> {
     return this.request(`/api/data/sources/${encodeURIComponent(id)}/study-schemas`, { method: "PUT", json: { schemas } });
+  }
+
+  async improveState(id: string): Promise<ImproveState> {
+    return this.request(`/api/data/sources/${encodeURIComponent(id)}/improve`);
+  }
+
+  async startImprove(id: string, body: { tools: string[]; schemas?: string[] }): Promise<ImproveState> {
+    return this.request(`/api/data/sources/${encodeURIComponent(id)}/improve`, { method: "POST", json: body });
+  }
+
+  async stopImprove(id: string): Promise<{ run: ImproveRun | null }> {
+    return this.request(`/api/data/sources/${encodeURIComponent(id)}/improve`, { method: "DELETE" });
+  }
+
+  async evalQuestions(id: string): Promise<{ questions: EvalQuestion[] }> {
+    return this.request(`/api/data/sources/${encodeURIComponent(id)}/eval-questions`);
+  }
+
+  async addEvalQuestion(id: string, body: { question: string; expected: string }): Promise<{ question: EvalQuestion }> {
+    return this.request(`/api/data/sources/${encodeURIComponent(id)}/eval-questions`, { method: "POST", json: body });
+  }
+
+  async updateEvalQuestion(id: string, qid: string, body: { question: string; expected: string }): Promise<{ question: EvalQuestion }> {
+    return this.request(`/api/data/sources/${encodeURIComponent(id)}/eval-questions/${encodeURIComponent(qid)}`, { method: "PUT", json: body });
+  }
+
+  async deleteEvalQuestion(id: string, qid: string): Promise<{ deleted: boolean }> {
+    return this.request(`/api/data/sources/${encodeURIComponent(id)}/eval-questions/${encodeURIComponent(qid)}`, { method: "DELETE" });
   }
 
   async refreshSite(

@@ -49,6 +49,48 @@ export interface DataSource {
   draft_changes?: number;
   schema_checked_at?: string | null;
   schema_drift?: SchemaDriftItem[];
+  /** The person may run Improve dictionary: the source's owner, an admin or the box owner. */
+  can_improve?: boolean;
+  /** An Improve dictionary run is going on this source now. */
+  improving?: boolean;
+}
+
+export type ImproveTool = "joins" | "mine" | "eval";
+
+export interface ImproveTools {
+  joins: { available: boolean };
+  mine: { available: boolean; queries: number };
+  eval: { available: boolean; questions: number };
+}
+
+export interface ImproveRun {
+  id: string;
+  source_id: string;
+  tools: ImproveTool[];
+  schemas: string[];
+  started_by: string;
+  status: "running" | "done" | "failed" | "stopped";
+  step: ImproveTool | null;
+  progress: { done: number; total: number } | null;
+  results: {
+    joins?: { error?: string; confirmed?: number; likely?: number; left_out?: { from: string; to: string; containment: number | null }[]; left_out_count?: number; draft_version?: number | null };
+    mine?: { error?: string; queries?: number; metrics?: number; examples?: number; draft_version?: number | null };
+    eval?: { error?: string; questions?: number; with?: number; without?: number; lift?: number; broken?: number };
+  };
+  started_at: number;
+  finished_at: number | null;
+}
+
+export interface ImproveState {
+  run: ImproveRun | null;
+  tools: ImproveTools;
+}
+
+export interface EvalQuestion {
+  id: string;
+  question: string;
+  expected: string;
+  created_at: string | null;
 }
 
 export interface DictionaryEntry {
