@@ -1986,6 +1986,41 @@ async def archive_project_route(request: Request) -> dict[str, Any]:
     return payload
 
 
+@router.post("/{slug}/duplicate")
+async def duplicate_project_route(request: Request) -> dict[str, Any]:
+    """Start a new project from this one: same playbook (active revision),
+    guidance, output titles, members, profiles, tools and category; no runs,
+    cards, chat, deliveries, input files or memory. A member act — anyone who
+    may run the project may start their own copy, and becomes its lead.
+    Optional ``name`` (default ``<name> (copy)``). Returns the new row.
+    """
+    project, _role, _profiles, principal = await _require_write(
+        request, judgement=True
+    )
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+    name = str(body.get("name") or "").strip() or None
+
+    def _duplicate_sync() -> dict:
+        with projects_db.connect_closing() as conn:
+            pid = projects_db.duplicate_project(
+                conn, project.id, owner_user_id=principal.user_id, name=name
+            )
+            fresh = projects_db.get_project(conn, pid)
+            return _project_payload(
+                fresh, extra={"created": True, "duplicated_from": project.slug}
+            )
+
+    try:
+        return await asyncio.to_thread(_duplicate_sync)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+
 @router.post("/{slug}/restore")
 async def restore_project_route(request: Request) -> dict[str, Any]:
     """Bring a shelved project back (§13): ``archived=0`` and

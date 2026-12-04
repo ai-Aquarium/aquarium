@@ -2791,6 +2791,16 @@ export class HermesApiClient {
     );
   }
 
+  /** Start a new project from this one: same playbook, guidance, outputs,
+   * members and tools; none of its runs, cards, chat or input files.
+   * Answers the new row (lands in `planning`). */
+  async duplicateProject(slug: string, name?: string): Promise<Project> {
+    return this.request(
+      `/api/registry/projects/${encodeURIComponent(slug)}/duplicate`,
+      { method: "POST", json: name ? { name } : {} },
+    );
+  }
+
   /** Bring a shelved project back — lands in `paused`, never `active`, and
    * the schedule is not resurrected (§12). Answers the updated row. */
   async restoreProject(slug: string): Promise<Project> {

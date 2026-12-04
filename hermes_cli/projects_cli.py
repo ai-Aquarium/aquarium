@@ -477,6 +477,22 @@ def _cmd_archive(api: _Api, args) -> int:
     return 0
 
 
+def _cmd_duplicate(api: _Api, args) -> int:
+    """Start a new project from this one: same playbook, guidance, outputs,
+    members and tools; none of its runs, cards, chat or input files."""
+    body = {"name": args.name} if getattr(args, "name", None) else {}
+    resp = api.request("POST", f"/{args.slug}/duplicate", json_body=body)
+    if resp.status_code != 200:
+        return _fail(resp)
+    data = resp.json()
+    if args.json:
+        _print_json(data)
+        return 0
+    print(f"Created {data.get('slug')} from {args.slug} — same playbook, "
+          "no runs. Add its inputs, then start its first run.")
+    return 0
+
+
 def _cmd_restore(api: _Api, args) -> int:
     """Bring an archived project back — lands in ``paused``, never straight
     to ``active``; the schedule is not re-created (§12)."""
@@ -1519,6 +1535,8 @@ async def _dispatch(args: argparse.Namespace) -> int:
             return _cmd_archive(api, args)
         if verb == "restore":
             return _cmd_restore(api, args)
+        if verb == "duplicate":
+            return _cmd_duplicate(api, args)
         if verb == "delete":
             return _cmd_delete(api, args)
         print(f"projects: unknown command: {verb}", file=sys.stderr)
@@ -1841,6 +1859,17 @@ def register_projects_subparser(
     )
     restore.add_argument("slug")
     restore.add_argument("--json", **json_flag)
+
+    duplicate = sub.add_parser(
+        "duplicate",
+        help="Start a new project with this one's playbook, guidance, outputs "
+             "and members — no runs, cards, chat or input files",
+    )
+    duplicate.add_argument("slug")
+    duplicate.add_argument(
+        "--name", default=None, help="Name for the copy (default: '<name> (copy)')"
+    )
+    duplicate.add_argument("--json", **json_flag)
 
     delete = sub.add_parser(
         "delete",

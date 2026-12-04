@@ -96,6 +96,61 @@ function openMenu(getByLabelText: (l: string) => HTMLElement) {
 }
 
 describe("ProjectLifecycleMenu handlers", () => {
+  it("duplicates through the route and opens the new project", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(jsonResponse(200, { slug: "auction-111826", status: "planning" }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { getByLabelText, getByText, getByDisplayValue } = render(
+      <ProjectLifecycleMenu
+        project={PROJECT({})}
+        callerUserId="leo_owner"
+        isInstanceAdmin={false}
+      />,
+    );
+    openMenu(getByLabelText);
+    fireEvent.click(getByText("Duplicate project…"));
+    fireEvent.change(getByDisplayValue("Send the Monday digest (copy)"), {
+      target: { value: "Auction 111826" },
+    });
+    fireEvent.click(getByText("Duplicate"));
+
+    await waitFor(() =>
+      expect(router.push).toHaveBeenCalledWith("/projects/auction-111826"),
+    );
+    const call = fetchMock.mock.calls[0];
+    expect(call[0]).toBe("/api/projects/monday-digest/duplicate");
+    expect(JSON.parse((call[1] as RequestInit).body as string)).toEqual({
+      name: "Auction 111826",
+    });
+  });
+
+  it("offers Duplicate to a member but not to a viewer", () => {
+    const members: ProjectDetail["members"] = [
+      { project_id: "prj_1", user_id: "ada", role: "member", added_by: null, added_at: NOW },
+      { project_id: "prj_1", user_id: "vic", role: "viewer", added_by: null, added_at: NOW },
+    ];
+    const asMember = render(
+      <ProjectLifecycleMenu
+        project={PROJECT({ members })}
+        callerUserId="ada"
+        isInstanceAdmin={false}
+      />,
+    );
+    expect(asMember.queryByText("Duplicate project…")).not.toBeNull();
+    cleanup();
+    const asViewer = render(
+      <ProjectLifecycleMenu
+        project={PROJECT({ members })}
+        callerUserId="vic"
+        isInstanceAdmin={false}
+        onOpenMore={() => {}}
+      />,
+    );
+    expect(asViewer.queryByText("Duplicate project…")).toBeNull();
+  });
+
   it("archives through the route and refreshes the server read", async () => {
     const fetchMock = vi
       .fn()

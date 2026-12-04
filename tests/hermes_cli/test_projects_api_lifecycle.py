@@ -1230,3 +1230,100 @@ def test_first_run_archived_mid_request_stays_archived(env, monkeypatch):
     assert row.archived and row.status == "archived"
     assert client.get(f"{PREFIX}/{slug}/playbook").json()["active"] is None
     assert _runs(env, slug) == []
+
+
+# ---------------------------------------------------------------------------
+# Duplicate — a new project with the same method and none of the record
+# ---------------------------------------------------------------------------
+
+def test_duplicate_copies_the_method_and_starts_an_empty_record(env):
+    project = _create_active_project(env, cadence="repeatable")
+    rev = _save_and_activate_playbook(env, project)
+    client, _state = env
+    resp = client.post(
+        f"{PREFIX}/{project['slug']}/directives",
+        json={"kind": "directive", "body": "Always cite the source auction"},
+    )
+    assert resp.status_code == 200, resp.text
+    with projects_db.connect_closing() as conn:
+        projects_db.update_project_fields(
+            conn, project["id"], {"toolsets": "research", "skills": "digest"}
+        )
+        out = projects_db.get_project_outputs(conn, project["id"])[0]
+        projects_db.record_output_delivery(
+            conn, output_id=out["id"], link_kind="file", link_ref="/tmp/x.md"
+        )
+
+    resp = client.post(f"{PREFIX}/{project['slug']}/duplicate", json={})
+    assert resp.status_code == 200, resp.text
+    copy = resp.json()
+    assert copy["slug"] != project["slug"]
+    assert copy["name"] == f"{project['name']} (copy)"
+    assert copy["duplicated_from"] == project["slug"]
+    assert copy["status"] == "planning"
+    assert copy["cadence"] == "repeatable"
+    assert copy["toolsets"] == "research"
+    assert copy["skills"] == "digest"
+
+    detail = client.get(f"{PREFIX}/{copy['slug']}").json()
+    assert detail["runs"] == []
+    assert [o["title"] for o in detail["outputs"]] == ["The Monday digest email"]
+    assert all(o["status"] == "pending" for o in detail["outputs"])
+    roles = {m["user_id"]: m["role"] for m in detail["members"]}
+    assert roles == {"leo": "lead", "ada": "member", "vic": "viewer"}
+    assert [p["profile"] for p in detail["profiles"]] == ["default"]
+
+    playbook = client.get(f"{PREFIX}/{copy['slug']}/playbook").json()
+    assert playbook["active"]["rev"] == 1
+    assert playbook["active"]["body"] == "The weekly method"
+    assert [s["key"] for s in playbook["active"]["steps"]] == [
+        s["key"] for s in STEPS
+    ]
+    assert f"v{rev}" in (playbook["active"]["note"] or "")
+
+    guidance = client.get(f"{PREFIX}/{copy['slug']}/directives").json()
+    bodies = [d["body"] for d in guidance.get("directives", guidance)]
+    assert "Always cite the source auction" in bodies
+
+    # The source is untouched.
+    source = client.get(f"{PREFIX}/{project['slug']}").json()
+    assert source["status"] == "active"
+
+
+def test_duplicate_takes_a_name_and_works_from_the_shelf(env):
+    project = _create_active_project(env)
+    _archive(env, project)
+    client, _state = env
+    resp = client.post(
+        f"{PREFIX}/{project['slug']}/duplicate", json={"name": "Auction 111826"}
+    )
+    assert resp.status_code == 200, resp.text
+    copy = resp.json()
+    assert copy["name"] == "Auction 111826"
+    assert copy["archived"] is False
+    guidance = client.get(f"{PREFIX}/{copy['slug']}/directives").json()
+    bodies = [d["body"] for d in guidance.get("directives", guidance)]
+    assert not any(b.startswith("Project archived") for b in bodies)
+
+
+def test_a_member_duplicates_and_leads_the_copy_a_viewer_cannot(env):
+    project = _create_active_project(env)
+    client, state = env
+    state["actor"] = VIEWER_P
+    assert client.post(f"{PREFIX}/{project['slug']}/duplicate").status_code == 403
+
+    state["actor"] = MEMBER_P
+    resp = client.post(f"{PREFIX}/{project['slug']}/duplicate")
+    assert resp.status_code == 200, resp.text
+    copy = resp.json()
+    assert copy["owner_user_id"] == "ada"
+    detail = client.get(f"{PREFIX}/{copy['slug']}").json()
+    roles = {m["user_id"]: m["role"] for m in detail["members"]}
+    assert roles["ada"] == "lead"
+
+
+def test_duplicate_name_fits_the_limit():
+    long = "x" * projects_db.NAME_MAX_CHARS
+    name = projects_db.duplicate_name(long)
+    assert name.endswith(" (copy)")
+    assert len(name) == projects_db.NAME_MAX_CHARS

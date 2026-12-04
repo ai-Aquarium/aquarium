@@ -368,6 +368,7 @@ SIGNED_IN = {
     "PATCH /api/registry/projects/{slug}",
     "POST /api/registry/projects/{slug}/archive",
     "POST /api/registry/projects/{slug}/restore",
+    "POST /api/registry/projects/{slug}/duplicate",
     "DELETE /api/registry/projects/{slug}",
     "POST /api/registry/projects/{slug}/outputs",
     "PATCH /api/registry/projects/{slug}/outputs/{output_id}",

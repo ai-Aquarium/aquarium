@@ -1791,6 +1791,123 @@ def delete_project(conn: sqlite3.Connection, project_id: str) -> bool:
     return cur.rowcount > 0
 
 
+# Record fields a duplicate keeps: the brief and the settings, never the
+# run state (status, schedule, summary, due date, to-do link).
+_DUPLICATE_FIELDS = (
+    "cadence", "autonomy", "visibility", "target_audience",
+    "definition_of_done", "score_rubric", "max_in_progress",
+    "budget_usd_per_run", "review_every", "toolsets", "skills",
+)
+
+# The note archive writes into the guidance; it describes the source's
+# lifecycle, not its method.
+_ARCHIVE_NOTE_PREFIX = "Project archived"
+
+
+def duplicate_name(name: str) -> str:
+    """``<name> (copy)``, the original trimmed so it fits the name limit."""
+    suffix = " (copy)"
+    base = str(name or "").strip()[: NAME_MAX_CHARS - len(suffix)].rstrip()
+    return f"{base}{suffix}"
+
+
+def duplicate_project(
+    conn: sqlite3.Connection,
+    source_id: str,
+    *,
+    owner_user_id: str,
+    name: Optional[str] = None,
+) -> str:
+    """Create a new project from ``source_id`` and return its id.
+
+    The copy starts its own record: the active playbook (as revision 1,
+    active), standing guidance, declared output titles, members, profiles,
+    tool settings, category and created skills. It gets no runs, cards,
+    chat, deliveries, input files, contacts, links, schedule or memory.
+    It lands in ``planning`` with ``owner_user_id`` as its creator and lead.
+    """
+    src = get_project(conn, source_id)
+    if src is None:
+        raise ValueError("project not found")
+    label = _validate_name(name) if name and str(name).strip() else duplicate_name(src.name)
+    pid = create_project(
+        conn,
+        name=label,
+        description=src.description,
+        icon=src.icon,
+        color=src.color,
+        board_slug=src.board_slug,
+        goal=src.goal,
+        owner_user_id=owner_user_id,
+        category_id=src.category_id,
+    )
+    try:
+        fields = {k: getattr(src, k) for k in _DUPLICATE_FIELDS}
+        update_project_fields(conn, pid, fields)
+        with write_txn(conn):
+            conn.execute(
+                "UPDATE projects SET status = 'planning', host_profile = ? "
+                "WHERE id = ?",
+                (src.host_profile, pid),
+            )
+        for prof in get_project_profiles(conn, src.id):
+            add_project_profile(
+                conn, project_id=pid, profile=prof["profile"],
+                role=prof.get("role") or "member", added_by=owner_user_id,
+            )
+        add_project_member(
+            conn, project_id=pid, user_id=owner_user_id, role="lead",
+            added_by=owner_user_id,
+        )
+        for member in get_project_members(conn, src.id):
+            add_project_member(
+                conn, project_id=pid, user_id=member["user_id"],
+                role=member["role"], added_by=owner_user_id,
+            )
+        for out in get_project_outputs(conn, src.id):
+            if out.get("status") == "dropped":
+                continue
+            add_project_output(
+                conn, project_id=pid, title=out["title"], spec=out.get("spec"),
+                kind=out.get("kind") or "artifact",
+                required=bool(out.get("required", True)),
+                recurring=bool(out.get("recurring", False)),
+            )
+        active = get_playbook(conn, src.id)
+        if active is not None:
+            rev = save_playbook_rev(
+                conn, project_id=pid, body=active.get("body") or "",
+                steps=active.get("steps") or [], created_by=owner_user_id,
+                note=f"Copied from {src.slug} v{active['rev']}", base_rev=None,
+            )
+            activate_playbook_rev(conn, pid, rev)
+        directives = [
+            d for d in list_project_directives(conn, src.id)
+            if d.get("kind") == "directive"
+            and d.get("scope", "project") == "project"
+            and d.get("active")
+            and not str(d.get("body") or "").startswith(_ARCHIVE_NOTE_PREFIX)
+        ]
+        for d in reversed(directives):  # oldest first, as written
+            add_project_directive(
+                conn, project_id=pid, kind="directive", body=d["body"],
+                author_user_id=d.get("author_user_id") or owner_user_id,
+            )
+        for skill in list_created_skills(conn, src.id):
+            record_created_skill(
+                conn, project_id=pid, profile=skill["profile"], name=skill["name"],
+                created_by=skill.get("created_by"),
+            )
+        record_project_activity(
+            conn, pid, "duplicated_from", actor=owner_user_id,
+            detail={"slug": src.slug},
+        )
+    except Exception:
+        delete_project(conn, pid)
+        raise
+    return pid
+
+
 # ---------------------------------------------------------------------------
 # Project categories (the /projects board columns)
 # ---------------------------------------------------------------------------
