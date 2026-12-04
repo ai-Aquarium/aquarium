@@ -267,7 +267,8 @@ describe("text preview", () => {
       expect(pre.className).not.toContain("max-h-");
       expect(pre.className).toContain("flex-1");
       const minimize = within(panel).getByRole("button", { name: "Minimize notes.txt" });
-      expect(document.activeElement).toBe(minimize);
+      // Focus moves in an effect after the click, which a busy CI runner may run late.
+      await waitFor(() => expect(document.activeElement).toBe(minimize));
       // The text is in the Tab cycle, so keyboard users can scroll it.
       fireEvent.keyDown(minimize, { key: "Tab", shiftKey: true });
       expect(document.activeElement).toBe(pre);
