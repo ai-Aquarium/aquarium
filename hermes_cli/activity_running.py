@@ -71,6 +71,45 @@ def _chat_href(session_id: str, profile: Optional[str]) -> str:
     return "/chat?" + urlencode(params)
 
 
+def _compression_lineage(db, session_id: str) -> list[str]:
+    """``session_id`` and the sessions it continues after compression, newest
+    first: a project links a chat by the id it started with."""
+    lineage = [session_id]
+    get = getattr(db, "get_session", None)
+    if get is None:
+        return lineage
+    current = session_id
+    for _ in range(50):
+        parent = (get(current) or {}).get("parent_session_id")
+        if not parent or parent in lineage:
+            break
+        if (get(parent) or {}).get("end_reason") != "compression":
+            break
+        lineage.append(parent)
+        current = parent
+    return lineage
+
+
+def _project_chat_slugs(refs: Iterable[str]) -> dict[str, str]:
+    """``{conversation id: project slug}`` for the conversations among *refs*
+    that are a project's chat. Those live on the project page, not ``/chat``."""
+    from hermes_cli import projects_db
+    from hermes_cli.projects_chat_api import CHAT_LABEL, GROUP_LABEL
+
+    refs = list(dict.fromkeys(refs))
+    if not refs:
+        return {}
+    marks = ",".join("?" * len(refs))
+    with projects_db.connect_closing() as conn:
+        rows = conn.execute(
+            "SELECT l.ref, p.slug FROM project_links l "
+            "JOIN projects p ON p.id = l.project_id "
+            f"WHERE l.kind = 'conversation' AND l.label IN (?, ?) AND l.ref IN ({marks})",
+            (CHAT_LABEL, GROUP_LABEL, *refs),
+        ).fetchall()
+    return {r[0]: r[1] for r in rows}
+
+
 def _project_href(slug: str, *rest: Any) -> str:
     return "/" + "/".join(
         ["projects", quote(slug, safe="")] + [quote(str(p), safe="") for p in rest]
@@ -105,6 +144,7 @@ def chat_items(
         except Exception:
             logger.debug("activity: session DB for %s unavailable", profile, exc_info=True)
             continue
+        visible: list[tuple] = []
         try:
             seen: set[str] = set()
             for run in group:
@@ -118,17 +158,23 @@ def chat_items(
                 if owners is not None and owner not in owners:
                     continue
                 title = db.get_session_title(sid) or "Chat"
-                out.append(
-                    _item(
-                        "chat", sid, title, run.get("started_at"),
-                        _chat_href(sid, profile), profile, "running", owner,
-                    )
-                )
+                visible.append((sid, title, run, owner, _compression_lineage(db, sid)))
         finally:
             try:
                 db.close()
             except Exception:
                 pass
+        try:
+            projects = _project_chat_slugs(r for v in visible for r in v[4])
+        except Exception:
+            logger.debug("activity: project chat links unavailable", exc_info=True)
+            projects = {}
+        for sid, title, run, owner, lineage in visible:
+            slug = next((projects[r] for r in lineage if r in projects), None)
+            href = _project_href(slug) + "?chat=open" if slug else _chat_href(sid, profile)
+            out.append(
+                _item("chat", sid, title, run.get("started_at"), href, profile, "running", owner)
+            )
     return out
 
 
