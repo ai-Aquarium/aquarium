@@ -7,23 +7,26 @@ import { PromptNavigator, type PromptNavigatorOlder } from "@/components/chat/Pr
 
 type Row = { role: "user" | "assistant"; text: string; top: number; other?: boolean };
 
-function Transcript({ rows, older }: { rows: Row[]; older?: PromptNavigatorOlder }) {
+function Transcript({ rows, older, inline = false }: { rows: Row[]; older?: PromptNavigatorOlder; inline?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   return (
-    <div ref={ref} data-testid="scroll">
-      <PromptNavigator scrollRef={ref} older={older} />
-      {rows.map((r, i) => (
-        <div
-          key={i}
-          data-component="MessageBubble"
-          data-role={r.role}
-          data-from-other={r.other ? "true" : undefined}
-          data-top={r.top}
-        >
-          <div data-bubble="">{r.text}</div>
-        </div>
-      ))}
-    </div>
+    <>
+      {inline ? <PromptNavigator scrollRef={ref} older={older} inline /> : null}
+      <div ref={ref} data-testid="scroll">
+        {inline ? null : <PromptNavigator scrollRef={ref} older={older} />}
+        {rows.map((r, i) => (
+          <div
+            key={i}
+            data-component="MessageBubble"
+            data-role={r.role}
+            data-from-other={r.other ? "true" : undefined}
+            data-top={r.top}
+          >
+            <div data-bubble="">{r.text}</div>
+          </div>
+        ))}
+      </div>
+    </>
   );
 }
 
@@ -93,6 +96,16 @@ describe("PromptNavigator", () => {
     fireEvent.click(screen.getByRole("button", { name: /previous prompt/i }));
     expect(onLoad).toHaveBeenCalledTimes(1);
     expect(scrollTo).not.toHaveBeenCalled();
+  });
+
+  it("sits above the transcript when inline, clear of the replies' pinned buttons", () => {
+    render(<Transcript rows={rows} inline />);
+    const nav = document.querySelector<HTMLElement>('[data-component="PromptNavigator"]')!;
+    expect(nav.dataset.placement).toBe("inline");
+    expect(nav.className).not.toMatch(/\bsticky\b/);
+    expect(screen.getByTestId("scroll").contains(nav)).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: /next prompt/i }));
+    expect(scrollTo).toHaveBeenLastCalledWith(expect.objectContaining({ top: 20 - 12 }));
   });
 
   it("is hidden when there are no prompts and nothing older", () => {

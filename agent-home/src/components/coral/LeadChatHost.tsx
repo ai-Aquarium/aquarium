@@ -817,6 +817,13 @@ export function LeadChatHost({
               </button>
             </div>
           </div>
+          <div className="flex justify-end px-3 pt-2 empty:hidden">
+            <PromptNavigator
+              scrollRef={scrollRef}
+              older={{ hasMore: hasOlder, loading: loadingOlder, onLoad: () => void loadOlder() }}
+              inline
+            />
+          </div>
           <div
             ref={scrollRef}
             className="leadchat-scroll space-y-3"
@@ -824,10 +831,6 @@ export function LeadChatHost({
               effectiveRect ? { maxHeight: "none", flex: 1, minHeight: 0 } : undefined
             }
           >
-            <PromptNavigator
-              scrollRef={scrollRef}
-              older={{ hasMore: hasOlder, loading: loadingOlder, onLoad: () => void loadOlder() }}
-            />
             {loading ? (
               <p className="text-xs text-[var(--color-muted)]">Loading the conversation…</p>
             ) : messages.length === 0 && !streamText ? (
@@ -849,7 +852,7 @@ export function LeadChatHost({
                         <span className="sr-only">Loading earlier messages…</span>
                       </span>
                     ) : (
-                      <button
+                      <button data-appmcp-hint="Loads earlier lead chat messages"
                         type="button"
                         onClick={() => void loadOlder()}
                         className="rounded-full px-3 py-1 text-xs text-[var(--color-muted)] hover:bg-[var(--color-surface-2)] hover:text-[var(--color-fg)]"
@@ -931,7 +934,7 @@ export function LeadChatHost({
           />
         </div>
       ) : null}
-      <button
+      <button data-appmcp-hint="Opens or closes the lead chat panel"
         ref={fabRef}
         type="button"
         onClick={() => setOpen((cur) => !cur)}

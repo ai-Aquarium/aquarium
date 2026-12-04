@@ -160,18 +160,21 @@ export function ChatConversationView({
 
   return (
     <>
-      {canCopy || sessionRef ? (
-        <div className={`mb-1 flex items-center justify-end gap-2${compactOnPhone ? " max-lg:hidden" : ""}`}>
-          <RefBadge value={sessionRef} className="lg:!min-h-0" />
+      {canCopy || sessionRef || older?.hasMore ? (
+        <div className="mb-1 flex items-center justify-end gap-2">
+          <PromptNavigator scrollRef={threadRef} older={older} inline />
+          <RefBadge value={sessionRef} className={`lg:!min-h-0${compactOnPhone ? " max-lg:hidden" : ""}`} />
           {canCopy ? (
-            <CopyChatButton
-              getText={() =>
-                chatTranscriptText(
-                  messages,
-                  live ? { tools: live.tools, reasoning: live.reasoning } : null,
-                )
-              }
-            />
+            <span className={compactOnPhone ? "max-lg:hidden" : undefined}>
+              <CopyChatButton
+                getText={() =>
+                  chatTranscriptText(
+                    messages,
+                    live ? { tools: live.tools, reasoning: live.reasoning } : null,
+                  )
+                }
+              />
+            </span>
           ) : null}
         </div>
       ) : null}
@@ -179,7 +182,6 @@ export function ChatConversationView({
         ref={threadRef}
         className="min-h-0 flex-1 space-y-3 overflow-y-auto rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-3"
       >
-        <PromptNavigator scrollRef={threadRef} older={older} />
         {older?.hasMore && messages.length > 0 && !loadingThread ? (
           <div data-component="LoadEarlier" className="flex flex-col items-center gap-1">
             <div ref={sentinelRef} aria-hidden="true" className="h-px w-full" />
