@@ -12,7 +12,8 @@ import type { ProjectDetail } from "@/types";
 /**
  * The `[⋯]` overflow menu in the detail header (§13) — never bare buttons
  * in the header: archive is the ordinary verb, restore only exists on the
- * shelf, and delete is the narrow exception (decision 17).
+ * shelf, and delete is the narrow exception (decision 17). Duplicate starts
+ * a new project with the same method and an empty record (lead or member).
  *
  * Who sees what: a viewer sees none of the three; a member who is not a
  * lead sees Archive disabled with the reason — "why can't I" is a better
@@ -35,15 +36,23 @@ export function ProjectLifecycleMenu({
 }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
-  const [dialog, setDialog] = useState<null | "archive" | "delete">(null);
+  const [dialog, setDialog] = useState<null | "archive" | "delete" | "duplicate">(
+    null,
+  );
+  const [copyName, setCopyName] = useState("");
   const [reason, setReason] = useState("");
   const [typedSlug, setTypedSlug] = useState("");
   const archiveAction = useProjectAction();
   const restoreAction = useProjectAction();
   const deleteAction = useProjectAction();
+  const duplicateAction = useProjectAction<{ slug: string }>();
   const [navigating, startNavigation] = useTransition();
   const busy =
-    archiveAction.busy || restoreAction.busy || deleteAction.busy || navigating;
+    archiveAction.busy ||
+    restoreAction.busy ||
+    deleteAction.busy ||
+    duplicateAction.busy ||
+    navigating;
   const [memoryCounts, setMemoryCounts] = useState<{
     memories: number | null;
     documents: number | null;
@@ -92,6 +101,7 @@ export function ProjectLifecycleMenu({
     project.card_rollup.total_all_principals ??
     project.card_rollup.total_with_archived ??
     project.card_rollup.total;
+  const canDuplicate = canLead || callerRole === "member";
   const deleteEligible =
     project.archived &&
     project.runs.length === 0 &&
@@ -103,6 +113,8 @@ export function ProjectLifecycleMenu({
     setDialog(null);
     setReason("");
     setTypedSlug("");
+    setCopyName("");
+    duplicateAction.clearError();
     archiveAction.clearError();
     restoreAction.clearError();
     deleteAction.clearError();
@@ -124,6 +136,17 @@ export function ProjectLifecycleMenu({
       skipRefresh: true,
       // The row is gone — leave before the detail page renders a ghost.
       onSuccess: () => startNavigation(() => router.push("/projects")),
+    });
+
+  const duplicate = () =>
+    duplicateAction.run(`${slugPath}/duplicate`, {
+      body: copyName.trim() ? { name: copyName.trim() } : {},
+      skipRefresh: true,
+      // Open the new project: its own record, ready for its own inputs.
+      onSuccess: (data) =>
+        startNavigation(() =>
+          router.push(`/projects/${encodeURIComponent(data.slug)}`),
+        ),
     });
 
   const itemClass =
@@ -204,6 +227,19 @@ export function ProjectLifecycleMenu({
               Archive project…
             </button>
           )}
+          {canDuplicate ? (
+            <button
+              type="button"
+              onClick={() => {
+                setCopyName(`${project.name} (copy)`);
+                setDialog("duplicate");
+              }}
+              disabled={busy}
+              className={itemClass}
+            >
+              Duplicate project…
+            </button>
+          ) : null}
           {canLead && deleteEligible ? (
             <button
               type="button"
@@ -261,6 +297,53 @@ export function ProjectLifecycleMenu({
                   className="rounded-xl bg-[var(--color-accent)] px-4 py-2 text-sm font-medium text-[var(--color-accent-fg)] disabled:opacity-50"
                 >
                   Archive
+                </ActionButton>
+              </div>
+            </div>
+          </div>
+        ) : null}
+
+        {dialog === "duplicate" ? (
+          <div
+            data-component="DuplicateDialog"
+            role="dialog"
+            aria-modal="true"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          >
+            <div className="w-full max-w-sm rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4">
+              <h2 className="text-base font-semibold">Duplicate this project?</h2>
+              <p className="mt-1 text-sm text-[var(--color-muted)]">
+                The new project gets the same plan, guidance, outputs, people
+                and tools. It starts with no runs, cards, chat or input files,
+                so you can add its own data and start its own runs.
+              </p>
+              <label className="mt-3 flex flex-col gap-1 text-sm">
+                <span>Name</span>
+                <input
+                  value={copyName}
+                  onChange={(e) => setCopyName(e.target.value)}
+                  maxLength={60}
+                  className="w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm outline-none focus:border-[var(--color-accent)]"
+                />
+              </label>
+              <ActionError action={duplicateAction} />
+              <div className="mt-3 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={closeAll}
+                  disabled={busy}
+                  className="rounded-xl border border-[var(--color-border)] px-4 py-2 text-sm disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <ActionButton
+                  busy={duplicateAction.busy || navigating}
+                  pendingLabel="Duplicating…"
+                  onClick={() => void duplicate()}
+                  disabled={busy || !copyName.trim()}
+                  className="rounded-xl bg-[var(--color-accent)] px-4 py-2 text-sm font-medium text-[var(--color-accent-fg)] disabled:opacity-50"
+                >
+                  Duplicate
                 </ActionButton>
               </div>
             </div>
