@@ -1727,6 +1727,14 @@ def start_pending_scheduled_run(
     projects_db.update_project_fields(
         pconn, fresh.id, {"schedule_pending_at": None}
     )
+    from hermes_cli import projects_schedule
+
+    refusal = projects_schedule.scheduled_run_refusal(pconn, fresh)
+    if refusal:
+        log.info(
+            "projects: waiting scheduled run of %s dropped — %s", fresh.slug, refusal
+        )
+        return None
     try:
         return start_run(pconn, bconn, project=fresh, trigger="schedule")
     except ScheduledRunWaiting:

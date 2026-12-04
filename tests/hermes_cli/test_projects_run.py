@@ -1529,7 +1529,10 @@ def test_a_card_waiting_on_a_person_does_not_stop_a_scheduled_run(stores):
     assert _start(project.id, trigger="schedule")["run"]["run_no"] == 1
 
 
-def test_scheduled_run_at_the_limit_waits_for_a_free_slot(stores):
+def test_scheduled_run_at_the_limit_waits_for_a_free_slot(stores, monkeypatch):
+    from hermes_cli import projects_schedule
+
+    monkeypatch.setattr(projects_schedule, "scheduled_run_refusal", lambda *_: None)
     project, _ = _make_project()
     with projects_db.connect_closing() as conn:
         projects_db.update_project_fields(conn, project.id, {"max_active_runs": 1})
@@ -1553,6 +1556,28 @@ def test_scheduled_run_at_the_limit_waits_for_a_free_slot(stores):
         assert started["run"]["run_no"] == 2
         assert started["run"]["trigger"] == "schedule"
         assert projects_db.get_project(conn, project.id).schedule_pending_at is None
+
+
+def test_a_waiting_scheduled_run_is_dropped_once_its_schedule_is_gone(stores):
+    project, _ = _make_project()
+    with projects_db.connect_closing() as conn:
+        projects_db.update_project_fields(conn, project.id, {"max_active_runs": 1})
+    _save_playbook(project.id, [{"key": "one", "title": "One"}])
+    with projects_db.connect_closing() as conn:
+        projects_db.activate_playbook_rev(conn, project.id, 1)
+    first = _start(project.id)
+    with pytest.raises(projects_run.ScheduledRunWaiting):
+        _start(project.id, trigger="schedule")
+    with projects_db.connect_closing() as conn:
+        projects_db.update_project_run(conn, first["run"]["id"], status="done")
+        fresh = projects_db.get_project(conn, project.id)
+        assert fresh.cron_job_id is None
+        with kanban_db.connect_closing() as bconn:
+            assert projects_run.start_pending_scheduled_run(
+                conn, bconn, project=fresh
+            ) is None
+        assert projects_db.get_project(conn, project.id).schedule_pending_at is None
+        assert len(projects_db.list_project_runs(conn, project.id)) == 1
 
 
 def test_a_dependency_or_transient_block_does_not_skip_the_schedule(stores):

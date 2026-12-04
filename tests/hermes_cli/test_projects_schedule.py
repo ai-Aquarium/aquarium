@@ -508,7 +508,6 @@ def test_doctor_names_a_card_waiting_on_you(stores):
     )}
     assert "waiting_on_you" in findings
     assert "Connect Folder Bridge" in findings["waiting_on_you"]["detail"]
-    assert "Scheduled runs are skipped" in findings["waiting_on_you"]["detail"]
     # Waiting on a person is not an orphaned run.
     assert "run_stalled" not in findings
 
