@@ -264,6 +264,7 @@ export function AtlasClient({
             onView={handleViewVersion}
             onCompare={handleCompareVersion}
             onRestore={restoreVersion.run}
+            restoring={restoreVersion.pending}
             headerAction={
               <MaximizeButton
                 maximized={maximized === "rails"}
