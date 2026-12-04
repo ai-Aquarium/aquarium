@@ -354,6 +354,49 @@ def test_named_profile_chat_links_carry_the_profile():
     assert row["profile"] == "work"
 
 
+class _LineageDB(_FakeDB):
+    def __init__(self, owners, titles, sessions):
+        super().__init__(owners, titles)
+        self.sessions = sessions
+
+    def get_session(self, sid):
+        return self.sessions.get(sid)
+
+
+def test_project_chat_links_open_its_project_not_the_chat_page(env):
+    """A project chat is not on /chat (it lists no project chats), so a link
+    there would open the newest other chat instead."""
+    project = _create(env)
+    with projects_db.connect_closing() as conn:
+        projects_db.add_project_link(
+            conn, project_id=project["id"], kind="conversation", profile="default",
+            ref="s-group", label="project group chat",
+        )
+        projects_db.add_project_link(
+            conn, project_id=project["id"], kind="conversation", profile="default",
+            ref="s-mine", label="project chat",
+        )
+    db = _LineageDB({}, {}, {
+        "s-tip": {"parent_session_id": "s-group"},
+        "s-group": {"end_reason": "compression"},
+        "s-branch": {"parent_session_id": "s-mine"},
+        "s-mine": {"end_reason": "branched"},
+    })
+    runs = [
+        {"session_id": sid, "profile": None, "started_at": 1.0}
+        for sid in ("s-group", "s-mine", "s-tip", "s-branch", "s-plain")
+    ]
+    hrefs = {i["id"]: i["href"] for i in act.chat_items(runs, None, lambda p: db)}
+    project_page = f"/projects/{project['slug']}?chat=open"
+    assert hrefs == {
+        "s-group": project_page,
+        "s-mine": project_page,
+        "s-tip": project_page,
+        "s-branch": "/chat?session=s-branch",
+        "s-plain": "/chat?session=s-plain",
+    }
+
+
 def test_finalize_orders_newest_first_and_bounds():
     items = [act._item("chat", str(i), "c", float(i), None, None, "running") for i in range(80)]
     out = act.finalize(items)
