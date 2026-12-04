@@ -320,7 +320,7 @@ export function ProjectLifecycleMenu({
               </label>
               <ActionError action={archiveAction} />
               <div className="mt-3 flex justify-end gap-2">
-                <button
+                <button data-appmcp-hint="Cancels archiving this project"
                   type="button"
                   onClick={closeAll}
                   disabled={busy}
@@ -328,7 +328,7 @@ export function ProjectLifecycleMenu({
                 >
                   Cancel
                 </button>
-                <ActionButton
+                <ActionButton data-appmcp-hint="Archives this project"
                   busy={archiveAction.busy}
                   pendingLabel="Archiving…"
                   onClick={() => void archive()}
@@ -358,7 +358,7 @@ export function ProjectLifecycleMenu({
               </p>
               <label className="mt-3 flex flex-col gap-1 text-sm">
                 <span>Name</span>
-                <input
+                <input data-appmcp-hint="Name for the duplicated project"
                   value={copyName}
                   onChange={(e) => setCopyName(e.target.value)}
                   maxLength={60}
@@ -367,7 +367,7 @@ export function ProjectLifecycleMenu({
               </label>
               <ActionError action={duplicateAction} />
               <div className="mt-3 flex justify-end gap-2">
-                <button
+                <button data-appmcp-hint="Cancels duplicating this project"
                   type="button"
                   onClick={closeAll}
                   disabled={busy}
@@ -375,7 +375,7 @@ export function ProjectLifecycleMenu({
                 >
                   Cancel
                 </button>
-                <ActionButton
+                <ActionButton data-appmcp-hint="Duplicates this project"
                   busy={duplicateAction.busy || navigating}
                   pendingLabel="Duplicating…"
                   onClick={() => void duplicate()}
@@ -484,7 +484,7 @@ export function ProjectLifecycleMenu({
                   Type <code className="font-mono">{project.slug}</code> to
                   confirm
                 </span>
-                <input
+                <input data-appmcp-hint="Type the project slug to confirm deleting it"
                   value={typedSlug}
                   onChange={(e) => setTypedSlug(e.target.value)}
                   autoComplete="off"
@@ -493,7 +493,7 @@ export function ProjectLifecycleMenu({
               </label>
               <ActionError action={deleteAction} />
               <div className="mt-3 flex justify-end gap-2">
-                <button
+                <button data-appmcp-hint="Cancels deleting this project"
                   type="button"
                   onClick={closeAll}
                   disabled={busy}

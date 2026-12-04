@@ -852,7 +852,7 @@ export function LeadChatHost({
                         <span className="sr-only">Loading earlier messages…</span>
                       </span>
                     ) : (
-                      <button
+                      <button data-appmcp-hint="Loads earlier lead chat messages"
                         type="button"
                         onClick={() => void loadOlder()}
                         className="rounded-full px-3 py-1 text-xs text-[var(--color-muted)] hover:bg-[var(--color-surface-2)] hover:text-[var(--color-fg)]"
@@ -934,7 +934,7 @@ export function LeadChatHost({
           />
         </div>
       ) : null}
-      <button
+      <button data-appmcp-hint="Opens or closes the lead chat panel"
         ref={fabRef}
         type="button"
         onClick={() => setOpen((cur) => !cur)}
