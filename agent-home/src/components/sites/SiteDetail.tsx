@@ -120,6 +120,7 @@ export function SiteDetail({
             type="button"
             className={session && !session.expired_at ? `${secondaryButtonClass} ml-auto` : `${primaryButtonClass} ml-auto`}
             onClick={() => setLive(true)}
+            data-appmcp-hint="Open the server's browser to sign in to this site by hand"
           >
             {session ? t("detail.signInAgain") : t("detail.signInLive")}
           </button>

@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 
+import { ActionButton } from "@/components/ui/ActionButton";
 import { InlineAlert } from "@/components/ui/InlineAlert";
 import { Sheet, primaryButtonClass, secondaryButtonClass } from "@/components/ui/Sheet";
 import { useT } from "@/i18n";
@@ -143,12 +144,23 @@ export function LiveSignIn({ siteId, host, onClose, onSaved }: {
       footer={
         <div className="flex w-full flex-wrap items-center gap-2">
           <span className="text-xs text-[var(--color-muted)]">{t("live.saveHint")}</span>
-          <button type="button" className={`${secondaryButtonClass} ml-auto`} onClick={onClose}>
+          <button
+            type="button"
+            className={`${secondaryButtonClass} ml-auto`}
+            onClick={onClose}
+            data-appmcp-hint="Close the live browser without saving a sign-in session"
+          >
             {t("live.cancel")}
           </button>
-          <button type="button" className={primaryButtonClass} disabled={!state?.active || saving} onClick={save}>
+          <ActionButton
+            className={primaryButtonClass}
+            disabled={!state?.active}
+            busy={saving}
+            onAction={save}
+            data-appmcp-hint="Save the signed-in browser session for this site's refreshes"
+          >
             {t("live.save")}
-          </button>
+          </ActionButton>
         </div>
       }
     >
