@@ -252,3 +252,21 @@ def test_eval_question_validation():
     with pytest.raises(ss.SiteError):
         dev._question_pair("q" * (dev.QUESTION_CHARS + 1), "1")
     assert dev._question_pair(" How many? ", " 42 ") == ("How many?", "42")
+
+
+def test_eval_flags_test_questions_whose_expected_sql_fails(monkeypatch):
+    async def run_eval(source, **_kw):
+        item = {"id": "q1", "question": "How many?", "with": {"passed": False}, "without": {"passed": False},
+                "expected_error": "no such table"}
+        return {"questions": 1, "with": {"accuracy": 0.0}, "without": {"accuracy": 0.0}, "lift": 0.0, "items": [item]}
+
+    monkeypatch.setattr(dev, "run_eval", run_eval)
+    run = di.Run(id="r", source_id=SID, tools=["eval"], started_by="alice")
+    out = asyncio.run(di._eval(run, SOURCE, SimpleNamespace(user_id="alice")))
+    assert out["broken"] == 1 and out["items"][0]["expected_error"] == "no such table"
+
+
+def test_removed_in_draft_lists_only_tables_still_removed():
+    found = {"draft": {"entries": {"tables": {"b": {}}}, "changes": [{"table": "-a"}, {"table": "-b"}, {"table": "c"}]}}
+    assert dd.removed_in_draft(found) == {"a"}
+    assert dd.removed_in_draft({"draft": None}) == set()

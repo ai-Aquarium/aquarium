@@ -261,12 +261,14 @@ async def _eval(run: Run, source: dd.Source, principal: Any, *, db: Any = None) 
         "with": found["with"]["accuracy"],
         "without": found["without"]["accuracy"],
         "lift": found["lift"],
+        "broken": sum(1 for i in found["items"] if i.get("expected_error")),
         "items": [
             {
                 "id": i["id"],
                 "question": i["question"],
                 "with": bool(i["with"]["passed"]),
                 "without": bool(i["without"]["passed"]),
+                **({"expected_error": i["expected_error"]} if i.get("expected_error") else {}),
             }
             for i in found["items"]
         ],
