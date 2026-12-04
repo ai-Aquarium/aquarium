@@ -94,6 +94,8 @@ const EDGE = 8;
 
 /** Older pages start loading this far before the top edge comes into view. */
 const OLDER_ROOT_MARGIN = "600px 0px 0px 0px";
+/** Within this distance of the bottom, the transcript follows new content. */
+const FOLLOW_SLACK_PX = 80;
 
 /** The newest page of the lead session's visible turns (before `before`). */
 function leadPageUrl(sessionId: string, before?: number): string {
@@ -136,6 +138,8 @@ export function LeadChatHost({
   const olderSentinelRef = useRef<HTMLDivElement>(null);
   /** Scroll position before a page is prepended, so the rows on screen stay put. */
   const prependAnchorRef = useRef<{ height: number; top: number } | null>(null);
+  /** Near the bottom: new content scrolls into view. Off while reading older turns. */
+  const followRef = useRef(true);
   // The transcript fetch records which session it last completed; the spinner
   // derives from that instead of a synchronous setState inside the effect.
   const [loadedFor, setLoadedFor] = useState<string | null>(null);
@@ -246,8 +250,22 @@ export function LeadChatHost({
       el.scrollTop = before.top + (el.scrollHeight - before.height);
       return;
     }
-    el.scrollTop = el.scrollHeight;
+    // A message just sent here brings the view back down.
+    const last = messages[messages.length - 1];
+    if (last?.role === "user" && last.id == null) followRef.current = true;
+    if (followRef.current) el.scrollTop = el.scrollHeight;
   }, [messages, streamText, turn, approval, secretRequest, note, error, open]);
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!open || !el) return;
+    followRef.current = true;
+    const onScroll = () => {
+      followRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < FOLLOW_SLACK_PX;
+    };
+    el.addEventListener("scroll", onScroll, { passive: true });
+    return () => el.removeEventListener("scroll", onScroll);
+  }, [open]);
 
   /** Prepend the next older page of the lead session. */
   async function loadOlder() {
