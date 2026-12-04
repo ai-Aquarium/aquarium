@@ -134,8 +134,8 @@ export function LeadChatHost({
   const [olderFailed, setOlderFailed] = useState(false);
   const olderBusyRef = useRef(false);
   const olderSentinelRef = useRef<HTMLDivElement>(null);
-  /** scrollHeight before a page is prepended, so the rows on screen stay put. */
-  const prependAnchorRef = useRef<number | null>(null);
+  /** Scroll position before a page is prepended, so the rows on screen stay put. */
+  const prependAnchorRef = useRef<{ height: number; top: number } | null>(null);
   // The transcript fetch records which session it last completed; the spinner
   // derives from that instead of a synchronous setState inside the effect.
   const [loadedFor, setLoadedFor] = useState<string | null>(null);
@@ -241,8 +241,9 @@ export function LeadChatHost({
     const before = prependAnchorRef.current;
     if (before !== null) {
       // An older page went on top: keep the rows on screen where they were.
+      // Absolute, so a browser's own scroll anchoring isn't added twice.
       prependAnchorRef.current = null;
-      el.scrollTop += el.scrollHeight - before;
+      el.scrollTop = before.top + (el.scrollHeight - before.height);
       return;
     }
     el.scrollTop = el.scrollHeight;
@@ -259,7 +260,8 @@ export function LeadChatHost({
       const res = await fetch(leadPageUrl(sid, before));
       if (!res.ok) throw new Error("older page failed");
       const data = (await res.json()) as { messages?: ChatMessage[]; has_more?: boolean };
-      prependAnchorRef.current = scrollRef.current?.scrollHeight ?? null;
+      const el = scrollRef.current;
+      prependAnchorRef.current = el ? { height: el.scrollHeight, top: el.scrollTop } : null;
       setMessages((prev) => {
         const next = mergeOlderPage(prev, visibleTurns(data.messages ?? []));
         if (next === prev) prependAnchorRef.current = null;
