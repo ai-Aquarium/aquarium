@@ -283,6 +283,7 @@ export function ProjectLifecycleMenu({
               <div className="mt-3 flex justify-end gap-2">
                 <button
                   type="button"
+                  data-appmcp-hint="Close this dialog without changing the project"
                   onClick={closeAll}
                   disabled={busy}
                   className="rounded-xl border border-[var(--color-border)] px-4 py-2 text-sm disabled:opacity-50"
@@ -292,6 +293,7 @@ export function ProjectLifecycleMenu({
                 <ActionButton
                   busy={archiveAction.busy}
                   pendingLabel="Archiving…"
+                  data-appmcp-hint="Archive this project"
                   onClick={() => void archive()}
                   disabled={busy}
                   className="rounded-xl bg-[var(--color-accent)] px-4 py-2 text-sm font-medium text-[var(--color-accent-fg)] disabled:opacity-50"
@@ -321,6 +323,7 @@ export function ProjectLifecycleMenu({
                 <span>Name</span>
                 <input
                   value={copyName}
+                  data-appmcp-hint="Name for the copy of this project"
                   onChange={(e) => setCopyName(e.target.value)}
                   maxLength={60}
                   className="w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm outline-none focus:border-[var(--color-accent)]"
@@ -330,6 +333,7 @@ export function ProjectLifecycleMenu({
               <div className="mt-3 flex justify-end gap-2">
                 <button
                   type="button"
+                  data-appmcp-hint="Close this dialog without changing the project"
                   onClick={closeAll}
                   disabled={busy}
                   className="rounded-xl border border-[var(--color-border)] px-4 py-2 text-sm disabled:opacity-50"
@@ -339,6 +343,7 @@ export function ProjectLifecycleMenu({
                 <ActionButton
                   busy={duplicateAction.busy || navigating}
                   pendingLabel="Duplicating…"
+                  data-appmcp-hint="Create the copy of this project"
                   onClick={() => void duplicate()}
                   disabled={busy || !copyName.trim()}
                   className="rounded-xl bg-[var(--color-accent)] px-4 py-2 text-sm font-medium text-[var(--color-accent-fg)] disabled:opacity-50"
@@ -374,6 +379,7 @@ export function ProjectLifecycleMenu({
                 </span>
                 <input
                   value={typedSlug}
+                  data-appmcp-hint="Type the project slug to confirm deletion"
                   onChange={(e) => setTypedSlug(e.target.value)}
                   autoComplete="off"
                   className="w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 font-mono text-sm outline-none focus:border-[var(--color-accent)]"
@@ -383,6 +389,7 @@ export function ProjectLifecycleMenu({
               <div className="mt-3 flex justify-end gap-2">
                 <button
                   type="button"
+                  data-appmcp-hint="Close this dialog without changing the project"
                   onClick={closeAll}
                   disabled={busy}
                   className="rounded-xl border border-[var(--color-border)] px-4 py-2 text-sm disabled:opacity-50"

@@ -190,6 +190,7 @@ function VersionsRail({
   onView,
   onCompare,
   onRestore,
+  restoring,
 }: {
   payload: GoalAtlasPayload;
   /** Version number open in the read-only view, or null. */
@@ -199,6 +200,8 @@ function VersionsRail({
   onView: (version: number | null) => unknown;
   onCompare: (version: number) => unknown;
   onRestore: (version: number) => unknown;
+  /** A restore is in flight, so no other version can be restored yet. */
+  restoring: boolean;
 }) {
   const t = useT("goalAtlas");
   const { ask, dialog } = useConfirm();
@@ -308,6 +311,7 @@ function VersionsRail({
                     title={t("rails.restoreHint")}
                     data-appmcp-hint={`Copy version v${v.version} forward as a new version — history is never rewritten`}
                     onAction={() => handleRestore(v)}
+                    disabled={restoring}
                     className="inline-flex min-h-7 items-center rounded-[var(--radius-md)] border border-[var(--color-border)] px-2 text-[11px] font-semibold text-[var(--color-muted)] disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     {t("rails.restore")}
@@ -338,6 +342,7 @@ export function AtlasRails({
   onView,
   onCompare,
   onRestore,
+  restoring = false,
   headerAction,
 }: {
   payload: GoalAtlasPayload;
@@ -351,6 +356,7 @@ export function AtlasRails({
   onView?: (version: number | null) => unknown;
   onCompare?: (version: number) => unknown;
   onRestore?: (version: number) => unknown;
+  restoring?: boolean;
   /** Trailing control on the top rail card — the rail's maximize toggle. */
   headerAction?: React.ReactNode;
 }) {
@@ -370,6 +376,7 @@ export function AtlasRails({
         onView={onView ?? (() => {})}
         onCompare={onCompare ?? (() => {})}
         onRestore={onRestore ?? (() => {})}
+        restoring={restoring}
       />
     </div>
   );

@@ -189,7 +189,7 @@ export function PromptNavigator({
   const total = older?.hasMore ? t("promptNav.more", { count: prompts.length }) : String(prompts.length);
   const position = current >= 0 ? t("promptNav.position", { current: current + 1, total }) : total;
   const iconBtn =
-    "flex h-6 w-6 items-center justify-center rounded-full bg-[var(--color-accent-soft,var(--color-surface-2))] text-[var(--color-accent)] hover:brightness-95 disabled:opacity-40";
+    "flex h-6 w-6 items-center justify-center rounded-full bg-[var(--color-surface-2)] text-[var(--color-accent)] hover:brightness-95 disabled:opacity-40";
 
   return (
     <div data-component="PromptNavigator" className="pointer-events-none sticky top-0 z-20 flex h-0 justify-end">
@@ -198,6 +198,7 @@ export function PromptNavigator({
           <button
             type="button"
             data-action="prompt-nav-open"
+            data-appmcp-hint="Open the list of your prompts in this chat"
             aria-expanded={open}
             aria-label={t("promptNav.open")}
             onClick={() => setOpen((v) => !v)}
@@ -240,6 +241,7 @@ export function PromptNavigator({
               <p className="text-sm font-semibold text-[var(--color-fg)]">{t("promptNav.list")}</p>
               <input
                 type="search"
+                data-appmcp-hint="Filter your prompts by text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder={t("promptNav.search")}
@@ -256,6 +258,7 @@ export function PromptNavigator({
                     <button
                       type="button"
                       data-action="prompt-nav-jump"
+                      data-appmcp-hint="Scroll the chat to this prompt"
                       aria-current={p.i === current ? "true" : undefined}
                       onClick={() => {
                         setOpen(false);
@@ -275,6 +278,7 @@ export function PromptNavigator({
               <button
                 type="button"
                 data-action="prompt-nav-load-earlier"
+                data-appmcp-hint="Load earlier prompts in this chat"
                 disabled={older.loading}
                 onClick={older.onLoad}
                 className="block w-full border-t border-[var(--color-border)] px-3 py-2 text-center text-xs font-medium text-[var(--color-accent)] hover:bg-[var(--color-surface-2)] disabled:opacity-60"

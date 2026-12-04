@@ -183,6 +183,7 @@
   "GET /api/projects/[slug]/memory-counts": "signed-in",
   "PATCH /api/projects/[slug]": "signed-in",
   "POST /api/projects/[slug]/archive": "signed-in",
+  "POST /api/projects/[slug]/duplicate": "signed-in",
   "GET /api/projects/[slug]/artifacts": "signed-in",
   "GET /api/projects/[slug]/artifacts/[artifactId]/content": "signed-in",
   "GET /api/projects/[slug]/assignable-profiles": "signed-in",
