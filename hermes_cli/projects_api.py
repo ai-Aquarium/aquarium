@@ -2948,14 +2948,19 @@ async def project_board(request: Request) -> dict[str, Any]:
                     blocked_ids,
                 ):
                     latest_block_event[ev["task_id"]] = ev
+            cards = [task for column in view["columns"] for task in column["tasks"]]
+            # Every card names its (newest) run, so a live bar following one
+            # of several concurrent runs lists that run's cards only.
+            card_ids = [task["id"] for task in cards]
             run_no_by_task: dict[str, int] = {}
-            if blocked_ids:
+            if card_ids:
+                card_ph = ",".join("?" * len(card_ids))
                 with projects_db.connect_closing() as pconn:
                     for row in pconn.execute(
                         "SELECT rc.task_id, r.run_no FROM project_run_cards rc "
                         "JOIN project_runs r ON r.id = rc.run_id "
-                        f"WHERE rc.task_id IN ({ph}) ORDER BY r.run_no",
-                        blocked_ids,
+                        f"WHERE rc.task_id IN ({card_ph}) ORDER BY r.run_no",
+                        card_ids,
                     ):
                         run_no_by_task[row["task_id"]] = row["run_no"]
             for task in blocked:
@@ -2971,11 +2976,10 @@ async def project_board(request: Request) -> dict[str, Any]:
                     except (json.JSONDecodeError, TypeError):
                         reason = None
                 task["block_reason"] = reason or None
-                task["run_no"] = run_no_by_task.get(task["id"])
-            cards = [task for column in view["columns"] for task in column["tasks"]]
             refs = _card_refs(project, cards)
             for task in cards:
                 task["ref"] = refs.get(task["id"])
+                task["run_no"] = run_no_by_task.get(task["id"])
             return view
 
     return await asyncio.to_thread(_board_sync)
