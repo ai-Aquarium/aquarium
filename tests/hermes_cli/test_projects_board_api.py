@@ -610,3 +610,23 @@ def test_rerun_releases_a_card_the_unblock_loop_breaker_parked(env):
     detail = client.get(f"{PREFIX}/{slug}/cards/{card}").json()
     assert detail["parked"] is False
     assert detail["comments"][-1]["body"] == "Approved it now."
+
+
+def test_board_names_the_run_of_every_card_not_only_blocked(env):
+    client, _ = env
+    project = _project(env)
+    slug = project["slug"]
+    run = _open_run(project)
+    run_card = _card(env, slug, "Draft the digest")
+    _link(run, run_card)
+    loose = _card(env, slug, "A loose card")
+    _set_status(run_card, "running")
+    resp = client.get(f"{PREFIX}/{slug}/board")
+    assert resp.status_code == 200, resp.text
+    tasks = {
+        task["id"]: task
+        for column in resp.json()["columns"]
+        for task in column["tasks"]
+    }
+    assert tasks[run_card]["run_no"] == run["run_no"]
+    assert tasks[loose]["run_no"] is None
