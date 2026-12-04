@@ -324,13 +324,20 @@ def mined_tables(
     return out
 
 
+def _fits(key: str, item: Mapping[str, Any]) -> bool:
+    """Within the dictionary's field caps, so one long statement can't sink the proposal."""
+    return all(len(str(item.get(f) or "")) <= n for f, n in dd._LISTS[key])
+
+
 def merge_mined(entry: Mapping[str, Any], mined: Mapping[str, Any]) -> Dict[str, Any]:
     """The table's current entry with the mined items appended (caps kept)."""
     out = dict(entry or {})
     for key in ("metrics", "examples"):
         items = [dict(i) for i in out.get(key) or []]
         items.extend(
-            {k: v for k, v in i.items() if k != "count"} for i in mined.get(key) or []
+            {k: v for k, v in i.items() if k != "count"}
+            for i in mined.get(key) or []
+            if _fits(key, i)
         )
         out[key] = items[-dd._MAX_ITEMS :]
     return out
