@@ -21,7 +21,28 @@ export interface SiteSource {
   updated_at: string | null;
   access?: SiteAccess;
   design_version?: number | null;
+  /** The saved signed-in browser session (Sign in with live browser); null when none. */
+  session?: SiteSession | null;
 }
+
+export interface SiteSession {
+  saved_at: string | null;
+  checked_at: string | null;
+  /** Set when a refresh found the session signed out. */
+  expired_at: string | null;
+}
+
+export interface SiteLiveSignIn {
+  active: boolean;
+  url?: string;
+  viewport?: { width: number; height: number };
+}
+
+export type SiteLiveInput =
+  | { type: "click"; x: number; y: number }
+  | { type: "text"; text: string }
+  | { type: "key"; key: string }
+  | { type: "scroll"; dy: number };
 
 export interface SiteInput {
   name?: string;

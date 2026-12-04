@@ -5,6 +5,8 @@ from __future__ import annotations
 import sys
 import types
 from datetime import datetime, timedelta, timezone
+import asyncio
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -573,3 +575,76 @@ def test_cancelled_refresh_closes_the_run_and_releases_the_lock(monkeypatch):
     asyncio.run(main())
     assert db.finished() == ("error", ss.CANCELLED_RUN_ERROR)
     assert db.released()
+
+
+# -- saved browser sessions (Sign in with live browser) ----------------------
+
+
+class _SessionStore:
+    def __init__(self):
+        self.rows = {}
+
+    async def get(self, principal, provider, name):
+        row = self.rows.get((principal.user_id, provider, name))
+        return SimpleNamespace(owner_user_id=principal.user_id, payload=dict(row)) if row else None
+
+    async def put(self, principal, *, provider, name, kind, payload, visibility):
+        assert kind == ss.SESSION_KIND and visibility == principal.private_visibility
+        self.rows[(principal.user_id, provider, name)] = dict(payload)
+
+
+@pytest.fixture
+def session_store(monkeypatch):
+    import hermes_cli.credential_store as cs
+
+    store = _SessionStore()
+    waits = []
+    monkeypatch.setattr(cs, "default_credential_store", lambda: store)
+
+    async def raise_wait(site):
+        waits.append(("raise", site.id))
+
+    async def settle_wait(site, principal):
+        waits.append(("settle", principal.user_id))
+
+    monkeypatch.setattr(ss, "_raise_session_wait", raise_wait)
+    monkeypatch.setattr(ss, "_settle_session_wait", settle_wait)
+    store.waits = waits
+    return store
+
+
+def _owned_site():
+    return ss.Site(id="s1", slug="shop", name="Shop", base_url="https://shop.example", owner_user_id="alice",
+                   profile="default", status="active", schema_name="site_shop", db_role="site_shop_rw")
+
+
+def test_a_saved_session_belongs_to_the_owner_and_feeds_refreshes(session_store, monkeypatch):
+    site = _owned_site()
+    state = {"cookies": [{"name": "sid", "value": "v"}], "origins": []}
+    with pytest.raises(ss.SiteError) as err:
+        asyncio.run(ss.save_session(SimpleNamespace(user_id="mallory"), site, state))
+    assert err.value.status == 403 and not session_store.rows
+    with pytest.raises(ss.SiteError):
+        asyncio.run(ss.save_session(SimpleNamespace(user_id="alice"), site, {"cookies": []}))
+    asyncio.run(ss.save_session(SimpleNamespace(user_id="alice"), site, state))
+    assert list(session_store.rows) == [("alice", ss.SESSION_PROVIDER, "shop")]
+    assert session_store.waits == [("settle", "alice")]
+
+    async def login(_site):
+        return {"username": "u", "password": "p"}
+
+    monkeypatch.setattr(ss, "load_login", login)
+    cred = asyncio.run(ss.run_credential(site))
+    assert cred["username"] == "u" and json.loads(cred["session_state"]) == state
+    info = asyncio.run(ss.session_info(site))
+    assert info["saved_at"] and info["expired_at"] is None and "storage_state" not in info
+
+
+def test_an_expired_session_raises_needs_you_and_a_good_run_clears_it(session_store):
+    site = _owned_site()
+    asyncio.run(ss.save_session(SimpleNamespace(user_id="alice"), site, {"cookies": [{"name": "a"}]}))
+    asyncio.run(ss.note_session_checked(site, expired=True))
+    assert asyncio.run(ss.session_info(site))["expired_at"]
+    assert ("raise", "s1") in session_store.waits
+    asyncio.run(ss.note_session_checked(site, expired=False))
+    assert asyncio.run(ss.session_info(site))["expired_at"] is None

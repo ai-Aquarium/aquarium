@@ -2734,6 +2734,14 @@ DEFAULT_CONFIG = {
     "folder_bridge": {
         "local_copy_root": "",
     },
+    # Sites (site-to-schema). live_sign_in.headless: the server browser that
+    # "Sign in with live browser" shows runs without a window; set false on a
+    # box with a display (or xvfb) if a site's bot check refuses headless.
+    "sites": {
+        "live_sign_in": {
+            "headless": True,
+        },
+    },
     "approvals": {
         "mode": "manual",
         "timeout": 60,

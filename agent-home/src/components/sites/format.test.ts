@@ -104,3 +104,12 @@ describe("designs", () => {
     expect(designEntities(null)).toEqual([]);
   });
 });
+
+describe("toViewport", () => {
+  it("maps a click on the shown screen to the server browser's pixels and clamps it", async () => {
+    const { toViewport } = await import("./LiveSignIn");
+    const viewport = { width: 1024, height: 720 };
+    expect(toViewport({ x: 256, y: 180 }, { width: 512, height: 360 }, viewport)).toEqual({ x: 512, y: 360 });
+    expect(toViewport({ x: 600, y: -4 }, { width: 512, height: 360 }, viewport)).toEqual({ x: 1024, y: 0 });
+  });
+});
