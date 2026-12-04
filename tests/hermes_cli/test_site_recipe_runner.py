@@ -735,6 +735,7 @@ def test_e2e_sign_in_may_pass_through_a_login_host_only_while_signing_in(site):
             driver.goto(other + "/about")
             assert driver.current_url().startswith(other)
             assert "Headless" not in driver._page.evaluate("navigator.userAgent")
+            assert driver._page.evaluate("navigator.webdriver") is False
         assert not report.blocked_requests
         with pytest.raises(Exception):
             driver.goto(other + "/warehouses")
