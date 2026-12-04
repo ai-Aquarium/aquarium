@@ -1586,7 +1586,7 @@ class PlaywrightDriver(Driver):
             if guard is not None:
                 def _route(route: Any) -> None:
                     req = route.request
-                    reason = guard(req.url, req.resource_type, req.method)
+                    reason = guard(req.url, self._resource_type(req), req.method)
                     if reason:
                         if on_blocked:
                             on_blocked(f"{req.method} {req.url}: {reason}")
@@ -1611,6 +1611,18 @@ class PlaywrightDriver(Driver):
         except Exception:
             self._pw.stop()
             raise
+
+    def _resource_type(self, req: Any) -> str:
+        """``subdocument`` for an iframe's page (a security check, an embedded
+        widget): the guard keeps only the tab's own page on the source site."""
+        kind = req.resource_type
+        if kind == "document":
+            try:
+                if req.frame.parent_frame is not None:
+                    return "subdocument"
+            except Exception:
+                pass
+        return kind
 
     @contextmanager
     def signing_in(self) -> Iterator[None]:
@@ -2645,7 +2657,7 @@ class _NetworkGuard:
         if parsed.scheme in ("data", "blob", "about"):
             return None
         same_site = (parsed.scheme, parsed.netloc) == (self.origin.scheme, self.origin.netloc)
-        if resource_type in ("document", "xhr", "fetch") and is_forbidden_url(url):
+        if resource_type in ("document", "subdocument", "xhr", "fetch") and is_forbidden_url(url):
             return "looks like a data-changing action"
         if resource_type == "document" and not same_site and not (self.signing_in and self.sign_in_host(parsed)):
             return "navigation off the source site"

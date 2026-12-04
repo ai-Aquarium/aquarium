@@ -205,6 +205,18 @@ def test_network_guard_allows_sign_in_hosts_only_while_signing_in():
     assert guard("https://accounts.shop.test/logout", "document", "GET") == "looks like a data-changing action"
 
 
+
+def test_network_guard_lets_an_iframe_load_from_another_public_host():
+    # e.g. a Cloudflare security check embedded in the login page.
+    guard = srr._network_guard("https://www.shop.test/", allow_private=False)
+    guard._host_ok["challenges.example.com"] = True
+    guard._host_ok["10.0.0.5"] = False
+    assert guard("https://challenges.example.com/turnstile", "subdocument", "GET") is None
+    assert guard("https://challenges.example.com/turnstile", "document", "GET")
+    assert guard("http://10.0.0.5/", "subdocument", "GET") == "private/internal address"
+    assert guard("https://www.shop.test/logout", "subdocument", "GET") == "looks like a data-changing action"
+
+
 def test_login_hosts_come_from_the_recipe_and_its_login_url():
     recipe = {"login": {"url": "https://id.shop.test/login", "hosts": ["sso.partner.test"]}}
     assert srr._login_hosts(recipe) == ["sso.partner.test", "id.shop.test"]
