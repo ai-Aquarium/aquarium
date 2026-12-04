@@ -21,6 +21,7 @@ import {
   elapsedLabel,
   lastLines,
   liveState,
+  activeRunsOf,
   openRunOf,
   progressSegments,
   silenceLevel,
@@ -604,7 +605,9 @@ export function LiveStatusBar({
 }) {
   const slug = project.slug;
   const now = useNow();
-  const open = openRunOf(project);
+  const liveRuns = activeRunsOf(project);
+  const [followed, setFollowed] = useState<number | null>(null);
+  const open = openRunOf(project, followed);
   const [streamedRun, setStreamedRun] = useState<ProjectRun | null>(null);
   const runDetail =
     streamedRun && streamedRun.run_no === open?.run_no ? streamedRun : initialRun;
@@ -627,6 +630,7 @@ export function LiveStatusBar({
     run: runDetail,
     inlineActive,
     stop: effectiveStop,
+    runNo: open?.run_no ?? null,
   });
 
   const scrolled = useScrolledPast(COLLAPSE_AFTER_PX);
@@ -712,6 +716,43 @@ export function LiveStatusBar({
           </span>
         </button>
         {steps ? <span className="text-sm">{steps}</span> : null}
+        {liveRuns.length > 1 ? (
+          <div
+            role="tablist"
+            aria-label={`${liveRuns.length} runs live`}
+            data-component="LiveRunSwitcher"
+            className="flex max-w-full items-center gap-1 overflow-x-auto"
+          >
+            <span className="whitespace-nowrap text-xs text-[var(--color-muted)]">
+              {liveRuns.length} runs live
+            </span>
+            {liveRuns.map((r) => {
+              const on = r.run_no === open?.run_no;
+              return (
+                <button
+                  key={r.run_no}
+                  type="button"
+                  role="tab"
+                  aria-selected={on}
+                  data-run={r.run_no}
+                  data-appmcp-hint="Follows this run in the live bar; Stop acts on it only"
+                  title={r.status === "waiting" ? `R${r.run_no} is waiting for you` : `R${r.run_no} is running`}
+                  onClick={() => {
+                    if (!on) setFollowed(r.run_no);
+                  }}
+                  className={`whitespace-nowrap rounded-full border px-2 py-0.5 text-xs font-semibold ${
+                    on
+                      ? "border-[var(--color-accent)] bg-[var(--color-accent)]/15 text-[var(--color-accent)]"
+                      : "border-[var(--color-border)] text-[var(--color-muted)]"
+                  }`}
+                >
+                  R{r.run_no}
+                  {r.status === "waiting" ? " · needs you" : ""}
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
         <PrimaryAction
           state={state}
           slug={slug}

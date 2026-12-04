@@ -175,31 +175,71 @@ describe("StartRunSheet", () => {
 });
 
 
-describe("StartRunSheet — a run already open", () => {
-  it("says the run is in flight, links to it, and disables Start", () => {
-    const posts = stubFetch();
+describe("StartRunSheet — runs already open", () => {
+  it("starts beside open runs below the limit and lists them", () => {
     render(
       <StartRunSheet
-        project={project({ runs: [run(1), run(4, { status: "running", ended_at: null })] })}
+        project={project({
+          runs: [
+            run(1),
+            run(4, { status: "running", ended_at: null }),
+            run(5, { status: "waiting", ended_at: null }),
+          ],
+        })}
         playbook={PLAYBOOK}
         onClose={vi.fn()}
       />,
     );
+    expect(screen.getByText(/R4, R5 active — this run starts beside them \(2 of 3/)).toBeTruthy();
+    const links = screen.getAllByRole("link").map((a) => a.getAttribute("href"));
+    expect(links).toContain(`/projects/${SLUG}/runs/4`);
+    expect(links).toContain(`/projects/${SLUG}/runs/5`);
     expect(
-      screen.getByText(/Run 4 is still running — finish, continue or cancel it/),
-    ).toBeTruthy();
-    expect(screen.getByText("Open the run").closest("a")?.getAttribute("href")).toBe(
-      `/projects/${SLUG}/runs/4`,
+      (screen.getByText("Start run", { selector: "button" }) as HTMLButtonElement).disabled,
+    ).toBe(false);
+  });
+
+  it("disables Start at the active-run limit and says how to free a slot", () => {
+    const posts = stubFetch();
+    render(
+      <StartRunSheet
+        project={project({
+          runs: [4, 5, 6].map((n) => run(n, { status: "running", ended_at: null })),
+        })}
+        playbook={PLAYBOOK}
+        onClose={vi.fn()}
+      />,
     );
+    expect(screen.getByText(/3 of 3 runs are active — the most this project allows/)).toBeTruthy();
     const start = screen.getByText("Start run", { selector: "button" }) as HTMLButtonElement;
     expect(start.disabled).toBe(true);
     expect(posts).toHaveLength(0);
   });
 
-  it("a waiting run gates the same way", () => {
+  it("a blocked run does not use a slot", () => {
     render(
       <StartRunSheet
-        project={project({ runs: [run(4, { status: "waiting", ended_at: null })] })}
+        project={project({
+          max_active_runs: 1,
+          runs: [run(4, { status: "blocked", ended_at: null })],
+        })}
+        playbook={PLAYBOOK}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(screen.queryByText(/is still running|runs are active/)).toBeNull();
+    expect(
+      (screen.getByText("Start run", { selector: "button" }) as HTMLButtonElement).disabled,
+    ).toBe(false);
+  });
+
+  it("with a limit of 1 keeps the one-run message", () => {
+    render(
+      <StartRunSheet
+        project={project({
+          max_active_runs: 1,
+          runs: [run(4, { status: "waiting", ended_at: null })],
+        })}
         playbook={PLAYBOOK}
         onClose={vi.fn()}
       />,
@@ -218,7 +258,7 @@ describe("StartRunSheet — a run already open", () => {
         onClose={vi.fn()}
       />,
     );
-    expect(screen.queryByText(/is still running|is waiting for you/)).toBeNull();
+    expect(screen.queryByText(/is still running|runs are active|beside them/)).toBeNull();
     expect(
       (screen.getByText("Start run", { selector: "button" }) as HTMLButtonElement).disabled,
     ).toBe(false);

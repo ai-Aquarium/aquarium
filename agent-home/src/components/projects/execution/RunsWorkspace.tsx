@@ -35,6 +35,7 @@ import {
   versionLabel,
 } from "@/components/projects/execution/runUi";
 import { durationLabel } from "@/components/projects/format";
+import { activeRunLimit } from "@/components/projects/live/liveState";
 import { downloadHref } from "@/components/projects/outputs/OpenArtifact";
 import { useProjectArtifacts } from "@/components/projects/outputs/useProjectArtifacts";
 import { isLiveRun } from "@/components/projects/panels/RunsPanel";
@@ -140,6 +141,7 @@ export function RunsWorkspace({ project, board, onDiscussInChat }: ProjectTabPro
         <RunListRail
           slug={project.slug}
           runs={runs}
+          liveLimit={activeRunLimit(project)}
           selected={selectedNo}
           ticked={ticked}
           onSelect={setPicked}
@@ -181,6 +183,7 @@ export function RunsWorkspace({ project, board, onDiscussInChat }: ProjectTabPro
 function RunListRail({
   slug,
   runs,
+  liveLimit,
   selected,
   ticked,
   onSelect,
@@ -189,6 +192,7 @@ function RunListRail({
 }: {
   slug: string;
   runs: ProjectRunBrief[];
+  liveLimit: number;
   selected: number | null;
   ticked: number[];
   onSelect: (runNo: number) => void;
@@ -215,6 +219,18 @@ function RunListRail({
           {t("workspace.compare")}
         </button>
       </div>
+      {(() => {
+        const live = runs.filter((r) => r.status === "running" || r.status === "waiting").length;
+        return live > 0 ? (
+          <p
+            data-component="RunListLiveNow"
+            title={t("workspace.liveNowHint")}
+            className="border-b border-[var(--color-border)] px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-[var(--color-accent)]"
+          >
+            {t("workspace.liveNow", { count: live, limit: liveLimit })}
+          </p>
+        ) : null;
+      })()}
       <ul data-component="RunList" className="min-h-0 flex-1 overflow-y-auto">
         {runs.length === 0 ? (
           <li className="p-3 text-xs text-[var(--color-muted)]">

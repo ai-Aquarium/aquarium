@@ -367,7 +367,11 @@
     "notePlaceholder": "本次執行需要知道什麼？例如：哪個輸入檔是原始工作簿",
     "inFlightRunning": "第 {run} 輪仍在執行 — 請先完成、繼續或取消它，再開始另一輪。",
     "inFlightWaiting": "第 {run} 輪正在等待你處理 — 請先完成、繼續或取消它，再開始另一輪。",
-    "viewRun": "查看該輪執行"
+    "viewRun": "查看該輪執行",
+    "besideRuns": "{runs} 正在進行 — 這一輪會與它們同時執行（已使用 {count} / {limit} 個執行名額）。每一輪都有自己的卡片。",
+    "atLimit": "{count} / {limit} 輪正在進行 — 已達此專案的上限。請等其中一輪完成、取消它，或在「設定」中提高上限。",
+    "runRunning": "執行中",
+    "runWaiting": "等待你處理"
   },
   "reqDoc": {
     "title": "需求",

@@ -114,12 +114,36 @@ export interface LiveInputs {
   /** Inline steps are currently streaming (from `useRunActivity`). */
   inlineActive?: boolean;
   stop?: StopRequest | null;
+  /** The open run to follow when several are live. */
+  runNo?: number | null;
 }
 
 const OPEN = new Set(["running", "waiting", "blocked"]);
+const ACTIVE = new Set(["running", "waiting"]);
 
-export function openRunOf(project: ProjectDetail): ProjectRunBrief | undefined {
-  return project.runs.find((run) => OPEN.has(run.status));
+export const DEFAULT_MAX_ACTIVE_RUNS = 3;
+
+/** The open run to follow: `runNo` when it is still open, else the first. */
+export function openRunOf(
+  project: ProjectDetail,
+  runNo?: number | null,
+): ProjectRunBrief | undefined {
+  const picked =
+    runNo != null
+      ? project.runs.find((run) => run.run_no === runNo && OPEN.has(run.status))
+      : undefined;
+  return picked ?? project.runs.find((run) => OPEN.has(run.status));
+}
+
+/** Runs holding an active-run slot (`running`/`waiting`), oldest first. */
+export function activeRunsOf(project: ProjectDetail): ProjectRunBrief[] {
+  return project.runs
+    .filter((run) => ACTIVE.has(run.status))
+    .sort((a, b) => a.run_no - b.run_no);
+}
+
+export function activeRunLimit(project: ProjectDetail): number {
+  return project.max_active_runs ?? DEFAULT_MAX_ACTIVE_RUNS;
 }
 
 function boardTasks(board: ProjectBoardView | null): ProjectBoardTask[] {
@@ -147,14 +171,17 @@ export function liveState(
   const tasks = boardTasks(board).filter(
     (t) => t.project_id == null || t.project_id === project.id,
   );
-  const open = openRunOf(project);
+  const open = openRunOf(project, inputs.runNo);
   const detail =
     open && inputs.run && inputs.run.run_no === open.run_no ? inputs.run : null;
   const runCards = detail?.cards ?? [];
   const stepOf = new Map(runCards.map((c, i) => [c.task_id, i + 1]));
 
+  // Several runs live: follow the chosen run's cards only.
+  const followRun = activeRunsOf(project).length > 1 && open ? open.run_no : null;
   const running: LiveTask[] = tasks
     .filter((t) => t.status === "running")
+    .filter((t) => followRun == null || t.run_no == null || t.run_no === followRun)
     .map((t) => ({
       id: t.id,
       title: t.title,

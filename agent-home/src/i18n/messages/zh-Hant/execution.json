@@ -102,7 +102,9 @@
     "reportFromDelivery": "來自交付備註",
     "reportFromCard": "來自卡片「{card}」",
     "reportMore": "顯示全部",
-    "reportLess": "收起"
+    "reportLess": "收起",
+    "liveNow": "進行中 · {count} / {limit}",
+    "liveNowHint": "正在執行或等待你處理的輪次。受阻的輪次不佔名額。"
   },
   "compare": {
     "heading": "比較第 {runs} 次執行",
