@@ -127,7 +127,9 @@ def test_context_without_runs_is_empty(env):
     _card(env, project["slug"], "Draft the digest")
     resp = client.get(f"{PREFIX}/{project['slug']}/board/context")
     assert resp.status_code == 200, resp.text
-    assert resp.json() == {"card_runs": {}, "open_run": None}
+    assert resp.json() == {
+        "card_runs": {}, "open_runs": [], "open_run": None, "max_active_runs": 3,
+    }
 
 
 def test_context_names_the_run_that_created_each_card(env):

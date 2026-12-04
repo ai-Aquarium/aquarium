@@ -614,16 +614,10 @@ async def approve_change_route(request: Request, change_id: str) -> dict[str, An
                     status_code=404, detail=f"playbook revision {rev} not found"
                 )
             if start:
-                open_runs = projects_db.list_open_project_runs(conn, project.id)
-                if open_runs:
-                    n = open_runs[0]["run_no"]
-                    raise HTTPException(
-                        status_code=409,
-                        detail=(
-                            f"Run {n} is still open. Let it finish or stop it, "
-                            "then start the next iteration."
-                        ),
-                    )
+                try:
+                    projects_db.check_active_run_room(conn, project.id)
+                except projects_db.RunAlreadyOpen as exc:
+                    raise HTTPException(status_code=409, detail=str(exc))
             projects_api._attach_plan_profiles_sync(
                 conn, project.id, rev, principal, accessible
             )

@@ -1306,6 +1306,9 @@ def _cmd_run(api: _Api, args) -> int:
     if args.json:
         _print_json(data)
         return 0
+    if data.get("status") == "waiting_for_slot":
+        print(data.get("detail") or f"{slug}: the run waits for a free slot.")
+        return 0
     run = data.get("run") or {}
     print(f"Run {run.get('run_no')} opened [{run.get('status')}] on {slug}.")
     cards = data.get("cards") or []

@@ -29,6 +29,7 @@ import datetime as _dt
 import json
 import logging
 import re
+import time
 import uuid
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
@@ -755,10 +756,18 @@ def instantiate_run_cards(
     return {"cards": card_ids, "inline": inline_steps}
 
 
-def _project_in_flight(bconn, project: projects_db.Project) -> int:
-    """Cards in ``running`` + ``ready`` — what ``max_in_progress`` caps."""
-    tasks = kanban_db.list_tasks(bconn, project_id=project.id)
-    return sum(1 for t in tasks if t.status in ("running", "ready"))
+def _run_in_flight(bconn, task_ids: Sequence[str]) -> int:
+    """This run's cards in ``running`` + ``ready`` — what ``max_in_progress``
+    caps. Per run, so one busy run never holds a concurrent run back."""
+    if not task_ids:
+        return 0
+    placeholders = ",".join("?" for _ in task_ids)
+    row = bconn.execute(
+        f"SELECT COUNT(*) FROM tasks WHERE id IN ({placeholders}) "
+        "AND status IN ('running', 'ready')",
+        list(task_ids),
+    ).fetchone()
+    return int(row[0])
 
 
 def promote_run_cards(
@@ -793,8 +802,9 @@ def promote_run_cards(
     counter (:func:`kanban_db.release_parked_task`).
 
     The ``max_in_progress`` cap is enforced here — the project's own
-    promotion step, never by patching the shared dispatcher: count cards in
-    running + ready, promote at most up to the cap.
+    promotion step, never by patching the shared dispatcher: count this
+    run's cards in running + ready, promote at most up to the cap. The cap
+    is per run; concurrent runs each get their own.
 
     Candidate order matters when the cap is narrower than the playbook:
     ``get_run_cards()`` has no natural order (SQLite returns
@@ -817,7 +827,7 @@ def promote_run_cards(
     cap = project.max_in_progress
     room = None
     if cap:
-        room = max(0, int(cap) - _project_in_flight(bconn, project))
+        room = max(0, int(cap) - _run_in_flight(bconn, list(key_of.keys())))
         if room == 0:
             return []
 
@@ -1226,19 +1236,17 @@ def start_run(
         )
 
     if trigger == "schedule":
-        waits = project_human_waits(bconn, project)
-        if waits:
-            last = projects_db.list_project_runs(pconn, project.id, limit=1)
-            if last:
-                notify_waiting_on_you(
-                    project, last[0], waits[0],
-                    lead="A scheduled run was skipped:",
-                )
-            log.info(
-                "projects: scheduled run of %s skipped — card %s waits on a person",
-                project.slug, waits[0]["task_id"],
+        try:
+            projects_db.check_active_run_room(pconn, project.id)
+        except projects_db.RunAlreadyOpen as exc:
+            projects_db.update_project_fields(
+                pconn, project.id, {"schedule_pending_at": int(time.time())}
             )
-            raise ScheduledRunSkipped(waits[0])
+            log.info(
+                "projects: scheduled run of %s waits for a free slot (%s)",
+                project.slug, exc,
+            )
+            raise ScheduledRunWaiting(exc) from exc
 
     playbook = projects_db.get_playbook(pconn, project.id, rev=playbook_rev)
     if playbook is None:
@@ -1276,6 +1284,10 @@ def start_run(
         batch_id=batch_id,
         note=note,
     )
+    if trigger == "schedule" and project.schedule_pending_at:
+        projects_db.update_project_fields(
+            pconn, project.id, {"schedule_pending_at": None}
+        )
     if activate:
         project = projects_db.get_project(pconn, project.id)
 
@@ -1555,18 +1567,14 @@ def resume_run(
     ``done`` has already delivered and reopening it has no defined next
     step; ``running``/``waiting`` are already live and have their own
     actions (Cancel/Stop, Continue). Also refuses (:class:`RunAlreadyOpen`)
-    while another run of the project is open — one open run at a time.
+    while the project already has ``max_active_runs`` active runs.
     """
     if run.get("status") not in ("failed", "cancelled"):
         raise ValueError(
             f"run {run.get('run_no')} is '{run.get('status')}' — only a "
             "failed or cancelled run can be resumed"
         )
-    open_runs = projects_db.list_open_project_runs(pconn, project.id)
-    if open_runs:
-        raise projects_db.RunAlreadyOpen(
-            open_runs[0]["run_no"], open_runs[0]["status"]
-        )
+    projects_db.check_active_run_room(pconn, project.id)
     projects_db.update_project_run(
         pconn, run["id"], status="running", outcome=None, error=None,
         ended_at=None,
@@ -1689,18 +1697,40 @@ def maybe_close_completed_run(
 HUMAN_BLOCK_KINDS = ("needs_input", "capability")
 
 
-class ScheduledRunSkipped(ValueError):
-    """A scheduled run would only hit a card that is already waiting on a
-    person — starting it changes nothing but adds another run that stalls on
-    the same wait."""
+class ScheduledRunWaiting(ValueError):
+    """A scheduled run found every active-run slot taken. The project is
+    marked ``schedule_pending_at``; :func:`start_pending_scheduled_run`
+    starts it once a slot frees."""
 
-    def __init__(self, wait: dict):
-        self.wait = wait
+    def __init__(self, full: "projects_db.RunAlreadyOpen"):
+        self.full = full
         super().__init__(
-            f"scheduled run skipped — \"{wait.get('title') or wait['task_id']}\" "
-            f"({wait['task_id']}) is waiting on you. Answer or unblock it; "
-            "scheduled runs resume after that. A run started by hand still runs."
+            f"scheduled run waits for a free slot — {full}. It starts as soon "
+            "as an active run finishes, is cancelled or gets blocked."
         )
+
+
+def start_pending_scheduled_run(
+    pconn, bconn, *, project: projects_db.Project
+) -> Optional[Dict[str, Any]]:
+    """Start the scheduled run that waited for a free slot, if one is free.
+
+    Returns the started run's result, or ``None`` when nothing is pending or
+    every slot is still taken (the mark stays for the next sweep)."""
+    fresh = projects_db.get_project(pconn, project.id)
+    if fresh is None or not fresh.schedule_pending_at or fresh.status != "active":
+        return None
+    try:
+        projects_db.check_active_run_room(pconn, fresh.id)
+    except projects_db.RunAlreadyOpen:
+        return None
+    projects_db.update_project_fields(
+        pconn, fresh.id, {"schedule_pending_at": None}
+    )
+    try:
+        return start_run(pconn, bconn, project=fresh, trigger="schedule")
+    except ScheduledRunWaiting:
+        return None
 
 
 def _human_wait(bconn, task) -> dict:

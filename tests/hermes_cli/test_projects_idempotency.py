@@ -482,13 +482,21 @@ def test_two_run_now_posts_with_one_key_create_one_run(real):
 
 def test_without_a_key_the_second_run_now_is_still_refused_by_the_route(real):
     client, slug, _state = real
+    with projects_db.connect_closing() as conn:
+        projects_db.update_project_fields(
+            conn, projects_db.get_project(conn, slug).id, {"max_active_runs": 1}
+        )
     assert client.post(f"{PREFIX}/{slug}/runs", json={}).status_code == 200
-    # Today's behaviour, unchanged: the one-open-run gate answers 409.
+    # The active-run gate (limit 1 here) answers 409.
     assert client.post(f"{PREFIX}/{slug}/runs", json={}).status_code == 409
 
 
 def test_a_refused_write_is_not_replayed_for_another_principal(real):
     client, slug, state = real
+    with projects_db.connect_closing() as conn:
+        projects_db.update_project_fields(
+            conn, projects_db.get_project(conn, slug).id, {"max_active_runs": 1}
+        )
     a = client.post(f"{PREFIX}/{slug}/runs", json={}, headers=_key("same"))
     assert a.status_code == 200
     state["actor"] = ADA

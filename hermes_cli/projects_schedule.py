@@ -733,8 +733,6 @@ def doctor_findings(
         )
         if len(waits) > 1:
             detail += f" (and {len(waits) - 1} more card(s))"
-        if cadence == "repeatable" and getattr(project, "cron_job_id", None):
-            detail += ". Scheduled runs are skipped until then"
         _add("waiting_on_you", detail)
 
     return findings

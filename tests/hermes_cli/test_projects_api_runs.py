@@ -298,7 +298,7 @@ def test_run_pins_its_rev_so_activation_mid_flight_is_safe(env):
     assert resp.json()["run"]["playbook_rev"] == 2
 
 
-def test_scheduled_run_is_a_409_while_a_card_waits_on_you(env):
+def test_scheduled_run_starts_while_a_card_waits_on_you(env):
     project = _active_project(env)
     client, _state = env
     _save_and_activate_playbook(env, project)
@@ -312,12 +312,38 @@ def test_scheduled_run_is_a_409_while_a_card_waits_on_you(env):
 
     slug = project["slug"]
     resp = client.post(f"/api/registry/projects/{slug}/runs", json={"trigger": "schedule"})
-    assert resp.status_code == 409
-    assert "Connect Folder Bridge" in resp.json()["detail"]
-    assert client.get(f"/api/registry/projects/{slug}/runs").json()["runs"] == []
-
-    resp = client.post(f"/api/registry/projects/{slug}/runs", json={})
     assert resp.status_code == 200, resp.text
+    assert resp.json()["run"]["run_no"] == 1
+
+
+def test_scheduled_run_at_the_limit_waits_for_a_free_slot(env):
+    project = _active_project(env)
+    client, _state = env
+    _save_and_activate_playbook(env, project)
+    slug = project["slug"]
+    resp = client.patch(f"/api/registry/projects/{slug}", json={"max_active_runs": 1})
+    assert resp.status_code == 200, resp.text
+    assert client.post(f"/api/registry/projects/{slug}/runs", json={}).status_code == 200
+    resp = client.post(f"/api/registry/projects/{slug}/runs", json={"trigger": "schedule"})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["status"] == "waiting_for_slot"
+    assert "waits for a free slot" in resp.json()["detail"]
+    assert len(client.get(f"/api/registry/projects/{slug}/runs").json()["runs"]) == 1
+    assert client.get(f"/api/registry/projects/{slug}").json()["schedule_pending_at"]
+
+
+def test_run_now_beside_open_runs_up_to_the_limit(env):
+    project = _active_project(env)
+    client, _state = env
+    _save_and_activate_playbook(env, project)
+    slug = project["slug"]
+    for n in (1, 2, 3):
+        resp = client.post(f"/api/registry/projects/{slug}/runs", json={})
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["run"]["run_no"] == n
+    resp = client.post(f"/api/registry/projects/{slug}/runs", json={})
+    assert resp.status_code == 409
+    assert "3 of 3 runs are active" in resp.json()["detail"]
 
 
 @pytest.mark.parametrize(
@@ -328,6 +354,10 @@ def test_run_now_is_a_409_while_a_run_is_open(env, held, phrase):
     project = _active_project(env)
     client, _state = env
     _save_and_activate_playbook(env, project)
+    with projects_db.connect_closing() as conn:
+        projects_db.update_project_fields(
+            conn, projects_db.get_project(conn, project["id"]).id, {"max_active_runs": 1}
+        )
     resp = client.post(f"/api/registry/projects/{project['slug']}/runs", json={})
     assert resp.status_code == 200, resp.text
     run1 = resp.json()["run"]
