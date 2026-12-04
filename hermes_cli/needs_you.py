@@ -349,6 +349,12 @@ def notification_entries(notifications: Iterable[Any], user_id: str) -> list[dic
             context = {"goal_id": goal_id}
             if len(parts) > 2 and parts[2]:
                 context["sid"] = parts[2]
+        elif key.startswith("site-session:"):
+            # ``site-session:<site_id>`` — a site's saved sign-in stopped working.
+            site_id = key.split(":", 1)[1]
+            source, severity = "notification", "review"
+            href = f"/sites/{quote(site_id, safe='')}" if site_id else "/sites"
+            context = {"site_id": site_id}
         else:
             source = "notification"
             href = "/inbox"

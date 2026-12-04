@@ -259,6 +259,29 @@ def test_login_runs_inside_the_drivers_signing_in_window():
     run.login()
     assert seen and all(seen) and driver.signing is False
 
+
+def test_a_saved_session_skips_the_login_form():
+    driver = FakeDriver({})
+    filled = []
+    driver.fill = lambda selector, value, *, secret=False: filled.append(selector)
+    run = srr._Run(fixture_recipe(), driver, None, None, RunReport(), session=True)
+    run.login()
+    assert run.logged_in and filled == []
+
+
+def test_an_expired_saved_session_asks_for_a_new_sign_in():
+    run = srr._Run(fixture_recipe(), FakeDriver({}, login_ok=False), "u", "p", RunReport(), session=True)
+    with pytest.raises(srr.SessionExpired):
+        run.login()
+
+
+def test_session_state_comes_from_a_dict_credential():
+    assert srr._session_state({"session_state": '{"cookies": [], "origins": []}'}) == {"cookies": [], "origins": []}
+    assert srr._session_state({"username": "u", "password": "p"}) is None
+    assert srr._session_state(("u", "p")) is None
+    with pytest.raises(RecipeError):
+        srr._session_state({"session_state": "{nope"})
+
 # --------------------------------------------------------------------------
 # templates + values
 # --------------------------------------------------------------------------
@@ -718,6 +741,59 @@ def test_e2e_sign_in_may_pass_through_a_login_host_only_while_signing_in(site):
     finally:
         driver.close()
     assert any("off the source site" in b for b in report.blocked_requests)
+
+
+@needs_browser
+def test_e2e_a_saved_browser_session_is_reused_without_logging_in(site):
+    recipe = copy.deepcopy(fixture_recipe(site.base_url))
+    recipe["entities"] = {"about": recipe["entities"]["about"]}
+    driver = srr.PlaywrightDriver(timeout_ms=10_000, guard=srr._network_guard(site.base_url, True))
+    try:
+        list(run_recipe(recipe, CRED, driver=driver, allow_private=True))
+        state = driver.storage_state()
+    finally:
+        driver.close()
+    assert site.state.logins == 1 and state["cookies"]
+    items = list(run_recipe(recipe, {"session_state": json.dumps(state)}, report=RunReport(), allow_private=True))
+    assert [i.entity for i in items] == ["about"]
+    assert site.state.logins == 1
+    site.state.expire_sessions()
+    with pytest.raises(srr.SessionExpired):
+        list(run_recipe(recipe, {"session_state": json.dumps(state)}, report=RunReport(), allow_private=True))
+
+
+@needs_browser
+def test_e2e_live_browser_shows_the_login_page_and_hands_over_its_session(site):
+    import asyncio
+
+    from hermes_cli import site_live_signin as live
+
+    target = ss_site(site.base_url)
+
+    async def scenario():
+        browser = await live.start(target, fixture_recipe(site.base_url))
+        try:
+            status = await browser.status()
+            assert status["url"].startswith(site.base_url + "/login")
+            assert (await browser.screen())[:2] == b"\xff\xd8"
+            await browser.send({"type": "key", "key": "Tab"})
+            with pytest.raises(live.LiveSignInError):
+                await browser.send({"type": "key", "key": "Control+a"})
+            with pytest.raises(live.LiveSignInError):
+                await browser.send({"type": "click", "x": 5000, "y": 1})
+            state = await browser.storage_state()
+            assert set(state) >= {"cookies", "origins"}
+        finally:
+            assert live.stop(target.id)
+
+    asyncio.run(scenario())
+
+
+def ss_site(base_url):
+    from hermes_cli.site_sources import Site
+
+    return Site(id="live-test", slug="fixture", name="Fixture", base_url=base_url, owner_user_id="u",
+                login_url=base_url + "/login")
 
 def test_browse_rejects_forbidden_probe_steps_before_logging_in():
     with pytest.raises(ForbiddenTarget):

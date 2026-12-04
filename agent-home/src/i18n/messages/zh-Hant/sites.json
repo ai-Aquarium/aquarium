@@ -1,7 +1,9 @@
 {
   "title": "網站",
   "subtitle": "助手研究並存成資料表的網站",
-  "common": { "cancel": "取消" },
+  "common": {
+    "cancel": "取消"
+  },
   "status": {
     "draft": "草稿",
     "studying": "研究中",
@@ -10,17 +12,44 @@
     "paused": "已暫停",
     "error": "出錯"
   },
-  "runStatus": { "running": "執行中", "ok": "成功", "partial": "部分完成", "error": "失敗" },
-  "designStatus": { "proposed": "建議中", "approved": "已批准", "superseded": "已取代", "rejected": "已拒絕" },
-  "access": { "read": "唯讀", "admin": "管理" },
-  "kind": { "fixed": "固定內容", "variable": "變動資料" },
-  "mode": { "incremental": "增量", "full": "完整" },
-  "trigger": { "manual": "手動", "schedule": "排程", "agent": "助手" },
+  "runStatus": {
+    "running": "執行中",
+    "ok": "成功",
+    "partial": "部分完成",
+    "error": "失敗"
+  },
+  "designStatus": {
+    "proposed": "建議中",
+    "approved": "已批准",
+    "superseded": "已取代",
+    "rejected": "已拒絕"
+  },
+  "access": {
+    "read": "唯讀",
+    "admin": "管理"
+  },
+  "kind": {
+    "fixed": "固定內容",
+    "variable": "變動資料"
+  },
+  "mode": {
+    "incremental": "增量",
+    "full": "完整"
+  },
+  "trigger": {
+    "manual": "手動",
+    "schedule": "排程",
+    "agent": "助手"
+  },
   "list": {
     "openInData": "字典及提問：在數據頁開啟 ›",
     "add": "新增網站",
     "filterLabel": "顯示哪些網站",
-    "filter": { "all": "全部", "mine": "我的", "shared": "與我分享" },
+    "filter": {
+      "all": "全部",
+      "mine": "我的",
+      "shared": "與我分享"
+    },
     "owner": "擁有人",
     "you": "你",
     "lastRun": "上次執行",
@@ -68,9 +97,19 @@
     "resume": "恢復",
     "review": "查看",
     "proposalWaiting": "設計 v{version} 正在等待批准。",
-    "tabsLabel": "網站分頁"
+    "tabsLabel": "網站分頁",
+    "signInNeeded": "需要重新登入",
+    "signedIn": "已登入 · {when}檢查",
+    "signInLive": "以即時瀏覽器登入",
+    "signInAgain": "重新登入"
   },
-  "tabs": { "design": "設計", "data": "資料", "runs": "執行紀錄", "sharing": "分享", "schedule": "排程" },
+  "tabs": {
+    "design": "設計",
+    "data": "資料",
+    "runs": "執行紀錄",
+    "sharing": "分享",
+    "schedule": "排程"
+  },
   "design": {
     "noneTitle": "還沒有設計",
     "noneBody": "助手還沒有為這個網站建議資料表。請在「對話」請它研究這個網站。",
@@ -127,7 +166,13 @@
     "current": "目前",
     "changes": "變更",
     "noChanges": "沒有變更紀錄。",
-    "op": { "insert": "新增", "update": "更改", "remove": "移除", "restore": "還原", "version": "新版本" }
+    "op": {
+      "insert": "新增",
+      "update": "更改",
+      "remove": "移除",
+      "restore": "還原",
+      "version": "新版本"
+    }
   },
   "runs": {
     "refreshNow": "立即更新",
@@ -173,14 +218,28 @@
   "schedule": {
     "title": "自動更新",
     "frequency": "頻率",
-    "kind": { "off": "關閉（只限手動）", "hours": "每幾小時", "daily": "每日", "weekly": "每週", "custom": "自訂（cron，UTC）" },
+    "kind": {
+      "off": "關閉（只限手動）",
+      "hours": "每幾小時",
+      "daily": "每日",
+      "weekly": "每週",
+      "custom": "自訂（cron，UTC）"
+    },
     "every": "每",
     "hours": "小時",
     "hoursUnit": "小時",
     "day": "星期",
     "time": "時間",
     "cron": "Cron 表達式（UTC）",
-    "days": { "0": "星期日", "1": "星期一", "2": "星期二", "3": "星期三", "4": "星期四", "5": "星期五", "6": "星期六" },
+    "days": {
+      "0": "星期日",
+      "1": "星期一",
+      "2": "星期二",
+      "3": "星期三",
+      "4": "星期四",
+      "5": "星期五",
+      "6": "星期六"
+    },
     "defaultMode": "預設模式",
     "nextRun": "下次執行 {when}（cron {cron}，UTC）。",
     "cronOnly": "按 cron {cron} 執行（UTC）。",
@@ -195,5 +254,20 @@
     "tableCol": "資料表",
     "kindCol": "類型",
     "fullEveryCol": "完整重讀"
+  },
+  "live": {
+    "title": "登入 {host}",
+    "intro": "這是伺服器自己的瀏覽器。請自行通過安全檢查並輸入電郵驗證碼。Aquarium 會保存登入後的工作階段供此網站更新使用，與登入資料一樣存放在網站擁有者名下，從不保存你的驗證碼。",
+    "starting": "正在啟動伺服器瀏覽器…",
+    "screenLabel": "即時伺服器瀏覽器 — 在此點擊和輸入",
+    "typeHint": "先點擊頁面再輸入。Enter、Tab 和 Backspace 亦可使用。",
+    "live": "即時 — 你的點擊和輸入會傳到這個視窗",
+    "step1": "安全檢查",
+    "step2": "電郵、密碼和驗證碼",
+    "step3": "保存工作階段",
+    "saveHint": "網站顯示已登入（例如賣家主頁）後再保存。",
+    "cancel": "取消",
+    "save": "保存工作階段",
+    "saved": "已保存工作階段。之後的更新會以已登入狀態開始。"
   }
 }

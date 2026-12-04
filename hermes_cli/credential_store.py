@@ -464,6 +464,16 @@ CREDENTIAL_KINDS: Dict[str, KindSpec] = {
         keep_secrets_on_put=True,
         materialize=False,
     ),
+    # A site's signed-in browser session (Sites -> Sign in with live
+    # browser): Playwright storage state as JSON. Only the site's own
+    # refreshes and studies read it; never materialized for agent terminals.
+    "site-session": KindSpec(
+        name="site-session",
+        required=("storage_state",),
+        optional=("saved_at", "checked_at", "expired_at"),
+        secret_fields=("storage_state",),
+        materialize=False,
+    ),
     # Settings -> GitHub token (FG-33 decision 14): app source is pushed to
     # GitHub with it by hermes_cli/app_source_publish.py. Never materialized:
     # agent terminals and app processes must not hold it.

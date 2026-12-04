@@ -67,6 +67,12 @@ DEFAULT_CREATE_ROLES = ("owner", "admin")
 
 CREDENTIAL_PROVIDER = "site-login"
 CREDENTIAL_KIND = "site-login"
+#: The site's signed-in browser session (Sign in with live browser), stored
+#: under the site owner like the login.
+SESSION_PROVIDER = "site-session"
+SESSION_KIND = "site-session"
+#: Needs-you entry raised when a saved session stops working.
+SESSION_NEEDS_YOU = "site-session"
 
 #: Design column type -> Postgres type. Anything else is refused.
 COLUMN_TYPES: Dict[str, str] = {
@@ -1540,6 +1546,123 @@ async def load_login(site: Site) -> Optional[Dict[str, Any]]:
     return payload
 
 
+def _owner_principal(site: Site) -> Any:
+    from hermes_cli.access import Principal
+
+    return Principal(user_id=site.owner_user_id, display=site.owner_user_id, role="member")
+
+
+async def load_session(site: Site) -> Optional[Dict[str, Any]]:
+    """The owner's saved browser session for ``site`` (full payload; in-process only)."""
+    from hermes_cli.credential_store import default_credential_store
+
+    cred = await default_credential_store().get(_owner_principal(site), SESSION_PROVIDER, site.slug)
+    if cred is None or cred.owner_user_id != site.owner_user_id:
+        return None
+    return dict(cred.payload)
+
+
+async def session_info(site: Site) -> Optional[Dict[str, Any]]:
+    """When the saved session was saved / last worked / stopped working (no secrets)."""
+    try:
+        payload = await load_session(site)
+    except Exception:  # noqa: BLE001 - a status line, never fatal
+        logger.debug("site %s: reading the saved session failed", site.slug, exc_info=True)
+        return None
+    if payload is None:
+        return None
+    return {k: payload.get(k) for k in ("saved_at", "checked_at", "expired_at")}
+
+
+async def _put_session(site: Site, payload: Mapping[str, Any]) -> None:
+    from hermes_cli.credential_store import default_credential_store
+
+    owner = _owner_principal(site)
+    await default_credential_store().put(
+        owner,
+        provider=SESSION_PROVIDER,
+        name=site.slug,
+        kind=SESSION_KIND,
+        payload=dict(payload),
+        visibility=owner.private_visibility,
+    )
+
+
+async def save_session(principal: Any, site: Site, storage_state: Mapping[str, Any]) -> Dict[str, Any]:
+    """Store a signed-in browser session under the site owner; settles a "sign in again" wait."""
+    if getattr(principal, "user_id", None) != site.owner_user_id:
+        raise SiteError("only the site's owner can sign in for it", 403)
+    if not (storage_state or {}).get("cookies"):
+        raise SiteError("the browser has no sign-in cookies yet; finish signing in first", 409)
+    now = datetime.now(timezone.utc).isoformat()
+    await _put_session(site, {"storage_state": json.dumps(storage_state), "saved_at": now, "checked_at": now})
+    await _settle_session_wait(site, principal)
+    return {"saved_at": now, "checked_at": now, "expired_at": None}
+
+
+async def note_session_checked(site: Site, *, expired: bool) -> None:
+    """Record that a run's saved session worked, or raise "sign in again" in Needs you."""
+    try:
+        payload = await load_session(site)
+        if payload is None:
+            return
+        now = datetime.now(timezone.utc).isoformat()
+        if expired:
+            payload["expired_at"] = now
+        else:
+            payload["checked_at"] = now
+            payload.pop("expired_at", None)
+        await _put_session(site, payload)
+        if expired:
+            await _raise_session_wait(site)
+    except Exception:  # noqa: BLE001 - the run's own result is what matters
+        logger.warning("site %s: recording the saved session's state failed", site.slug, exc_info=True)
+
+
+def _notifications() -> Any:
+    from hermes_cli.config import load_config_readonly
+    from hermes_cli.datastore import get_store
+    from hermes_cli.human_comms import NotificationStore
+
+    config = load_config_readonly() or {}
+    return NotificationStore(get_store("supabase-app", "prod", config=config), config=config)
+
+
+async def _raise_session_wait(site: Site) -> None:
+    store = _notifications()
+    await store.initialize()
+    await store.create(
+        kind="proactive_ask",
+        target_user_id=site.owner_user_id,
+        title=f"Site {site.name} needs you to sign in again",
+        body=(f"The saved sign-in for {site.base_url} stopped working, so its refresh stopped before "
+              "reading any data. Open the site and use Sign in with live browser."),
+        reversible=False,
+        dedupe_key=f"{SESSION_NEEDS_YOU}:{site.id}",
+        context={"site_id": site.id},
+    )
+
+
+async def _settle_session_wait(site: Site, principal: Any) -> None:
+    try:
+        store = _notifications()
+        await store.initialize()
+        pending = await store.get_by_dedupe_key(f"{SESSION_NEEDS_YOU}:{site.id}", principal)
+        if pending is not None and getattr(pending, "is_pending", False):
+            await store.answer(pending.id, principal, answer="signed in", via="web")
+    except Exception:  # noqa: BLE001
+        logger.debug("site %s: settling the sign-in wait failed", site.slug, exc_info=True)
+
+
+async def run_credential(site: Site) -> Optional[Dict[str, Any]]:
+    """What a refresh logs in with: the saved login plus the saved browser session."""
+    credential = await load_login(site)
+    session = await load_session(site)
+    if session and session.get("storage_state"):
+        credential = {**(credential or {}), "session_state": session["storage_state"]}
+    return credential
+
+
 # ---------------------------------------------------------------------------
 # Provisioning + designs
 # ---------------------------------------------------------------------------
@@ -2780,7 +2903,7 @@ async def start_refresh(
                 last_full=await _last_full_by_entity(lock_conn, site),
                 recipe=recipe,
             )
-            credential = await load_login(site)
+            credential = await run_credential(site)
             writer_conn = await db.restricted(site, write=True)
         except BaseException:
             await lock_conn.execute("SELECT pg_advisory_unlock($1, $2)", _LOCK_NS, _lock_key(site))
@@ -2826,6 +2949,7 @@ async def _drive(
 ) -> None:
     error: Optional[str] = None
     interrupted: Optional[BaseException] = None
+    session_expired = False
     full: List[str] = []
     next_cursors: Dict[str, Any] = {}
     try:
@@ -2866,6 +2990,7 @@ async def _drive(
                 {n: v for n, v in (data.get("cursors") or {}).items() if n in names}
             )
     except Exception as exc:  # noqa: BLE001 - recorded on the run
+        session_expired = type(exc).__name__ == "SessionExpired"
         password = str((credential or {}).get("password") or "")
         # BrowserNotInstalled already reads as a run error; others keep their class.
         error = str(exc) if type(exc).__name__ == "BrowserNotInstalled" else f"{type(exc).__name__}: {exc}"
@@ -2891,6 +3016,8 @@ async def _drive(
                 logger.exception("site %s: could not close run %s", site.slug, run.id)
         except BaseException as exc:
             interrupted = interrupted or exc
+    if (credential or {}).get("session_state") and (error is None or session_expired):
+        await note_session_checked(site, expired=session_expired)
     if interrupted is not None:
         raise interrupted
 
@@ -2949,9 +3076,9 @@ async def study_login(site: Site, principal: Any, recipe: Mapping[str, Any]) -> 
     """
     if not recipe.get("login"):
         return None, None
-    saved = await load_login(site)
+    saved = await run_credential(site)
     if saved is not None:
-        return saved, site.credential_ref
+        return saved, site.credential_ref or f"{SESSION_PROVIDER}/{site.slug}"
     from hermes_cli.credential_store import default_credential_store
 
     host = urlsplit(site.base_url).hostname or ""

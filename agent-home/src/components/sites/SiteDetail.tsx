@@ -7,7 +7,7 @@ import { useState } from "react";
 import { ActionButton } from "@/components/ui/ActionButton";
 import { InlineAlert } from "@/components/ui/InlineAlert";
 import { Pill } from "@/components/ui/Pill";
-import { secondaryButtonClass } from "@/components/ui/Sheet";
+import { primaryButtonClass, secondaryButtonClass } from "@/components/ui/Sheet";
 import { useRefresh } from "@/components/ui/useRefresh";
 import { useT } from "@/i18n";
 import type { DirectoryEntry } from "@/types";
@@ -15,6 +15,7 @@ import type { SiteDesign, SiteGrant, SiteRun, SiteSource, SiteTable } from "@/ty
 
 import { DataTab } from "./DataTab";
 import { DesignTab } from "./DesignTab";
+import { LiveSignIn } from "./LiveSignIn";
 import { RunsTab } from "./RunsTab";
 import { ScheduleTab } from "./ScheduleTab";
 import { SharingTab } from "./SharingTab";
@@ -23,6 +24,7 @@ import {
   SITE_STATUS_TONE,
   SITE_TABS,
   designEntities,
+  formatWhen,
   personName,
   pickDesigns,
   readJson,
@@ -66,6 +68,9 @@ export function SiteDetail({
   const tabs = SITE_TABS.filter((x) => x !== "sharing" || (canManage && grants !== null));
   const [tab, setTab] = useState<SiteTab>(tabs.includes(initialTab) ? initialTab : "design");
   const [error, setError] = useState<string | null>(null);
+  const [live, setLive] = useState(false);
+  const isOwner = site.owner_user_id === me;
+  const session = site.session ?? null;
   const people = Object.fromEntries(directory.map((p) => [p.user_id, p.display || p.user_id]));
   const { approved, proposed } = pickDesigns(designs);
 
@@ -100,10 +105,25 @@ export function SiteDetail({
         <span className="text-[var(--color-muted)]">
           · {t("detail.owner", { who: site.owner_user_id === me ? t("list.you") : personName(people, site.owner_user_id) })}
         </span>
-        <span className="text-[var(--color-muted)]">
-          · {site.login_saved ? t("detail.loginSaved") : site.login_url ? t("detail.loginMissing") : t("detail.publicOnly")}
-        </span>
+        {session?.expired_at ? (
+          <Pill tone="warning">● {t("detail.signInNeeded")}</Pill>
+        ) : session ? (
+          <Pill tone="success">● {t("detail.signedIn", { when: formatWhen(session.checked_at ?? session.saved_at) })}</Pill>
+        ) : (
+          <span className="text-[var(--color-muted)]">
+            · {site.login_saved ? t("detail.loginSaved") : site.login_url ? t("detail.loginMissing") : t("detail.publicOnly")}
+          </span>
+        )}
         <span className="text-[var(--color-muted)]">· {t(`access.${site.access ?? "read"}`)}</span>
+        {isOwner && site.login_url ? (
+          <button
+            type="button"
+            className={session && !session.expired_at ? `${secondaryButtonClass} ml-auto` : `${primaryButtonClass} ml-auto`}
+            onClick={() => setLive(true)}
+          >
+            {session ? t("detail.signInAgain") : t("detail.signInLive")}
+          </button>
+        ) : null}
         {canManage && (site.status === "active" || site.status === "paused") ? (
           <ActionButton
             className={`${secondaryButtonClass} ml-auto`}
@@ -114,6 +134,17 @@ export function SiteDetail({
         ) : null}
       </div>
       {error ? <InlineAlert tone="danger">{error}</InlineAlert> : null}
+      {live ? (
+        <LiveSignIn
+          siteId={site.id}
+          host={hostOf(site.login_url ?? site.base_url)}
+          onClose={() => setLive(false)}
+          onSaved={() => {
+            setLive(false);
+            refresh();
+          }}
+        />
+      ) : null}
       {proposed && tab !== "design" ? (
         <InlineAlert
           tone="warn"
@@ -187,4 +218,12 @@ export function SiteDetail({
       </div>
     </div>
   );
+}
+
+function hostOf(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
 }

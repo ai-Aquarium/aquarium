@@ -31,8 +31,11 @@ import type {
   SiteGrant,
   SiteHistory,
   SiteInput,
+  SiteLiveInput,
+  SiteLiveSignIn,
   SiteRefreshMode,
   SiteRun,
+  SiteSession,
   SiteSettings,
   SiteSource,
   SiteTable,
@@ -4323,6 +4326,39 @@ export class HermesApiClient {
 
   async deleteEvalQuestion(id: string, qid: string): Promise<{ deleted: boolean }> {
     return this.request(`/api/data/sources/${encodeURIComponent(id)}/eval-questions/${encodeURIComponent(qid)}`, { method: "DELETE" });
+  }
+
+  // Sign in with live browser (site owner only; Hermes checks).
+  async liveSignIn(id: string, action: "start" | "status" | "cancel"): Promise<SiteLiveSignIn | { closed: boolean }> {
+    const method = action === "start" ? "POST" : action === "cancel" ? "DELETE" : "GET";
+    return this.request(`/api/sites/${encodeURIComponent(id)}/live-sign-in`, { method });
+  }
+
+  async liveSignInInput(id: string, event: SiteLiveInput): Promise<{ ok: boolean }> {
+    return this.request(`/api/sites/${encodeURIComponent(id)}/live-sign-in/input`, { method: "POST", json: event });
+  }
+
+  async saveLiveSignIn(id: string): Promise<{ session: SiteSession }> {
+    return this.request(`/api/sites/${encodeURIComponent(id)}/live-sign-in/save`, { method: "POST", json: {} });
+  }
+
+  async liveSignInScreen(id: string): Promise<Response> {
+    const headers = new Headers();
+    if (this.hermesToken) {
+      headers.set("cookie", `hermes_session_at=${this.hermesToken}`);
+      headers.set("authorization", `Bearer ${this.hermesToken}`);
+    }
+    const path = `/api/sites/${encodeURIComponent(id)}/live-sign-in/screen`;
+    const res = await fetch(`${this.baseUrl}${this.scopedPath(path)}`, { headers, cache: "no-store" });
+    if (!res.ok || !res.body) {
+      const text = res.body ? await res.text().catch(() => "") : "";
+      throw new HermesApiError(
+        res.status,
+        upstreamDetail(text ? safeJson(text) : undefined, "The live browser screen isn't available."),
+        text,
+      );
+    }
+    return res;
   }
 
   async refreshSite(

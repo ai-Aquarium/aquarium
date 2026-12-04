@@ -126,6 +126,7 @@ def client(monkeypatch):
     monkeypatch.setattr(ss, "to_xlsx", lambda columns, rows, *, title: b"PK\x03\x04")
     monkeypatch.setattr(ss, "history", record("history", {"changes": []}))
     monkeypatch.setattr(ss, "create_site", record("create_site", SITE))
+    monkeypatch.setattr(ss, "session_info", record("session_info", None))
 
     app = FastAPI()
     app.include_router(api.router)
@@ -225,3 +226,49 @@ def test_patch_cannot_set_internal_status(client):
 def test_put_settings_is_admin_gated():
     route = next(r for r in api.router.routes if r.path == "/api/sites/settings" and "PUT" in r.methods)
     assert route.dependencies, "PUT /api/sites/settings must declare the ADMIN dependency"
+
+
+LIVE = f"/api/sites/{SITE_ID}/live-sign-in"
+
+
+@pytest.mark.parametrize("user, status", [("manager", 403), ("boss", 403), ("reader", 403), ("stranger", 404)])
+def test_only_the_site_owner_may_open_a_live_browser(client, user, status):
+    for method, path in (("POST", LIVE), ("GET", LIVE), ("GET", LIVE + "/screen"),
+                         ("POST", LIVE + "/input"), ("POST", LIVE + "/save"), ("DELETE", LIVE)):
+        res = client.request(method, path, json={} if method == "POST" else None, headers={"x-test-user": user})
+        assert res.status_code == status, (method, path)
+
+
+def test_live_browser_routes_need_an_open_browser(client):
+    owner = {"x-test-user": "alice"}
+    assert client.get(LIVE, headers=owner).json() == {"active": False}
+    assert client.get(LIVE + "/screen", headers=owner).status_code == 409
+    assert client.post(LIVE + "/input", json={"type": "key", "key": "Enter"}, headers=owner).status_code == 409
+    assert client.post(LIVE + "/save", json={}, headers=owner).status_code == 409
+    assert client.delete(LIVE, headers=owner).json() == {"closed": False}
+
+
+def test_live_browser_save_stores_the_session_and_closes(client, monkeypatch):
+    import hermes_cli.site_live_signin as live
+
+    class Browser:
+        closed = False
+
+        async def storage_state(self):
+            return {"cookies": [{"name": "sid", "value": "x"}], "origins": []}
+
+        def close(self):
+            Browser.closed = True
+
+    saved = {}
+
+    async def save_session(principal, site, state):
+        saved.update(user=principal.user_id, state=state)
+        return {"saved_at": "now", "checked_at": "now", "expired_at": None}
+
+    monkeypatch.setattr(ss, "save_session", save_session)
+    monkeypatch.setitem(live._LIVE, SITE_ID, Browser())
+    res = client.post(LIVE + "/save", json={}, headers={"x-test-user": "alice"})
+    assert res.status_code == 200 and res.json()["session"]["saved_at"] == "now"
+    assert saved["user"] == "alice" and saved["state"]["cookies"][0]["name"] == "sid"
+    assert Browser.closed and SITE_ID not in live._LIVE

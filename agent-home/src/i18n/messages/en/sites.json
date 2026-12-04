@@ -1,7 +1,9 @@
 {
   "title": "Sites",
   "subtitle": "Websites the agent studies and keeps as tables",
-  "common": { "cancel": "Cancel" },
+  "common": {
+    "cancel": "Cancel"
+  },
   "status": {
     "draft": "Draft",
     "studying": "Studying",
@@ -10,17 +12,44 @@
     "paused": "Paused",
     "error": "Error"
   },
-  "runStatus": { "running": "Running", "ok": "OK", "partial": "Partial", "error": "Failed" },
-  "designStatus": { "proposed": "Proposed", "approved": "Approved", "superseded": "Superseded", "rejected": "Rejected" },
-  "access": { "read": "Read", "admin": "Admin" },
-  "kind": { "fixed": "Fixed", "variable": "Variable" },
-  "mode": { "incremental": "Incremental", "full": "Full" },
-  "trigger": { "manual": "Manual", "schedule": "Schedule", "agent": "Agent" },
+  "runStatus": {
+    "running": "Running",
+    "ok": "OK",
+    "partial": "Partial",
+    "error": "Failed"
+  },
+  "designStatus": {
+    "proposed": "Proposed",
+    "approved": "Approved",
+    "superseded": "Superseded",
+    "rejected": "Rejected"
+  },
+  "access": {
+    "read": "Read",
+    "admin": "Admin"
+  },
+  "kind": {
+    "fixed": "Fixed",
+    "variable": "Variable"
+  },
+  "mode": {
+    "incremental": "Incremental",
+    "full": "Full"
+  },
+  "trigger": {
+    "manual": "Manual",
+    "schedule": "Schedule",
+    "agent": "Agent"
+  },
   "list": {
     "openInData": "Dictionary and questions: open in Data ›",
     "add": "Add site",
     "filterLabel": "Which sites",
-    "filter": { "all": "All", "mine": "Mine", "shared": "Shared with me" },
+    "filter": {
+      "all": "All",
+      "mine": "Mine",
+      "shared": "Shared with me"
+    },
     "owner": "Owner",
     "you": "You",
     "lastRun": "Last run",
@@ -68,9 +97,19 @@
     "resume": "Resume",
     "review": "Review",
     "proposalWaiting": "Design v{version} is waiting for approval.",
-    "tabsLabel": "Site sections"
+    "tabsLabel": "Site sections",
+    "signInNeeded": "Sign-in needed",
+    "signedIn": "Signed in · checked {when}",
+    "signInLive": "Sign in with live browser",
+    "signInAgain": "Sign in again"
   },
-  "tabs": { "design": "Design", "data": "Data", "runs": "Runs", "sharing": "Sharing", "schedule": "Schedule" },
+  "tabs": {
+    "design": "Design",
+    "data": "Data",
+    "runs": "Runs",
+    "sharing": "Sharing",
+    "schedule": "Schedule"
+  },
   "design": {
     "noneTitle": "No design yet",
     "noneBody": "The agent hasn't proposed tables for this site. Ask it in Chat to study the site.",
@@ -127,7 +166,13 @@
     "current": "current",
     "changes": "Changes",
     "noChanges": "No changes recorded.",
-    "op": { "insert": "Added", "update": "Changed", "remove": "Removed", "restore": "Restored", "version": "New version" }
+    "op": {
+      "insert": "Added",
+      "update": "Changed",
+      "remove": "Removed",
+      "restore": "Restored",
+      "version": "New version"
+    }
   },
   "runs": {
     "refreshNow": "Refresh now",
@@ -173,14 +218,28 @@
   "schedule": {
     "title": "Automatic refresh",
     "frequency": "Frequency",
-    "kind": { "off": "Off (manual only)", "hours": "Every few hours", "daily": "Daily", "weekly": "Weekly", "custom": "Custom (cron, UTC)" },
+    "kind": {
+      "off": "Off (manual only)",
+      "hours": "Every few hours",
+      "daily": "Daily",
+      "weekly": "Weekly",
+      "custom": "Custom (cron, UTC)"
+    },
     "every": "Every",
     "hours": "Hours",
     "hoursUnit": "hours",
     "day": "Day",
     "time": "Time",
     "cron": "Cron expression (UTC)",
-    "days": { "0": "Sunday", "1": "Monday", "2": "Tuesday", "3": "Wednesday", "4": "Thursday", "5": "Friday", "6": "Saturday" },
+    "days": {
+      "0": "Sunday",
+      "1": "Monday",
+      "2": "Tuesday",
+      "3": "Wednesday",
+      "4": "Thursday",
+      "5": "Friday",
+      "6": "Saturday"
+    },
     "defaultMode": "Default mode",
     "nextRun": "Next run {when} (cron {cron}, UTC).",
     "cronOnly": "Runs on cron {cron} (UTC).",
@@ -195,5 +254,20 @@
     "tableCol": "Table",
     "kindCol": "Type",
     "fullEveryCol": "Full re-read"
+  },
+  "live": {
+    "title": "Sign in to {host}",
+    "intro": "This is the server's own browser. Pass the security check and type any emailed code yourself. Aquarium keeps the signed-in session for this site's refreshes, saved under the site owner like the login — never your code.",
+    "starting": "Starting the server browser…",
+    "screenLabel": "Live server browser — click and type here",
+    "typeHint": "Click the page, then type. Enter, Tab and Backspace work too.",
+    "live": "Live — your clicks and typing go to this window",
+    "step1": "Security check",
+    "step2": "Email, password and code",
+    "step3": "Save session",
+    "saveHint": "Save once the site shows you signed in (e.g. the seller dashboard).",
+    "cancel": "Cancel",
+    "save": "Save session",
+    "saved": "Session saved. Refreshes now start signed in."
   }
 }

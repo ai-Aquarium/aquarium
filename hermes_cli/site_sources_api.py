@@ -143,6 +143,7 @@ async def get_site(site_id: str, request: Request):
         raise _fail(exc) from exc
     view = site.view(access)
     view["design_version"] = current[0] if current else None
+    view["session"] = await ss.session_info(site)
     return {"site": view}
 
 
@@ -259,6 +260,112 @@ async def refresh(site_id: str, request: Request):
     except ss.SiteError as exc:
         raise _fail(exc) from exc
     return {"run": run}
+
+
+# -- sign in with live browser ------------------------------------------------
+
+
+async def _owner_site(request: Request, site_id: str) -> Tuple[Any, Any]:
+    principal, site, _access = await _site_for(request, site_id, need="admin")
+    if principal.user_id != site.owner_user_id:
+        raise HTTPException(403, "Only the site's owner can sign in for it.")
+    return principal, site
+
+
+def _live_fail(exc: Exception) -> HTTPException:
+    return HTTPException(getattr(exc, "status", 400), str(exc))
+
+
+def _live(site_id: str):
+    from hermes_cli import site_live_signin as live
+
+    browser = live.get(site_id)
+    if browser is None:
+        raise HTTPException(409, "No live browser is open for this site.")
+    return browser
+
+
+@router.post("/{site_id}/live-sign-in")
+async def start_live_sign_in(site_id: str, request: Request):
+    """Open the server's browser on the site's login page (owner only)."""
+    from hermes_cli import site_live_signin as live
+
+    _principal, site = await _owner_site(request, site_id)
+    try:
+        current = await ss.approved_design(site)
+    except ss.SiteError:
+        current = None
+    recipe = current[2] if current else None
+    headless = ((_config().get("sites") or {}).get("live_sign_in") or {}).get("headless", True)
+    try:
+        browser = await live.start(site, recipe, headless=bool(headless))
+        return await browser.status()
+    except live.LiveSignInError as exc:
+        raise _live_fail(exc) from exc
+
+
+@router.get("/{site_id}/live-sign-in")
+async def live_sign_in_status(site_id: str, request: Request):
+    from hermes_cli import site_live_signin as live
+
+    await _owner_site(request, site_id)
+    browser = live.get(site_id)
+    if browser is None:
+        return {"active": False}
+    try:
+        return await browser.status()
+    except live.LiveSignInError as exc:
+        raise _live_fail(exc) from exc
+
+
+@router.get("/{site_id}/live-sign-in/screen")
+async def live_sign_in_screen(site_id: str, request: Request):
+    from hermes_cli import site_live_signin as live
+
+    await _owner_site(request, site_id)
+    try:
+        image = await _live(site_id).screen()
+    except live.LiveSignInError as exc:
+        raise _live_fail(exc) from exc
+    return Response(image, media_type="image/jpeg", headers={"cache-control": "private, no-store"})
+
+
+@router.post("/{site_id}/live-sign-in/input")
+async def live_sign_in_input(site_id: str, request: Request):
+    from hermes_cli import site_live_signin as live
+
+    await _owner_site(request, site_id)
+    body = await _body(request)
+    try:
+        await _live(site_id).send(body)
+    except live.LiveSignInError as exc:
+        raise _live_fail(exc) from exc
+    return {"ok": True}
+
+
+@router.post("/{site_id}/live-sign-in/save")
+async def save_live_sign_in(site_id: str, request: Request):
+    """Keep the browser's signed-in session for refreshes, then close it."""
+    from hermes_cli import site_live_signin as live
+
+    principal, site = await _owner_site(request, site_id)
+    try:
+        state = await _live(site_id).storage_state()
+        session = await ss.save_session(principal, site, state)
+    except live.LiveSignInError as exc:
+        raise _live_fail(exc) from exc
+    except ss.SiteError as exc:
+        raise _fail(exc) from exc
+    live.stop(site_id)
+    return {"session": session}
+
+
+@router.delete("/{site_id}/live-sign-in")
+async def cancel_live_sign_in(site_id: str, request: Request):
+    from hermes_cli import site_live_signin as live
+
+    await _owner_site(request, site_id)
+    return {"closed": live.stop(site_id)}
 
 
 @router.get("/{site_id}/runs")

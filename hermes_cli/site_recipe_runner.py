@@ -223,6 +223,10 @@ class LoginFailed(RuntimeError):
     """The site did not accept the saved login."""
 
 
+class SessionExpired(LoginFailed):
+    """The saved signed-in session no longer works: a person must sign in again."""
+
+
 class RecipeRunError(RuntimeError):
     """Raised after the last item when one or more entities failed."""
 
@@ -783,6 +787,17 @@ def _content_key(payload: Mapping[str, Any]) -> str:
 # --------------------------------------------------------------------------
 # credential + redaction
 # --------------------------------------------------------------------------
+
+
+def _session_state(credential: Any) -> Optional[Dict[str, Any]]:
+    """A saved browser session (``session_state``: Playwright storage state) in a dict credential."""
+    raw = credential.get("session_state") if isinstance(credential, Mapping) else None
+    if isinstance(raw, str) and raw.strip():
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            raise RecipeError("the saved sign-in session is not valid JSON") from None
+    return dict(raw) if isinstance(raw, Mapping) else None
 
 
 def _credential_parts(credential: Any) -> Tuple[Optional[str], Optional[str]]:
@@ -1568,7 +1583,8 @@ class PlaywrightDriver(Driver):
 
     def __init__(self, *, timeout_ms: int = DEFAULT_TIMEOUT_MS, guard: Optional[Callable[..., Optional[str]]] = None,
                  on_blocked: Optional[Callable[[str], None]] = None, headless: bool = True,
-                 call_max_bytes: Optional[int] = None):
+                 call_max_bytes: Optional[int] = None, storage_state: Optional[Mapping[str, Any]] = None,
+                 viewport: Optional[Tuple[int, int]] = None):
         sync_playwright, PlaywrightTimeout = _import_playwright()
 
         self._timeout_error = PlaywrightTimeout
@@ -1577,8 +1593,13 @@ class PlaywrightDriver(Driver):
         try:
             self._browser = self._launch(headless)
             self._guard = guard
+            extra: Dict[str, Any] = {}
+            if storage_state:
+                extra["storage_state"] = dict(storage_state)
+            if viewport:
+                extra["viewport"] = {"width": int(viewport[0]), "height": int(viewport[1])}
             self._context = self._browser.new_context(accept_downloads=False,
-                                                      user_agent=_browser_user_agent(self._browser.version))
+                                                      user_agent=_browser_user_agent(self._browser.version), **extra)
             self._context.set_default_timeout(timeout_ms)
             self._call_max_bytes = call_max_bytes
             if call_max_bytes:
@@ -1611,6 +1632,27 @@ class PlaywrightDriver(Driver):
         except Exception:
             self._pw.stop()
             raise
+
+    # -- a person driving the browser (Sites -> Sign in with live browser) --
+
+    def storage_state(self) -> Dict[str, Any]:
+        """Cookies + local storage of every site this browser signed in to."""
+        return self._context.storage_state()
+
+    def screen(self, quality: int = 70) -> bytes:
+        return self._page.screenshot(type="jpeg", quality=quality)
+
+    def pointer_click(self, x: float, y: float) -> None:
+        self._page.mouse.click(x, y)
+
+    def type_text(self, text: str) -> None:
+        self._page.keyboard.type(text)
+
+    def press_key(self, key: str) -> None:
+        self._page.keyboard.press(key)
+
+    def wheel(self, dy: float) -> None:
+        self._page.mouse.wheel(0, dy)
 
     def _resource_type(self, req: Any) -> str:
         """``subdocument`` for an iframe's page (a security check, an embedded
@@ -2010,8 +2052,10 @@ def _resolve_columns(columns: Mapping[str, Mapping[str, Any]], headers: Sequence
 
 class _Run:
     def __init__(self, recipe: Mapping[str, Any], driver: Driver, username: Optional[str], password: Optional[str],
-                 report: RunReport, *, today: Optional[dt.date] = None, sleep: Callable[[float], None] = time.sleep):
+                 report: RunReport, *, today: Optional[dt.date] = None, sleep: Callable[[float], None] = time.sleep,
+                 session: bool = False):
         self.recipe = recipe
+        self.session = session
         self.driver = driver
         self.username = username
         self.password = password
@@ -2053,6 +2097,9 @@ class _Run:
         spec = self.recipe.get("login")
         if not spec:
             return
+        if self.session:
+            self._resume_session(spec)
+            return
         if not self.password:
             raise LoginFailed("the credential has no password")
         d = self.driver
@@ -2073,6 +2120,25 @@ class _Run:
         failure = spec.get("failure_text")
         if failure and d.text_present(str(failure)):
             raise LoginFailed(f"the site answered {failure!r}")
+        if not self._signed_in(spec):
+            raise LoginFailed("the success check did not pass after submitting the login form")
+        self.logged_in = True
+
+    def _resume_session(self, spec: Mapping[str, Any]) -> None:
+        """Signed in from a saved browser session: open the site and check.
+
+        A signed-out browser is sent to the login form; a signed-in one stays
+        (the login page itself may show its form either way).
+        """
+        self.driver.goto(self.url("/"))
+        self.page_loaded()
+        if not self._signed_in(spec, resumed=True):
+            raise SessionExpired("the saved sign-in session has expired; sign in again with a live browser")
+        self.logged_in = True
+
+    def _signed_in(self, spec: Mapping[str, Any], *, resumed: bool = False) -> bool:
+        d = self.driver
+        pass_field = spec.get("password_field") or "input[type=password]"
         success = spec.get("success") or {}
         url = d.current_url()
         ok = True
@@ -2086,9 +2152,9 @@ class _Run:
             ok = ok and str(success["url_not_contains"]) not in url
         if not success:
             ok = not d.exists({"selector": pass_field})
-        if not ok:
-            raise LoginFailed("the success check did not pass after submitting the login form")
-        self.logged_in = True
+            if resumed:
+                ok = ok and not d.exists({"selector": spec.get("username_field") or "input[name=username]"})
+        return ok
 
     def login_form_showing(self) -> bool:
         spec = self.recipe.get("login")
@@ -2691,6 +2757,7 @@ def _session(recipe: Mapping[str, Any], credential: Any, *, report: RunReport, d
         if not is_safe_url(base_url):
             raise RecipeError(f"base_url {base_url} is a private/internal address (URL safety)")
     username, password = _credential_parts(credential)
+    session_state = _session_state(credential)
     own_driver = driver is None
     if driver is None:
         driver = PlaywrightDriver(
@@ -2698,8 +2765,9 @@ def _session(recipe: Mapping[str, Any], credential: Any, *, report: RunReport, d
             guard=_network_guard(base_url, allow_private, _login_hosts(recipe)),
             on_blocked=report.blocked_requests.append,
             call_max_bytes=call_max_bytes,
+            storage_state=session_state,
         )
-    run = _Run(recipe, driver, username, password, report, today=today)
+    run = _Run(recipe, driver, username, password, report, today=today, session=session_state is not None)
     try:
         try:
             run.login()
