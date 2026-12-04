@@ -73,8 +73,11 @@ export function DictionaryDetail({
   const linked = useRef(false);
   useEffect(() => {
     if (!canImprove || linked.current || typeof window === "undefined") return;
-    linked.current = true;
-    if (new URLSearchParams(window.location.search).get("improve") === "1") setImproving(true);
+    const timer = setTimeout(() => {
+      linked.current = true;
+      if (new URLSearchParams(window.location.search).get("improve") === "1") setImproving(true);
+    }, 0);
+    return () => clearTimeout(timer);
   }, [canImprove]);
   const wasRunning = useRef(false);
   useEffect(() => {

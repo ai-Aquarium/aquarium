@@ -277,6 +277,14 @@ SIGNED_IN = {
     "GET /api/data/sources/{source_id}/study-schemas",
     "PUT /api/data/sources/{source_id}/study-schemas",
     "PUT /api/data/sources/{source_id}/assignee",
+    # Improve dictionary: owner, profile admin or box owner, checked in the handler (403/404)
+    "GET /api/data/sources/{source_id}/improve",
+    "POST /api/data/sources/{source_id}/improve",
+    "DELETE /api/data/sources/{source_id}/improve",
+    "GET /api/data/sources/{source_id}/eval-questions",
+    "POST /api/data/sources/{source_id}/eval-questions",
+    "PUT /api/data/sources/{source_id}/eval-questions/{question_id}",
+    "DELETE /api/data/sources/{source_id}/eval-questions/{question_id}",
     # site_sources_api: the handler checks the caller's grant on the site (404 otherwise)
     "GET /api/sites/settings",
     "GET /api/sites",
