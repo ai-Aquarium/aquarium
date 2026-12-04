@@ -505,7 +505,19 @@ async def create_change_route(request: Request) -> dict[str, Any]:
 
             stopped_run: Optional[int] = None
             if apply == "now":
-                for open_row in projects_db.list_open_project_runs(conn, project.id):
+                # Stop only the run the person named (or the newest): other
+                # runs live beside it and keep working.
+                open_rows = projects_db.list_open_project_runs(conn, project.id)
+                try:
+                    named = int(body["run_no"]) if body.get("run_no") is not None else None
+                except (TypeError, ValueError):
+                    raise HTTPException(status_code=422, detail="run_no must be a number")
+                targets = (
+                    [r for r in open_rows if int(r["run_no"]) == named]
+                    if named is not None
+                    else open_rows[-1:]
+                )
+                for open_row in targets:
                     run = projects_db.get_project_run(
                         conn, project.id, open_row["run_no"]
                     )
