@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useCallback, useMemo, useState } from "react";
 
+import { useAction } from "@/lib/use-action";
 import { useT } from "@/i18n/client";
 
 import type {
@@ -168,29 +169,26 @@ export function AtlasClient({
     setViewVersion(null);
   }, [compare, versions, fetchVersion]);
 
-  const handleRestoreVersion = useCallback(
-    async (v: number) => {
-      const res = await fetch(
-        `/api/goals/${encodeURIComponent(payload.goal.id)}/atlas/versions/${v}/restore`,
-        {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: "{}",
-        },
+  const restoreVersion = useAction(async (v: number) => {
+    const res = await fetch(
+      `/api/goals/${encodeURIComponent(payload.goal.id)}/atlas/versions/${v}/restore`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "{}",
+      },
+    );
+    if (!res.ok) {
+      const body: { detail?: unknown } = await res.json().catch(() => ({}));
+      throw new Error(
+        typeof body?.detail === "string" ? body.detail : `HTTP ${res.status}`,
       );
-      if (!res.ok) {
-        const body: { detail?: unknown } = await res.json().catch(() => ({}));
-        throw new Error(
-          typeof body?.detail === "string" ? body.detail : `HTTP ${res.status}`,
-        );
-      }
-      // A new "current" exists — refetch the payload so the rail re-numbers.
-      setViewVersion(null);
-      setCompare(null);
-      router.refresh();
-    },
-    [payload.goal.id, router],
-  );
+    }
+    // A new "current" exists — refetch the payload so the rail re-numbers.
+    setViewVersion(null);
+    setCompare(null);
+    router.refresh();
+  });
 
   return (
     <div data-component="GoalAtlas" className="flex flex-col gap-4 pb-24 lg:pb-8">
@@ -265,7 +263,7 @@ export function AtlasClient({
             comparing={compare?.base ?? null}
             onView={handleViewVersion}
             onCompare={handleCompareVersion}
-            onRestore={handleRestoreVersion}
+            onRestore={restoreVersion.run}
             headerAction={
               <MaximizeButton
                 maximized={maximized === "rails"}
