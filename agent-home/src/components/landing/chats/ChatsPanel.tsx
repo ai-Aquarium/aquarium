@@ -142,7 +142,13 @@ export function ChatsPanel({
   onNavigate?: () => void;
   searchId?: string;
 }) {
-  const chats = useLandingChats({ profile, initialSessions, fetchImpl, userChatsOnly });
+  const chats = useLandingChats({
+    profile,
+    initialSessions,
+    fetchImpl,
+    userChatsOnly,
+    complete: categoryFilter,
+  });
   const { hiddenIds } = chats;
   const searchMessages = useMemo<MessageSearchFn | undefined>(
     () =>

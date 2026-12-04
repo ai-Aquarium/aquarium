@@ -69,11 +69,14 @@ export function useLandingChats({
   initialSessions,
   fetchImpl = fetch,
   userChatsOnly = false,
+  complete = false,
 }: {
   profile?: string;
   initialSessions?: LandingSession[];
   fetchImpl?: typeof fetch;
   userChatsOnly?: boolean;
+  /** Read every chat, not just the newest page (category filters count them all). */
+  complete?: boolean;
 }): LandingChats {
   const keep = useCallback(
     (list: LandingSession[]) => (userChatsOnly ? list.filter(isUserStartedChat) : list),
@@ -128,14 +131,14 @@ export function useLandingChats({
   const source = userChatsOnly ? USER_CHAT_SOURCE : undefined;
   const refresh = useCallback(
     (force = true) =>
-      chatsApi.sessions(profile, { force, source, owners: readViewing() }).then(apply),
-    [profile, source, apply],
+      chatsApi.sessions(profile, { force, source, complete, owners: readViewing() }).then(apply),
+    [profile, source, complete, apply],
   );
   useOnViewingChange(() => void refresh(true));
 
   useEffect(() => {
     let cancelled = false;
-    void chatsApi.sessions(profile, { source, owners: readViewing() }).then((next) => {
+    void chatsApi.sessions(profile, { source, complete, owners: readViewing() }).then((next) => {
       if (!cancelled) apply(next);
     });
     let retry: number | undefined;
@@ -154,7 +157,7 @@ export function useLandingChats({
       cancelled = true;
       window.clearTimeout(retry);
     };
-  }, [profile, source, apply]);
+  }, [profile, source, complete, apply]);
 
   useEffect(
     () =>

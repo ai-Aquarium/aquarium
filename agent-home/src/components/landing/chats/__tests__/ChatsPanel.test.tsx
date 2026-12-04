@@ -107,6 +107,24 @@ describe("ChatsSidebar", () => {
     await waitFor(() => expect(screen.getByText("Email triage batch")).toBeTruthy());
   });
 
+  it("reads every chat when the category filter is on, so older chats are not dropped", async () => {
+    const f = install({
+      "GET /api/chat/sessions": () => json({ sessions }),
+      "GET /api/chat/pin-suggestions": () => json({ items: [], generated_at: 1 }),
+    });
+    const view = render(<ChatsSidebar profiles={profiles} categoryFilter />);
+    await screen.findByRole("region", { name: "Recent chats" });
+    const lists = () =>
+      f.mock.calls.map(([u]) => String(u)).filter((u) => u.startsWith("/api/chat/sessions?"));
+    expect(lists().length).toBeGreaterThan(0);
+    for (const u of lists()) expect(u).toContain("limit=all&exclude_sources=project_chat");
+    view.unmount();
+    f.mockClear();
+    render(<ChatsSidebar profiles={profiles} />);
+    await screen.findByRole("region", { name: "Recent chats" });
+    for (const u of lists()) expect(u).toContain("limit=100");
+  });
+
   it("filters with checkboxes and remembers the ticks for next time", async () => {
     const triage = { ...sessions[2], id: "s-triage", source: "triage", title: "Email triage batch", last_active: NOW / 1000, pinned_at: null };
     install({

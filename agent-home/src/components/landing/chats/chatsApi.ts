@@ -46,11 +46,15 @@ function profileBody(profile: string | undefined): { profile?: string } {
 export const chatsApi = {
   async sessions(
     profile: string | undefined,
-    opts: { force?: boolean; source?: string; owners?: string[] } = {},
+    opts: { force?: boolean; source?: string; owners?: string[]; complete?: boolean } = {},
   ): Promise<LandingSession[] | null> {
     const source = opts.source ? `&source=${encodeURIComponent(opts.source)}` : "";
+    // A category filter counts every chat, so it needs every page, cron included.
+    const scope = opts.complete
+      ? "limit=all&exclude_sources=project_chat"
+      : `limit=${SIDEBAR_SESSION_LIMIT}`;
     const url = withProfileQuery(
-      withOwners(`/api/chat/sessions?limit=${SIDEBAR_SESSION_LIMIT}${source}`, opts.owners ?? []),
+      withOwners(`/api/chat/sessions?${scope}${source}`, opts.owners ?? []),
       profile,
     );
     const body = await fetchSessionList(url, opts);
