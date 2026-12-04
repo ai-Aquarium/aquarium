@@ -851,7 +851,6 @@ export function LeadChatHost({
                     ) : (
                       <button data-appmcp-hint="Loads older Lead chat messages"
                         type="button"
-                        data-appmcp-hint="Load earlier messages in lead chat"
                         onClick={() => void loadOlder()}
                         className="rounded-full px-3 py-1 text-xs text-[var(--color-muted)] hover:bg-[var(--color-surface-2)] hover:text-[var(--color-fg)]"
                       >
@@ -935,7 +934,6 @@ export function LeadChatHost({
       <button data-appmcp-hint="Opens or closes Lead chat"
         ref={fabRef}
         type="button"
-        data-appmcp-hint="Open or close lead chat"
         onClick={() => setOpen((cur) => !cur)}
         aria-expanded={open}
         aria-label={open ? "Close lead chat" : "Open lead chat"}
