@@ -37,6 +37,10 @@ export function nextHref(s: DataSource): string {
   return `/data/${s.id}`;
 }
 
+export function improveHref(id: string): string {
+  return `/data/${encodeURIComponent(id)}?tab=dictionary&improve=1`;
+}
+
 export function askHref(id: string): string {
   return `/chat?new=1&source=${encodeURIComponent(id)}`;
 }
@@ -139,7 +143,7 @@ export function DataList({ sources, people, me = "" }: { sources: DataSource[]; 
         <span>{t("list.col.connection")}</span>
         <span>{t("list.col.dictionary")}</span>
         <span>{t("list.col.who")}</span>
-        <span className="w-40" />
+        <span className="w-60" />
       </div>
       {shown.length === 0 ? (
         <p className="rounded-2xl border border-dashed border-[var(--color-border)] p-6 text-center text-sm text-[var(--color-muted)]">{t("list.noneInFilter")}</p>
@@ -184,6 +188,21 @@ export function DataList({ sources, people, me = "" }: { sources: DataSource[]; 
                   <Link href={askHref(s.id)} className={`${secondaryButtonClass} inline-flex min-h-9 items-center`} aria-label={t("list.askAbout", { name: s.name })}>
                     {t("list.ask")}
                   </Link>
+                  {s.can_improve ? (
+                    <Link
+                      href={improveHref(s.id)}
+                      data-action="improve"
+                      title={s.improving ? t("improve.runningAbout", { name: s.name }) : t("improve.hint")}
+                      aria-label={s.improving ? t("improve.runningAbout", { name: s.name }) : t("improve.listAbout", { name: s.name })}
+                      className={`${secondaryButtonClass} inline-flex min-h-9 items-center`}
+                    >
+                      {s.improving ? t("improve.running") : t("improve.listButton")}
+                    </Link>
+                  ) : (
+                    <button type="button" data-action="improve" disabled title={t("improve.notAllowed")} aria-label={`${t("improve.listAbout", { name: s.name })}: ${t("improve.notAllowed")}`} className={`${secondaryButtonClass} min-h-9 cursor-not-allowed opacity-50`}>
+                      {t("improve.listButton")}
+                    </button>
+                  )}
                   <Link href={nextHref(s)} className="inline-flex min-h-9 items-center gap-1 text-sm text-[var(--color-accent)]">
                     {t(`list.next.${nextStep(s)}`, { n: s.draft_changes ?? 0 })}
                     <ChevronRightIcon size={16} />

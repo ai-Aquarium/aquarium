@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { ActionButton } from "@/components/ui/ActionButton";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
@@ -15,6 +15,7 @@ import type { DirectoryEntry } from "@/types";
 import type { DataSourceDoc, DictionaryEntry, DictionaryVersion } from "@/types/data";
 
 import { BuildSheet } from "./BuildSheet";
+import { ImproveRunCard, ImproveSheet, TestQuestionsSheet, useImprove } from "./Improve";
 import { ShareSheet } from "./ShareSheet";
 import { accessOwnerOf, allows, columnsToText, dataPath, entryOf, searchEntries, textToColumns } from "./format";
 
@@ -64,6 +65,29 @@ export function DictionaryDetail({
   const [error, setError] = useState<string | null>(null);
   const canPropose = allows(source.access, "propose");
   const canManage = allows(source.access, "manage");
+  const canImprove = !!source.can_improve;
+  const improve = useImprove(source.id, canImprove && showDictionary);
+  const run = improve.state?.run ?? null;
+  const [improving, setImproving] = useState(false);
+  const [askingQuestions, setAskingQuestions] = useState(false);
+  const linked = useRef(false);
+  useEffect(() => {
+    if (!canImprove || linked.current || typeof window === "undefined") return;
+    linked.current = true;
+    if (new URLSearchParams(window.location.search).get("improve") === "1") setImproving(true);
+  }, [canImprove]);
+  const wasRunning = useRef(false);
+  useEffect(() => {
+    const now = run?.status === "running";
+    if (wasRunning.current && !now) router.refresh();
+    wasRunning.current = now;
+  }, [run?.status, router]);
+  function closeImprove() {
+    setImproving(false);
+    if (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("improve") === "1") {
+      router.replace(`/data/${source.id}?tab=dictionary`);
+    }
+  }
   const drift = source.schema_drift ?? [];
   const staleTables = new Set(drift.map((d) => d.table));
   const tables = (q.trim() ? searchEntries(approved?.entries, q) : allTables).filter((n) => only === "all" || staleTables.has(n));
@@ -115,6 +139,18 @@ export function DictionaryDetail({
             {canManage ? t("detail.reviewDraft", { n: draft.changed_tables?.length ?? 0 }) : t("detail.seeDraft", { n: draft.changed_tables?.length ?? 0 })}
           </Link>
         ) : null}
+        {canImprove || canPropose ? (
+          <button
+            type="button"
+            data-action="improve"
+            disabled={!canImprove || run?.status === "running"}
+            title={!canImprove ? t("improve.notAllowed") : run?.status === "running" ? t("improve.card.leave") : t("improve.hint")}
+            className={`${secondaryButtonClass} min-h-9`}
+            onClick={() => setImproving(true)}
+          >
+            {run?.status === "running" ? t("improve.running") : t("improve.label")}
+          </button>
+        ) : null}
         {canPropose ? (
           <button type="button" title={t("build.hint")} className={`${secondaryButtonClass} min-h-9`} onClick={() => setBuilding(true)}>
             {t("build.label")}
@@ -126,6 +162,9 @@ export function DictionaryDetail({
           </button>
         ) : null}
       </div>
+
+      {improve.error ? <InlineAlert tone="danger">{improve.error}</InlineAlert> : null}
+      {run ? <ImproveRunCard source={source} run={run} people={people} onStopped={() => void improve.reload()} /> : null}
 
       {allTables.length ? (
         <div className="flex flex-col gap-2">
@@ -274,6 +313,20 @@ export function DictionaryDetail({
         {canManage && draft ? <p className="text-xs text-[var(--color-muted)]">{t("history.restoreBlocked")}</p> : null}
       </section>
       ) : null}
+      {improving && !askingQuestions ? (
+        <ImproveSheet
+          source={source}
+          state={improve.state}
+          schemas={[...new Set(allTables.filter((n) => n.includes(".")).map((n) => n.slice(0, n.indexOf("."))))].sort()}
+          onClose={closeImprove}
+          onTestQuestions={() => setAskingQuestions(true)}
+          onStarted={(next) => {
+            improve.setState(next);
+            closeImprove();
+          }}
+        />
+      ) : null}
+      {askingQuestions ? <TestQuestionsSheet source={source} onClose={() => setAskingQuestions(false)} onChanged={() => void improve.reload()} /> : null}
       {building ? <BuildSheet source={source} tables={[...allTables, ...drift.map((d) => d.table)]} onClose={() => setBuilding(false)} /> : null}
 
       {editing ? (
