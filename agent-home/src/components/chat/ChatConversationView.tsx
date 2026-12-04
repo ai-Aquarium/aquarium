@@ -17,6 +17,7 @@ import { MessageBubble } from "@/components/chat/MessageBubble";
 import { StatusIndicator } from "@/components/chat/StatusIndicator";
 import { RefBadge } from "@/components/refs/RefBadge";
 import type { ChatMessage } from "@/types";
+import { PromptNavigator } from "@/components/chat/PromptNavigator";
 import { chatTranscriptText, copyText } from "@/lib/chat/copy-chat";
 import {
   assistantIsEmpty,
@@ -178,6 +179,7 @@ export function ChatConversationView({
         ref={threadRef}
         className="min-h-0 flex-1 space-y-3 overflow-y-auto rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-3"
       >
+        <PromptNavigator scrollRef={threadRef} older={older} />
         {older?.hasMore && messages.length > 0 && !loadingThread ? (
           <div data-component="LoadEarlier" className="flex flex-col items-center gap-1">
             <div ref={sentinelRef} aria-hidden="true" className="h-px w-full" />

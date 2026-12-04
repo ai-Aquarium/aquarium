@@ -10,6 +10,7 @@ import {
 } from "react";
 
 import { MessageBubble } from "@/components/chat/MessageBubble";
+import { PromptNavigator } from "@/components/chat/PromptNavigator";
 import { ReplyReader } from "@/components/chat/ReplyReader";
 import { ActivityLine } from "@/components/chat/thread/ActivityLine";
 import { ApprovalCard } from "@/components/chat/thread/ApprovalCard";
@@ -245,6 +246,7 @@ export function ChatThread({
       tabIndex={0}
       className={`min-h-0 flex-1 overflow-y-auto focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] ${className}`}
     >
+      <PromptNavigator scrollRef={scrollRef} older={{ hasMore, loading: loadingOlder, onLoad: loadOlder }} />
       <div
         ref={contentRef}
         className={

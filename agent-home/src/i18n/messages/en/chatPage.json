@@ -32,5 +32,18 @@
     "untitled": "Chat",
     "highlighting": "Highlighting “{term}”",
     "clearHighlight": "Clear highlight"
+  },
+  "promptNav": {
+    "label": "Your prompts",
+    "position": "{current} / {total}",
+    "more": "{count}+",
+    "open": "Show your prompts",
+    "prev": "Previous prompt",
+    "next": "Next prompt",
+    "list": "Jump to a prompt",
+    "search": "Search your prompts",
+    "empty": "No prompts match",
+    "loadEarlier": "Load earlier prompts…",
+    "loading": "Loading…"
   }
 }
