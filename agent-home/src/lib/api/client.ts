@@ -4732,6 +4732,8 @@ export class HermesApiClient {
       text: string;
       kinds: import("@/types").ProjectChangeKind[];
       apply: import("@/types").ProjectChangeApply;
+      /** ``apply: "now"`` stops only this run. */
+      run_no?: number;
     },
     idempotencyKey?: string,
   ): Promise<import("@/types").ProjectChangeResult> {

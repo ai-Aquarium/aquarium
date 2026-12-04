@@ -34,8 +34,10 @@ export async function POST(
   const kinds = Array.isArray(body.kinds)
     ? (body.kinds.map(String) as ProjectChangeKind[])
     : [];
+  const runNo = Number(body.run_no);
+  const target = apply === "now" && Number.isInteger(runNo) && runNo > 0 ? { run_no: runNo } : {};
   const key = req.headers.get("idempotency-key") ?? undefined;
   return withPrincipal((client) =>
-    client.createProjectChange(slug, { text, kinds, apply }, key),
+    client.createProjectChange(slug, { text, kinds, apply, ...target }, key),
   );
 }
