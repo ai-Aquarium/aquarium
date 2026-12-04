@@ -817,6 +817,13 @@ export function LeadChatHost({
               </button>
             </div>
           </div>
+          <div className="flex justify-end px-3 pt-2 empty:hidden">
+            <PromptNavigator
+              scrollRef={scrollRef}
+              older={{ hasMore: hasOlder, loading: loadingOlder, onLoad: () => void loadOlder() }}
+              inline
+            />
+          </div>
           <div
             ref={scrollRef}
             className="leadchat-scroll space-y-3"
@@ -824,10 +831,6 @@ export function LeadChatHost({
               effectiveRect ? { maxHeight: "none", flex: 1, minHeight: 0 } : undefined
             }
           >
-            <PromptNavigator
-              scrollRef={scrollRef}
-              older={{ hasMore: hasOlder, loading: loadingOlder, onLoad: () => void loadOlder() }}
-            />
             {loading ? (
               <p className="text-xs text-[var(--color-muted)]">Loading the conversation…</p>
             ) : messages.length === 0 && !streamText ? (

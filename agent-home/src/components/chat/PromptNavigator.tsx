@@ -1,11 +1,12 @@
 "use client";
 
 /**
- * "Your prompts": a pill pinned to the top right of a chat transcript that
- * steps (▲ ▼) through the prompts the reader sent and opens a searchable list
- * of them, newest first. It reads the transcript's own user bubbles, so every
- * chat window gets it by rendering it as the first child of its scroll
- * container; older prompts come in through that window's own paging.
+ * "Your prompts": a pill that steps (▲ ▼) through the prompts the reader sent
+ * and opens a searchable list of them, newest first. It reads the user bubbles
+ * inside `scrollRef`; older prompts come in through that window's own paging.
+ * `inline` renders it in a header row above the transcript, clear of each
+ * reply's pinned Maximize/Copy buttons; otherwise it is pinned to the top right
+ * as the first child of the scroll container.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 
@@ -17,8 +18,10 @@ const PROMPT_SELECTOR =
   '[data-component="MessageBubble"][data-role="user"]:not([data-from-other="true"])';
 /** A jumped-to prompt stays outlined this long. */
 const FOCUS_MS = 1600;
-/** Room left above a prompt scrolled to the top, under the pill. */
+/** Room left above a prompt scrolled to the top, under the pinned pill. */
 const JUMP_GAP_PX = 48;
+/** The same room when the pill sits above the transcript. */
+const INLINE_JUMP_GAP_PX = 12;
 /** Within this distance of the view's top, a prompt counts as "at the top". */
 const EDGE_PX = 4;
 
@@ -56,10 +59,13 @@ function sameElements(a: Prompt[], b: Prompt[]): boolean {
 export function PromptNavigator({
   scrollRef,
   older,
+  inline = false,
 }: {
   scrollRef: RefObject<HTMLElement | null>;
   older?: PromptNavigatorOlder;
+  inline?: boolean;
 }) {
+  const gap = inline ? INLINE_JUMP_GAP_PX : JUMP_GAP_PX;
   const t = useT("chatPage");
   const [prompts, setPrompts] = useState<Prompt[]>([]);
   const [current, setCurrent] = useState(-1);
@@ -112,7 +118,7 @@ export function PromptNavigator({
         typeof window !== "undefined" &&
         window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
       root.scrollTo({
-        top: Math.max(0, root.scrollTop + topOf(el, root) - JUMP_GAP_PX),
+        top: Math.max(0, root.scrollTop + topOf(el, root) - gap),
         behavior: reduce ? "auto" : "smooth",
       });
       const bubble = el.querySelector<HTMLElement>("[data-bubble]") ?? el;
@@ -123,7 +129,7 @@ export function PromptNavigator({
         bubble.style.outlineOffset = "";
       }, FOCUS_MS);
     },
-    [scrollRef],
+    [scrollRef, gap],
   );
 
   // An older page landed after ▲ at the first prompt: go to the one above it.
@@ -146,7 +152,7 @@ export function PromptNavigator({
       return;
     }
     if (dir === -1) {
-      const above = prompts.filter((p) => topOf(p.el, root) < JUMP_GAP_PX - EDGE_PX);
+      const above = prompts.filter((p) => topOf(p.el, root) < gap - EDGE_PX);
       const target = above[above.length - 1];
       if (target) return jump(target.el);
       if (older?.hasMore && !older.loading) {
@@ -155,7 +161,7 @@ export function PromptNavigator({
       }
       return;
     }
-    const below = prompts.find((p) => topOf(p.el, root) > JUMP_GAP_PX + EDGE_PX);
+    const below = prompts.find((p) => topOf(p.el, root) > gap + EDGE_PX);
     if (below) jump(below.el);
   };
 
@@ -192,7 +198,11 @@ export function PromptNavigator({
     "flex h-6 w-6 items-center justify-center rounded-full bg-[var(--color-surface-2)] text-[var(--color-accent)] hover:brightness-95 disabled:opacity-40";
 
   return (
-    <div data-component="PromptNavigator" className="pointer-events-none sticky top-0 z-20 flex h-0 justify-end">
+    <div
+      data-component="PromptNavigator"
+      data-placement={inline ? "inline" : "pinned"}
+      className={inline ? "relative z-20 flex justify-end" : "pointer-events-none sticky top-0 z-20 flex h-0 justify-end"}
+    >
       <div ref={boxRef} className="pointer-events-auto relative">
         <div className="flex items-center gap-1 rounded-full border border-[var(--color-border)] bg-[var(--color-surface)] py-0.5 pl-2.5 pr-0.5 text-xs shadow-sm">
           <button
