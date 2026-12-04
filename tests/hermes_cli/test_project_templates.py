@@ -232,7 +232,7 @@ def test_sharing_controls_who_can_use_it(env):
                       json={"profiles": ["nobody"]}).status_code == 422
 
     state["actor"] = MEMBER_P
-    assert [i["slug"] for i in client.get(TPL, params={"profile": "scout"}).json()["items"]] == [t["slug"]]
+    assert [i["slug"] for i in client.get(TPL, params={"agent": "scout"}).json()["items"]] == [t["slug"]]
     # Their agent hosts it; the template's own agent is not theirs to use.
     assert client.post(f"{TPL}/{t['slug']}/use",
                        json={"values": {"auction date": "1"}}).status_code == 403

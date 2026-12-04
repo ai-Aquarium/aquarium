@@ -94,10 +94,11 @@ def _can_manage(principal) -> bool:
 
 @router.get("")
 async def list_templates_route(request: Request) -> dict[str, Any]:
-    """Templates the caller may use; ``?profile=`` narrows to one agent,
+    """Templates the caller may use; ``?agent=`` narrows to one agent profile
+    (not ``?profile=``, which a profile-bound client adds to every call),
     ``?archived=true`` adds archived ones (managers only)."""
     principal = await projects_api._principal_read(request)  # noqa: SLF001
-    profile = (request.query_params.get("profile") or "").strip() or None
+    profile = (request.query_params.get("agent") or "").strip() or None
     if profile:
         from hermes_cli.profiles import normalize_profile_name
 

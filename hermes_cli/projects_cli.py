@@ -521,7 +521,7 @@ def _cmd_template(api: _Api, args) -> int:
     if action == "list":
         params = {}
         if args.profile:
-            params["profile"] = args.profile
+            params["agent"] = args.profile
         if args.archived:
             params["archived"] = "true"
         resp = api.templates_request("GET", params=params)
