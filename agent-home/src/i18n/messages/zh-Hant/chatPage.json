@@ -3,6 +3,16 @@
   "newChat": "新對話",
   "categories": "對話分類",
   "categoryEmpty": "此分類暫時沒有對話。",
+  "categoryNone": "請在上方至少勾選一個分類以查看對話。",
+  "categoriesSaved": "你的勾選會記在這部裝置上。",
+  "categoryHint": {
+    "all": "勾選以顯示所有分類；取消勾選以全部清除",
+    "kanban": "代理處理看板卡片的對話",
+    "daily": "今天開始、且不屬於看板、排程或分流的對話。明天會移到「其他」。",
+    "scheduled": "由排程工作開始的對話",
+    "triage": "代理為你處理的電郵、WhatsApp 及 Telegram 分流批次",
+    "others": "今天之前開始的對話"
+  },
   "category": {
     "all": "全部",
     "kanban": "看板",
