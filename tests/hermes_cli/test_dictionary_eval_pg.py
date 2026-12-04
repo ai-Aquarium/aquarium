@@ -193,3 +193,17 @@ def test_button_joins_land_in_the_draft_not_approved(env):
     joins = after["draft"]["entries"]["tables"]["tasks"]["joins"]
     assert joins[-1]["on"] == "tasks.project_id = projects.id"
     assert run(dj.propose_suggested(source, [], by=ALICE.user_id)) is None
+
+
+def test_button_joins_leave_a_pending_removal_alone(env):
+    import hermes_cli.dictionary_joins as dj
+
+    profile, _site = env
+    source = app_source(profile)
+    gone = "orders"
+    run(dd.auto_approve(source, tables={gone: ORDERS}, origin="chat", note="seed", by=ALICE.user_id))
+    run(dd.propose(source, remove=[gone], origin="chat", note="drop", by=ALICE.user_id))
+    high = {"from_table": gone, "from_col": "x_id", "to_table": "other", "to_col": "id",
+            "containment": 1.0, "confidence": "high"}
+    assert run(dj.propose_suggested(source, [high], by=ALICE.user_id)) is None
+    assert gone not in run(dd.dictionary(source, draft=True))["draft"]["entries"]["tables"]

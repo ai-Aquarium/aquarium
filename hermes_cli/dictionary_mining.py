@@ -386,13 +386,14 @@ async def mine_queries(
     found = await dd.dictionary(source, draft=True, db=db)
     base = (found.get("draft") or found.get("approved") or {}).get("entries") or {}
     existing = base.get("tables") or {}
+    removed = dd.removed_in_draft(found)
     mined = mined_tables(
         clusters, existing, limit=limit, min_count=min_count, labels=labels
     )
     tables = {
         t: merge_mined(existing.get(t) or {}, m)
         for t, m in mined.items()
-        if m["metrics"] or m["examples"]
+        if t not in removed and any(_fits(k, i) for k in ("metrics", "examples") for i in m[k])
     }
     out: Dict[str, Any] = {
         "queries": len(rows),

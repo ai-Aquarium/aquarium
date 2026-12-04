@@ -318,9 +318,12 @@ async def _join_entries(
     found = await dd.dictionary(source, draft=draft, db=db)
     base = (found.get("draft") if draft else None) or found.get("approved") or {}
     tables = (base.get("entries") or {}).get("tables") or {}
+    removed = dd.removed_in_draft(found) if draft else set()
     out: Dict[str, Any] = {}
     for s in suggestions:
         name = str(s["from_table"])
+        if name in removed:
+            continue
         out[name] = _merge_join(out.get(name) or tables.get(name) or {}, s)
     return out
 
@@ -346,10 +349,11 @@ async def emit_suggested(
             by="auto:suggest_joins",
             db=db,
         )
-    if low:
+    drafted = await _join_entries(source, low, draft=True, db=db) if low else {}
+    if drafted:
         out["proposed"] = await dd.propose(
             source,
-            tables=await _join_entries(source, low, draft=True, db=db),
+            tables=drafted,
             origin="study",
             note="suggest_joins candidates for owner review",
             by=by,
@@ -367,11 +371,12 @@ async def propose_suggested(
     db: Any = None,
 ) -> Optional[Dict[str, Any]]:
     """Land every suggestion, ``high`` included, in the open draft for review."""
-    if not suggested:
+    tables = await _join_entries(source, suggested, draft=True, db=db) if suggested else {}
+    if not tables:
         return None
     return await dd.propose(
         source,
-        tables=await _join_entries(source, suggested, draft=True, db=db),
+        tables=tables,
         origin="study",
         note=note,
         by=by,

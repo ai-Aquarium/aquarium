@@ -374,3 +374,13 @@ def test_mine_unknown_source(monkeypatch, capsys):
     monkeypatch.setattr(dm, "mine_sources", sources)
     assert args.func(args) == 1
     assert "No data sources match 'nowhere'" in capsys.readouterr().err
+
+
+def test_merge_mined_skips_items_over_the_field_caps():
+    long_sql = "SELECT " + "x, " * 2000 + "1"
+    out = dm.merge_mined({}, {"metrics": [], "examples": [
+        {"question": "big", "sql": long_sql, "count": 3},
+        {"question": "small", "sql": "SELECT 1", "count": 2},
+    ]})
+    assert [e["question"] for e in out["examples"]] == ["small"]
+    dd.validate_entry("t", out)
