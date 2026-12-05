@@ -162,6 +162,8 @@ _PRUNED_TOOL_PLACEHOLDER = "[Old tool output cleared to save context space]"
 
 # Chars per token rough estimate
 _CHARS_PER_TOKEN = 4
+# Reasoning at or under this size is left on pruned turns (pads, short notes).
+_REASONING_KEEP_CHARS = 200
 # Flat token cost per attached image part.  Real cost varies by provider and
 # dimensions (Anthropic ≈ width×height/750, GPT-4o up to ~1700 for
 # high-detail 2048×2048, Gemini 258/tile), but 1600 is a realistic ceiling
@@ -275,7 +277,24 @@ def _estimate_msg_budget_tokens(msg: dict) -> int:
     for tc in msg.get("tool_calls") or []:
         if isinstance(tc, dict):
             tokens += len(str(tc)) // _CHARS_PER_TOKEN
+    tokens += _reasoning_chars(msg) // _CHARS_PER_TOKEN
     return tokens
+
+
+_REASONING_KEYS = ("reasoning_content", "reasoning")
+
+
+def _reasoning_chars(msg: dict) -> int:
+    """Chars of an assistant turn's chain of thought, counted once.
+
+    Thinking-mode providers (DeepSeek, Kimi, MiMo) are sent
+    ``reasoning_content`` back on every replayed assistant turn; ``reasoning``
+    is the same text under the internal key, so the two are not added up.
+    """
+    return max(
+        (len(v) for k in _REASONING_KEYS if isinstance(v := msg.get(k), str)),
+        default=0,
+    )
 
 
 def _content_text_for_contains(content: Any) -> str:
@@ -1438,6 +1457,19 @@ class ContextCompressor(ContextEngine):
                 new_tcs.append(tc)
             if modified:
                 result[i] = {**msg, "tool_calls": new_tcs}
+
+        # Pass 4: Drop the chain of thought of assistant turns outside the
+        # protected tail. Thinking-mode providers get it replayed on every
+        # request, and over a long tool loop it outweighs the visible
+        # messages; without this a tail kept for its recent-user anchor can
+        # stay above the threshold after every pass. Replay pads an absent
+        # field for providers that require one.
+        for i in range(prune_boundary):
+            msg = result[i]
+            if msg.get("role") != "assistant" or _reasoning_chars(msg) <= _REASONING_KEEP_CHARS:
+                continue
+            result[i] = {k: v for k, v in msg.items() if k not in _REASONING_KEYS}
+            pruned += 1
 
         return result, pruned
 
