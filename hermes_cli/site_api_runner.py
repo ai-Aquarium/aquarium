@@ -149,6 +149,11 @@ def api_recipe_problems(recipe: Mapping[str, Any]) -> List[str]:
                 problems.append(f"{at}.request.for_each: needs 'entity' and 'column'")
             elif each["entity"] not in order or order.index(each["entity"]) >= order.index(name):
                 problems.append(f"{at}.request.for_each: entity {each['entity']!r} must come earlier in the recipe")
+            elif each.get("where") is not None and not (
+                isinstance(each["where"], dict) and isinstance(each["where"].get("column"), str)
+                and isinstance(each["where"].get("gt"), (int, float)) and not isinstance(each["where"]["gt"], bool)
+            ):
+                problems.append(f"{at}.request.for_each.where: needs 'column' and a number 'gt'")
         for opt in ("records", "next", "explode"):
             if opt in ent and not isinstance(ent[opt], str):
                 problems.append(f"{at}: '{opt}' must be a dotted path")
@@ -317,14 +322,20 @@ class _ApiRun:
         keep = [c for e in self.recipe["entities"].values()
                 for c in [((e.get("request") or {}).get("for_each") or {})]
                 if c.get("entity") == name]
-        collect = {c["column"] for c in keep}
+        collect = {(c["column"], (c.get("where") or {}).get("column"), (c.get("where") or {}).get("gt")) for c in keep}
         count = 0
         for item in items:
             path = str(req["path"]).replace("{{item}}", str(item)) if item is not None else str(req["path"])
             url: Optional[str] = urljoin(self.origin, path) + (("?" + urlencode(params)) if params else "")
             seen_pages = 0
             while url:
-                data = self.get(url)
+                try:
+                    data = self.get(url)
+                except RecipeError as exc:
+                    if not (each and each.get("skip_errors")):
+                        raise
+                    self.report.warnings.append(f"{name}: skipped {item}: {self.redact(str(exc))[:200]}")
+                    break
                 rows = 0
                 for rec, frame in self.records(ent, data):
                     frame = {**frame, "item": item}
@@ -340,9 +351,15 @@ class _ApiRun:
                     if key is None:
                         self.report.warnings.append(f"{name}: skipped a row with an empty key {key_cols}")
                         continue
-                    for col in collect:
-                        if record.get(col) not in (None, ""):
-                            self.values.setdefault(name, []).append(record[col])
+                    for col, where_col, gt in collect:
+                        if record.get(col) in (None, ""):
+                            continue
+                        if where_col and not (isinstance(record.get(where_col), (int, float))
+                                              and record[where_col] > gt):
+                            continue
+                        values = self.values.setdefault(name, [])
+                        if record[col] not in values:
+                            values.append(record[col])
                     self.report.rows[name] = self.report.rows.get(name, 0) + 1
                     if cursor_col and record.get(cursor_col) is not None:
                         best = self.report.cursors.get(name)
