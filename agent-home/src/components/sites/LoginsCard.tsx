@@ -85,6 +85,7 @@ export function LoginsCard({ site, isOwner, onSignIn }: {
       <input
         type={type}
         autoComplete="off"
+        data-appmcp-hint={`Login ${key.replace("_", " ")}`}
         className={inputClass}
         value={draft[key]}
         disabled={key === "name" && editing !== ""}
@@ -133,14 +134,14 @@ export function LoginsCard({ site, isOwner, onSignIn }: {
               {isOwner ? (
                 <span className="ml-auto flex gap-2">
                   {site.login_url ? (
-                    <button type="button" className={secondaryButtonClass} onClick={() => onSignIn(login.name)}>
+                    <button type="button" className={secondaryButtonClass} onClick={() => onSignIn(login.name)} data-appmcp-hint="Sign this login in with the live browser">
                       {login.session ? t("detail.signInAgain") : t("logins.signIn")}
                     </button>
                   ) : null}
-                  <button type="button" className={secondaryButtonClass} onClick={() => open(login)}>
+                  <button type="button" className={secondaryButtonClass} onClick={() => open(login)} data-appmcp-hint="Change this login's label, API token or password">
                     {t("logins.edit")}
                   </button>
-                  <ActionButton className={secondaryButtonClass} onAction={() => remove(login.name)}>
+                  <ActionButton className={secondaryButtonClass} onAction={() => remove(login.name)} data-appmcp-hint="Remove this login and its saved secrets">
                     {t("logins.remove")}
                   </ActionButton>
                 </span>
@@ -158,10 +159,10 @@ export function LoginsCard({ site, isOwner, onSignIn }: {
           {field("username")}
           {field("password", "password")}
           <div className="flex gap-2 sm:col-span-2">
-            <button type="submit" className={primaryButtonClass}>
+            <button type="submit" className={primaryButtonClass} data-appmcp-hint="Save this login">
               {editing ? t("logins.save") : t("logins.add")}
             </button>
-            <button type="button" className={secondaryButtonClass} onClick={() => setEditing(null)}>
+            <button type="button" className={secondaryButtonClass} onClick={() => setEditing(null)} data-appmcp-hint="Close the login form without saving">
               {t("logins.cancel")}
             </button>
           </div>
