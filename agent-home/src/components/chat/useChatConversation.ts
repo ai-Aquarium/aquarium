@@ -408,6 +408,12 @@ export function useChatConversation({
    * overlaps them.
    */
   async function reloadTranscript(id: string) {
+    // A merged timeline (project chat) is not one session's history: its
+    // owner re-reads it once the turn is over.
+    if (followInitialMessages) {
+      sessionsStale();
+      return;
+    }
     try {
       const page = await fetchPage(id, CHAT_PAGE_SIZE);
       if (selectedRef.current === id) {
@@ -1010,10 +1016,20 @@ export function useChatConversation({
         // Redraw the chips for messages sent before the reload.
         const restored = pendingFromActive(data.pending);
         if (restored.length > 0) updatePending(keyOf(sessionId), () => restored);
-        // A turn started elsewhere after the transcript loaded: bring in its
-        // prompt first, so the reply streams into a bubble of its own rather
-        // than over the previous answer.
-        await reloadTranscript(sessionId);
+        // A turn started elsewhere after the transcript loaded: its reply
+        // gets a bubble of its own rather than streaming over the previous
+        // answer. Its prompt comes in first where this chat owns the
+        // transcript; a merged timeline brings it in after the turn.
+        if (followInitialMessages) {
+          setMessages((prev) => {
+            const last = prev[prev.length - 1];
+            return last?.role === "assistant" && last.content
+              ? [...prev, { role: "assistant", content: "" }]
+              : prev;
+          });
+        } else {
+          await reloadTranscript(sessionId);
+        }
         if (cancelled) return;
         await resumeTurn(sessionId, data.runId);
         // Reconcile against the persisted transcript whether the attach
@@ -1038,7 +1054,7 @@ export function useChatConversation({
       document.removeEventListener("visibilitychange", onWake);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sessionId, profile, watchBusy, lead, hidden]);
+  }, [sessionId, profile, watchBusy, lead, hidden, followInitialMessages]);
 
   const autoSentRef = useRef(false);
   useEffect(() => {
