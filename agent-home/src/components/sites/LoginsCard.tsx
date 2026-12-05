@@ -30,9 +30,12 @@ function filled(draft: Draft, editing: boolean): SiteLoginInput {
  * password and its own signed-in browser session; refreshes read every login
  * into the same tables, told apart by the `login` column.
  */
-export function LoginsCard({ site, isOwner, onSignIn }: {
+export function LoginsCard({ site, isOwner, perLogin = false, onSignIn }: {
   site: SiteSource;
   isOwner: boolean;
+  /** The design reads every login (tables have a `login` column). */
+  perLogin?: boolean;
+  /** `""` signs in the site's unnamed login. */
   onSignIn(login: string): void;
 }) {
   const t = useT("sites");
@@ -119,6 +122,7 @@ export function LoginsCard({ site, isOwner, onSignIn }: {
             <li key={login.name} className="flex flex-wrap items-center gap-2 py-2 text-sm">
               <span className="font-mono">{login.name}</span>
               {login.label ? <span className="text-[var(--color-muted)]">{login.label}</span> : null}
+              {login.unnamed ? <span className="text-[var(--color-muted)]">{t("logins.original")}</span> : null}
               <Pill tone={login.api_token_saved ? "success" : "muted"}>
                 {login.api_token_saved ? t("logins.tokenSaved") : t("logins.noToken")}
               </Pill>
@@ -134,7 +138,7 @@ export function LoginsCard({ site, isOwner, onSignIn }: {
               {isOwner ? (
                 <span className="ml-auto flex gap-2">
                   {site.login_url ? (
-                    <button type="button" className={secondaryButtonClass} onClick={() => onSignIn(login.name)} data-appmcp-hint="Sign this login in with the live browser">
+                    <button type="button" className={secondaryButtonClass} onClick={() => onSignIn(login.unnamed ? "" : login.name)} data-appmcp-hint="Sign this login in with the live browser">
                       {login.session ? t("detail.signInAgain") : t("logins.signIn")}
                     </button>
                   ) : null}
@@ -149,6 +153,9 @@ export function LoginsCard({ site, isOwner, onSignIn }: {
             </li>
           ))}
         </ul>
+      ) : null}
+      {logins.length > 1 && !perLogin ? (
+        <InlineAlert tone="warn">{t("logins.oneAccountDesign", { name: logins[0].name })}</InlineAlert>
       ) : null}
       {editing !== null ? (
         <form onSubmit={submit} className="grid gap-2 sm:grid-cols-2" aria-label={t("logins.formLabel")}>

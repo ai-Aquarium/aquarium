@@ -697,7 +697,7 @@ def test_named_logins_keep_their_own_api_token_and_session(monkeypatch):
     store = _LoginStore()
     monkeypatch.setattr(cs, "default_credential_store", lambda: store)
 
-    async def stored(site, logins, db):
+    async def stored(site, logins, db, **_kw):
         site.logins = logins
 
     monkeypatch.setattr(ss, "_store_logins", stored)
@@ -727,3 +727,71 @@ def test_named_logins_keep_their_own_api_token_and_session(monkeypatch):
     assert "tok-" not in json.dumps(statuses)
     asyncio.run(ss.remove_login(alice, site, "prime"))
     assert site.login_names == ["dunare"] and ("alice", ss.CREDENTIAL_PROVIDER, "shop~prime") not in store.rows
+
+
+def _legacy_login_env(monkeypatch):
+    import hermes_cli.credential_store as cs
+
+    store = _LoginStore()
+    monkeypatch.setattr(cs, "default_credential_store", lambda: store)
+    calls = []
+
+    async def stored(site, logins, db, clear_credential_ref=False):
+        site.logins = logins
+        calls.append(clear_credential_ref)
+        if clear_credential_ref:
+            site.credential_ref = None
+
+    monkeypatch.setattr(ss, "_store_logins", stored)
+    site = _owned_site()
+    site.credential_ref = "site-login/shop"
+    alice = SimpleNamespace(user_id="alice", private_visibility="private")
+    store.rows[("alice", ss.CREDENTIAL_PROVIDER, "shop")] = {"username": "u", "password": "p"}
+    store.rows[("alice", ss.SESSION_PROVIDER, "shop")] = {"storage_state": {"cookies": []}, "saved_at": "t1"}
+    return store, site, alice, calls
+
+
+def test_a_pre_multi_login_site_lists_its_saved_login_as_main(monkeypatch):
+    store, site, _alice, _calls = _legacy_login_env(monkeypatch)
+    [row] = asyncio.run(ss.login_statuses(site))
+    assert row["name"] == "main" and row["unnamed"] is True and row["password_saved"] is True
+    assert row["session"] == {"saved_at": "t1", "checked_at": None, "expired_at": None}
+    assert site.logins == []  # listing changes nothing
+    del store.rows[("alice", ss.CREDENTIAL_PROVIDER, "shop")], store.rows[("alice", ss.SESSION_PROVIDER, "shop")]
+    site.credential_ref = None
+    assert asyncio.run(ss.login_statuses(site)) == []
+
+
+def test_adding_a_login_keeps_the_original_one_as_main_and_first(monkeypatch):
+    store, site, alice, calls = _legacy_login_env(monkeypatch)
+    asyncio.run(ss.add_login(alice, site, {"name": "second", "api_token": "tok"}))
+    assert site.login_names == ["main", "second"] and site.credential_ref is None and calls[0] is True
+    assert ("alice", ss.CREDENTIAL_PROVIDER, "shop") not in store.rows
+    assert ("alice", ss.SESSION_PROVIDER, "shop") not in store.rows
+    credential = asyncio.run(ss.run_credential(site))  # refreshes still start with the original login
+    assert credential["login"] == "main" and credential["username"] == "u"
+    assert credential["session_state"] == {"cookies": []}
+    assert "unnamed" not in json.dumps(asyncio.run(ss.login_statuses(site)))
+
+
+def test_a_new_login_called_main_leaves_the_original_as_original(monkeypatch):
+    _store, site, alice, _calls = _legacy_login_env(monkeypatch)
+    asyncio.run(ss.add_login(alice, site, {"name": "main", "api_token": "tok"}))
+    assert site.login_names == ["original", "main"]
+
+
+def test_editing_main_on_a_pre_multi_login_site_names_it_first(monkeypatch):
+    store, site, alice, _calls = _legacy_login_env(monkeypatch)
+    asyncio.run(ss.update_login(alice, site, "main", {"label": "Shop admin"}))
+    assert site.logins == [{"name": "main", "label": "Shop admin"}]
+    assert store.rows[("alice", ss.CREDENTIAL_PROVIDER, "shop~main")]["username"] == "u"
+    with pytest.raises(ss.SiteError):
+        asyncio.run(ss.update_login(SimpleNamespace(user_id="mallory"), site, "main", {"label": "x"}))
+
+
+def test_a_site_without_a_saved_login_adds_logins_as_before(monkeypatch):
+    store, site, alice, _calls = _legacy_login_env(monkeypatch)
+    store.rows.clear()
+    site.credential_ref = None
+    asyncio.run(ss.add_login(alice, site, {"name": "prime"}))
+    assert site.login_names == ["prime"]

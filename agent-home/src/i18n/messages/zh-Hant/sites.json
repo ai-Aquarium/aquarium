@@ -294,6 +294,8 @@
       "api_token": "API 權杖",
       "username": "用戶名稱",
       "password": "密碼"
-    }
+    },
+    "original": "網站原有的登入帳戶",
+    "oneAccountDesign": "此網站的設計每次更新只讀取一個帳戶：第一個登入帳戶 {name}。設計加入 login 欄後才會讀取其他登入帳戶，請讓代理更新設計。"
   }
 }

@@ -304,6 +304,23 @@ describe("Logins", () => {
     expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({ name: "bluewave", api_token: "tok" });
   });
 
+  it("lists an older site's saved login as main and signs it in without a login name", () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(json({ active: false }));
+    const main = [{ name: "main", label: "", unnamed: true, api_token_saved: false, password_saved: true, session: null }];
+    render(<SiteDetail {...props} site={site({ logins: main, login_url: "https://shop.example/login" })} grants={[]} me="leo" />);
+    const card = within(document.querySelector('[data-component="LoginsCard"]') as HTMLElement);
+    expect(card.getByText("main")).toBeTruthy();
+    expect(card.getByText("The site's original login")).toBeTruthy();
+    expect(card.queryByText(/reads one account per refresh/)).toBeNull();
+    fireEvent.click(card.getByRole("button", { name: "Sign in" }));
+    expect(String(fetchMock.mock.calls[0]?.[0])).not.toContain("login=");
+  });
+
+  it("warns when the design reads only the first of several logins", () => {
+    render(<SiteDetail {...props} site={site({ logins })} grants={[]} me="leo" />);
+    expect(screen.getByText(/reads one account per refresh: prime/)).toBeTruthy();
+  });
+
   it("hides the logins card from a reader when the site has none", () => {
     render(<SiteDetail {...props} site={site({ access: "read" })} grants={null} me="ken" />);
     expect(document.querySelector('[data-component="LoginsCard"]')).toBeNull();

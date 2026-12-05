@@ -294,6 +294,8 @@
       "api_token": "API token",
       "username": "Username",
       "password": "Password"
-    }
+    },
+    "original": "The site's original login",
+    "oneAccountDesign": "This site's design reads one account per refresh: {name}, the first login. The other logins are read only once the design adds a login column, so ask the agent to update the design."
   }
 }

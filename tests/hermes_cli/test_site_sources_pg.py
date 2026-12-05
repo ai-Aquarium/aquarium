@@ -895,3 +895,38 @@ def test_a_per_login_site_needs_a_login_before_refreshing(site):
     with pytest.raises(ss.SiteError) as err:
         run(ss.start_refresh(run(ss.get_site(site.id)), trigger="manual", wait=True))
     assert err.value.status == 409
+
+
+def test_adding_a_login_to_an_older_site_stores_its_saved_login_as_main(site, monkeypatch):
+    import hermes_cli.credential_store as cs
+    from types import SimpleNamespace
+
+    rows = {}
+
+    class Store:
+        async def get(self, principal, provider, name):
+            payload = rows.get((provider, name))
+            return SimpleNamespace(payload=payload, owner_user_id="alice") if payload else None
+
+        async def put(self, principal, *, provider, name, kind, payload, visibility):
+            rows[(provider, name)] = payload
+
+        async def delete(self, principal, provider, name):
+            rows.pop((provider, name), None)
+
+    monkeypatch.setattr(cs, "default_credential_store", lambda: Store())
+
+    async def legacy():
+        async with ss._registry(None) as conn:
+            await conn.execute(
+                "UPDATE public.site_sources SET credential_ref = 'old' WHERE id = $1::uuid", site.id
+            )
+
+    run(legacy())
+    rows[(ss.CREDENTIAL_PROVIDER, site.slug)] = {"username": "u", "password": "p"}
+    site = run(ss.get_site(site.id))
+    assert [r["name"] for r in run(ss.login_statuses(site))] == ["main"]
+    run(ss.add_login(ALICE, site, {"name": "second"}))
+    stored = run(ss.get_site(site.id))
+    assert stored.login_names == ["main", "second"] and not stored.credential_ref
+    assert rows == {(ss.CREDENTIAL_PROVIDER, f"{site.slug}~main"): {"username": "u", "password": "p"}}
