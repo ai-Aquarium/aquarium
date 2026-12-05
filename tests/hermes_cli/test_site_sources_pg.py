@@ -526,7 +526,7 @@ def test_refresh_without_browser_engine_records_clear_error(site, monkeypatch):
     monkeypatch.setattr(tools.lazy_deps, "ensure", no_install)
     monkeypatch.setattr("tools.url_safety.is_safe_url", lambda _url: True)  # shop.example has no DNS here
 
-    async def saved_login(_site):
+    async def saved_login(_site, _login=None):
         return {"username": "u", "password": "hunter2"}
 
     monkeypatch.setattr(ss, "load_login", saved_login)
@@ -811,3 +811,87 @@ def test_next_refresh_marks_orphaned_running_runs_interrupted(site, monkeypatch)
     assert runs[orphan_id]["error"] == ss.ORPHANED_RUN_ERROR
     assert runs[orphan_id]["finished_at"] is not None
     assert [r["status"] for r in runs.values() if r["id"] != orphan_id] == ["ok"]
+
+
+PER_LOGIN = {"per_login": True, "entities": DESIGN["entities"]}
+
+
+def test_per_login_refresh_keeps_each_logins_rows_apart(site, monkeypatch):
+    """One table for every login: the login column leads the key, and a failed login keeps its rows."""
+    from dataclasses import dataclass, field
+
+    @dataclass
+    class RunReport:
+        pages: int = 0
+        rows: dict = field(default_factory=dict)
+        completed: list = field(default_factory=list)
+        full_entities: list = field(default_factory=list)
+        failed: dict = field(default_factory=dict)
+        cursors: dict = field(default_factory=dict)
+
+        def as_dict(self):
+            return dict(vars(self))
+
+    class SessionExpired(RuntimeError):
+        pass
+
+    plan = {"round": 1, "cursors": []}
+    data = {1: {"prime": [("A1", 1), ("A2", 2)], "dunare": [("A1", 5)]},
+            2: {"prime": [("A1", 3)], "dunare": None}}
+
+    def run_recipe(recipe, credential, *, entities=None, mode, cursors, report=None):
+        who = credential["who"]
+        plan["cursors"].append((who, mode, dict(cursors)))
+        rows = data[plan["round"]][who]
+        if rows is None:
+            raise SessionExpired("signed out")
+        for name in entities:
+            if name == "orders":
+                for key, amount in rows:
+                    yield ("orders", "variable", key, {"order_no": key, "amount": amount})
+                report.cursors["orders"] = max(a for _, a in rows)
+                report.full_entities.append("orders")
+            elif name == "about":
+                yield ("about", "fixed", None, {"title": "Us", "body": who})
+                report.full_entities.append("about")
+            report.completed.append(name)
+
+    async def credential(_site, login=None):
+        return {"who": login}
+
+    _install_runner(monkeypatch, run_recipe, RunReport)
+    monkeypatch.setattr(ss, "run_credential", credential)
+    for name in ("prime", "dunare"):
+        run(ss.add_login(ALICE, site, {"name": name, "label": name.upper()}))
+    site = run(ss.get_site(site.id))
+    assert site.login_names == ["prime", "dunare"]
+    approve(site, PER_LOGIN)
+    run(ss.start_refresh(site, trigger="manual", wait=True, mode="full"))
+
+    orders = {r["_key"]: r for r in run(ss.table_rows(site, "orders"))["rows"]}
+    assert set(orders) == {"prime|A1", "prime|A2", "dunare|A1"}
+    assert orders["dunare|A1"]["login"] == "dunare" and str(orders["dunare|A1"]["amount"]) == "5"
+    only = run(ss.table_rows(site, "orders", login="prime"))["rows"]
+    assert {r["_key"] for r in only} == {"prime|A1", "prime|A2"}
+    about = {r["_key"] for r in run(ss.table_rows(site, "about"))["rows"]}
+    assert about == {"prime|Us", "dunare|Us"}
+
+    plan["round"] = 2
+    run(ss.start_refresh(site, trigger="manual", wait=True, mode="incremental"))
+    latest = run(ss.list_runs(site))[0]
+    detail = latest["detail"] if isinstance(latest["detail"], dict) else json.loads(latest["detail"])
+    assert latest["status"] == "partial" and "*@dunare" in detail["failed_entities"]
+    assert detail["report"]["logins"]["dunare"]["error"].startswith("SessionExpired")
+    orders = {r["_key"]: r for r in run(ss.table_rows(site, "orders", include_removed=True))["rows"]}
+    assert orders["prime|A2"]["_removed_at"] is not None  # prime's full load no longer has it
+    assert str(orders["prime|A1"]["amount"]) == "3"
+    assert orders["dunare|A1"]["_removed_at"] is None  # dunare failed: kept
+    incremental = {who: c for who, mode, c in plan["cursors"] if mode == "incremental"}
+    assert incremental == {"prime": {"orders": 2}, "dunare": {"orders": 5}}  # each login's own cursor
+
+
+def test_a_per_login_site_needs_a_login_before_refreshing(site):
+    approve(site, PER_LOGIN)
+    with pytest.raises(ss.SiteError) as err:
+        run(ss.start_refresh(run(ss.get_site(site.id)), trigger="manual", wait=True))
+    assert err.value.status == 409

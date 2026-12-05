@@ -93,6 +93,12 @@ _FORTI_SHARE = re.compile(
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 
+def _validate_site_login(payload: Mapping[str, Any]) -> None:
+    has_password = all(str(payload.get(k) or "").strip() for k in ("username", "password"))
+    if not has_password and not str(payload.get("api_token") or "").strip():
+        raise CredentialError("a site login needs a username and password, or an API token")
+
+
 def _validate_fortinet_vpn(payload: Mapping[str, Any]) -> None:
     """Shape checks for ``fortinet-vpn``; the root helper re-validates all of
     it (plus overlap with the box's own networks) before acting."""
@@ -456,13 +462,15 @@ CREDENTIAL_KINDS: Dict[str, KindSpec] = {
     ),
     # Saved login of a source site (hermes_cli/site_sources.py, D10): the
     # backend refresh signs in with it; never materialized for terminals.
+    # A login may hold a username/password, an API token, or both.
     "site-login": KindSpec(
         name="site-login",
-        required=("username", "password"),
-        optional=("login_url", "label"),
-        secret_fields=("password",),
+        required=(),
+        optional=("username", "password", "api_token", "login_url", "label"),
+        secret_fields=("password", "api_token"),
         keep_secrets_on_put=True,
         materialize=False,
+        validator=_validate_site_login,
     ),
     # A site's signed-in browser session (Sites -> Sign in with live
     # browser): Playwright storage state as JSON. Only the site's own
