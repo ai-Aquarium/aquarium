@@ -12,6 +12,8 @@ import { useEffect, useRef, type MutableRefObject, type RefObject } from "react"
 export function useFollowLatest(
   scrollRef: RefObject<HTMLElement | null>,
   threshold = 80,
+  /** Re-attach when this changes (a scroll box mounted later, e.g. on open). */
+  attachKey?: unknown,
 ): MutableRefObject<boolean> {
   const followRef = useRef(true);
 
@@ -28,7 +30,7 @@ export function useFollowLatest(
     };
     el.addEventListener("scroll", onScroll, { passive: true });
     return () => el.removeEventListener("scroll", onScroll);
-  }, [scrollRef, threshold]);
+  }, [scrollRef, threshold, attachKey]);
 
   return followRef;
 }
