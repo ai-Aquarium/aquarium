@@ -561,6 +561,16 @@ export class HermesApiClient {
     return this.request(`/api/profiles/stats?days=${encodeURIComponent(String(days))}`);
   }
 
+  async setProfileDisplayName(
+    name: string,
+    displayName: string,
+  ): Promise<{ ok: boolean; display_name: string }> {
+    return this.request(`/api/profiles/${encodeURIComponent(name)}/display-name`, {
+      method: "PUT",
+      json: { display_name: displayName },
+    });
+  }
+
   async setProfileCreature(name: string, creature: string): Promise<{ ok: boolean; creature: string }> {
     return this.request(`/api/profiles/${encodeURIComponent(name)}/creature`, {
       method: "PUT",

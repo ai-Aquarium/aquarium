@@ -26,7 +26,7 @@ def profile_env(tmp_path, monkeypatch):
 
 def test_read_profile_meta_empty_when_missing(profile_env):
     meta = profiles_mod.read_profile_meta(profile_env)
-    assert meta == {"description": "", "description_auto": False, "creature": ""}
+    assert meta == {"description": "", "description_auto": False, "creature": "", "display_name": ""}
 
 
 def test_write_and_read_profile_meta(profile_env):
@@ -54,6 +54,31 @@ def test_write_profile_meta_preserves_other_fields(profile_env):
     assert meta["description_auto"] is True
 
 
+def test_display_name_is_kept_beside_other_fields_and_cleared_when_empty(profile_env):
+    profiles_mod.write_profile_meta(profile_env, description="researcher")
+    profiles_mod.write_profile_meta(profile_env, display_name="  Leo's   assistant ")
+    meta = profiles_mod.read_profile_meta(profile_env)
+    assert meta["display_name"] == "Leo's assistant"
+    assert meta["description"] == "researcher"
+    profiles_mod.write_profile_meta(profile_env, display_name="")
+    assert profiles_mod.read_profile_meta(profile_env)["display_name"] == ""
+    assert "display_name" not in (profile_env / "profile.yaml").read_text()
+
+
+def test_display_name_longer_than_the_limit_is_refused(profile_env):
+    with pytest.raises(ValueError):
+        profiles_mod.write_profile_meta(
+            profile_env, display_name="x" * (profiles_mod.DISPLAY_NAME_MAX + 1)
+        )
+
+
+def test_list_profiles_carries_the_display_name(profile_env):
+    profiles_mod.write_profile_meta(profile_env, display_name="Main")
+    default = next(p for p in profiles_mod.list_profiles() if p.is_default)
+    assert default.name == "default"
+    assert default.display_name == "Main"
+
+
 def test_write_profile_meta_rejects_missing_dir(tmp_path):
     bogus = tmp_path / "does_not_exist"
     with pytest.raises(FileNotFoundError):
@@ -63,7 +88,7 @@ def test_write_profile_meta_rejects_missing_dir(tmp_path):
 def test_read_profile_meta_tolerates_corrupt_yaml(profile_env):
     (profile_env / "profile.yaml").write_text("not: valid: yaml: [unclosed")
     meta = profiles_mod.read_profile_meta(profile_env)
-    assert meta == {"description": "", "description_auto": False, "creature": ""}
+    assert meta == {"description": "", "description_auto": False, "creature": "", "display_name": ""}
 
 
 # ---------------------------------------------------------------------------

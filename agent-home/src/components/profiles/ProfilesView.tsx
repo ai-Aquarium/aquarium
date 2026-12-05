@@ -59,6 +59,7 @@ import {
   SparklesIcon,
 } from "@/components/ui/icons";
 import { errorText, getJson } from "@/lib/admin-fetch";
+import { agentDisplayName } from "@/lib/profiles/display-name";
 import type {
   ModelProviderOption,
   ProfileInfo,
@@ -495,7 +496,7 @@ function ProfileCard({
       <button
         type="button"
         data-profile={p.name}
-        aria-label={`Open ${p.name}`}
+        aria-label={`Open ${agentDisplayName(p)}`}
         disabled={locked}
         onClick={onOpen}
         className="absolute inset-0 rounded-2xl disabled:cursor-progress"
@@ -504,11 +505,12 @@ function ProfileCard({
         <Avatar profile={p} size={52} />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
-            <span className="truncate text-[15px] font-semibold">{p.name}</span>
+            <span className="truncate text-[15px] font-semibold">{agentDisplayName(p)}</span>
             <RefBadge value={p.ref} className="relative z-10" />
             {p.is_default ? <Pill tone="accent">default</Pill> : null}
           </div>
           <p className="truncate text-xs text-[var(--color-muted)]">
+            {p.display_name ? <span className="font-mono">{p.name} · </span> : null}
             {creatureLabel(creature)} · {p.model || "no model"}
           </p>
           <div className="mt-1">
@@ -731,7 +733,7 @@ function ProfileRow({
       data-component="ProfileRow"
       data-profile-row={p.name}
       data-status={status}
-      aria-label={`Open ${p.name}`}
+      aria-label={`Open ${agentDisplayName(p)}`}
       aria-busy={opening}
       disabled={locked}
       onClick={onOpen}
@@ -744,7 +746,10 @@ function ProfileRow({
       <Avatar profile={p} size={44} />
       <span className="min-w-0 flex-1 space-y-1">
         <span className="flex items-center gap-1.5">
-          <span className="truncate text-sm font-semibold">{p.name}</span>
+          <span className="truncate text-sm font-semibold">{agentDisplayName(p)}</span>
+          {p.display_name ? (
+            <span className="shrink-0 truncate font-mono text-[11px] text-[var(--color-muted)]">{p.name}</span>
+          ) : null}
           {p.ref ? (
             <span data-ref={p.ref} className="shrink-0 font-mono text-[11px] text-[var(--color-muted)]">
               {p.ref}

@@ -7,6 +7,7 @@ import { AquariumLoader } from "@/components/brand/AquariumLoader";
 import { ArrowUpIcon, InfoIcon } from "@/components/ui/icons";
 import { setHandOffAttachments } from "@/lib/chat/pending-attachments";
 import { useAction } from "@/lib/use-action";
+import { agentDisplayName, agentDisplayNameFor } from "@/lib/profiles/display-name";
 import type { ChatAttachment, ProfileSummary } from "@/types";
 
 import { chatHref } from "./chats/chatsApi";
@@ -187,13 +188,15 @@ export function LandingComposer({
                 >
                   {profiles.map((p) => (
                     <option key={p.name} value={p.name}>
-                      {p.name}
+                      {agentDisplayName(p)}
                       {p.is_default ? " (default)" : ""}
                     </option>
                   ))}
                 </select>
                 {profile !== currentProfile ? (
-                  <span className="truncate text-[var(--color-accent)]">Starting in {profile}</span>
+                  <span className="truncate text-[var(--color-accent)]">
+                    Starting in {agentDisplayNameFor(profile, profiles)}
+                  </span>
                 ) : null}
               </label>
             ) : null}

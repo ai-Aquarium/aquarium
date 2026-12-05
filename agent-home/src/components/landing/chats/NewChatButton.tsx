@@ -6,13 +6,15 @@ import { useState } from "react";
 import { DEFAULT_PROFILE } from "@/components/chat/ProfilePicker";
 import { switchSessionProfile } from "@/components/ProfileSwitcher";
 import { useAction } from "@/lib/use-action";
+import { agentDisplayNameFor } from "@/lib/profiles/display-name";
 import type { ProfileSummary } from "@/types";
 
 import { chatHref, chatsApi } from "./chatsApi";
 import { ChevronDownIcon, PlusIcon, UserIcon } from "@/components/ui/icons";
 
-export function profileLabel(name: string): string {
-  return name === DEFAULT_PROFILE ? "Default" : name;
+/** What to call profile `name`: its display name from `profiles` when set. */
+export function profileLabel(name: string, profiles: ProfileSummary[] = []): string {
+  return agentDisplayNameFor(name, profiles, (n) => (n === DEFAULT_PROFILE ? "Default" : n));
 }
 
 /**
@@ -82,7 +84,7 @@ export function NewChatButton({
           >
             <UserIcon size={14} className="shrink-0 text-[var(--color-muted)]" />
             <span aria-hidden="true" className="truncate">
-              {profileLabel(profile)}
+              {profileLabel(profile, profiles)}
             </span>
             <ChevronDownIcon size={14} className="shrink-0 text-[var(--color-muted)]" />
             <label htmlFor={id} className="sr-only">
@@ -97,7 +99,7 @@ export function NewChatButton({
             >
               {profiles.map((p) => (
                 <option key={p.name} value={p.name}>
-                  {profileLabel(p.name)}
+                  {profileLabel(p.name, profiles)}
                   {p.is_default ? " (default)" : ""}
                 </option>
               ))}
@@ -107,7 +109,7 @@ export function NewChatButton({
       </div>
       {differs ? (
         <span className="px-1 text-xs text-[var(--color-accent)]">
-          Starting in {profileLabel(profile)}
+          Starting in {profileLabel(profile, profiles)}
         </span>
       ) : null}
       {error ? (

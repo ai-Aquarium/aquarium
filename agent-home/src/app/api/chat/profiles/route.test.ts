@@ -39,7 +39,7 @@ describe("GET /api/chat/profiles", () => {
     getPrincipal.mockResolvedValue(member);
     client.myProfiles.mockResolvedValue({
       profiles: [
-        { name: "default", role: "member", active: true, is_default: true },
+        { name: "default", role: "member", active: true, is_default: true, display_name: "Main" },
         { name: "hr", role: "admin", active: true, is_default: false },
         { name: "finance", role: "member", active: false, is_default: false },
       ],
@@ -48,8 +48,8 @@ describe("GET /api/chat/profiles", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
       profiles: [
-        { name: "default", is_default: true, description: "" },
-        { name: "hr", is_default: false, description: "" },
+        { name: "default", is_default: true, description: "", display_name: "Main" },
+        { name: "hr", is_default: false, description: "", display_name: "" },
       ],
     });
     expect(client.profileInfos).not.toHaveBeenCalled();
