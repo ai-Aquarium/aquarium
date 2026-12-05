@@ -2387,6 +2387,9 @@ def _estimate_message_chars(msg: Dict[str, Any]) -> int:
     for k, v in msg.items():
         if k == "_anthropic_content_blocks":
             continue
+        # ``reasoning`` mirrors ``reasoning_content``; only one is ever sent.
+        if k == "reasoning" and isinstance(msg.get("reasoning_content"), str):
+            continue
         if k == "content":
             if isinstance(v, list):
                 cleaned = []
