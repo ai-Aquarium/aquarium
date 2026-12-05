@@ -205,3 +205,56 @@ destroy, drop, approve, reject, void, cancel, upload, import, reset, purge,
 logout/sign out, change password — statically (the recipe is rejected) and
 at run time (the element is inspected before the click; requests to such
 URLs are aborted). Leaving `base_url`'s origin is refused.
+
+## API recipes (`"source": "api"`)
+
+For a site with an official JSON API. The server sends GET requests only, to
+`base_url`'s origin only, and adds the login's saved API token itself.
+
+```json
+{
+  "version": 1, "source": "api", "site": "backmarket",
+  "base_url": "https://www.backmarket.ie",
+  "api": {"auth": "basic", "min_interval_ms": 250, "max_retries": 4,
+          "headers": {"User-Agent": "BM-{{label}}-Aquarium;{{username}}", "Accept-Language": "en-ie"}},
+  "entities": {
+    "orders": {"kind": "variable", "key": ["order_id"], "cursor": "date_modification",
+               "request": {"path": "/ws/orders", "params": {"page-size": 50},
+                           "cursor_param": "date_modification", "cursor_date_only": true},
+               "records": "results", "next": "next",
+               "columns": {"order_id": {"field": "order_id", "type": "int"},
+                           "date_modification": {"field": "date_modification"},
+                           "buyer_city": {"field": "shipping_address.city"}}}
+  }
+}
+```
+
+- `api.auth`: `basic` (`Authorization: Basic <token>`), `bearer`, `header`
+  (with `auth_header`) or `none`. Never put `Authorization` or `Cookie` in
+  `headers`. Header values may use `{{login}}`, `{{label}}`, `{{username}}`
+  of the login.
+- `request.path` starts with `/`; `params` are fixed query values.
+- `records`: dotted path to the list (`""` = the answer itself). `next`:
+  dotted path to the next page's URL (same origin only).
+- `cursor_param`: on incremental refreshes the stored cursor is sent in this
+  parameter (`cursor_date_only` keeps `YYYY-MM-DD`). Such runs never mark rows
+  removed; a full refresh does.
+- `explode`: one row per item of a nested list; `$parent.<field>` reads the
+  outer record.
+- `walk: {"children": "childrens"}` flattens a tree; `$node.<field>` is the
+  parent node, `$path.<field>` joins the names from the root, `$leaf` is true
+  for nodes without children.
+- `request.for_each: {"entity": "listings", "column": "id"}` sends one request
+  per row of an earlier entity in the same refresh; `{{item}}` in `path` (and
+  `"field": "$item"`) is that value.
+- 429 and 5xx answers are retried after `Retry-After`; 401/403 stops that
+  login and asks the owner for a new token.
+
+## Several logins (`"per_login": true` in the design)
+
+A Site can hold several named logins (Site page → Logins). With
+`"per_login": true` at the top of the design, every entity gets a `login`
+text column that leads its key; do not add it yourself. Refreshes read each
+login in turn with its own token or session, keep cursors per login, and a
+failed login keeps its rows while the others refresh.
+
