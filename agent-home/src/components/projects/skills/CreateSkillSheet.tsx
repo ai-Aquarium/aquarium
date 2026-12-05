@@ -316,7 +316,7 @@ export function CreateSkillSheet({
               storageEnabled={false}
               sessionId={chat.sessionId}
               draft={composerDraft}
-              onSend={(text) => send.run(text)}
+              onSend={chat.submit}
               label={t("createSkill.messageLabel")}
               placeholder={t("createSkill.messagePlaceholder")}
               sendLabel={t("createSkill.send")}

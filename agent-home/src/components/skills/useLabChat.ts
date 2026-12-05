@@ -156,6 +156,9 @@ export function useLabChat<S>(opts: LabChatOptions<S>) {
   });
 
   /** Append text to the composer (e.g. a run reference) and focus it. */
+  // The Composer clears what it sends; while a turn is in flight it gets the text back.
+  const submit = (message: string) => (send.pending ? false : send.run(message));
+
   function insert(snippet: string) {
     setComposerDraft((d) => ({ text: `${snippet} `, append: true, seq: (d?.seq ?? 0) + 1 }));
   }
@@ -171,6 +174,7 @@ export function useLabChat<S>(opts: LabChatOptions<S>) {
     notice,
     setNotice,
     composerDraft,
+    submit,
     focusComposer,
     openTranscript,
     insert,

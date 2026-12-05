@@ -62,6 +62,26 @@ describe("useLabChat", () => {
     expect(result.current.draftRev).toBe(rev);
   });
 
+  it("hands a message typed during a pending turn back to the Composer", async () => {
+    let reply!: (r: Promise<Response>) => void;
+    fetchMock.mockImplementation((url: string) =>
+      url === "/api/lab/start" ? json({ session_id: "s1" }) : new Promise<Response>((r) => (reply = r as never)),
+    );
+    const { result } = setup();
+    let first!: ReturnType<typeof result.current.submit>;
+    act(() => {
+      first = result.current.submit("first");
+    });
+    await waitFor(() => expect(result.current.send.pending).toBe(true));
+    expect(result.current.submit("second")).toBe(false);
+    await waitFor(() => expect(calls("/api/lab/message")).toHaveLength(1));
+    await act(async () => {
+      reply(json({ reply: "ok" }));
+      await first;
+    });
+    expect(calls("/api/lab/message").map(bodyOf).map((b) => b.text)).toEqual(["first"]);
+  });
+
   it("keeps a failed message for retry and drops the optimistic turn", async () => {
     fetchMock.mockImplementation((url: string) =>
       url === "/api/lab/start" ? json({ session_id: "s1" }) : json({ detail: "model down" }, 502),
