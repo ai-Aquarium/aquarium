@@ -12,11 +12,9 @@ import Link from "next/link";
 import { ApprovalModal } from "@/components/chat/ApprovalModal";
 import { SecretRequestPrompt } from "@/components/chat/SecretRequestPrompt";
 import { Composer } from "@/components/chat/Composer";
-import { LiveActivity } from "@/components/chat/LiveActivity";
-import { MessageBubble } from "@/components/chat/MessageBubble";
 import { PromptNavigator } from "@/components/chat/PromptNavigator";
+import { ChatTranscript } from "@/components/chat/ChatTranscript";
 import { ReplyReader } from "@/components/chat/ReplyReader";
-import { StatusIndicator } from "@/components/chat/StatusIndicator";
 import {
   onLeadChatRequest,
   reportLeadChatOpen,
@@ -93,8 +91,6 @@ const EDGE = 8;
  * restored the next time it opens.
  */
 
-/** Older pages start loading this far before the top edge comes into view. */
-const OLDER_ROOT_MARGIN = "600px 0px 0px 0px";
 /** Within this distance of the bottom, the transcript follows new content. */
 const FOLLOW_SLACK_PX = 80;
 
@@ -136,7 +132,6 @@ export function LeadChatHost({
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [olderFailed, setOlderFailed] = useState(false);
   const olderBusyRef = useRef(false);
-  const olderSentinelRef = useRef<HTMLDivElement>(null);
   /** Scroll position before a page is prepended, so the rows on screen stay put. */
   const prependAnchorRef = useRef<{ height: number; top: number } | null>(null);
   /** Near the bottom: new content scrolls into view. Off while reading older turns. */
@@ -296,22 +291,6 @@ export function LeadChatHost({
     }
   }
 
-  const autoOlder = open && hasOlder && !loadingOlder && !olderFailed && !sending;
-  useEffect(() => {
-    const root = scrollRef.current;
-    const target = olderSentinelRef.current;
-    if (!autoOlder || !root || !target || typeof IntersectionObserver === "undefined") return;
-    const io = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((e) => e.isIntersecting)) void loadOlder();
-      },
-      { root, rootMargin: OLDER_ROOT_MARGIN },
-    );
-    io.observe(target);
-    return () => io.disconnect();
-    // loadOlder is re-created each render; re-observe after each page.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [autoOlder, messages.length]);
 
   // Wall clock, ticked only while a turn is in flight, so the elapsed counter,
   // long-task hint and stall warning advance.
@@ -824,78 +803,62 @@ export function LeadChatHost({
               inline
             />
           </div>
-          <div
-            ref={scrollRef}
+          <ChatTranscript
+            scrollRef={scrollRef}
             className="leadchat-scroll space-y-3"
-            style={
-              effectiveRect ? { maxHeight: "none", flex: 1, minHeight: 0 } : undefined
+            style={effectiveRect ? { maxHeight: "none", flex: 1, minHeight: 0 } : undefined}
+            messages={messages}
+            loading={loading}
+            loadingText="Loading the conversation…"
+            empty={
+              streamText ? null : (
+                <p className="text-xs text-[var(--color-muted)]">
+                  The lead session starts with your first message and keeps
+                  running from there.
+                </p>
+              )
             }
+            older={{
+              hasMore: hasOlder,
+              loading: loadingOlder,
+              failed: olderFailed,
+              onLoad: () => void loadOlder(),
+              labels: {
+                load: "Load earlier messages",
+                loading: "Loading earlier messages…",
+                failed: "Couldn't load earlier messages — retry",
+              },
+            }}
+            busy={sending}
+            liveReply={
+              streamText ? (
+                <ReplyReader
+                  component="LeadChatLiveReply"
+                  live
+                  interrupt={approval !== null || secretRequest !== null}
+                  text={streamText}
+                  className="group mt-2 flex justify-start gap-1"
+                  bubble={
+                    <div className="min-w-0 flex-1 whitespace-pre-wrap rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm">
+                      {streamText}
+                    </div>
+                  }
+                  body={<div className="whitespace-pre-wrap">{streamText}</div>}
+                />
+              ) : null
+            }
+            live={{ reasoning: turn?.reasoning ?? "", tools: turn?.tools ?? [] }}
+            status={{
+              activity,
+              detail: tool?.name,
+              elapsedMs: turn ? now - turn.startedAt : undefined,
+              quietMs: turn ? now - turn.lastEventAt : undefined,
+              hasOutput: streamText !== "",
+              profileName: profile,
+            }}
           >
-            {loading ? (
-              <p className="text-xs text-[var(--color-muted)]">Loading the conversation…</p>
-            ) : messages.length === 0 && !streamText ? (
-              <p className="text-xs text-[var(--color-muted)]">
-                The lead session starts with your first message and keeps
-                running from there.
-              </p>
-            ) : (
-              <>
-                {hasOlder ? (
-                  <div data-component="LoadEarlier" className="flex flex-col items-center gap-1">
-                    <div ref={olderSentinelRef} aria-hidden="true" className="h-px w-full" />
-                    {loadingOlder ? (
-                      <span role="status" className="flex items-center gap-2 text-xs text-[var(--color-muted)]">
-                        <span
-                          aria-hidden="true"
-                          className="h-4 w-4 animate-spin rounded-full border-2 border-[var(--color-border)] border-t-[var(--color-accent)]"
-                        />
-                        <span className="sr-only">Loading earlier messages…</span>
-                      </span>
-                    ) : (
-                      <button data-appmcp-hint="Loads earlier lead chat messages"
-                        type="button"
-                        onClick={() => void loadOlder()}
-                        className="rounded-full px-3 py-1 text-xs text-[var(--color-muted)] hover:bg-[var(--color-surface-2)] hover:text-[var(--color-fg)]"
-                      >
-                        {olderFailed ? "Couldn't load earlier messages — retry" : "Load earlier messages"}
-                      </button>
-                    )}
-                  </div>
-                ) : null}
-                {messages.map((m, i) => (
-                  <MessageBubble key={m.id ?? `live-${i}`} message={m} msgIndex={i} />
-                ))}
-              </>
-            )}
-            {streamText ? (
-              <ReplyReader
-                component="LeadChatLiveReply"
-                live
-                interrupt={approval !== null || secretRequest !== null}
-                text={streamText}
-                className="group mt-2 flex justify-start gap-1"
-                bubble={
-                  <div className="min-w-0 flex-1 whitespace-pre-wrap rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm">
-                    {streamText}
-                  </div>
-                }
-                body={<div className="whitespace-pre-wrap">{streamText}</div>}
-              />
-            ) : null}
-            <LiveActivity reasoning={turn?.reasoning ?? ""} tools={turn?.tools ?? []} />
-            <StatusIndicator
-              activity={activity}
-              detail={tool?.name}
-              elapsedMs={turn ? now - turn.startedAt : undefined}
-              quietMs={turn ? now - turn.lastEventAt : undefined}
-              hasOutput={streamText !== ""}
-              profileName={profile}
-            />
             {note ? (
-              <p
-                role="status"
-                className="mt-2 text-xs text-[var(--color-muted)]"
-              >
+              <p role="status" className="mt-2 text-xs text-[var(--color-muted)]">
                 {note}
               </p>
             ) : null}
@@ -904,7 +867,7 @@ export function LeadChatHost({
                 {error}
               </p>
             ) : null}
-          </div>
+          </ChatTranscript>
           {/* Above the corner resize grip, so the grip never takes the Send arrow's taps. */}
           <div data-component="LeadChatComposer" className="leadchat-composer relative z-[1]">
             <Composer
