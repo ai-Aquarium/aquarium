@@ -1751,6 +1751,8 @@ async def run_credential(site: Site, login: Optional[str] = None) -> Optional[Di
     session = await load_session(site, login)
     if session and session.get("storage_state"):
         credential = {**(credential or {}), "session_state": session["storage_state"]}
+    if credential is not None and login:
+        credential = {**credential, "login": login}
     return credential
 
 
