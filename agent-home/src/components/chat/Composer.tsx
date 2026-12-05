@@ -716,7 +716,7 @@ export function Composer({
           data-tall={tall || undefined}
           className={`${TEXTAREA} ${narrow ? "pr-10" : "pr-28 max-sm:pr-12"}`}
         />
-        <div data-component="ComposerActions" className="mt-1 flex flex-wrap items-center gap-2">
+        <div data-component="ComposerActions" className="relative mt-1 flex flex-wrap items-center gap-2">
           {textOnly ? null : storageEnabled ? (
             <>
               <input
@@ -794,9 +794,10 @@ export function Composer({
             {hint.text}
           </span>
           {sending ? (
-            <>
+            <div data-component="SendGroup" className="ml-auto flex shrink-0 items-center gap-2">
               {stopButton}
-              <div ref={splitRef} data-component="SendSplit" className="relative flex shrink-0">
+              {/* In a narrow panel the menu spans the action row, so it stays inside the panel. */}
+              <div ref={splitRef} data-component="SendSplit" className={`${narrow ? "" : "relative "}flex shrink-0`}>
                 <ActionButton
                   key="send-mode"
                   onAction={sendOnce}
@@ -829,7 +830,9 @@ export function Composer({
                       role="menu"
                       aria-label="Send mode"
                       data-component="SendModeMenu"
-                      className="z-50 flex flex-col gap-1 border border-[var(--color-border)] bg-[var(--color-surface)] p-1.5 shadow-lg max-sm:fixed max-sm:inset-x-0 max-sm:bottom-0 max-sm:rounded-t-2xl max-sm:pb-[calc(var(--safe-bottom)+0.75rem)] sm:absolute sm:bottom-full sm:right-0 sm:mb-2 sm:w-80 sm:rounded-xl"
+                      className={`z-50 flex flex-col gap-1 border border-[var(--color-border)] bg-[var(--color-surface)] p-1.5 shadow-lg max-sm:fixed max-sm:inset-x-0 max-sm:bottom-0 max-sm:rounded-t-2xl max-sm:pb-[calc(var(--safe-bottom)+0.75rem)] sm:absolute sm:bottom-full sm:mb-2 sm:rounded-xl ${
+                        narrow ? "sm:inset-x-0" : "sm:right-0 sm:w-80"
+                      }`}
                     >
                       {INPUT_MODES.map((m) => (
                         <button
@@ -857,7 +860,7 @@ export function Composer({
                   </>
                 ) : null}
               </div>
-            </>
+            </div>
           ) : (
             <ActionButton
               key="send"
