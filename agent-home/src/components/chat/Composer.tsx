@@ -716,7 +716,7 @@ export function Composer({
           data-tall={tall || undefined}
           className={`${TEXTAREA} ${narrow ? "pr-10" : "pr-28 max-sm:pr-12"}`}
         />
-        <div data-component="ComposerActions" className="mt-1 flex items-center gap-2">
+        <div data-component="ComposerActions" className="mt-1 flex flex-wrap items-center gap-2">
           {textOnly ? null : storageEnabled ? (
             <>
               <input
