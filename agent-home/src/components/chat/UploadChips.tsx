@@ -1,10 +1,8 @@
 "use client";
 
-import { useId, useRef, useState } from "react";
+import { RefreshIcon, XIcon } from "@/components/ui/icons";
 
-import { PaperclipIcon, RefreshIcon, XIcon } from "@/components/ui/icons";
-
-import type { LandingUpload } from "./useLandingUploads";
+import type { UploadItem } from "./useChatUploads";
 
 const MB = 1024 * 1024;
 
@@ -57,7 +55,7 @@ function Chip({
   onRemove,
   onRetry,
 }: {
-  item: LandingUpload;
+  item: UploadItem;
   locked: boolean;
   onCancel: () => void;
   onRemove: () => void;
@@ -149,7 +147,7 @@ export function UploadChips({
   onRemove,
   onRetry,
 }: {
-  items: LandingUpload[];
+  items: UploadItem[];
   locked: boolean;
   onCancel: (id: string) => void;
   onRemove: (id: string) => void;
@@ -169,74 +167,5 @@ export function UploadChips({
         />
       ))}
     </ul>
-  );
-}
-
-/**
- * The paperclip beside the profile picker. Hover or focus shows what it does;
- * on a box without file storage it stays visible but greyed out, and the
- * same tip (also on tap) says why.
- */
-export function AttachButton({
-  enabled,
-  locked,
-  onFiles,
-}: {
-  /** File storage is set up on this box. */
-  enabled: boolean;
-  /** The chat is starting: no new files. */
-  locked: boolean;
-  onFiles: (files: File[]) => void;
-}) {
-  const fileRef = useRef<HTMLInputElement | null>(null);
-  const [tipOpen, setTipOpen] = useState(false);
-  const tipId = useId();
-  const off = !enabled;
-  return (
-    <span data-component="AttachButton" className="group relative inline-flex">
-      {enabled ? (
-        <input
-          ref={fileRef}
-          type="file"
-          multiple
-          hidden
-          data-testid="landing-file-input"
-          onChange={(e) => {
-            const files = Array.from(e.target.files ?? []);
-            e.target.value = "";
-            if (files.length > 0) onFiles(files);
-          }}
-        />
-      ) : null}
-      <button
-        type="button"
-        aria-label={off ? "Attach files (file uploads are off)" : "Attach files"}
-        aria-describedby={tipId}
-        aria-disabled={off || undefined}
-        disabled={locked}
-        onClick={() => (off ? setTipOpen((v) => !v) : fileRef.current?.click())}
-        onBlur={() => setTipOpen(false)}
-        className={`inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--color-muted)] disabled:opacity-40 ${
-          off ? "cursor-not-allowed opacity-40" : "hover:bg-[var(--color-surface-2)] hover:text-[var(--color-fg)]"
-        }`}
-      >
-        <PaperclipIcon size={16} />
-      </button>
-      <span
-        id={tipId}
-        role="tooltip"
-        data-open={tipOpen || undefined}
-        className={`pointer-events-none absolute bottom-full left-0 z-20 mb-2 w-64 rounded-[var(--radius-lg)] border border-[var(--color-border)] bg-[var(--color-surface-2)] p-3 text-left text-xs shadow-lg transition-opacity sm:left-1/2 sm:-translate-x-1/2 ${
-          tipOpen ? "visible opacity-100" : "invisible opacity-0"
-        } group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100`}
-      >
-        <span className="block font-medium text-[var(--color-fg)]">{off ? "File uploads are off" : "Attach files"}</span>
-        <span className="mt-1 block text-[var(--color-muted)]">
-          {off
-            ? "File storage isn't set up on this box yet. Ask the box owner to set it up."
-            : "Images, PDF, Word, Excel and more. They go with your first message."}
-        </span>
-      </span>
-    </span>
   );
 }

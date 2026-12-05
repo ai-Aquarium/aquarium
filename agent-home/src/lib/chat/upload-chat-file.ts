@@ -1,8 +1,7 @@
 /**
  * One chat attachment upload with real progress and a Cancel that works at
- * any time (the landing composer). POSTs to `/api/chat/upload` over XHR —
- * `fetch` has no upload progress — and parses failures the way the chat
- * composer does.
+ * any time (every chat composer). POSTs to `/api/chat/upload` over XHR —
+ * `fetch` has no upload progress.
  */
 import { parseJsonObject, uploadFailureReason } from "@/lib/chat/upload-error";
 import type { ChatAttachment } from "@/types";
@@ -55,6 +54,8 @@ export function deleteChatUpload(path: string): Promise<void> {
 export function uploadChatFile(
   file: File,
   onProgress: (loaded: number, total: number) => void,
+  /** The conversation the file is for; its storage key is scoped to it. */
+  sessionId?: string | null,
 ): ChatUpload {
   const xhr = new XMLHttpRequest();
   let cancelled = false;
@@ -89,6 +90,7 @@ export function uploadChatFile(
 
   const form = new FormData();
   form.set("file", file);
+  if (sessionId) form.set("sessionId", sessionId);
   xhr.send(form);
 
   return {
