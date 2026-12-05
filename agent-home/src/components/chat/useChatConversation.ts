@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import type { ChatActivity } from "@/components/chat/StatusIndicator";
 import { useFollowLatest } from "@/components/chat/useFollowLatest";
@@ -123,7 +123,18 @@ export interface ChatConversationOptions {
    * chat's live timeline: other members' turns arrive by re-reading it).
    */
   followInitialMessages?: boolean;
+  /**
+   * The lead chat: the account's one long-running conversation, the same on
+   * every device. Its id comes from `/api/chat/lead` once the chat is shown;
+   * every turn stays on it (a compacted reply's continuation id is not
+   * adopted), and a send that can't reach it is refused rather than starting
+   * a private conversation. While hidden it neither loads nor polls.
+   */
+  lead?: boolean;
 }
+
+const LEAD_UNREACHABLE =
+  "The lead conversation could not be reached, so this message was not sent. Try again in a moment.";
 
 /**
  * One open conversation: its transcript, per-session live turns (send,
@@ -144,7 +155,10 @@ export function useChatConversation({
   onSessionsStale,
   projectSlug,
   followInitialMessages = false,
+  lead = false,
 }: ChatConversationOptions) {
+  /** Turns go to this profile; none (the lead chat) runs on the session's own. */
+  const turnProfile = profile || undefined;
   const path = (p: string) =>
     projectSlug ? withTargetProfileQuery(p, profile) : withProfileQuery(p, profile);
   const sessionsStale = () => {
@@ -190,7 +204,21 @@ export function useChatConversation({
   /** FG-37: the secret request each paused turn is waiting on, by turn key. */
   const [secretRequests, setSecretRequests] = useState<Record<string, ChatSecretRequest>>({});
   const threadRef = useRef<HTMLDivElement | null>(null);
-  const followRef = useFollowLatest(threadRef);
+  const followRef = useFollowLatest(threadRef, 80, hidden);
+  // Shown again (the lead panel reopening): come back to the newest message.
+  useEffect(() => {
+    if (!hidden) followRef.current = true;
+  }, [hidden, followRef]);
+  /** The scroll box before an older page went on top, to keep the rows in place. */
+  const prependAnchorRef = useRef<{ height: number; top: number } | null>(null);
+  useLayoutEffect(() => {
+    const el = threadRef.current;
+    const before = prependAnchorRef.current;
+    prependAnchorRef.current = null;
+    // Absolute, so a browser's own scroll anchoring isn't added twice.
+    if (el && before) el.scrollTop = before.top + (el.scrollHeight - before.height);
+  }, [messages]);
+  const leadRef = useRef<Promise<string | null> | null>(null);
   // Mirrors the selected session for use inside async stream callbacks, and
   // buffers turns whose session is not currently on screen.
   const selectedRef = useRef<string | null>(sessionId);
@@ -282,6 +310,7 @@ export function useChatConversation({
     loadingThread,
     liveActivity,
     followRef,
+    hidden,
   ]);
 
   const addSending = (k: string) => {
@@ -405,7 +434,13 @@ export function useChatConversation({
       while (more && before != null) {
         const page = await fetchPage(id, all ? LOAD_ALL_PAGE_SIZE : CHAT_PAGE_SIZE, before);
         if (selectedRef.current !== id) return;
-        setMessages((prev) => mergeOlderPage(prev, page.messages));
+        const el = threadRef.current;
+        prependAnchorRef.current = el ? { height: el.scrollHeight, top: el.scrollTop } : null;
+        setMessages((prev) => {
+          const next = mergeOlderPage(prev, page.messages);
+          if (next === prev) prependAnchorRef.current = null;
+          return next;
+        });
         setHasOlder(page.hasMore);
         setOlderFailed(false);
         more = all && page.hasMore;
@@ -418,6 +453,34 @@ export function useChatConversation({
       setLoadingOlder(false);
     }
   }
+
+  /** The lead session's id (asked once; a failed ask is retried next time). */
+  function resolveLead(): Promise<string | null> {
+    leadRef.current ??= fetch("/api/chat/lead", { cache: "no-store" })
+      .then(async (res) =>
+        res.ok ? (((await res.json()) as { sessionId?: string | null }).sessionId ?? null) : null,
+      )
+      .catch(() => null)
+      .then((sid) => {
+        if (!sid) leadRef.current = null;
+        return sid;
+      });
+    return leadRef.current;
+  }
+
+  // The lead chat finds its conversation once it is shown, so a page that
+  // never opens it creates no session.
+  useEffect(() => {
+    if (!lead || hidden || sessionId) return;
+    let cancelled = false;
+    void resolveLead().then((sid) => {
+      if (!cancelled && sid && selectedRef.current !== sid) void loadConversation(sid);
+    });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lead, hidden, sessionId]);
 
   function startNewConversation() {
     followRef.current = true;
@@ -588,7 +651,7 @@ export function useChatConversation({
         };
         try {
           await attachChatStream(
-            { sessionId: sid, runId: next.nextRunId, profile },
+            { sessionId: sid, runId: next.nextRunId, profile: turnProfile },
             makeTurnHandlers(turnKey, setLive),
           );
         } catch {
@@ -639,9 +702,12 @@ export function useChatConversation({
         setMessages((prev) => setLastAssistantContent(prev, content));
       }
     };
+    // Stop before the stream answers falls back to closing it.
+    const controller = new AbortController();
+    abortRef.current.set(turnKey, controller);
     try {
       await attachChatStream(
-        { sessionId: sid, runId },
+        { sessionId: sid, runId, signal: controller.signal },
         makeTurnHandlers(turnKey, setLive),
       );
       if (selectedRef.current === sid) setMessages(dropTrailingEmptyAssistant);
@@ -653,6 +719,7 @@ export function useChatConversation({
     } finally {
       removeSending(turnKey);
       liveRef.current.delete(turnKey);
+      if (abortRef.current.get(turnKey) === controller) abortRef.current.delete(turnKey);
       chainRef.current.delete(turnKey);
       clearPending(turnKey);
       setApprovals((prev) => dropKey(prev, turnKey));
@@ -678,7 +745,7 @@ export function useChatConversation({
     }
     setError(null);
     try {
-      const item = await steerChatTurn({ sessionId: sid, runId, text, mode, profile });
+      const item = await steerChatTurn({ sessionId: sid, runId, text, mode, profile: turnProfile });
       // The stream may already have reported (or even delivered) the item.
       if (item.itemId && busyRef.current.has(turnKey)) {
         updatePending(turnKey, (cur) =>
@@ -702,7 +769,7 @@ export function useChatConversation({
     if (!runId || !sid) return;
     removingRef.current.add(itemId);
     try {
-      const removed = await removeQueuedInput({ sessionId: sid, runId, itemId, profile });
+      const removed = await removeQueuedInput({ sessionId: sid, runId, itemId, profile: turnProfile });
       // Not removed means it already started; its own turn replaces the chip.
       if (removed) updatePending(turnKey, (cur) => dropPending(cur, itemId));
       else removingRef.current.delete(itemId);
@@ -723,6 +790,15 @@ export function useChatConversation({
     mode?: ChatInputMode,
   ): Promise<ChatSendResult> {
     if (busyRef.current.has(selKey)) return sendWhileWorking(text, mode ?? "steer");
+    if (lead && !selectedRef.current) {
+      const sid = await resolveLead();
+      if (!sid) {
+        setMessages((prev) => [...prev, { role: "assistant", content: LEAD_UNREACHABLE }]);
+        return true;
+      }
+      if (selectedRef.current !== sid) void loadConversation(sid);
+      return startTurn(text, attachments, { sid });
+    }
     return startTurn(text, attachments);
   }
 
@@ -735,11 +811,11 @@ export function useChatConversation({
   async function startTurn(
     text: string,
     attachments: ChatAttachment[],
-    { afterRunEnds = false }: { afterRunEnds?: boolean } = {},
+    { afterRunEnds = false, sid }: { afterRunEnds?: boolean; sid?: string } = {},
   ): Promise<ChatSendResult> {
     // The session this turn belongs to, captured up-front so late-arriving
     // events are attributed to their origin, not to whatever is selected later.
-    const turnSessionId = sessionId;
+    const turnSessionId = sid ?? sessionId;
     const turnKey = keyOf(turnSessionId);
     if (busyRef.current.has(turnKey)) {
       // A steer that found its run finished: that run's stream is closing
@@ -786,29 +862,33 @@ export function useChatConversation({
           message: text,
           attachments,
           signal: controller.signal,
-          profile,
+          profile: turnProfile,
           projectSlug,
         },
         withSessionNotice(makeTurnHandlers(turnKey, setLive), text),
       );
       // A brand-new session lands an id only at completion; you cannot have
       // navigated to it mid-stream, so adopt it only if still on this turn.
-      if (landed && landed !== turnSessionId && onThisSession()) {
-        setSessionId(landed);
-        selectedRef.current = landed;
+      // The lead chat stays on its own id: a compacted conversation answers
+      // under a continuation id, and adopting it would make this browser's
+      // lead chat diverge from every other one.
+      const adopted = lead ? null : landed;
+      if (adopted && adopted !== turnSessionId && onThisSession()) {
+        setSessionId(adopted);
+        selectedRef.current = adopted;
       }
-      if (landed && onThisSession()) markRead(landed);
+      if (adopted && onThisSession()) markRead(adopted);
       // A turn stopped before its first token completes with no text; never
       // leave a blank reply bubble behind.
       if (onThisSession()) setMessages(dropTrailingEmptyAssistant);
-      const landedSid = landed || turnSessionId;
+      const landedSid = adopted || turnSessionId;
       // The reply's stream was cut by a restart: show what the server saved.
       if (interrupted && landedSid && onThisSession()) void reloadTranscript(landedSid);
       if (landedSid) await followChain(turnKey, landedSid);
       sessionsStale();
       // The backend auto-titles a new chat a few seconds after its first reply.
-      const titledId = landed || turnSessionId;
-      if (titledId && mayGetAutoTitle(findSession(titledId))) {
+      const titledId = adopted || turnSessionId;
+      if (!lead && titledId && mayGetAutoTitle(findSession(titledId))) {
         void waitForAutoTitle(titledId, { profile }).then((t) => {
           if (t) sessionsStale();
         });
@@ -875,7 +955,7 @@ export function useChatConversation({
       [turnKey]: { ...(prev[turnKey] ?? emptyActivity(runId)), runId, sessionId: sid },
     }));
     try {
-      const item = await steerChatTurn({ sessionId: sid, runId, text, mode: "steer", profile });
+      const item = await steerChatTurn({ sessionId: sid, runId, text, mode: "steer", profile: turnProfile });
       if (item.itemId && busyRef.current.has(turnKey)) {
         updatePending(turnKey, (cur) =>
           upsertPending(cur, { itemId: item.itemId, mode: item.mode, text, status: item.status }),
@@ -906,7 +986,7 @@ export function useChatConversation({
   // mount-time "re-attach to the in-flight turn" case the old one-shot
   // effect handled.
   useEffect(() => {
-    if (!sessionId || watchBusy) return;
+    if (!sessionId || watchBusy || (lead && hidden)) return;
     let cancelled = false;
     let attaching = false;
     const check = async () => {
@@ -948,7 +1028,7 @@ export function useChatConversation({
       document.removeEventListener("visibilitychange", onWake);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sessionId, profile, watchBusy]);
+  }, [sessionId, profile, watchBusy, lead, hidden]);
 
   const autoSentRef = useRef(false);
   useEffect(() => {
@@ -1022,7 +1102,7 @@ export function useChatConversation({
       return cur ? { ...prev, [targetKey]: { ...cur, stopping: true } } : prev;
     });
     try {
-      await cancelChatTurn({ sessionId: sid, runId, profile });
+      await cancelChatTurn({ sessionId: sid, runId, profile: turnProfile });
     } catch (err) {
       abortRef.current.get(targetKey)?.abort();
       setError(describeError(err, "The agent could not be stopped."));

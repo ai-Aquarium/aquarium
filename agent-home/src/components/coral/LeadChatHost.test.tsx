@@ -175,6 +175,22 @@ describe("LeadChatHost panel", () => {
     expect(screen.getByRole("button", { name: /open lead chat/i })).toBeTruthy();
   });
 
+  it("asks for nothing until it is opened, and stops watching once closed", async () => {
+    const fetchMock = leadFetch();
+    render(<LeadChatHost />);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    openLeadChat();
+    await waitFor(() => {
+      expect(fetchMock.mock.calls.some(([url]) => String(url).startsWith("/api/chat/active"))).toBe(true);
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    fetchMock.mockClear();
+    window.dispatchEvent(new Event("focus"));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("loads the server's lead session, and its history, on open", async () => {
     const fetchMock = leadFetch({
       "/api/chat/messages": {
