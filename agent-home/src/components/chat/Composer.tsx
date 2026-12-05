@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { SecretRequestModal } from "@/components/chat/SecretRequestModal";
 import { ActionButton } from "@/components/ui/ActionButton";
-import { ChevronDownIcon, ChevronUpIcon, LockIcon } from "@/components/ui/icons";
+import { ChevronDownIcon, ChevronUpIcon, InfoIcon, LockIcon } from "@/components/ui/icons";
 import { useT } from "@/i18n";
 import { useAction } from "@/lib/use-action";
 
@@ -11,10 +11,11 @@ import { dockComposer } from "@/lib/chat/composer-dock";
 import { takePendingAttachments } from "@/lib/chat/pending-attachments";
 import { detectSecret, removeSecret, suggestedSecretName } from "@/lib/chat/secret-detect";
 import { insertSecretRef, saveVolunteeredSecret } from "@/lib/chat/secret-prompt";
-import { parseJsonObject, uploadFailureMessage } from "@/lib/chat/upload-error";
-import { formatUploadLimit, UPLOAD_WARN_BYTES } from "@/lib/chat/upload-limit";
-import { uploadLimitBytes } from "@/lib/chat/upload-limit-client";
+import { UPLOAD_WARN_BYTES } from "@/lib/chat/upload-limit";
 import type { ChatAttachment, ChatInputMode, ChatSendResult, PendingChatInput } from "@/types";
+
+import { UploadChips } from "./UploadChips";
+import { useChatUploads } from "./useChatUploads";
 
 /** Text handed to a mounted composer; a new `seq` puts `text` in the field again. */
 export interface ComposerDraft {
@@ -34,9 +35,6 @@ function rememberMinimized(on: boolean) {
     // Storage blocked (private mode): the choice lasts for this page only.
   }
 }
-
-/** Smallest limit Settings → Uploads allows: smaller files skip the lookup. */
-const MIN_LIMIT_BYTES = 1024 * 1024;
 
 /** The Send split button's modes while the agent works, in menu order. */
 const INPUT_MODES: { mode: ChatInputMode; label: string; hint: string; enter: string }[] = [
@@ -134,7 +132,8 @@ function PendingInputs({
  * The message composer: an auto-clearing text field, an optional attach button
  * (present only when Storage is configured on the box), and a send button.
  * Uploads route through the `agent-home` BFF so the browser never holds a
- * storage key; attachment chips are included on the next send.
+ * storage key; each file shows its own progress chip (Cancel deletes what
+ * was stored) and the finished ones go with the next send.
  */
 /** The composer card: the input on its own row, the actions on one row below it. */
 const CARD =
@@ -173,6 +172,14 @@ export function Composer({
   tall = false,
   onMenuOpenChange,
   onTextChange,
+  placeholder,
+  sendLabel = "Send",
+  busySendLabel = "Sending…",
+  actions,
+  minimizable = true,
+  requireText = false,
+  clearOnSend = true,
+  locked = false,
 }: {
   sending: boolean;
   /** A Stop was requested and the server is winding the turn down. */
@@ -222,11 +229,28 @@ export function Composer({
   tall?: boolean;
   /** The field's text changed (the project chat carries it across profiles). */
   onTextChange?: (text: string) => void;
+  /** The empty field's prompt while the agent is idle. */
+  placeholder?: string;
+  sendLabel?: string;
+  /** The Send button's label (and the hint) while `locked`. */
+  busySendLabel?: string;
+  /** Extra controls on the action row, after the lock button (Home's profile picker). */
+  actions?: ReactNode;
+  /** Offer Minimize (off where nothing sits behind the box to read). */
+  minimizable?: boolean;
+  /** Files alone are not enough to send. */
+  requireText?: boolean;
+  /**
+   * Off: the text and files stay in the box while `onSend` runs (Home, which
+   * leaves the page on success) instead of clearing at once.
+   */
+  clearOnSend?: boolean;
+  /** The message is on its way (Home starting a chat): nothing can be changed. */
+  locked?: boolean;
 }) {
   const [text, setText] = useState(initialText);
-  const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
-  const [uploading, setUploading] = useState(false);
-  const [uploadError, setUploadError] = useState<string | null>(null);
+  const uploads = useChatUploads(sessionId);
+  const attachments = uploads.attachments;
   const [oversizeFiles, setOversizeFiles] = useState<File[] | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const textRef = useRef<HTMLTextAreaElement | null>(null);
@@ -299,12 +323,12 @@ export function Composer({
   // A file sent here from Files → Browse ("Ask the agent about this file").
   // Read after mount (sessionStorage is browser-only, so not in the initial
   // state: the server render must match the first client render).
+  const seedUploads = uploads.seed;
   useEffect(() => {
     queueMicrotask(() => {
-      const pending = takePendingAttachments();
-      if (pending.length > 0) setAttachments((prev) => [...prev, ...pending]);
+      seedUploads(takePendingAttachments());
     });
-  }, []);
+  }, [seedUploads]);
 
   // Grow the input to fit its content (from three rows) up to a max height,
   // then let it scroll. Runs on every text change and after clearing on send.
@@ -346,15 +370,17 @@ export function Composer({
     narrow ? "h-9 w-9" : `h-10 w-10 max-sm:h-11 max-sm:w-11${tall ? " max-lg:h-11 max-lg:w-11" : ""}`
   }`;
   const canSend =
-    !uploading &&
-    (sending ? text.trim() !== "" : text.trim() !== "" || attachments.length > 0);
+    !uploads.busy &&
+    !locked &&
+    (sending || requireText ? text.trim() !== "" : text.trim() !== "" || attachments.length > 0);
 
   const minimized =
+    minimizable &&
     !secretWarning &&
     !secretBox &&
     !oversizeFiles &&
-    !uploadError &&
-    (pinnedMinimized || (autoMinimized && sending && text === "" && attachments.length === 0));
+    uploads.items.length === 0 &&
+    (pinnedMinimized || (autoMinimized && sending && text === ""));
   const focusAfterExpand = useRef<string | null>(null);
   function expand(typed = "") {
     setPinnedMinimized(false);
@@ -406,20 +432,24 @@ export function Composer({
   async function submit() {
     if (!canSend || handoffRef.current) return;
     const sent = text.trim();
-    const sentAttachments = sending ? [] : attachments;
-    setText("");
     setMenuOpen(false);
+    if (!clearOnSend && !sending) {
+      await Promise.resolve(onSend(sent, attachments)).catch(() => false);
+      return;
+    }
+    const sentAttachments = sending ? [] : uploads.take();
+    setText("");
     // The turn never started — the error line names why; give the draft
     // back (unless the user already typed something new) so they retry
     // instead of retyping.
     const restore = (ok: ChatSendResult | void) => {
       if (ok === "attachments_kept") {
-        if (sentAttachments.length > 0) setAttachments((cur) => [...sentAttachments, ...cur]);
+        uploads.seed(sentAttachments);
         return;
       }
       if (ok !== false) return;
       setText((cur) => (cur === "" ? sent : cur));
-      if (sentAttachments.length > 0) setAttachments(sentAttachments);
+      uploads.seed(sentAttachments);
     };
     if (sending) {
       // Stop & send is a one-off; the next message steers again.
@@ -428,7 +458,6 @@ export function Composer({
       void Promise.resolve(onSend(sent, [], mode)).then(restore, () => restore(false));
       return;
     }
-    setAttachments([]);
     setJustSent(true);
     handoffRef.current = true;
     void Promise.resolve(onSend(sent, sentAttachments))
@@ -443,60 +472,38 @@ export function Composer({
   // then a click) before the cleared box renders cannot send the text twice.
   const { run: sendOnce } = useAction(submit);
 
-  async function pickFiles(files: File[]) {
-    setUploadError(null);
-    if (files.some((f) => f.size > MIN_LIMIT_BYTES)) {
-      const limit = await uploadLimitBytes();
-      const tooBig = limit === null ? [] : files.filter((f) => f.size > limit);
-      if (limit !== null && tooBig.length > 0) {
-        setUploadError(
-          `${tooBig.map((f) => f.name).join(", ")}: over the ${formatUploadLimit(limit)} upload limit.`,
-        );
-        if (fileRef.current) fileRef.current.value = "";
-        return;
-      }
-    }
-    const oversize = files.filter((f) => f.size > UPLOAD_WARN_BYTES);
-    if (oversize.length > 0) {
+  function pickFiles(files: File[]) {
+    if (fileRef.current) fileRef.current.value = "";
+    if (files.some((f) => f.size > UPLOAD_WARN_BYTES)) {
       // Advisory gate: the user confirms oversized files rather than being
       // refused — the server enforces whatever real cap the backend has.
       setOversizeFiles(files);
       return;
     }
-    void upload(files);
+    void uploads.add(files);
   }
 
-  async function upload(files: File[]) {
-    setUploadError(null);
+  function uploadOversize(files: File[]) {
     setOversizeFiles(null);
-    setUploading(true);
-    try {
-      for (const file of files) {
-        const form = new FormData();
-        form.set("file", file);
-        if (sessionId) form.set("sessionId", sessionId);
-        let res: Response;
-        let text: string;
-        try {
-          res = await fetch("/api/chat/upload", { method: "POST", body: form });
-          text = await res.text();
-        } catch (err) {
-          const why = err instanceof Error && err.message ? ` (${err.message})` : "";
-          throw new Error(`${file.name}: Upload failed: the server could not be reached${why}.`);
-        }
-        const body = res.ok ? parseJsonObject<ChatAttachment>(text) : null;
-        if (!res.ok || !body?.path) {
-          throw new Error(uploadFailureMessage(file.name, res.status, text));
-        }
-        setAttachments((prev) => [...prev, body]);
-      }
-    } catch (err) {
-      setUploadError(err instanceof Error ? err.message : "Upload failed.");
-    } finally {
-      setUploading(false);
-      if (fileRef.current) fileRef.current.value = "";
-    }
+    void uploads.add(files);
   }
+
+  const attachedCount = attachments.length;
+  const hint: { text: string; tone: "muted" | "danger"; phone: boolean } = locked
+    ? { text: busySendLabel, tone: "muted", phone: true }
+    : sending
+      ? { text: `Agent is working · ${modeInfo(mode).enter}`, tone: "muted", phone: false }
+      : uploads.busy
+        ? { text: "Send unlocks when uploads finish", tone: "muted", phone: true }
+        : uploads.failed > 0
+          ? { text: "Failed files won't be sent", tone: "danger", phone: true }
+          : attachedCount > 0
+            ? {
+                text: `Enter to send · ${attachedCount} ${attachedCount === 1 ? "file" : "files"} attached`,
+                tone: "muted",
+                phone: false,
+              }
+            : { text: "Enter to send · Shift+Enter for a new line", tone: "muted", phone: false };
 
   const stopButton = (
   <ActionButton
@@ -526,36 +533,24 @@ export function Composer({
       style={{ bottom: "var(--safe-bottom)" }}
     >
       {sending ? <PendingInputs pending={pending} onRemove={onRemovePending} /> : null}
-      {attachments.length > 0 ? (
-        <div className="mb-2 flex flex-wrap gap-2">
-          {attachments.map((a) => (
-            <span
-              key={a.path}
-              className="flex items-center gap-1 rounded-lg bg-[var(--color-surface-2)] px-2 py-1 text-xs"
-            >
-              {a.name}
-              <button
-                type="button"
-                aria-label={`Remove ${a.name}`}
-                onClick={() =>
-                  setAttachments((prev) => prev.filter((x) => x.path !== a.path))
-                }
-                className="text-[var(--color-muted)]"
-              >
-                ×
-              </button>
-            </span>
-          ))}
-        </div>
+      <UploadChips
+        items={uploads.items}
+        locked={locked}
+        onCancel={uploads.cancel}
+        onRemove={uploads.remove}
+        onRetry={uploads.retry}
+      />
+      {uploads.note ? (
+        <p role="status" className="mb-2 flex items-center gap-1.5 px-1 text-xs text-[var(--color-muted)]">
+          <InfoIcon size={14} />
+          {uploads.note}
+        </p>
       ) : null}
       {attachmentsWait ? (
         <p className="mb-2 text-xs text-[var(--color-muted)]">
           Messages sent now go to the running turn as text; attachments go with your next prompt
           once the agent finishes.
         </p>
-      ) : null}
-      {uploadError ? (
-        <p className="mb-2 text-xs text-[var(--color-danger)]">{uploadError}</p>
       ) : null}
       {secretWarning ? (
         <div
@@ -613,14 +608,13 @@ export function Composer({
               : `${oversizeFiles.filter((f) => f.size > UPLOAD_WARN_BYTES).length} files are over 100 MB — they may take a while to upload.`}
           </p>
           <div className="mt-2 flex gap-2">
-            <ActionButton
-              onAction={() => upload(oversizeFiles)}
-              busy={uploading}
-              busyLabel="Uploading…"
+            <button
+              type="button"
+              onClick={() => uploadOversize(oversizeFiles)}
               className="rounded-lg bg-[var(--color-accent)] px-3 py-1.5 font-medium text-[var(--color-accent-fg)]"
             >
               Upload anyway
-            </ActionButton>
+            </button>
             <button
               type="button"
               onClick={() => {
@@ -692,7 +686,9 @@ export function Composer({
       >
         <textarea
           ref={textRef}
+          aria-label="Message"
           value={text}
+          disabled={locked}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey) {
@@ -704,7 +700,7 @@ export function Composer({
           placeholder={
             sending
               ? "Steer the agent, or queue a follow-up…"
-              : "Message your agent… (Shift+Enter for a new line)"
+              : (placeholder ?? "Message your agent… (Shift+Enter for a new line)")
           }
           data-tall={tall || undefined}
           className={`${TEXTAREA} ${narrow ? "pr-10" : "pr-28 max-sm:pr-12"}`}
@@ -726,11 +722,11 @@ export function Composer({
                 type="button"
                 aria-label="Attach file"
                 title="Attach a file (image, PDF, DOC, XLS, …)"
-                disabled={uploading}
+                disabled={locked}
                 onClick={() => fileRef.current?.click()}
                 className={`${iconButton} text-lg disabled:opacity-60${actionReserve}`}
               >
-                {uploading ? "…" : "+"}
+                +
               </button>
             </>
           ) : null}
@@ -739,18 +735,24 @@ export function Composer({
             data-component="SecretLockButton"
             aria-label={ts("composer.lock")}
             title={ts("composer.lock")}
+            disabled={locked}
             onClick={openSecretBox}
             className={`${iconButton}${!storageEnabled ? actionReserve : ""}`}
           >
             <LockIcon />
           </button>
+          {actions}
           <span
             data-component="ComposerHint"
-            className={narrow ? "hidden" : "min-w-0 truncate text-xs text-[var(--color-muted)] max-sm:hidden"}
+            data-tone={hint.tone}
+            aria-live="polite"
+            className={
+              narrow
+                ? "hidden"
+                : `min-w-0 truncate text-xs ${hint.tone === "danger" ? "text-[var(--color-danger)]" : "text-[var(--color-muted)]"}${hint.phone ? "" : " max-sm:hidden"}`
+            }
           >
-            {sending
-              ? `Agent is working · ${modeInfo(mode).enter}`
-              : "Enter to send · Shift+Enter for a new line"}
+            {hint.text}
           </span>
           {sending ? (
             <>
@@ -822,16 +824,19 @@ export function Composer({
               key="send"
               onAction={sendOnce}
               disabled={!canSend}
-              busyLabel="Sending…"
+              busy={locked}
+              busyLabel={busySendLabel}
+              title={uploads.busy && !locked ? "Send unlocks when uploads finish" : undefined}
               className={`ml-auto flex shrink-0 items-center gap-1.5 rounded-lg bg-[var(--color-accent)] text-sm font-semibold text-[var(--color-accent-fg)] disabled:opacity-60 ${actionHeight} ${
                 narrow ? "px-3" : "px-4"
               }`}
             >
-              Send
+              {sendLabel}
               {narrow ? <SendArrowIcon /> : null}
             </ActionButton>
           )}
         </div>
+        {minimizable ? (
         <button
           type="button"
           data-action="composer-minimize"
@@ -843,6 +848,7 @@ export function Composer({
           <ChevronDownIcon size={14} />
           <span className={narrow ? "sr-only" : "max-sm:sr-only"}>Minimize</span>
         </button>
+        ) : null}
       </div>
       )}
     </div>

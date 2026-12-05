@@ -12,7 +12,7 @@ const MIN_LIMIT_BYTES = 1024 * 1024;
 
 export type UploadStatus = "queued" | "uploading" | "done" | "failed";
 
-export interface LandingUpload {
+export interface UploadItem {
   id: string;
   name: string;
   size: number;
@@ -27,23 +27,28 @@ export interface LandingUpload {
 }
 
 /**
- * The landing composer's attachments: files upload one after another, each
- * can be cancelled at any time (its server copy is deleted), and new picks
- * join the queue while others run. Only finished files go with the message.
+ * A chat composer's attachments: files upload one after another with
+ * progress, each can be cancelled at any time (its server copy is deleted),
+ * and new picks join the queue while others run. Only finished files go
+ * with the message.
  */
-export function useLandingUploads() {
-  const [items, setItems] = useState<LandingUpload[]>([]);
+export function useChatUploads(sessionId: string | null = null) {
+  const [items, setItems] = useState<UploadItem[]>([]);
   const [note, setNote] = useState<string | null>(null);
-  const itemsRef = useRef<LandingUpload[]>([]);
+  const itemsRef = useRef<UploadItem[]>([]);
   const handles = useRef(new Map<string, ChatUpload>());
   const nextId = useRef(0);
+  const sessionRef = useRef(sessionId);
+  useEffect(() => {
+    sessionRef.current = sessionId;
+  }, [sessionId]);
 
-  const update = useCallback((fn: (prev: LandingUpload[]) => LandingUpload[]) => {
+  const update = useCallback((fn: (prev: UploadItem[]) => UploadItem[]) => {
     itemsRef.current = fn(itemsRef.current);
     setItems(itemsRef.current);
   }, []);
   const patch = useCallback(
-    (id: string, changes: Partial<LandingUpload>) =>
+    (id: string, changes: Partial<UploadItem>) =>
       update((prev) => prev.map((i) => (i.id === id ? { ...i, ...changes } : i))),
     [update],
   );
@@ -55,7 +60,11 @@ export function useLandingUploads() {
     const next = itemsRef.current.find((i) => i.status === "queued");
     if (!next) return;
     patch(next.id, { status: "uploading", loaded: 0, total: next.size });
-    const handle = uploadChatFile(next.file, (loaded, total) => patch(next.id, { loaded, total }));
+    const handle = uploadChatFile(
+      next.file,
+      (loaded, total) => patch(next.id, { loaded, total }),
+      sessionRef.current,
+    );
     handles.current.set(next.id, handle);
     void handle.done.then((result) => {
       handles.current.delete(next.id);
@@ -85,7 +94,7 @@ export function useLandingUploads() {
     async (files: File[]) => {
       setNote(null);
       const limit = files.some((f) => f.size > MIN_LIMIT_BYTES) ? await uploadLimitBytes() : null;
-      const added = files.map((file): LandingUpload => {
+      const added = files.map((file): UploadItem => {
         const tooBig = limit !== null && file.size > limit;
         nextId.current += 1;
         return {
@@ -140,6 +149,36 @@ export function useLandingUploads() {
     [patch, pump],
   );
 
+  /** Show already-stored files (handed over, or given back after a failed send) as finished. */
+  const seed = useCallback(
+    (attachments: ChatAttachment[]) => {
+      if (attachments.length === 0) return;
+      const added = attachments.map((attachment): UploadItem => {
+        nextId.current += 1;
+        const size = attachment.size ?? 0;
+        return {
+          id: `u${nextId.current}`,
+          name: attachment.name,
+          size,
+          status: "done",
+          loaded: size,
+          total: size,
+          attachment,
+          file: new File([], attachment.name, { type: attachment.content_type }),
+        };
+      });
+      update((prev) => [...added, ...prev]);
+    },
+    [update],
+  );
+
+  /** Hand the finished files to a send: they leave the box, their stored copies stay. */
+  const take = useCallback((): ChatAttachment[] => {
+    const sent = itemsRef.current.flatMap((i) => (i.status === "done" && i.attachment ? [i.attachment] : []));
+    update((prev) => prev.filter((i) => i.status !== "done"));
+    return sent;
+  }, [update]);
+
   const attachments = items.flatMap((i) => (i.status === "done" && i.attachment ? [i.attachment] : []));
   return {
     items,
@@ -148,6 +187,8 @@ export function useLandingUploads() {
     cancel,
     remove,
     retry,
+    seed,
+    take,
     attachments,
     busy: items.some((i) => i.status === "queued" || i.status === "uploading"),
     failed: items.filter((i) => i.status === "failed").length,

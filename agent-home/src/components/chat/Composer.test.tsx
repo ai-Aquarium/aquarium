@@ -37,9 +37,6 @@ function routedFetch(attachment: object, limit = 1024 ** 3) {
   );
 }
 
-const uploadCalls = (fetchMock: ReturnType<typeof vi.fn>) =>
-  fetchMock.mock.calls.filter((call) => call[0] === "/api/chat/upload");
-
 describe("Composer handed-over draft", () => {
   it("fills the field once per seq and leaves the user's edits alone otherwise", () => {
     const props = { sending: false, storageEnabled: false, sessionId: "s1", onSend: () => undefined };
@@ -101,147 +98,127 @@ describe("Composer draft restore", () => {
   });
 });
 
+/** XMLHttpRequest stub: every upload answers `status`/`body` (or fails) at once. */
+function stubXhr(answer: { status: number; body: string } | "offline" = { status: 200, body: '{"path":"p"}' }) {
+  const sent: FormData[] = [];
+  class Xhr {
+    upload = { onprogress: null, onload: null };
+    onload: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    onabort: (() => void) | null = null;
+    status = 0;
+    responseText = "";
+    open() {}
+    abort() {}
+    send(form: FormData) {
+      sent.push(form);
+      queueMicrotask(() => {
+        if (answer === "offline") return this.onerror?.();
+        this.status = answer.status;
+        this.responseText = answer.body;
+        this.onload?.();
+      });
+    }
+  }
+  vi.stubGlobal("XMLHttpRequest", Xhr);
+  return sent;
+}
+
 describe("Composer oversized uploads", () => {
   it("uploads a small file without confirmation", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify({ path: "p", name: "a.txt" }), {
-        status: 200,
-      }),
-    );
-    vi.stubGlobal("fetch", fetchMock);
-    render(
-      <Composer
-        sending={false}
-        storageEnabled
-        sessionId="s1"
-        onSend={() => {}}
-      />,
-    );
-    const input = document.querySelector(
-      'input[type="file"]',
-    ) as HTMLInputElement;
-    fireEvent.change(input, { target: { files: [fakeFile("a.txt", 8)] } });
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
-    expect(
-      document.querySelector('[data-component="OversizeConfirm"]'),
-    ).toBeNull();
+    vi.stubGlobal("fetch", routedFetch({}));
+    const sent = stubXhr();
+    render(<Composer sending={false} storageEnabled sessionId="s1" onSend={() => {}} />);
+    pick(fakeFile("a.txt", 8));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(document.querySelector('[data-component="OversizeConfirm"]')).toBeNull();
   });
 
   it("asks before uploading a file over 100 MB, then proceeds", async () => {
-    const fetchMock = routedFetch({ path: "p", name: "big.zip" });
-    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("fetch", routedFetch({}));
+    const sent = stubXhr();
     const { getByText, findByText } = render(
-      <Composer
-        sending={false}
-        storageEnabled
-        sessionId="s1"
-        onSend={() => {}}
-      />,
+      <Composer sending={false} storageEnabled sessionId="s1" onSend={() => {}} />,
     );
-    const input = document.querySelector(
-      'input[type="file"]',
-    ) as HTMLInputElement;
-    fireEvent.change(input, {
-      target: { files: [fakeFile("big.zip", 101 * 1024 * 1024)] },
-    });
+    pick(fakeFile("big.zip", 101 * 1024 * 1024));
     // Pauses for confirmation — no upload yet.
     await findByText("Upload anyway");
-    expect(uploadCalls(fetchMock)).toHaveLength(0);
+    expect(sent).toHaveLength(0);
     fireEvent.click(getByText("Upload anyway"));
-    await waitFor(() => expect(uploadCalls(fetchMock)).toHaveLength(1));
+    await waitFor(() => expect(sent).toHaveLength(1));
   });
 
   it("cancel leaves the file unuploaded", async () => {
-    const fetchMock = routedFetch({});
-    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("fetch", routedFetch({}));
+    const sent = stubXhr();
     const { findByText, getByText, queryByText } = render(
-      <Composer
-        sending={false}
-        storageEnabled
-        sessionId="s1"
-        onSend={() => {}}
-      />,
+      <Composer sending={false} storageEnabled sessionId="s1" onSend={() => {}} />,
     );
-    const input = document.querySelector(
-      'input[type="file"]',
-    ) as HTMLInputElement;
-    fireEvent.change(input, {
-      target: { files: [fakeFile("big.zip", 101 * 1024 * 1024)] },
-    });
+    pick(fakeFile("big.zip", 101 * 1024 * 1024));
     await findByText("Cancel");
     fireEvent.click(getByText("Cancel"));
     expect(queryByText("Upload anyway")).toBeNull();
-    expect(uploadCalls(fetchMock)).toHaveLength(0);
+    expect(sent).toHaveLength(0);
   });
 
   it("refuses a file over the configured limit before uploading it", async () => {
-    const fetchMock = routedFetch({ path: "p" }, 50 * 1024 * 1024);
-    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("fetch", routedFetch({}, 50 * 1024 * 1024));
+    const sent = stubXhr();
     const { findByText } = render(
       <Composer sending={false} storageEnabled sessionId="s1" onSend={() => {}} />,
     );
     pick(fakeFile("video.mov", 60 * 1024 * 1024));
-    await findByText("video.mov: over the 50 MB upload limit.");
-    expect(uploadCalls(fetchMock)).toHaveLength(0);
+    await findByText("Over the 50 MB upload limit");
+    expect(sent).toHaveLength(0);
   });
 });
 
 describe("Composer upload errors", () => {
-  async function failWith(res: Response | Error): Promise<string> {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => {
-        if (res instanceof Error) throw res;
-        return res;
-      }),
-    );
+  async function failWith(answer: { status: number; body: string } | "offline"): Promise<string> {
+    vi.stubGlobal("fetch", routedFetch({}));
+    stubXhr(answer);
     render(<Composer sending={false} storageEnabled sessionId="s1" onSend={() => {}} />);
     pick(fakeFile("shot.png", 8));
     let text = "";
     await waitFor(() => {
-      text = document.querySelector("p[class*=\"--color-danger\"]")?.textContent ?? "";
+      const chip = document.querySelector('[data-status="failed"]');
+      text = chip?.querySelector('[class*="--color-danger"]')?.textContent ?? "";
       expect(text).not.toBe("");
     });
     return text;
   }
 
   it("shows the server detail with the HTTP status and error code", async () => {
-    const text = await failWith(
-      new Response(JSON.stringify({ error: "invalid_form", detail: "The upload arrived incomplete." }), {
-        status: 400,
-      }),
+    const body = JSON.stringify({ error: "invalid_form", detail: "The upload arrived incomplete." });
+    expect(await failWith({ status: 400, body })).toBe(
+      "Upload failed: The upload arrived incomplete. (HTTP 400, invalid_form)",
     );
-    expect(text).toBe("shot.png: The upload arrived incomplete. (HTTP 400, invalid_form)");
   });
 
   it("handles a non-JSON error page (a proxy 502)", async () => {
-    const text = await failWith(
-      new Response("<html><body>Bad Gateway</body></html>", {
-        status: 502,
-        headers: { "content-type": "text/html" },
-      }),
+    expect(await failWith({ status: 502, body: "<html><body>Bad Gateway</body></html>" })).toBe(
+      "Upload failed: the server sent an unexpected response. (HTTP 502)",
     );
-    expect(text).toBe("shot.png: Upload failed: the server sent an unexpected response. (HTTP 502)");
   });
 
   it("handles an empty error body", async () => {
-    const text = await failWith(new Response(null, { status: 500 }));
-    expect(text).toBe("shot.png: Upload failed: the server sent no details. (HTTP 500)");
+    expect(await failWith({ status: 500, body: "" })).toBe("Upload failed: the server sent no details. (HTTP 500)");
   });
 
   it("shows the error code when there is no detail", async () => {
-    const text = await failWith(new Response(JSON.stringify({ error: "invalid_form" }), { status: 400 }));
-    expect(text).toBe("shot.png: Upload failed. (HTTP 400, invalid_form)");
+    expect(await failWith({ status: 400, body: JSON.stringify({ error: "invalid_form" }) })).toBe(
+      "Upload failed. (HTTP 400, invalid_form)",
+    );
   });
 
   it("treats a 200 with a non-JSON body as a failure, not an attachment", async () => {
-    const text = await failWith(new Response("OK", { status: 200 }));
-    expect(text).toBe("shot.png: Upload failed: the server sent an unexpected response. (HTTP 200)");
+    expect(await failWith({ status: 200, body: "OK" })).toBe(
+      "Upload failed: the server sent an unexpected response. (HTTP 200)",
+    );
   });
 
   it("says when the server could not be reached", async () => {
-    const text = await failWith(new TypeError("Failed to fetch"));
-    expect(text).toBe("shot.png: Upload failed: the server could not be reached (Failed to fetch).");
+    expect(await failWith("offline")).toBe("Upload failed: no connection");
   });
 });
 

@@ -15,11 +15,7 @@ function parse(text: string): ErrorBody | null {
   }
 }
 
-export function uploadFailureMessage(fileName: string, status: number, text: string): string {
-  return `${fileName}: ${uploadFailureReason(status, text)}`;
-}
-
-/** {@link uploadFailureMessage} without the file name (a chip already shows it). */
+/** Why an upload was refused, without the file name (a chip already shows it). */
 export function uploadFailureReason(status: number, text: string): string {
   const body = parse(text);
   const code = typeof body?.error === "string" && body.error ? body.error : null;
