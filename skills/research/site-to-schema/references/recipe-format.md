@@ -247,6 +247,8 @@ For a site with an official JSON API. The server sends GET requests only, to
 - `request.for_each: {"entity": "listings", "column": "id"}` sends one request
   per row of an earlier entity in the same refresh; `{{item}}` in `path` (and
   `"field": "$item"`) is that value.
+  Add `"where": {"column": "quantity", "gt": 0}` to read only some rows, and
+  `"skip_errors": true` to skip items the API refuses (logged as warnings).
 - 429 and 5xx answers are retried after `Retry-After`; 401/403 stops that
   login and asks the owner for a new token.
 
