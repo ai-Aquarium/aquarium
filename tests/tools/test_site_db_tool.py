@@ -166,7 +166,7 @@ def test_study_without_saved_login_refuses_before_browsing(monkeypatch, tmp_path
 
     _with_runner(monkeypatch, browse=browse)
 
-    async def no_login(site):
+    async def no_login(site, _login=None):
         return None
 
     monkeypatch.setattr(ss, "load_login", no_login)
@@ -197,7 +197,7 @@ def test_one_study_at_a_time(monkeypatch):
 
     _with_runner(monkeypatch, browse=browse)
 
-    async def saved(site):
+    async def saved(site, _login=None):
         return {"username": "u", "password": "pw-secret"}
 
     monkeypatch.setattr(ss, "load_login", saved)
@@ -228,7 +228,7 @@ def test_explore_output_is_capped_and_masks_the_password(monkeypatch):
 
     _with_runner(monkeypatch, browse=browse)
 
-    async def saved(site):
+    async def saved(site, _login=None):
         return {"username": "u", "password": "pw-secret"}
 
     monkeypatch.setattr(ss, "load_login", saved)
@@ -260,7 +260,7 @@ def test_a_cancelled_study_keeps_the_lock_until_its_browser_is_done(monkeypatch)
 
     _with_runner(monkeypatch, browse=browse)
 
-    async def saved(site):
+    async def saved(site, _login=None):
         return {"username": "u", "password": "pw-secret"}
 
     monkeypatch.setattr(ss, "load_login", saved)
