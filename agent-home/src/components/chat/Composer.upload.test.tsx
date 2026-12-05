@@ -303,9 +303,9 @@ describe("Home's first message uses the shared Composer", () => {
     ]);
   });
 
-  it("has no attach button when the box has no file storage", () => {
+  it("greys out the attach button when the box has no file storage", () => {
     render(<LandingComposer profiles={profiles} currentProfile="default" />);
-    expect(screen.queryByRole("button", { name: /Attach file/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Attach file (file uploads are off)" }).getAttribute("aria-disabled")).toBe("true");
     expect(document.querySelector('input[type="file"]')).toBeNull();
   });
 });

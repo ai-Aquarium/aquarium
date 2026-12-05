@@ -257,3 +257,21 @@ describe("Composer Stop button", () => {
     expect(onStop).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("Composer attach button", () => {
+  const props = { sending: false, sessionId: "s1", onSend: () => undefined };
+
+  it("stays visible but greyed out without file storage, and says why on tap", () => {
+    const { getByRole, getByText } = render(<Composer {...props} storageEnabled={false} />);
+    const button = getByRole("button", { name: "Attach file (file uploads are off)" });
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    expect(document.querySelector('input[type="file"]')).toBeNull();
+    fireEvent.click(button);
+    expect(getByText("File uploads are off").closest('[role="tooltip"]')?.getAttribute("data-open")).toBe("true");
+  });
+
+  it("has no attach button in a text-only chat", () => {
+    const { queryByRole } = render(<Composer {...props} storageEnabled={false} textOnly />);
+    expect(queryByRole("button", { name: /Attach file/ })).toBeNull();
+  });
+});
