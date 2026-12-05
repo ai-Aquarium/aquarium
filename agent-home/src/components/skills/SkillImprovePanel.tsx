@@ -258,14 +258,15 @@ export function SkillImprovePanel({
             >
               {transcript}
             </InlineAlert>
-          ) : (
-            <ChatTranscript
+          ) : null}
+
+          <ChatTranscript
               className="flex flex-col gap-2.5"
               messages={shownTurns}
               loading={false}
               busy={send.pending}
               empty={
-                send.pending ? null : (
+                send.pending || transcript !== "idle" ? null : (
                   <div className={`${cardClass} text-sm text-[var(--color-muted)]`}>
                     {sessionId
                       ? "Tell the agent what to change, or pick runs to discuss."
@@ -294,7 +295,6 @@ export function SkillImprovePanel({
                 </InlineAlert>
               ) : null}
             </ChatTranscript>
-          )}
         </div>
 
         {draft !== null ? (
@@ -353,7 +353,7 @@ export function SkillImprovePanel({
           storageEnabled={false}
           sessionId={sessionId}
           draft={composerDraft}
-          onSend={(text) => send.run(text)}
+          onSend={chat.submit}
           label="Message the agent"
           placeholder="Tell the agent what to change, or pick runs to discuss…"
           requireText

@@ -144,7 +144,7 @@ export function ImproveSkillSheet({
         storageEnabled={false}
         sessionId={chat.sessionId}
         draft={composerDraft}
-        onSend={(text) => send.run(text)}
+        onSend={chat.submit}
         label={t("skillImprove.composerLabel")}
         placeholder={t("skillImprove.placeholder")}
         sendLabel={t("skillImprove.send")}
@@ -233,8 +233,7 @@ export function ImproveSkillSheet({
               <Spinner /> {t("skillImprove.loadingChat")}
             </p>
           ) : null}
-          {chat.transcript === "loading" ? null : (
-            <ChatTranscript
+          <ChatTranscript
               className="flex flex-col gap-2.5"
               messages={shownTurns}
               loading={false}
@@ -260,7 +259,6 @@ export function ImproveSkillSheet({
                 </InlineAlert>
               ) : null}
             </ChatTranscript>
-          )}
         </div>
 
         {draft !== null ? (
