@@ -304,6 +304,67 @@ describe("LeadChatHost panel", () => {
     expect(mocked.mock.calls[1][0].sessionId).toBe("lead-abc");
   });
 
+  it("streams a turn another device starts into its own bubble, under its prompt", async () => {
+    const first = [
+      { id: 1, role: "user", content: "First question" },
+      { id: 2, role: "assistant", content: "First answer" },
+    ];
+    const later = [...first, { id: 3, role: "user", content: "Asked on the phone" }];
+    let pages = 0;
+    let active = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.startsWith("/api/chat/lead")) return { ok: true, json: async () => ({ sessionId: "lead-abc" }) };
+        if (url.startsWith("/api/chat/messages")) {
+          pages += 1;
+          return { ok: true, json: async () => ({ messages: pages === 1 ? first : later }) };
+        }
+        return { ok: true, json: async () => ({ runId: active ? "run-9" : null }) };
+      }),
+    );
+    vi.mocked(attachChatStream).mockImplementation(async (_params, handlers) => {
+      handlers.onDelta?.("Phone answer");
+      await new Promise(() => undefined);
+    });
+
+    render(<LeadChatHost />);
+    openLeadChat();
+    await screen.findByText("First answer");
+    active = true;
+    window.dispatchEvent(new Event("focus"));
+
+    await waitFor(() => expect(screen.getByRole("dialog").textContent).toContain("Phone answer"));
+    const text = screen.getByRole("dialog").textContent ?? "";
+    expect(text).toContain("First answer");
+    expect(text.indexOf("Asked on the phone")).toBeLessThan(text.indexOf("Phone answer"));
+  });
+
+  it("re-reads the conversation on reopen, for turns other devices finished meanwhile", async () => {
+    const first = [{ id: 1, role: "user", content: "First question" }, { id: 2, role: "assistant", content: "First answer" }];
+    let pages = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.startsWith("/api/chat/lead")) return { ok: true, json: async () => ({ sessionId: "lead-abc" }) };
+        if (url.startsWith("/api/chat/messages")) {
+          pages += 1;
+          const extra = pages > 1 ? [{ id: 3, role: "user", content: "Phone question" }, { id: 4, role: "assistant", content: "Phone answer" }] : [];
+          return { ok: true, json: async () => ({ messages: [...first, ...extra] }) };
+        }
+        return { ok: true, json: async () => ({ runId: null }) };
+      }),
+    );
+
+    render(<LeadChatHost />);
+    openLeadChat();
+    await screen.findByText("First answer");
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    openLeadChat();
+
+    await screen.findByText("Phone answer");
+  });
+
   it("re-attaches to a turn another device left running", async () => {
     leadFetch({ "/api/chat/active": { runId: "run-7" } });
     vi.mocked(attachChatStream).mockImplementation(async (_params, handlers) => {

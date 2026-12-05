@@ -312,3 +312,38 @@ describe("useChatConversation: chips the server drops", () => {
     expect(result.current.error).toMatch(/Not sent: \u201cthen C\u201d/);
   });
 });
+
+describe("useChatConversation: a remote turn in a merged timeline", () => {
+  const timeline = [
+    { id: 1, role: "user" as const, content: "member note", author: "Ann" },
+    { id: 2, role: "user" as const, content: "first ask" },
+    { id: 3, role: "assistant" as const, content: "first answer" },
+  ];
+
+  it("keeps the timeline and streams the reply into its own bubble", async () => {
+    activeBody = { runId: "run_9" };
+    const attached = controlledStream(attachChatStream);
+    const stale = vi.fn();
+    const { result } = renderHook(() =>
+      useChatConversation({
+        profile: "work",
+        initialSessionId: "s1",
+        initialMessages: timeline,
+        findSession: () => undefined,
+        onSessionsStale: stale,
+        projectSlug: "proj",
+        followInitialMessages: true,
+      }),
+    );
+    await waitFor(() => expect(attached).toHaveLength(1));
+    act(() => attached[0].h.onDelta?.("second answer"));
+    const contents = result.current.messages.map((m) => m.content);
+    expect(contents).toEqual(["member note", "first ask", "first answer", "second answer"]);
+    const fetched = vi.mocked(fetch).mock.calls.map(([url]) => String(url));
+    expect(fetched.some((u) => u.includes("/messages"))).toBe(false);
+    activeBody = { runId: null };
+    await act(async () => attached[0].end());
+    expect(stale).toHaveBeenCalled();
+    expect(result.current.messages.map((m) => m.content)).toContain("member note");
+  });
+});

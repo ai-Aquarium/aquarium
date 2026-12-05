@@ -408,6 +408,12 @@ export function useChatConversation({
    * overlaps them.
    */
   async function reloadTranscript(id: string) {
+    // A merged timeline (project chat) is not one session's history: its
+    // owner re-reads it once the turn is over.
+    if (followInitialMessages) {
+      sessionsStale();
+      return;
+    }
     try {
       const page = await fetchPage(id, CHAT_PAGE_SIZE);
       if (selectedRef.current === id) {
@@ -469,9 +475,15 @@ export function useChatConversation({
   }
 
   // The lead chat finds its conversation once it is shown, so a page that
-  // never opens it creates no session.
+  // never opens it creates no session. Shown again, it re-reads the
+  // conversation: other devices may have added turns while it was closed.
   useEffect(() => {
-    if (!lead || hidden || sessionId) return;
+    if (!lead || hidden) return;
+    const open = selectedRef.current;
+    if (open) {
+      if (!busyRef.current.has(keyOf(open))) void reloadTranscript(open);
+      return;
+    }
     let cancelled = false;
     void resolveLead().then((sid) => {
       if (!cancelled && sid && selectedRef.current !== sid) void loadConversation(sid);
@@ -480,7 +492,7 @@ export function useChatConversation({
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lead, hidden, sessionId]);
+  }, [lead, hidden]);
 
   function startNewConversation() {
     followRef.current = true;
@@ -1004,12 +1016,26 @@ export function useChatConversation({
         // Redraw the chips for messages sent before the reload.
         const restored = pendingFromActive(data.pending);
         if (restored.length > 0) updatePending(keyOf(sessionId), () => restored);
+        // A turn started elsewhere after the transcript loaded: its reply
+        // gets a bubble of its own rather than streaming over the previous
+        // answer. Its prompt comes in first where this chat owns the
+        // transcript; a merged timeline brings it in after the turn.
+        if (followInitialMessages) {
+          setMessages((prev) => {
+            const last = prev[prev.length - 1];
+            return last?.role === "assistant" && last.content
+              ? [...prev, { role: "assistant", content: "" }]
+              : prev;
+          });
+        } else {
+          await reloadTranscript(sessionId);
+        }
+        if (cancelled) return;
         await resumeTurn(sessionId, data.runId);
         // Reconcile against the persisted transcript whether the attach
-        // succeeded or the turn had already finished.
-        if (!cancelled && selectedRef.current === sessionId) {
-          void reloadTranscript(sessionId);
-        }
+        // succeeded or the turn had already finished. Attaching marks the
+        // chat busy and re-runs this effect, so `cancelled` is no guide here.
+        if (selectedRef.current === sessionId) void reloadTranscript(sessionId);
       } catch {
         // A failed probe is non-fatal — the next tick retries.
       } finally {
@@ -1028,7 +1054,7 @@ export function useChatConversation({
       document.removeEventListener("visibilitychange", onWake);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sessionId, profile, watchBusy, lead, hidden]);
+  }, [sessionId, profile, watchBusy, lead, hidden, followInitialMessages]);
 
   const autoSentRef = useRef(false);
   useEffect(() => {
