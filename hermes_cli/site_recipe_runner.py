@@ -589,6 +589,10 @@ def recipe_problems(recipe: Any) -> List[str]:
     """Every problem in ``recipe`` (empty list = runnable)."""
     if not isinstance(recipe, dict):
         return ["recipe must be a JSON object"]
+    from hermes_cli.site_api_runner import api_recipe_problems, is_api_recipe
+
+    if is_api_recipe(recipe):
+        return api_recipe_problems(recipe)
     problems: List[str] = []
     if recipe.get("version") != RECIPE_VERSION:
         problems.append(f"version must be {RECIPE_VERSION}")
@@ -3095,6 +3099,12 @@ def run_recipe(
         raise RecipeError(f"unknown entities {unknown}; recipe has {list(all_entities)}")
     report = report if report is not None else RunReport()
     cursors = dict(cursors or {})
+    from hermes_cli.site_api_runner import is_api_recipe, run_api_recipe
+
+    if is_api_recipe(recipe):
+        yield from run_api_recipe(recipe, credential, names=names, mode=mode, cursors=cursors, report=report,
+                                  row_limit=row_limit)
+        return
     with _session(recipe, credential, report=report, driver=driver, allow_private=allow_private,
                   today=today) as run:
         for name in names:
