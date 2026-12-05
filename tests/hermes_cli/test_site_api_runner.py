@@ -62,6 +62,8 @@ class Api:
         parsed = urlparse(url)
         q = {k: v[0] for k, v in parse_qs(parsed.query).items()}
         body = self.pages(parsed.path, q)
+        if isinstance(body, int):
+            return body, {}, b"not found"
         return 200, {}, json.dumps(body).encode()
 
 
@@ -149,9 +151,11 @@ def test_next_links_to_another_host_are_refused_and_errors_hide_the_token():
 def test_for_each_reads_one_request_per_earlier_row_and_walks_trees():
     rec = recipe(
         listings={"kind": "variable", "key": ["id"], "request": {"path": "/ws/listings"}, "records": "results",
-                  "columns": {"id": {"field": "id"}}},
+                  "columns": {"id": {"field": "id"}, "qty": {"field": "qty", "type": "int"}}},
         prices={"kind": "variable", "key": ["listing", "market"],
-                "request": {"path": "/ws/backbox/{{item}}", "for_each": {"entity": "listings", "column": "id"}},
+                "request": {"path": "/ws/backbox/{{item}}", "for_each": {"entity": "listings", "column": "id",
+                                                                     "where": {"column": "qty", "gt": 0},
+                                                                     "skip_errors": True}},
                 "columns": {"listing": {"field": "$item"}, "market": {"field": "market"},
                             "price": {"field": "price.amount", "type": "numeric"}}},
         categories={"kind": "variable", "key": ["id"], "request": {"path": "/ws/category/tree"},
@@ -163,7 +167,11 @@ def test_for_each_reads_one_request_per_earlier_row_and_walks_trees():
 
     def pages(path, q):
         if path == "/ws/listings":
-            return {"results": [{"id": "u1"}, {"id": "u2"}]}
+            return {"results": [{"id": "u1", "qty": 2}, {"id": "u2", "qty": 1}, {"id": "u0", "qty": 0}, {"id": "u3", "qty": 5}]}
+        if path.endswith("u0"):
+            raise AssertionError("listings with qty 0 are not read")
+        if path.endswith("u3"):
+            return 404
         if path.startswith("/ws/backbox/"):
             return [{"market": "IE", "price": {"amount": "10.5" if path.endswith("u1") else "7"}}]
         return [{"category_id": 1, "name": "Phones", "childrens": [{"category_id": 2, "name": "iPhone", "childrens": []}]}]
@@ -171,6 +179,7 @@ def test_for_each_reads_one_request_per_earlier_row_and_walks_trees():
     items, report, _ = run(rec, Api(pages))
     prices = {i.key: i.payload["price"] for i in items if i.entity == "prices"}
     assert prices == {"u1|IE": 10.5, "u2|IE": 7}
+    assert any("skipped u3" in w for w in report.warnings)
     cats = {i.payload["id"]: i.payload for i in items if i.entity == "categories"}
     assert cats[2] == {"id": 2, "parent_id": 1, "path": "Phones > iPhone", "is_leaf": True}
     assert cats[1]["parent_id"] is None and cats[1]["is_leaf"] is False
