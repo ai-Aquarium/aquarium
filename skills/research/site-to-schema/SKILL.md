@@ -33,6 +33,15 @@ browser either.
 - "Make a database of <site>", "mirror the tables of our WMS", "keep a copy
   of <portal> data and refresh it daily".
 - Not for a one-off read of a few pages (use `auth-web-crawler`).
+- The site has an official JSON API and the user has an API token: build an
+  API recipe (`"source": "api"`, see `references/recipe-format.md`). The
+  token is saved on the Site page under a login, never in the recipe.
+- Several accounts on the same site (shops, branches): one Site with named
+  logins and `"per_login": true` in the design, not one Site per account.
+  Every table then gets a `login` column.
+- Never build a side database, script or cron job outside Sites to hold a
+  site's data. If Sites cannot do something, stop and tell the user what is
+  missing.
 
 ## Prerequisites
 
@@ -314,6 +323,9 @@ credential store is not reachable, that is the hardened setup: use
   stop condition is wrong.
 - Never ask for the password again to "check" it, never print it, never
   put it in `recipe.json`.
+- Only say data is synced when you can give the row counts per table (and
+  per login) from the Data tab or `site_db`, and the run that wrote them.
+  Read schedule times from the Site's schedule, not from memory.
 
 ## Verification
 
