@@ -7,7 +7,7 @@ import { Pill } from "@/components/ui/Pill";
 import { Sheet, inputClass, secondaryButtonClass } from "@/components/ui/Sheet";
 import { Spinner } from "@/components/ui/Spinner";
 import { useLocale, useT } from "@/i18n";
-import type { SiteHistory, SiteTable, SiteTableRows } from "@/types/sites";
+import type { SiteHistory, SiteLogin, SiteTable, SiteTableRows } from "@/types/sites";
 
 import { formatWhen, readJson, sitePath } from "./format";
 
@@ -20,10 +20,18 @@ function cell(value: unknown): string {
   return String(value);
 }
 
-export function rowsUrl(siteId: string, entity: string, q: string, page: number, includeRemoved: boolean): string {
+export function rowsUrl(
+  siteId: string,
+  entity: string,
+  q: string,
+  page: number,
+  includeRemoved: boolean,
+  login = "",
+): string {
   const params = new URLSearchParams({ page: String(page), page_size: String(PAGE_SIZE) });
   if (q) params.set("q", q);
   if (includeRemoved) params.set("include_removed", "true");
+  if (login) params.set("login", login);
   return `${sitePath(siteId, "tables", entity)}?${params}`;
 }
 
@@ -34,16 +42,17 @@ export function exportUrl(siteId: string, entity: string, format: "csv" | "xlsx"
 }
 
 /** Data: one table per entity, searchable, with removed rows and row history on tap. */
-export function DataTab({ siteId, tables }: { siteId: string; tables: SiteTable[] }) {
+export function DataTab({ siteId, tables, logins = [] }: { siteId: string; tables: SiteTable[]; logins?: SiteLogin[] }) {
   const t = useT("sites");
   const [entity, setEntity] = useState(tables[0]?.name ?? "");
   const [draftQ, setDraftQ] = useState("");
   const [q, setQ] = useState("");
   const [page, setPage] = useState(1);
   const [includeRemoved, setIncludeRemoved] = useState(false);
+  const [login, setLogin] = useState("");
   const [result, setResult] = useState<{ url: string; data?: SiteTableRows; error?: string } | null>(null);
   const [historyKey, setHistoryKey] = useState<string | null>(null);
-  const url = entity ? rowsUrl(siteId, entity, q, page, includeRemoved) : "";
+  const url = entity ? rowsUrl(siteId, entity, q, page, includeRemoved, login) : "";
   const loading = Boolean(url) && result?.url !== url;
   const data = result?.data && result.data.entity === entity ? result.data : null;
   const error = result?.url === url ? (result.error ?? null) : null;
@@ -109,6 +118,24 @@ export function DataTab({ siteId, tables }: { siteId: string; tables: SiteTable[
         </div>
       ) : null}
       <div className="flex flex-wrap items-center gap-2">
+        {logins.length > 1 ? (
+          <select
+            aria-label={t("data.login")}
+            className={`${inputClass} w-auto`}
+            value={login}
+            onChange={(e) => {
+              setLogin(e.target.value);
+              setPage(1);
+            }}
+          >
+            <option value="">{t("data.allLogins")}</option>
+            {logins.map((x) => (
+              <option key={x.name} value={x.name}>
+                {x.label ? `${x.name} · ${x.label}` : x.name}
+              </option>
+            ))}
+          </select>
+        ) : null}
         <form onSubmit={onSearch} className="flex min-w-0 flex-1 gap-2">
           <input
             type="search"
