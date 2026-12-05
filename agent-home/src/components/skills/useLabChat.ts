@@ -2,6 +2,7 @@
 
 import { useCallback, useRef, useState } from "react";
 
+import type { ComposerDraft } from "@/components/chat/Composer";
 import { errorText, getJson, sendJson } from "@/lib/admin-fetch";
 import { extractDraft as extractSkillDraft, type ImproveReply } from "@/lib/skills/improve";
 import { useAction } from "@/lib/use-action";
@@ -60,8 +61,8 @@ export function useLabChat<S>(opts: LabChatOptions<S>) {
   const [saved, setSaved] = useState<S | null>(null);
   const [sendError, setSendError] = useState<{ text: string; message: string } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [text, setText] = useState("");
-  const composerRef = useRef<HTMLTextAreaElement>(null);
+  /** Handed to the shared Composer: text to add to the box, then focus it. */
+  const [composerDraft, setComposerDraft] = useState<ComposerDraft | undefined>(undefined);
   const keySeq = useRef(0);
 
   const setDraft = useCallback((next: string | null) => {
@@ -70,7 +71,10 @@ export function useLabChat<S>(opts: LabChatOptions<S>) {
     setSaved(null);
   }, []);
 
-  const focusComposer = useCallback(() => composerRef.current?.focus(), []);
+  const focusComposer = useCallback(
+    () => setComposerDraft((d) => ({ text: "", append: true, seq: (d?.seq ?? 0) + 1 })),
+    [],
+  );
 
   async function openTranscript(id: string) {
     sessionRef.current = id;
@@ -120,7 +124,6 @@ export function useLabChat<S>(opts: LabChatOptions<S>) {
     setNotice(null);
     const key = `local-${++keySeq.current}`;
     setTurns((t) => [...t, { role: "user", content: message, clientKey: key }]);
-    setText("");
     try {
       let id = sessionRef.current;
       if (!id) {
@@ -153,9 +156,11 @@ export function useLabChat<S>(opts: LabChatOptions<S>) {
   });
 
   /** Append text to the composer (e.g. a run reference) and focus it. */
+  // The Composer clears what it sends; while a turn is in flight it gets the text back.
+  const submit = (message: string) => (send.pending ? false : send.run(message));
+
   function insert(snippet: string) {
-    setText((t) => (t.trim() ? `${t.replace(/\s+$/, "")}\n${snippet} ` : `${snippet} `));
-    focusComposer();
+    setComposerDraft((d) => ({ text: `${snippet} `, append: true, seq: (d?.seq ?? 0) + 1 }));
   }
 
   return {
@@ -168,9 +173,8 @@ export function useLabChat<S>(opts: LabChatOptions<S>) {
     sendError,
     notice,
     setNotice,
-    text,
-    setText,
-    composerRef,
+    composerDraft,
+    submit,
     focusComposer,
     openTranscript,
     insert,

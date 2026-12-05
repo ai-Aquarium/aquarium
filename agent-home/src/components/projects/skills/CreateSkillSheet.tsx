@@ -10,6 +10,8 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 
+import { ChatTranscript } from "@/components/chat/ChatTranscript";
+import { Composer } from "@/components/chat/Composer";
 import { skillHref } from "@/components/skills/skill-links";
 import { useLabChat } from "@/components/skills/useLabChat";
 import { ActionButton } from "@/components/ui/ActionButton";
@@ -124,7 +126,11 @@ export function CreateSkillSheet({
       return res;
     },
   });
-  const { draft, saved, turns, send, text, setText, composerRef } = chat;
+  const { draft, saved, turns, send, composerDraft } = chat;
+  const shownTurns = useMemo(
+    () => turns.map((m) => (m.role === "assistant" ? { ...m, content: stripDraft(m.content ?? "") || t("createSkill.draftLabel") } : m)),
+    [turns, t],
+  );
   const name: string = typedName ?? (draft ? draftSkillName(draft) : null) ?? "";
 
   const started = chat.sessionId !== null;
@@ -150,11 +156,6 @@ export function CreateSkillSheet({
   function submitGoal(e: FormEvent) {
     e.preventDefault();
     void drafting.run();
-  }
-
-  function submitMessage(e: FormEvent) {
-    e.preventDefault();
-    void send.run(text);
   }
 
   const toggle = (id: string) =>
@@ -280,19 +281,9 @@ export function CreateSkillSheet({
         {started && !saved ? (
           <>
             <section aria-label={t("createSkill.chatLabel")} className="flex flex-col gap-2">
-              {turns.map((m, i) =>
-                m.content ? (
-                  <div
-                    key={m.clientKey ?? m.id ?? i}
-                    className={`max-w-[85%] whitespace-pre-wrap rounded-2xl px-3 py-2 ${
-                      m.role === "user" ? "self-end bg-[var(--color-accent)] text-[var(--color-accent-fg)]" : "self-start bg-[var(--color-surface-2)]"
-                    }`}
-                  >
-                    {m.role === "assistant" ? stripDraft(m.content) || t("createSkill.draftLabel") : m.content}
-                  </div>
-                ) : null,
-              )}
-              {send.pending ? <p className="flex items-center gap-2 text-[var(--color-muted)]"><Spinner />{t("createSkill.thinking")}</p> : null}
+              <ChatTranscript className="flex flex-col gap-2" messages={shownTurns} loading={false} busy={send.pending} empty={null}>
+                {send.pending ? <p className="flex items-center gap-2 text-[var(--color-muted)]"><Spinner />{t("createSkill.thinking")}</p> : null}
+              </ChatTranscript>
             </section>
 
             {draft ? (
@@ -320,20 +311,19 @@ export function CreateSkillSheet({
               </section>
             ) : null}
 
-            <form onSubmit={submitMessage} className="flex items-end gap-2">
-              <textarea
-                ref={composerRef}
-                aria-label={t("createSkill.messageLabel")}
-                className={`${inputClass} min-h-11 flex-1`}
-                rows={2}
-                value={text}
-                onChange={(e) => setText(e.target.value)}
-                placeholder={t("createSkill.messagePlaceholder")}
-              />
-              <ActionButton type="submit" className={secondary} disabled={!text.trim()} busy={send.pending}>
-                {t("createSkill.send")}
-              </ActionButton>
-            </form>
+            <Composer
+              sending={false}
+              storageEnabled={false}
+              sessionId={chat.sessionId}
+              draft={composerDraft}
+              onSend={chat.submit}
+              label={t("createSkill.messageLabel")}
+              placeholder={t("createSkill.messagePlaceholder")}
+              sendLabel={t("createSkill.send")}
+              requireText
+              minimizable={false}
+              launcherClearance={false}
+            />
           </>
         ) : null}
 

@@ -130,6 +130,14 @@ describe("SkillImprovePanel", () => {
     expect(await screen.findByText("Task · Quote for ACME (USD)")).toBeTruthy();
   });
 
+  it("uses the shared chat message list and message box", async () => {
+    const { container } = panel();
+    await screen.findByText("Task · Quote for ACME (USD)");
+    expect(container.querySelector('[data-component="ChatTranscript"]')).toBeTruthy();
+    expect(container.querySelector('[data-component="Composer"]')?.contains(composer())).toBe(true);
+    expect(screen.queryByRole("button", { name: /attach/i })).toBeNull();
+  });
+
   it("selecting a run adds a reference to the composer", async () => {
     panel();
     fireEvent.click(await screen.findByText("Task · Quote for ACME (USD)"));

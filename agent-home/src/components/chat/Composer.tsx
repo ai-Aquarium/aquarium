@@ -173,6 +173,7 @@ export function Composer({
   onMenuOpenChange,
   onTextChange,
   placeholder,
+  label = "Message",
   sendLabel = "Send",
   busySendLabel = "Sending…",
   actions,
@@ -231,6 +232,8 @@ export function Composer({
   onTextChange?: (text: string) => void;
   /** The empty field's prompt while the agent is idle. */
   placeholder?: string;
+  /** Accessible name of the text field. */
+  label?: string;
   sendLabel?: string;
   /** The Send button's label (and the hint) while `locked`. */
   busySendLabel?: string;
@@ -272,7 +275,9 @@ export function Composer({
     setDraftSeen(draft.seq);
     setPinnedMinimized(false);
     setAutoMinimized(false);
-    setText(draft.append && text.trim() ? `${text.trimEnd()}\n\n${draft.text}` : draft.text);
+    // Appending nothing only brings the field into focus.
+    if (!draft.append) setText(draft.text);
+    else if (draft.text) setText(text.trim() ? `${text.trimEnd()}\n\n${draft.text}` : draft.text);
   }
   useEffect(() => {
     onTextChange?.(text);
@@ -686,12 +691,12 @@ export function Composer({
       >
         <textarea
           ref={textRef}
-          aria-label="Message"
+          aria-label={label}
           value={text}
           disabled={locked}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey) {
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
               void sendOnce();
             }

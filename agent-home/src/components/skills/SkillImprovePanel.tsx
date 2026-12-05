@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 
-import { MessageBubble } from "@/components/chat/MessageBubble";
+import { ChatTranscript } from "@/components/chat/ChatTranscript";
+import { Composer } from "@/components/chat/Composer";
 import { accentChipClass, chipClass, toolButtonClass } from "@/components/skills/SkillPage";
 import { ActionButton } from "@/components/ui/ActionButton";
 import { FolderIcon, PlusIcon, SparklesIcon } from "@/components/ui/icons";
@@ -156,7 +157,11 @@ export function SkillImprovePanel({
       }),
     onChanged: () => void loadSessions(),
   });
-  const { sessionId, turns, transcript, draft, saved, sendError, notice, text, setText, composerRef, focusComposer, openTranscript, start, send, save } = chat;
+  const { sessionId, turns, transcript, draft, saved, sendError, notice, composerDraft, focusComposer, openTranscript, start, send, save } = chat;
+  const shownTurns = useMemo(
+    () => turns.map((m) => (m.role === "assistant" ? { ...m, content: stripDraft(m.content ?? "") || "Here is a proposed SKILL.md." } : m)),
+    [turns],
+  );
   const fullDiff = fullDiffRev === chat.draftRev;
 
   const ops = useMemo(() => (draft === null ? [] : diffLines(content.replace(/\s+$/, ""), draft.replace(/\s+$/, ""))), [content, draft]);
@@ -253,38 +258,43 @@ export function SkillImprovePanel({
             >
               {transcript}
             </InlineAlert>
-          ) : turns.length === 0 && !send.pending ? (
-            <div className={`${cardClass} text-sm text-[var(--color-muted)]`}>
-              {sessionId
-                ? "Tell the agent what to change, or pick runs to discuss."
-                : "Start an improve chat to work on this skill with the agent. It sees the active SKILL.md, its versions and the runs that used it, and proposes a new version you can save as a draft."}
-            </div>
           ) : null}
 
-          {turns.map((m, i) => {
-            const shownText = m.role === "assistant" ? stripDraft(m.content ?? "") || "Here is a proposed SKILL.md." : m.content;
-            return <MessageBubble key={m.clientKey ?? m.id ?? i} message={{ ...m, content: shownText }} msgIndex={i} />;
-          })}
-
-          {send.pending ? (
-            <p role="status" className="flex items-center gap-2 self-start rounded-2xl bg-[var(--color-surface-2)] px-3 py-2 text-sm text-[var(--color-muted)]">
-              <Spinner /> The agent is thinking…
-            </p>
-          ) : null}
-
-          {sendError ? (
-            <InlineAlert
-              tone="danger"
-              title="The message didn't go through."
-              action={
-                <button type="button" className={toolButtonClass} disabled={send.pending} onClick={() => void send.run(sendError.text)}>
-                  Retry
-                </button>
+          <ChatTranscript
+              className="flex flex-col gap-2.5"
+              messages={shownTurns}
+              loading={false}
+              busy={send.pending}
+              empty={
+                send.pending || transcript !== "idle" ? null : (
+                  <div className={`${cardClass} text-sm text-[var(--color-muted)]`}>
+                    {sessionId
+                      ? "Tell the agent what to change, or pick runs to discuss."
+                      : "Start an improve chat to work on this skill with the agent. It sees the active SKILL.md, its versions and the runs that used it, and proposes a new version you can save as a draft."}
+                  </div>
+                )
               }
             >
-              {sendError.message}
-            </InlineAlert>
-          ) : null}
+              {send.pending ? (
+                <p role="status" className="flex items-center gap-2 self-start rounded-2xl bg-[var(--color-surface-2)] px-3 py-2 text-sm text-[var(--color-muted)]">
+                  <Spinner /> The agent is thinking…
+                </p>
+              ) : null}
+
+              {sendError ? (
+                <InlineAlert
+                  tone="danger"
+                  title="The message didn't go through."
+                  action={
+                    <button type="button" className={toolButtonClass} disabled={send.pending} onClick={() => void send.run(sendError.text)}>
+                      Retry
+                    </button>
+                  }
+                >
+                  {sendError.message}
+                </InlineAlert>
+              ) : null}
+            </ChatTranscript>
         </div>
 
         {draft !== null ? (
@@ -338,37 +348,18 @@ export function SkillImprovePanel({
           </section>
         ) : null}
 
-        <div className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-2.5">
-          <label htmlFor="improve-composer" className="sr-only">
-            Message the agent
-          </label>
-          <textarea
-            id="improve-composer"
-            ref={composerRef}
-            value={text}
-            rows={2}
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                e.preventDefault();
-                void send.run(text);
-              }
-            }}
-            placeholder="Tell the agent what to change, or pick runs to discuss…"
-            className="max-h-48 min-h-[46px] w-full resize-y rounded-xl bg-transparent px-1.5 py-1.5 text-sm outline-none"
-          />
-          <div className="flex items-center justify-end gap-2">
-            <span className="hidden text-xs text-[var(--color-muted)] sm:inline">Enter to send · Shift+Enter for a new line</span>
-            <button
-              type="button"
-              disabled={send.pending || !text.trim()}
-              onClick={() => void send.run(text)}
-              className="rounded-xl bg-[var(--color-accent)] px-4 py-2 text-sm font-semibold text-[var(--color-accent-fg)] disabled:opacity-60"
-            >
-              {send.pending ? "Sending…" : "Send"}
-            </button>
-          </div>
-        </div>
+        <Composer
+          sending={false}
+          storageEnabled={false}
+          sessionId={sessionId}
+          draft={composerDraft}
+          onSend={chat.submit}
+          label="Message the agent"
+          placeholder="Tell the agent what to change, or pick runs to discuss…"
+          requireText
+          minimizable={false}
+          launcherClearance={false}
+        />
       </div>
 
       <aside className="flex flex-col gap-3" aria-label="Improve context">
