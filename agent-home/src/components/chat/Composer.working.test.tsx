@@ -207,7 +207,14 @@ describe("Composer layout while working", () => {
     const row = Array.from(actions().children).map(
       (el) => el.getAttribute("aria-label") ?? (el as HTMLElement).dataset.component ?? el.tagName,
     );
-    expect(row).toEqual(["INPUT", "Attach file", "Share a secret securely", "ComposerHint", "Stop the agent", "SendSplit"]);
+    expect(row).toEqual(["INPUT", "Attach file", "Share a secret securely", "ComposerHint", "SendGroup"]);
+    // Stop and Steer wrap onto the next line together, at its right end.
+    const group = actions().querySelector('[data-component="SendGroup"]') as HTMLElement;
+    expect(group.classList.contains("ml-auto")).toBe(true);
+    expect(Array.from(group.children).map((el) => el.getAttribute("aria-label") ?? (el as HTMLElement).dataset.component)).toEqual([
+      "Stop the agent",
+      "SendSplit",
+    ]);
     expect(actions().contains(input)).toBe(false);
     const stop = screen.getByRole("button", { name: /stop the agent/i });
     expect(stop.classList.contains("ml-auto")).toBe(true);
@@ -268,6 +275,16 @@ describe("Composer layout while working", () => {
     expect(stop.classList.contains("ml-auto")).toBe(true);
     expect(within(stop).getByText("Stop").classList.contains("sr-only")).toBe(true);
     expect(document.querySelector('[data-component="ComposerHint"]')!.classList.contains("hidden")).toBe(true);
+  });
+
+  it("in a narrow panel opens the send-mode menu across the action row, inside the panel", () => {
+    working({ narrow: true });
+    fireEvent.click(screen.getByRole("button", { name: "Choose how to send" }));
+    const menu = screen.getByRole("menu", { name: "Send mode" });
+    expect(menu.className).toContain("sm:inset-x-0");
+    expect(menu.className).not.toContain("sm:w-80");
+    expect(document.querySelector('[data-component="SendSplit"]')!.classList.contains("relative")).toBe(false);
+    expect(document.querySelector('[data-component="ComposerActions"]')!.classList.contains("relative")).toBe(true);
   });
 
   it("in a narrow panel moves the launcher reserve onto the action row, with Send at the right", () => {
