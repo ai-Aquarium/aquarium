@@ -137,7 +137,12 @@ export function SiteDetail({
         ) : null}
       </div>
       {error ? <InlineAlert tone="danger">{error}</InlineAlert> : null}
-      <LoginsCard site={site} isOwner={isOwner} onSignIn={(login) => setLive({ login })} />
+      <LoginsCard
+        site={site}
+        isOwner={isOwner}
+        perLogin={(approved ?? proposed)?.design?.per_login === true}
+        onSignIn={(login) => setLive(login ? { login } : {})}
+      />
       {live ? (
         <LiveSignIn
           siteId={site.id}

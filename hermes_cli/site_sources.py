@@ -119,6 +119,8 @@ _COLUMN_RE = re.compile(r"^[a-z][a-z0-9_]{0,58}$")
 _LOGIN_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 LOGIN_COLUMN = "login"
 MAX_LOGINS = 20
+#: Name a pre-multi-login site's one unnamed login takes once it has named logins.
+MAIN_LOGIN = "main"
 _CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
 _CRON_RE = re.compile(r"^[0-9*/,\- A-Za-z?#LW]{1,120}$")
 
@@ -1761,14 +1763,75 @@ async def run_credential(site: Site, login: Optional[str] = None) -> Optional[Di
 # ---------------------------------------------------------------------------
 
 
-async def _store_logins(site: Site, logins: List[Dict[str, str]], db: Optional[SiteDatabase]) -> None:
+async def _store_logins(
+    site: Site, logins: List[Dict[str, str]], db: Optional[SiteDatabase], *, clear_credential_ref: bool = False
+) -> None:
     async with _registry(db) as conn:
         await conn.execute(
-            "UPDATE public.site_sources SET logins = $2::jsonb, updated_at = now() WHERE id = $1::uuid",
+            "UPDATE public.site_sources SET logins = $2::jsonb, updated_at = now()"
+            + (", credential_ref = NULL" if clear_credential_ref else "")
+            + " WHERE id = $1::uuid",
             site.id,
             json.dumps(logins),
         )
     site.logins = logins
+    if clear_credential_ref:
+        site.credential_ref = None
+
+
+async def _unnamed_login_saved(site: Site) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
+    """``(login, session)`` saved for a site without named logins (either may be None)."""
+    if site.logins:
+        return None, None
+    return await load_login(site), await load_session(site)
+
+
+async def _adopt_unnamed_login(
+    principal: Any, site: Site, db: Optional[SiteDatabase], *, avoid: str = ""
+) -> Optional[str]:
+    """Make a pre-multi-login site's saved login the named login ``main``.
+
+    Its password / API token and signed-in session move to ``main``, so adding
+    a second account keeps the first one (and refreshes keep using it first)
+    instead of leaving it saved where nothing reads it. No-op when the site
+    already has named logins or never saved a login.
+    """
+    from hermes_cli.credential_store import default_credential_store
+
+    login, session = await _unnamed_login_saved(site)
+    if login is None and session is None:
+        return None
+    name = MAIN_LOGIN if avoid != MAIN_LOGIN else "original"
+    store = default_credential_store()
+    if login is not None:  # as saved, without load_login's login_url fallback
+        saved = await store.get(_owner_principal(site), CREDENTIAL_PROVIDER, credential_name(site))
+        login = dict(saved.payload)
+    moved = []
+    for provider, kind, payload in (
+        (CREDENTIAL_PROVIDER, CREDENTIAL_KIND, login),
+        (SESSION_PROVIDER, SESSION_KIND, session),
+    ):
+        if payload is None:
+            continue
+        await store.put(
+            principal,
+            provider=provider,
+            name=credential_name(site, name),
+            kind=kind,
+            payload=dict(payload),
+            visibility=principal.private_visibility,
+        )
+        moved.append(provider)
+    await _store_logins(site, [{"name": name, "label": ""}], db, clear_credential_ref=True)
+    for provider in moved:
+        await store.delete(principal, provider, credential_name(site))
+    return name
+
+
+async def _adopt_for(principal: Any, site: Site, name: str, db: Optional[SiteDatabase]) -> None:
+    """Editing or removing ``main`` on a site whose only login is still unnamed."""
+    if name == MAIN_LOGIN and not site.logins:
+        await _adopt_unnamed_login(principal, site, db)
 
 
 def _login_label(body: Mapping[str, Any]) -> str:
@@ -1792,6 +1855,7 @@ async def add_login(
     if len(site.logins) >= MAX_LOGINS:
         raise SiteError(f"a site has at most {MAX_LOGINS} logins")
     entry = {"name": name, "label": _login_label(body)}
+    await _adopt_unnamed_login(principal, site, db, avoid=name)
     has_secret = any(isinstance(body.get(k), str) and body.get(k) for k in ("password", "api_token"))
     await _store_logins(site, [*site.logins, entry], db)
     if has_secret:
@@ -1809,6 +1873,7 @@ async def update_login(
     """Change a login's label and/or its saved credentials (owner only)."""
     if getattr(principal, "user_id", None) != site.owner_user_id:
         raise SiteError("only the site's owner can change logins", 403)
+    await _adopt_for(principal, site, name, db)
     resolve_login(site, name)
     if "label" in body:
         label = _login_label(body)
@@ -1826,6 +1891,7 @@ async def remove_login(principal: Any, site: Site, name: str, *, db: Optional[Si
 
     if getattr(principal, "user_id", None) != site.owner_user_id:
         raise SiteError("only the site's owner can remove logins", 403)
+    await _adopt_for(principal, site, name, db)
     resolve_login(site, name)
     store = default_credential_store()
     for provider in (CREDENTIAL_PROVIDER, SESSION_PROVIDER):
@@ -1834,8 +1900,28 @@ async def remove_login(principal: Any, site: Site, name: str, *, db: Optional[Si
 
 
 async def login_statuses(site: Site) -> List[Dict[str, Any]]:
-    """Each named login with what is saved for it (never the secrets themselves)."""
+    """Each named login with what is saved for it (never the secrets themselves).
+
+    A site from before named logins lists its saved login as ``main`` with
+    ``unnamed: true``; it becomes a real ``main`` once edited or joined by another.
+    """
     out: List[Dict[str, Any]] = []
+    if not site.logins:
+        try:
+            saved, session = await _unnamed_login_saved(site)
+        except Exception:  # noqa: BLE001 - a status line, never fatal
+            logger.debug("site %s: reading the saved login failed", site.slug, exc_info=True)
+            saved, session = None, None
+        if saved is None and session is None:
+            return out
+        return [{
+            "name": MAIN_LOGIN,
+            "label": "",
+            "unnamed": True,
+            "password_saved": bool((saved or {}).get("username") and (saved or {}).get("password")),
+            "api_token_saved": bool((saved or {}).get("api_token")),
+            "session": {k: session.get(k) for k in ("saved_at", "checked_at", "expired_at")} if session else None,
+        }]
     for entry in site.logins:
         try:
             saved = await load_login(site, entry["name"]) or {}

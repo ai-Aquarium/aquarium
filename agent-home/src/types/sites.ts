@@ -30,6 +30,8 @@ export interface SiteSource {
 export interface SiteLogin {
   name: string;
   label?: string;
+  /** The saved login of a site from before named logins, listed as `main`. */
+  unnamed?: boolean;
   /** Set on the site detail only: what is saved for this login (never the secrets). */
   password_saved?: boolean;
   api_token_saved?: boolean;
