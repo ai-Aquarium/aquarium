@@ -157,7 +157,6 @@ export const chat = {
   composer: (page: Page) => component(page, "Composer").locator("textarea"),
   send: (page: Page) =>
     component(page, "Composer").getByRole("button", { name: "Send" }),
-  thread: (page: Page) => component(page, "ChatThread"),
   /** The streaming reply, or the settled assistant bubble once it finished. */
   replyStarted: (page: Page) =>
     page.locator(

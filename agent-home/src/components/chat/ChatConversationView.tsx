@@ -9,7 +9,7 @@ import {
 } from "react";
 
 import { SecretRequestPrompt } from "@/components/chat/SecretRequestPrompt";
-import { ApprovalCard } from "@/components/chat/thread/ApprovalCard";
+import { ApprovalCard } from "@/components/chat/ApprovalCard";
 import { Composer, type ComposerDraft } from "@/components/chat/Composer";
 import { ChatTranscript, type OlderHistory } from "@/components/chat/ChatTranscript";
 import { RefBadge } from "@/components/refs/RefBadge";

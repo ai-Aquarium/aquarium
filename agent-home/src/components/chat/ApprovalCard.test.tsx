@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ApprovalCard } from "@/components/chat/thread/ApprovalCard";
+import { ApprovalCard } from "@/components/chat/ApprovalCard";
 import type { ChatApprovalRequest } from "@/types";
 
 const request: ChatApprovalRequest = {

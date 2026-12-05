@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { Composer } from "@/components/chat/Composer";
-import { ApprovalCard } from "@/components/chat/thread/ApprovalCard";
+import { ApprovalCard } from "@/components/chat/ApprovalCard";
 import { TodoCompleteForm } from "@/components/todos/TodoCompleteForm";
 import type { ChatApprovalRequest, TodoDetail } from "@/types";
 
