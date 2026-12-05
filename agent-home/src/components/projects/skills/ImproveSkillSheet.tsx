@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 
-import { MessageBubble } from "@/components/chat/MessageBubble";
+import { ChatTranscript } from "@/components/chat/ChatTranscript";
+import { Composer } from "@/components/chat/Composer";
 import { DiffPreview, IMPROVE_SEED_START } from "@/components/skills/SkillImprovePanel";
 import { accentChipClass, toolButtonClass } from "@/components/skills/SkillPage";
 import { skillHref } from "@/components/skills/skill-links";
@@ -117,7 +118,11 @@ export function ImproveSkillSheet({
       return meta;
     },
   });
-  const { turns, draft, saved, sendError, notice, text, setText, composerRef, send, save } = chat;
+  const { turns, draft, saved, sendError, notice, composerDraft, send, save } = chat;
+  const shownTurns = useMemo(
+    () => turns.map((m) => (m.role === "assistant" ? { ...m, content: stripDraft(m.content ?? "") || t("skillImprove.proposed") } : m)),
+    [turns, t],
+  );
 
   const active = versionLabel(versions, versions?.active ?? null);
   const nextN = versions ? nextVersionNumber(versions.versions) : null;
@@ -133,33 +138,20 @@ export function ImproveSkillSheet({
   const labHref = skillHref(name, profile, "", `tab=improve&project=${encodeURIComponent(project.slug)}`);
 
   const composer = (
-    <div className="flex w-full items-end gap-2">
-      <label className="sr-only" htmlFor="improve-sheet-composer">
-        {t("skillImprove.composerLabel")}
-      </label>
-      <textarea
-        id="improve-sheet-composer"
-        ref={composerRef}
-        value={text}
-        rows={2}
-        onChange={(e) => setText(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-            e.preventDefault();
-            void send.run(text);
-          }
-        }}
+    <div className="w-full">
+      <Composer
+        sending={false}
+        storageEnabled={false}
+        sessionId={chat.sessionId}
+        draft={composerDraft}
+        onSend={(text) => send.run(text)}
+        label={t("skillImprove.composerLabel")}
         placeholder={t("skillImprove.placeholder")}
-        className="max-h-40 min-h-11 flex-1 resize-y rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm"
+        sendLabel={t("skillImprove.send")}
+        requireText
+        minimizable={false}
+        launcherClearance={false}
       />
-      <button
-        type="button"
-        disabled={send.pending || !text.trim()}
-        onClick={() => void send.run(text)}
-        className={`${mobileButton} rounded-xl bg-[var(--color-accent)] px-4 text-sm font-semibold text-[var(--color-accent-fg)] disabled:opacity-60`}
-      >
-        {send.pending ? t("skillImprove.sending") : t("skillImprove.send")}
-      </button>
     </div>
   );
 
@@ -241,32 +233,34 @@ export function ImproveSkillSheet({
               <Spinner /> {t("skillImprove.loadingChat")}
             </p>
           ) : null}
-          {turns.length === 0 && !send.pending ? <p className="text-sm text-[var(--color-muted)]">{t("skillImprove.emptyChat")}</p> : null}
-          {turns.map((m, i) => (
-            <MessageBubble
-              key={m.clientKey ?? m.id ?? i}
-              message={{ ...m, content: m.role === "assistant" ? stripDraft(m.content ?? "") || t("skillImprove.proposed") : m.content }}
-              msgIndex={i}
-            />
-          ))}
-          {send.pending ? (
-            <p role="status" className="flex items-center gap-2 self-start rounded-2xl bg-[var(--color-surface-2)] px-3 py-2 text-sm text-[var(--color-muted)]">
-              <Spinner /> {t("skillImprove.thinking")}
-            </p>
-          ) : null}
-          {sendError ? (
-            <InlineAlert
-              tone="danger"
-              title={t("skillImprove.sendFailed")}
-              action={
-                <button type="button" className={`${toolButtonClass} ${mobileButton}`} disabled={send.pending} onClick={() => void send.run(sendError.text)}>
-                  {t("skillImprove.retry")}
-                </button>
-              }
+          {chat.transcript === "loading" ? null : (
+            <ChatTranscript
+              className="flex flex-col gap-2.5"
+              messages={shownTurns}
+              loading={false}
+              busy={send.pending}
+              empty={send.pending ? null : <p className="text-sm text-[var(--color-muted)]">{t("skillImprove.emptyChat")}</p>}
             >
-              {sendError.message}
-            </InlineAlert>
-          ) : null}
+              {send.pending ? (
+                <p role="status" className="flex items-center gap-2 self-start rounded-2xl bg-[var(--color-surface-2)] px-3 py-2 text-sm text-[var(--color-muted)]">
+                  <Spinner /> {t("skillImprove.thinking")}
+                </p>
+              ) : null}
+              {sendError ? (
+                <InlineAlert
+                  tone="danger"
+                  title={t("skillImprove.sendFailed")}
+                  action={
+                    <button type="button" className={`${toolButtonClass} ${mobileButton}`} disabled={send.pending} onClick={() => void send.run(sendError.text)}>
+                      {t("skillImprove.retry")}
+                    </button>
+                  }
+                >
+                  {sendError.message}
+                </InlineAlert>
+              ) : null}
+            </ChatTranscript>
+          )}
         </div>
 
         {draft !== null ? (

@@ -35,7 +35,8 @@ const DEFAULT_CLASS =
  * The scrolling message list every chat window shows: earlier-page loader,
  * message bubbles, decision note, live agent activity and turn status, then
  * whatever the window adds below (approval card, secret prompt, notes).
- * {@link ChatConversationView} and the floating lead chat both render it.
+ * Rendered by {@link ChatConversationView}, the floating lead chat and the
+ * Skills Lab chats.
  */
 export function ChatTranscript({
   scrollRef,
@@ -56,7 +57,7 @@ export function ChatTranscript({
   status,
   children,
 }: {
-  scrollRef: RefObject<HTMLDivElement | null>;
+  scrollRef?: RefObject<HTMLDivElement | null>;
   className?: string;
   style?: CSSProperties;
   messages: ChatMessage[];
@@ -79,16 +80,20 @@ export function ChatTranscript({
   decision?: string | null;
   /** The reply streaming in, when the window renders it outside `messages`. */
   liveReply?: ReactNode;
-  live: ComponentProps<typeof LiveActivity>;
-  status: ComponentProps<typeof StatusIndicator>;
+  /** Streaming turns: the agent's reasoning and tool calls. */
+  live?: ComponentProps<typeof LiveActivity>;
+  /** Streaming turns: what the agent is doing and for how long. */
+  status?: ComponentProps<typeof StatusIndicator>;
   children?: ReactNode;
 }) {
+  const ownRef = useRef<HTMLDivElement | null>(null);
+  const listRef = scrollRef ?? ownRef;
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const autoOlder = Boolean(older?.hasMore && !older.loading && !older.failed && !busy);
   const loadOlder = older?.onLoad;
   // Re-created after each page, so a sentinel still in range keeps paging.
   useEffect(() => {
-    const root = scrollRef.current;
+    const root = listRef.current;
     const target = sentinelRef.current;
     if (!autoOlder || !loadOlder || !root || !target || typeof IntersectionObserver === "undefined") {
       return;
@@ -101,10 +106,10 @@ export function ChatTranscript({
     );
     io.observe(target);
     return () => io.disconnect();
-  }, [autoOlder, loadOlder, scrollRef, messages.length]);
+  }, [autoOlder, loadOlder, listRef, messages.length]);
 
   return (
-    <div ref={scrollRef} data-component="ChatTranscript" className={className} style={style}>
+    <div ref={listRef} data-component="ChatTranscript" className={className} style={style}>
       {older?.hasMore && messages.length > 0 && !loading ? (
         <div data-component="LoadEarlier" className="flex flex-col items-center gap-1">
           <div ref={sentinelRef} aria-hidden="true" className="h-px w-full" />
@@ -164,8 +169,8 @@ export function ChatTranscript({
           </span>
         </div>
       ) : null}
-      <LiveActivity {...live} />
-      <StatusIndicator {...status} />
+      {live ? <LiveActivity {...live} /> : null}
+      {status ? <StatusIndicator {...status} /> : null}
       {children}
     </div>
   );
