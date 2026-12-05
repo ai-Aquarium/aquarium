@@ -121,6 +121,26 @@ describe("LeadChatHost panel", () => {
     expect(screen.getByPlaceholderText(/message your agent/i)).toBeTruthy();
   });
 
+  it("renders its history in the shared chat transcript", async () => {
+    leadFetch({
+      "/api/chat/messages": {
+        messages: [
+          { id: 1, role: "user", content: "hello coral" },
+          { id: 2, role: "assistant", content: "" },
+          { id: 3, role: "assistant", content: "hi there" },
+        ],
+      },
+    });
+    render(<LeadChatHost />);
+    openLeadChat();
+    const panel = screen.getByRole("dialog", { name: /lead chat/i });
+    await waitFor(() => expect(panel.textContent).toContain("hi there"));
+    const transcript = panel.querySelector('[data-component="ChatTranscript"]');
+    expect(transcript?.classList.contains("leadchat-scroll")).toBe(true);
+    expect(transcript?.textContent).toContain("hello coral");
+    expect(transcript?.querySelectorAll('[data-component="MessageBubble"]').length).toBe(2);
+  });
+
   it("offers a jump to the Chats page", () => {
     render(<LeadChatHost />);
     openLeadChat();
