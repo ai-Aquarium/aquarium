@@ -351,6 +351,7 @@ export function SkillImprovePanel({
         <Composer
           sending={false}
           storageEnabled={false}
+          textOnly
           sessionId={sessionId}
           draft={composerDraft}
           onSend={chat.submit}

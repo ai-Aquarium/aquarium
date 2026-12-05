@@ -142,6 +142,7 @@ export function ImproveSkillSheet({
       <Composer
         sending={false}
         storageEnabled={false}
+        textOnly
         sessionId={chat.sessionId}
         draft={composerDraft}
         onSend={chat.submit}

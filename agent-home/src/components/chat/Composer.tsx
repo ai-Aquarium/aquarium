@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { SecretRequestModal } from "@/components/chat/SecretRequestModal";
 import { ActionButton } from "@/components/ui/ActionButton";
 import { ChevronDownIcon, ChevronUpIcon, InfoIcon, LockIcon } from "@/components/ui/icons";
@@ -159,6 +159,7 @@ function SendArrowIcon() {
 export function Composer({
   sending,
   storageEnabled,
+  textOnly = false,
   sessionId,
   onSend,
   onStop,
@@ -185,7 +186,10 @@ export function Composer({
   sending: boolean;
   /** A Stop was requested and the server is winding the turn down. */
   stopping?: boolean;
+  /** File storage is set up on this box (else the attach button is greyed out and says why). */
   storageEnabled: boolean;
+  /** The chat only takes text (Skills Lab): no attach button at all. */
+  textOnly?: boolean;
   sessionId: string | null;
   /** Pre-filled text (a deep link's `?draft=`); the user still presses send. */
   initialText?: string;
@@ -251,6 +255,8 @@ export function Composer({
   /** The message is on its way (Home starting a chat): nothing can be changed. */
   locked?: boolean;
 }) {
+  const offTipId = useId();
+  const [offTipOpen, setOffTipOpen] = useState(false);
   const [text, setText] = useState(initialText);
   const uploads = useChatUploads(sessionId);
   const attachments = uploads.attachments;
@@ -711,7 +717,7 @@ export function Composer({
           className={`${TEXTAREA} ${narrow ? "pr-10" : "pr-28 max-sm:pr-12"}`}
         />
         <div data-component="ComposerActions" className="mt-1 flex items-center gap-2">
-          {storageEnabled ? (
+          {textOnly ? null : storageEnabled ? (
             <>
               <input
                 ref={fileRef}
@@ -734,7 +740,35 @@ export function Composer({
                 +
               </button>
             </>
-          ) : null}
+          ) : (
+            <span data-component="AttachOff" className={`group relative inline-flex${actionReserve}`}>
+              <button
+                type="button"
+                aria-label="Attach file (file uploads are off)"
+                aria-describedby={offTipId}
+                aria-disabled
+                disabled={locked}
+                onClick={() => setOffTipOpen((v) => !v)}
+                onBlur={() => setOffTipOpen(false)}
+                className={`${iconButton} cursor-not-allowed text-lg opacity-40`}
+              >
+                +
+              </button>
+              <span
+                id={offTipId}
+                role="tooltip"
+                data-open={offTipOpen || undefined}
+                className={`pointer-events-none absolute bottom-full left-0 z-20 mb-2 w-64 rounded-[var(--radius-lg)] border border-[var(--color-border)] bg-[var(--color-surface-2)] p-3 text-left text-xs shadow-lg transition-opacity ${
+                  offTipOpen ? "visible opacity-100" : "invisible opacity-0"
+                } group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100`}
+              >
+                <span className="block font-medium text-[var(--color-fg)]">File uploads are off</span>
+                <span className="mt-1 block text-[var(--color-muted)]">
+                  File storage isn&apos;t set up on this box yet. Ask the box owner to set it up.
+                </span>
+              </span>
+            </span>
+          )}
           <button
             type="button"
             data-component="SecretLockButton"
@@ -742,7 +776,7 @@ export function Composer({
             title={ts("composer.lock")}
             disabled={locked}
             onClick={openSecretBox}
-            className={`${iconButton}${!storageEnabled ? actionReserve : ""}`}
+            className={`${iconButton}${textOnly ? actionReserve : ""}`}
           >
             <LockIcon />
           </button>
