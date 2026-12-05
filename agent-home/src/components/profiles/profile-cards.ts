@@ -4,6 +4,7 @@ import {
   isCreatureId,
   type CreatureId,
 } from "@/lib/aquarium/creatures";
+import { agentDisplayName } from "@/lib/profiles/display-name";
 import { parseRef } from "@/lib/refs";
 import { timeAgo } from "@/lib/skills/versions";
 import type { ProfileInfo, ProfileStats } from "@/types";
@@ -128,6 +129,7 @@ export function matchesSearch(
   if (ref?.kind === "A") return p.ref === ref.ref;
   const hay = [
     p.name,
+    p.display_name ?? "",
     p.description,
     creatureLabel(profileCreature(p)),
     ...(stats?.top_skills ?? []).map((s) => s.name),
@@ -142,9 +144,11 @@ export function sortProfiles(
 ): ProfileInfo[] {
   const s = (p: ProfileInfo) => stats?.[p.name];
   const byName = (a: ProfileInfo, b: ProfileInfo) =>
-    Number(b.is_default) - Number(a.is_default) || a.name.localeCompare(b.name);
+    Number(b.is_default) - Number(a.is_default) ||
+    agentDisplayName(a).localeCompare(agentDisplayName(b));
   const out = [...list];
-  if (sort === "name") return out.sort((a, b) => a.name.localeCompare(b.name));
+  if (sort === "name")
+    return out.sort((a, b) => agentDisplayName(a).localeCompare(agentDisplayName(b)));
   if (sort === "tokens")
     return out.sort(
       (a, b) => (s(b)?.tokens ?? 0) - (s(a)?.tokens ?? 0) || byName(a, b),

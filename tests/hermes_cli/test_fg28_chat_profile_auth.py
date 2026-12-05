@@ -239,13 +239,13 @@ def test_my_profiles_lists_every_enrolment_with_its_role(client):
     assert res.status_code == 200
     assert res.json() == {
         "profiles": [
-            {"name": "default", "role": "owner", "active": True, "is_default": True},
-            {"name": "hr", "role": "member", "active": True, "is_default": False},
+            {"name": "default", "role": "owner", "active": True, "is_default": True, "display_name": ""},
+            {"name": "hr", "role": "member", "active": True, "is_default": False, "display_name": ""},
         ]
     }
     res = client.get("/api/auth/my-profiles", headers=_as("sam"))
     assert res.json()["profiles"] == [
-        {"name": "hr", "role": "member", "active": False, "is_default": False}
+        {"name": "hr", "role": "member", "active": False, "is_default": False, "display_name": ""}
     ]
 
 

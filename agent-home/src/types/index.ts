@@ -471,6 +471,8 @@ export interface ProfileSummary {
   name: string;
   is_default: boolean;
   description: string;
+  /** Optional label shown instead of `name`; the name stays the profile's identity. */
+  display_name?: string;
 }
 
 export interface ProfilesResponse {
@@ -487,6 +489,7 @@ export interface MyProfile {
   role: Role;
   active: boolean;
   is_default: boolean;
+  display_name?: string;
 }
 
 export interface MyProfilesResponse {

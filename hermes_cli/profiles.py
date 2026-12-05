@@ -30,7 +30,7 @@ import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath, PureWindowsPath
-from typing import Callable, List, Optional, Tuple
+from typing import Any, Callable, List, Optional, Tuple
 
 from agent.skill_utils import is_excluded_skill_path
 from hermes_cli.user_profile_dirs import USERS_DIRNAME
@@ -692,6 +692,9 @@ class ProfileInfo:
     # One of the 40 Aquarium creatures (``hermes_cli.aquarium_creatures``):
     # the saved ``profile.yaml`` pick, else a stable one derived from the name.
     creature: str = ""
+    # Optional label shown instead of ``name`` (``profile.yaml``). Cosmetic
+    # only: the name stays the directory, alias, routing key and stored ref.
+    display_name: str = ""
 
 
 def _read_distribution_meta(profile_dir: Path) -> tuple:
@@ -863,7 +866,7 @@ def read_profile_meta(profile_dir: Path) -> dict:
     ``hermes profile list``.
     """
     path = _profile_yaml_path(profile_dir)
-    empty = {"description": "", "description_auto": False, "creature": ""}
+    empty = {"description": "", "description_auto": False, "creature": "", "display_name": ""}
     if not path.is_file():
         return dict(empty)
     try:
@@ -881,7 +884,19 @@ def read_profile_meta(profile_dir: Path) -> dict:
         "description": str(data.get("description") or "").strip(),
         "description_auto": bool(data.get("description_auto", False)),
         "creature": creature if is_creature(creature) else "",
+        "display_name": _clean_display_name(data.get("display_name")),
     }
+
+
+#: Longest display name ``profile.yaml`` keeps (characters).
+DISPLAY_NAME_MAX = 60
+
+
+def _clean_display_name(value: Any) -> str:
+    """A display name as stored: one line, trimmed, at most DISPLAY_NAME_MAX."""
+    if not isinstance(value, str):
+        return ""
+    return " ".join(value.split())[:DISPLAY_NAME_MAX]
 
 
 def profile_creature_for(name: str, meta: dict) -> str:
@@ -897,6 +912,7 @@ def write_profile_meta(
     description: Optional[str] = None,
     description_auto: Optional[bool] = None,
     creature: Optional[str] = None,
+    display_name: Optional[str] = None,
 ) -> None:
     """Update ``<profile_dir>/profile.yaml`` in place.
 
@@ -927,6 +943,14 @@ def write_profile_meta(
         if not is_creature(creature):
             raise ValueError(f"unknown creature: {creature!r}")
         existing["creature"] = creature
+    if display_name is not None:
+        if len(" ".join(display_name.split())) > DISPLAY_NAME_MAX:
+            raise ValueError(f"display name is longer than {DISPLAY_NAME_MAX} characters")
+        cleaned = _clean_display_name(display_name)
+        if cleaned:
+            existing["display_name"] = cleaned
+        else:
+            existing.pop("display_name", None)
     with open(path, "w", encoding="utf-8") as f:
         yaml.safe_dump(existing, f, sort_keys=False, default_flow_style=False)
 
@@ -961,6 +985,7 @@ def list_profiles() -> List[ProfileInfo]:
             description=meta.get("description", ""),
             description_auto=meta.get("description_auto", False),
             creature=profile_creature_for("default", meta),
+            display_name=meta.get("display_name", ""),
         ))
 
     # Named profiles
@@ -1004,6 +1029,7 @@ def list_profiles() -> List[ProfileInfo]:
                 description=meta.get("description", ""),
                 description_auto=meta.get("description_auto", False),
                 creature=profile_creature_for(name, meta),
+                display_name=meta.get("display_name", ""),
             ))
 
     return profiles

@@ -7,7 +7,12 @@ import type { MyProfilesResponse, ProfileSummary, Role } from "@/types";
 export function activeEnrolments(res: MyProfilesResponse): ProfileSummary[] {
   return (res.profiles ?? [])
     .filter((p) => p.active)
-    .map((p) => ({ name: p.name, is_default: Boolean(p.is_default), description: "" }));
+    .map((p) => ({
+      name: p.name,
+      is_default: Boolean(p.is_default),
+      description: "",
+      display_name: p.display_name ?? "",
+    }));
 }
 
 /** One active enrolment's role, for the account menu (authority is profile-local). */
@@ -30,7 +35,12 @@ export function enrolmentRoles(res: MyProfilesResponse): ProfileRole[] {
 export function administeredProfiles(res: MyProfilesResponse): ProfileSummary[] {
   return (res.profiles ?? [])
     .filter((p) => p.active && (p.role === "owner" || p.role === "admin"))
-    .map((p) => ({ name: p.name, is_default: Boolean(p.is_default), description: "" }));
+    .map((p) => ({
+      name: p.name,
+      is_default: Boolean(p.is_default),
+      description: "",
+      display_name: p.display_name ?? "",
+    }));
 }
 
 /**

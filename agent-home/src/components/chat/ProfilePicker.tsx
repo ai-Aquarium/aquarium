@@ -1,6 +1,7 @@
 "use client";
 
 import { Spinner } from "@/components/ui/Spinner";
+import { agentDisplayName } from "@/lib/profiles/display-name";
 import type { ProfileSummary } from "@/types";
 
 /** The profile the picker means when nothing is selected. */
@@ -62,7 +63,7 @@ export function ProfilePicker({
       >
         {profiles.map((p) => (
           <option key={p.name} value={p.name}>
-            {p.name}
+            {agentDisplayName(p)}
             {p.is_default ? " (default)" : ""}
           </option>
         ))}

@@ -779,6 +779,7 @@ ADMIN_ROUTES = [
     ("post", "/api/profiles", {"name": "evil"}),
     ("get", "/api/profiles/stats", None),
     ("put", "/api/profiles/default/creature", {"creature": "octopus"}),
+    ("put", "/api/profiles/default/display-name", {"display_name": "Main"}),
     ("post", "/api/skills/hub/install", {"identifier": "x"}),
     ("get", "/api/skills/details?name=x", None),
     ("post", "/api/memory/providers/honcho/oauth/start", None),

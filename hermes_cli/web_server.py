@@ -3823,10 +3823,20 @@ async def auth_my_profiles(request: Request):
                 "role": e.principal.role,
                 "active": bool(e.principal.active),
                 "is_default": bool(e.profile.is_default),
+                "display_name": _profile_display_name(e.profile.hermes_home),
             }
             for e in rows
         ]
     }
+
+
+def _profile_display_name(profile_home: Path) -> str:
+    from hermes_cli import profiles as profiles_mod
+
+    try:
+        return profiles_mod.read_profile_meta(profile_home).get("display_name", "")
+    except Exception:
+        return ""
 
 
 @app.get("/api/comms/people/{user_id}/profiles")
@@ -17166,6 +17176,10 @@ class ProfileCreatureUpdate(BaseModel):
     creature: str
 
 
+class ProfileDisplayNameUpdate(BaseModel):
+    display_name: str = ""
+
+
 class ProfileModelUpdate(BaseModel):
     provider: str
     model: str
@@ -17195,6 +17209,7 @@ def _profile_to_dict(info) -> Dict[str, Any]:
         "description": _profile_attr(info, "description", "") or "",
         "description_auto": bool(_profile_attr(info, "description_auto", False)),
         "creature": _profile_attr(info, "creature", "") or _default_profile_creature(_profile_attr(info, "name", "")),
+        "display_name": _profile_attr(info, "display_name", "") or "",
         "distribution_name": _profile_attr(info, "distribution_name"),
         "distribution_version": _profile_attr(info, "distribution_version"),
         "distribution_source": _profile_attr(info, "distribution_source"),
@@ -17231,6 +17246,7 @@ def _fallback_profile_dicts(profiles_mod) -> List[Dict[str, Any]]:
             "description": _safe(lambda: profiles_mod.read_profile_meta(default_home).get("description", ""), ""),
             "description_auto": _safe(lambda: profiles_mod.read_profile_meta(default_home).get("description_auto", False), False),
             "creature": _safe(lambda: profiles_mod.profile_creature_for("default", profiles_mod.read_profile_meta(default_home)), None) or _default_profile_creature("default"),
+            "display_name": _safe(lambda: profiles_mod.read_profile_meta(default_home).get("display_name", ""), ""),
             "distribution_name": None,
             "distribution_version": None,
             "distribution_source": None,
@@ -17255,6 +17271,7 @@ def _fallback_profile_dicts(profiles_mod) -> List[Dict[str, Any]]:
                 "description": _safe(lambda entry=entry: profiles_mod.read_profile_meta(entry).get("description", ""), ""),
                 "description_auto": _safe(lambda entry=entry: profiles_mod.read_profile_meta(entry).get("description_auto", False), False),
                 "creature": _safe(lambda entry=entry: profiles_mod.profile_creature_for(entry.name, profiles_mod.read_profile_meta(entry)), None) or _default_profile_creature(entry.name),
+                "display_name": _safe(lambda entry=entry: profiles_mod.read_profile_meta(entry).get("display_name", ""), ""),
                 "distribution_name": None,
                 "distribution_version": None,
                 "distribution_source": None,
@@ -17768,6 +17785,26 @@ async def update_profile_creature_endpoint(name: str, body: ProfileCreatureUpdat
         _log.exception("PUT /api/profiles/%s/creature failed", name)
         raise HTTPException(status_code=500, detail="Couldn't save the creature.")
     return {"ok": True, "creature": body.creature}
+
+
+@app.put("/api/profiles/{name}/display-name", dependencies=_ADMIN)
+async def update_profile_display_name_endpoint(name: str, body: ProfileDisplayNameUpdate):
+    """Set or clear the label shown instead of a profile's name (``profile.yaml``).
+
+    Cosmetic only, so the default profile can have one too: the name stays the
+    directory, alias, routing key and every stored reference. Empty clears it.
+    """
+    from hermes_cli import profiles as profiles_mod
+
+    profile_dir = _resolve_profile_dir(name)
+    try:
+        profiles_mod.write_profile_meta(profile_dir, display_name=body.display_name or "")
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception:
+        _log.exception("PUT /api/profiles/%s/display-name failed", name)
+        raise HTTPException(status_code=500, detail="Couldn't save the display name.")
+    return {"ok": True, "display_name": profiles_mod.read_profile_meta(profile_dir).get("display_name", "")}
 
 
 @app.put("/api/profiles/{name}/model", dependencies=_ADMIN)

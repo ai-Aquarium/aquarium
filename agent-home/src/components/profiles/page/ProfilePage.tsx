@@ -47,6 +47,7 @@ import {
   TrashIcon,
 } from "@/components/ui/icons";
 import { errorText, getJson, profilePath, sendJson } from "@/lib/admin-fetch";
+import { agentDisplayName } from "@/lib/profiles/display-name";
 import type { SkillUsageRow } from "@/lib/skills/usage";
 import { useAction } from "@/lib/use-action";
 import type {
@@ -104,6 +105,7 @@ export function ProfilePage({
   const router = useRouter();
   const [name, setName] = useState(profile.name);
   const [description, setDescription] = useState(profile.description);
+  const [displayName, setDisplayName] = useState(profile.display_name ?? "");
   const [model, setModel] = useState<{ provider: string | null; model: string | null }>({
     provider: profile.provider,
     model: profile.model,
@@ -193,6 +195,8 @@ export function ProfilePage({
         <HeaderCard
           profile={profile}
           name={name}
+          displayName={displayName}
+          onDisplayName={setDisplayName}
           description={description}
           modelLabel={model.model ?? "no model set"}
           status={status}
@@ -271,6 +275,8 @@ export function ProfilePage({
 function HeaderCard({
   profile,
   name,
+  displayName,
+  onDisplayName,
   description,
   modelLabel,
   status,
@@ -282,6 +288,8 @@ function HeaderCard({
 }: {
   profile: ProfileInfo;
   name: string;
+  displayName: string;
+  onDisplayName: (d: string) => void;
   description: string;
   modelLabel: string;
   status: ReturnType<typeof profileStatus>;
@@ -292,6 +300,7 @@ function HeaderCard({
   onDescription: (d: string) => void;
 }) {
   const [pickCreature, setPickCreature] = useState(false);
+  const [editName, setEditName] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -322,10 +331,27 @@ function HeaderCard({
           </button>
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
-              <h1 className="truncate text-lg font-semibold">{name}</h1>
+              <h1 className="truncate text-lg font-semibold">
+                {agentDisplayName({ name, display_name: displayName })}
+              </h1>
+              <button
+                type="button"
+                aria-label="Edit display name"
+                data-appmcp-hint="Opens the display name editor"
+                title="Change the name shown for this agent"
+                className="shrink-0 text-[var(--color-muted)] hover:text-[var(--color-fg)]"
+                onClick={() => setEditName((v) => !v)}
+              >
+                <PencilIcon size={12} />
+              </button>
               <RefBadge value={profile.ref} />
               {profile.is_default ? <Pill tone="muted">default</Pill> : null}
             </div>
+            {displayName ? (
+              <p data-profile-name={name} className="truncate font-mono text-[11px] text-[var(--color-muted)]">
+                Profile name: {name}
+              </p>
+            ) : null}
             <p className="truncate text-xs text-[var(--color-muted)]">
               {creatureLabel(profileCreature(profile))} · {modelLabel}
             </p>
@@ -344,6 +370,9 @@ function HeaderCard({
               <div className="absolute right-0 top-full z-20 mt-1 w-44 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface)] p-1 shadow-lg">
                 <MenuItem hint="Opens the creature picker" onClick={() => { setMenuOpen(false); setPickCreature(true); }}>
                   Change creature
+                </MenuItem>
+                <MenuItem hint="Opens the display name editor" onClick={() => { setMenuOpen(false); setEditName(true); }}>
+                  Edit display name
                 </MenuItem>
                 <MenuItem hint="Opens the goal editor" onClick={() => { setMenuOpen(false); setEditGoal(true); }}>
                   Edit goal
@@ -364,6 +393,18 @@ function HeaderCard({
             ) : null}
           </div>
         </div>
+
+        {editName ? (
+          <DisplayNameEditor
+            name={name}
+            displayName={displayName}
+            onSaved={(next) => {
+              onDisplayName(next);
+              setEditName(false);
+            }}
+            onCancel={() => setEditName(false)}
+          />
+        ) : null}
 
         {pickCreature ? (
           <div className="mt-3 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface-2)] p-3">
@@ -469,6 +510,82 @@ function MenuItem({
 }
 
 /* ── Goal ────────────────────────────────────────────────────────────────── */
+
+/** Optional label shown instead of the profile name; empty falls back to the name. */
+function DisplayNameEditor({
+  name,
+  displayName,
+  onSaved,
+  onCancel,
+}: {
+  name: string;
+  displayName: string;
+  onSaved: (d: string) => void;
+  onCancel: () => void;
+}) {
+  const [draft, setDraft] = useState(displayName);
+  const [error, setError] = useState<string | null>(null);
+  const { run: save, pending } = useAction(async () => {
+    setError(null);
+    try {
+      const out = await sendJson<{ display_name: string }>(
+        profilePath(name, "display-name"),
+        "PUT",
+        { display_name: draft },
+      );
+      onSaved(out.display_name ?? draft.trim());
+    } catch (err) {
+      setError(errorText(err));
+    }
+  });
+
+  return (
+    <div
+      data-component="DisplayNameEditor"
+      className="mt-3 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface-2)] p-3"
+    >
+      <label htmlFor="profile-display-name" className="text-[10px] font-semibold uppercase text-[var(--color-muted)]">
+        Display name
+      </label>
+      <p className="mt-0.5 text-xs text-[var(--color-muted)]">
+        Shown instead of “{name}” across Aquarium. The profile name doesn&apos;t change. Leave empty to show “{name}”.
+      </p>
+      {error ? <InlineAlert tone="danger" className="mt-2">{error}</InlineAlert> : null}
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <input
+          id="profile-display-name"
+          data-appmcp-hint="The display name for this agent"
+          className={`${inputClass} !w-64`}
+          value={draft}
+          maxLength={60}
+          placeholder={name}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") void save();
+            if (e.key === "Escape") onCancel();
+          }}
+        />
+        <button
+          type="button"
+          data-appmcp-hint="Saves the display name"
+          className={primaryButtonClass}
+          disabled={pending}
+          onClick={() => void save()}
+        >
+          {pending ? "Saving…" : "Save"}
+        </button>
+        <button
+          type="button"
+          data-appmcp-hint="Cancels editing the display name"
+          className={secondaryButtonClass}
+          onClick={onCancel}
+        >
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
+}
 
 function GoalBlock({
   name,

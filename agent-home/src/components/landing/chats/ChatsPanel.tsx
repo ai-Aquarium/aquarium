@@ -175,7 +175,7 @@ export function ChatsPanel({
     };
   }, [givenProfiles, fetchImpl]);
 
-  const label = profileLabel(profile);
+  const label = profileLabel(profile, profiles);
   const searching = query.trim().length > 0;
   const results = useMemo(
     () => (searching ? [...chats.pinned, ...chats.recent].filter((s) => matchesQuery(s, query)) : []),
