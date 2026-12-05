@@ -144,7 +144,45 @@ async def get_site(site_id: str, request: Request):
     view = site.view(access)
     view["design_version"] = current[0] if current else None
     view["session"] = await ss.session_info(site)
+    view["logins"] = await ss.login_statuses(site)
     return {"site": view}
+
+
+# -- named logins (one site, several accounts) ---------------------------------
+
+
+@router.post("/{site_id}/logins")
+async def add_login(site_id: str, request: Request):
+    """Add a named login; its password / API token are saved under the owner."""
+    principal, site = await _owner_site(request, site_id)
+    body = await _body(request)
+    try:
+        await ss.add_login(principal, site, body)
+        return {"logins": await ss.login_statuses(site)}
+    except ss.SiteError as exc:
+        raise _fail(exc) from exc
+
+
+@router.patch("/{site_id}/logins/{name}")
+async def update_login(site_id: str, name: str, request: Request):
+    principal, site = await _owner_site(request, site_id)
+    body = await _body(request)
+    try:
+        await ss.update_login(principal, site, name, body)
+        return {"logins": await ss.login_statuses(site)}
+    except ss.SiteError as exc:
+        raise _fail(exc) from exc
+
+
+@router.delete("/{site_id}/logins/{name}")
+async def remove_login(site_id: str, name: str, request: Request):
+    """Forget a login and its saved credentials; the rows it read stay."""
+    principal, site = await _owner_site(request, site_id)
+    try:
+        await ss.remove_login(principal, site, name)
+        return {"logins": await ss.login_statuses(site)}
+    except ss.SiteError as exc:
+        raise _fail(exc) from exc
 
 
 @router.patch("/{site_id}")
@@ -298,7 +336,11 @@ async def start_live_sign_in(site_id: str, request: Request):
     recipe = current[2] if current else None
     headless = ((_config().get("sites") or {}).get("live_sign_in") or {}).get("headless", True)
     try:
-        browser = await live.start(site, recipe, headless=bool(headless))
+        login = ss.resolve_login(site, request.query_params.get("login") or None)
+    except ss.SiteError as exc:
+        raise _fail(exc) from exc
+    try:
+        browser = await live.start(site, recipe, headless=bool(headless), **({"login": login} if login else {}))
         return await browser.status()
     except live.LiveSignInError as exc:
         raise _live_fail(exc) from exc
@@ -350,8 +392,10 @@ async def save_live_sign_in(site_id: str, request: Request):
 
     principal, site = await _owner_site(request, site_id)
     try:
-        state = await _live(site_id).storage_state()
-        session = await ss.save_session(principal, site, state)
+        browser = _live(site_id)
+        state = await browser.storage_state()
+        login = getattr(browser, "login", None)
+        session = await ss.save_session(principal, site, state, **({"login": login} if login else {}))
     except live.LiveSignInError as exc:
         raise _live_fail(exc) from exc
     except ss.SiteError as exc:
@@ -412,6 +456,7 @@ async def table_rows(site_id: str, entity: str, request: Request):
             page=_int(qp.get("page"), 1),
             page_size=_int(qp.get("page_size"), ss.PAGE_SIZE),
             include_removed=_flag(qp.get("include_removed")),
+            login=qp.get("login") or None,
         )
     except ss.SiteError as exc:
         raise _fail(exc) from exc

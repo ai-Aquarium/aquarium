@@ -114,6 +114,12 @@ META_TABLES = ("_meta", "_designs", "_runs", "_fixed_versions", "_changes")
 _SLUG_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 _NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,47}$")
 _COLUMN_RE = re.compile(r"^[a-z][a-z0-9_]{0,58}$")
+#: A site login's name; it is the value of the ``login`` column of every row
+#: it refreshes, and part of the row key.
+_LOGIN_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
+LOGIN_COLUMN = "login"
+MAX_LOGINS = 20
+_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
 _CRON_RE = re.compile(r"^[0-9*/,\- A-Za-z?#LW]{1,120}$")
 
 MAX_QUERY_ROWS = 500
@@ -196,6 +202,9 @@ def validate_design(design: Any) -> Dict[str, Any]:
     if not isinstance(entities, list) or not entities:
         raise SiteError("design.entities must be a non-empty list")
     design_zone(design)
+    per_login = design.get("per_login", False)
+    if not isinstance(per_login, bool):
+        raise SiteError("design.per_login must be true or false")
     seen: Set[str] = set()
     out: List[Dict[str, Any]] = []
     for raw in entities:
@@ -238,6 +247,16 @@ def validate_design(design: Any) -> Dict[str, Any]:
             raise SiteError(f"entity {name!r}: key must list some of its columns")
         if kind == "variable" and not key:
             raise SiteError(f"entity {name!r}: a variable entity needs a key")
+        if per_login:
+            # One table for all of the site's logins: the login column tells
+            # their rows apart and leads every key.
+            login_col = next((c for c in columns if c["name"] == LOGIN_COLUMN), None)
+            if login_col is None:
+                columns.insert(0, {"name": LOGIN_COLUMN, "type": "text"})
+                col_names.add(LOGIN_COLUMN)
+            elif login_col["type"] != "text":
+                raise SiteError(f"entity {name!r}: the {LOGIN_COLUMN!r} column of a per-login design is text")
+            key = [LOGIN_COLUMN] + [k for k in key if k != LOGIN_COLUMN]
         refresh = dict(raw.get("refresh") or {})
         mode = refresh.get("mode") or ("incremental" if refresh.get("cursor") else "full")
         if mode not in REFRESH_MODES:
@@ -677,6 +696,7 @@ CREATE TABLE IF NOT EXISTS public.site_sources (
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE public.site_sources ADD COLUMN IF NOT EXISTS logins jsonb NOT NULL DEFAULT '[]'::jsonb;
 CREATE INDEX IF NOT EXISTS site_sources_profile_idx ON public.site_sources (profile);
 CREATE TABLE IF NOT EXISTS public.site_source_grants (
     site_id uuid NOT NULL REFERENCES public.site_sources (id) ON DELETE CASCADE,
@@ -693,7 +713,7 @@ REVOKE ALL ON public.site_sources, public.site_source_grants FROM PUBLIC;
 
 _SITE_COLUMNS = (
     "id, slug, name, base_url, login_url, credential_ref, owner_user_id, profile, "
-    "status, schema_name, db_role, schedule_cron, default_refresh_mode, created_at, updated_at"
+    "status, schema_name, db_role, schedule_cron, default_refresh_mode, created_at, updated_at, logins"
 )
 _EDITABLE = ("name", "base_url", "login_url", "status", "schedule_cron", "default_refresh_mode")
 
@@ -715,6 +735,12 @@ class Site:
     default_refresh_mode: str = "incremental"
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
+    #: Named logins (``{"name", "label"}``); empty = the one site login.
+    logins: List[Dict[str, str]] = field(default_factory=list)
+
+    @property
+    def login_names(self) -> List[str]:
+        return [str(x["name"]) for x in self.logins]
 
     @property
     def reader_role(self) -> str:
@@ -740,6 +766,7 @@ class Site:
             "default_refresh_mode": self.default_refresh_mode,
             "created_at": _iso(self.created_at),
             "updated_at": _iso(self.updated_at),
+            "logins": [dict(x) for x in self.logins],
         }
         if access is not None:
             out["access"] = access
@@ -783,7 +810,17 @@ def _row_to_site(row: Mapping[str, Any]) -> Site:
         default_refresh_mode=row["default_refresh_mode"],
         created_at=row["created_at"],
         updated_at=row["updated_at"],
+        logins=_logins_in(row.get("logins") if hasattr(row, "get") else None),
     )
+
+
+def _logins_in(value: Any) -> List[Dict[str, str]]:
+    value = _json_in(value)
+    out: List[Dict[str, str]] = []
+    for item in value if isinstance(value, list) else []:
+        if isinstance(item, Mapping) and _LOGIN_RE.fullmatch(str(item.get("name") or "")):
+            out.append({"name": str(item["name"]), "label": str(item.get("label") or "")})
+    return out
 
 
 def _json_in(value: Any) -> Any:
@@ -991,16 +1028,23 @@ async def _registry_exists(conn: Any) -> bool:
     ))
 
 
+async def _registry_has_logins(conn: Any) -> bool:
+    return bool(await conn.fetchval(
+        "SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' "
+        "AND table_name = 'site_sources' AND column_name = 'logins'"
+    ))
+
+
 async def _ensure_registry(conn: Any, db: SiteDatabase) -> None:
     """Create the registry when this login may (owner boxes); else it must exist."""
     key = db.dsn
     if key in _registry_ready:
         return
-    if not await _registry_exists(conn):
+    if not await _registry_exists(conn) or not await _registry_has_logins(conn):
         may = await conn.fetchval("SELECT has_schema_privilege('public', 'CREATE')")
         if may and not getattr(conn, "_hermes_skip_setup", False):
             await conn.execute(REGISTRY_SQL)
-        if not await _registry_exists(conn):
+        if not await _registry_exists(conn) or not await _registry_has_logins(conn):
             raise SiteError(_REGISTRY_MISSING, 503)
     _registry_ready.add(key)
 
@@ -1477,13 +1521,36 @@ async def set_status(site: Site, status: str, *, db: Optional[SiteDatabase] = No
 # ---------------------------------------------------------------------------
 
 
+def credential_name(site: Site, login: Optional[str] = None) -> str:
+    """Credential-store name of a site login (and of its saved browser session)."""
+    return f"{site.slug}~{login}" if login else site.slug
+
+
+def resolve_login(site: Site, login: Optional[str] = None) -> Optional[str]:
+    """The named login to use: ``login`` (which must exist), else the site's first one.
+
+    ``None`` means the site's one unnamed login (sites without named logins).
+    """
+    if login:
+        if login not in site.login_names:
+            raise SiteError(f"this site has no login named {login!r}", 404)
+        return login
+    return site.login_names[0] if site.logins else None
+
+
 async def save_login(
-    principal: Any, site: Site, body: Mapping[str, Any], *, db: Optional[SiteDatabase] = None
+    principal: Any,
+    site: Site,
+    body: Mapping[str, Any],
+    *,
+    login: Optional[str] = None,
+    db: Optional[SiteDatabase] = None,
 ) -> str:
-    """Store the site's login under the *site owner* (private to them).
+    """Store a site login under the *site owner* (private to them).
 
     Only the owner's entry is used by refreshes, so a site admin who is not the
-    owner cannot swap the login the owner's schedule runs with.
+    owner cannot swap the login the owner's schedule runs with. A login holds a
+    username and password, an API token, or both.
     """
     from hermes_cli.credential_store import (
         CredentialError,
@@ -1493,52 +1560,61 @@ async def save_login(
 
     if getattr(principal, "user_id", None) != site.owner_user_id:
         raise SiteError("only the site's owner can change its saved login", 403)
+    if login and login not in site.login_names:
+        raise SiteError(f"this site has no login named {login!r}", 404)
+    name = credential_name(site, login)
     store = default_credential_store()
-    existing = await store.get(principal, CREDENTIAL_PROVIDER, site.slug)
+    existing = await store.get(principal, CREDENTIAL_PROVIDER, name)
     payload: Dict[str, Any] = {}
-    for key in ("username", "password"):
+    for key in ("username", "password", "api_token"):
         value = body.get(key)
-        if isinstance(value, str) and value:
-            payload[key] = value
-    if existing is not None and "username" not in payload:
-        payload["username"] = existing.payload.get("username", "")
+        if isinstance(value, str) and value.strip():
+            payload[key] = value.strip() if key != "password" else value
+    if existing is not None and "username" not in payload and existing.payload.get("username"):
+        payload["username"] = existing.payload["username"]
     login_url = body.get("login_url") or site.login_url
     if login_url:
         payload["login_url"] = str(login_url)
     payload = merge_kept_secrets(CREDENTIAL_KIND, payload, existing.payload if existing else None)
-    if not payload.get("username") or not payload.get("password"):
-        raise SiteError("both username and password are needed to save a site login")
+    if not (payload.get("username") and payload.get("password")) and not payload.get("api_token"):
+        raise SiteError("a site login needs a username and password, or an API token")
     try:
         await store.put(
             principal,
             provider=CREDENTIAL_PROVIDER,
-            name=site.slug,
+            name=name,
             kind=CREDENTIAL_KIND,
             payload=payload,
             visibility=principal.private_visibility,
         )
     except CredentialError as exc:
-        raise SiteError(str(exc).replace(payload["password"], "***")) from exc
-    ref = f"{CREDENTIAL_PROVIDER}/{site.slug}"
-    async with _registry(db) as conn:
-        await conn.execute(
-            "UPDATE public.site_sources SET credential_ref = $2, updated_at = now() WHERE id = $1::uuid",
-            site.id,
-            ref,
-        )
-    site.credential_ref = ref
+        message = str(exc)
+        for secret in (payload.get("password"), payload.get("api_token")):
+            if secret:
+                message = message.replace(str(secret), "***")
+        raise SiteError(message) from exc
+    ref = f"{CREDENTIAL_PROVIDER}/{name}"
+    if not login:
+        async with _registry(db) as conn:
+            await conn.execute(
+                "UPDATE public.site_sources SET credential_ref = $2, updated_at = now() WHERE id = $1::uuid",
+                site.id,
+                ref,
+            )
+        site.credential_ref = ref
     return ref
 
 
-async def load_login(site: Site) -> Optional[Dict[str, Any]]:
+async def load_login(site: Site, login: Optional[str] = None) -> Optional[Dict[str, Any]]:
     """The owner's saved login for ``site`` (full payload; in-process only)."""
-    if not site.credential_ref:
+    login = resolve_login(site, login)
+    if not login and not site.credential_ref:
         return None
-    from hermes_cli.access import Principal
     from hermes_cli.credential_store import default_credential_store
 
-    owner = Principal(user_id=site.owner_user_id, display=site.owner_user_id, role="member")
-    cred = await default_credential_store().get(owner, CREDENTIAL_PROVIDER, site.slug)
+    cred = await default_credential_store().get(
+        _owner_principal(site), CREDENTIAL_PROVIDER, credential_name(site, login)
+    )
     if cred is None or cred.owner_user_id != site.owner_user_id:
         return None
     payload = dict(cred.payload)
@@ -1552,20 +1628,23 @@ def _owner_principal(site: Site) -> Any:
     return Principal(user_id=site.owner_user_id, display=site.owner_user_id, role="member")
 
 
-async def load_session(site: Site) -> Optional[Dict[str, Any]]:
+async def load_session(site: Site, login: Optional[str] = None) -> Optional[Dict[str, Any]]:
     """The owner's saved browser session for ``site`` (full payload; in-process only)."""
     from hermes_cli.credential_store import default_credential_store
 
-    cred = await default_credential_store().get(_owner_principal(site), SESSION_PROVIDER, site.slug)
+    login = resolve_login(site, login)
+    cred = await default_credential_store().get(
+        _owner_principal(site), SESSION_PROVIDER, credential_name(site, login)
+    )
     if cred is None or cred.owner_user_id != site.owner_user_id:
         return None
     return dict(cred.payload)
 
 
-async def session_info(site: Site) -> Optional[Dict[str, Any]]:
+async def session_info(site: Site, login: Optional[str] = None) -> Optional[Dict[str, Any]]:
     """When the saved session was saved / last worked / stopped working (no secrets)."""
     try:
-        payload = await load_session(site)
+        payload = await load_session(site, login)
     except Exception:  # noqa: BLE001 - a status line, never fatal
         logger.debug("site %s: reading the saved session failed", site.slug, exc_info=True)
         return None
@@ -1574,36 +1653,42 @@ async def session_info(site: Site) -> Optional[Dict[str, Any]]:
     return {k: payload.get(k) for k in ("saved_at", "checked_at", "expired_at")}
 
 
-async def _put_session(site: Site, payload: Mapping[str, Any]) -> None:
+async def _put_session(site: Site, payload: Mapping[str, Any], login: Optional[str] = None) -> None:
     from hermes_cli.credential_store import default_credential_store
 
     owner = _owner_principal(site)
     await default_credential_store().put(
         owner,
         provider=SESSION_PROVIDER,
-        name=site.slug,
+        name=credential_name(site, resolve_login(site, login)),
         kind=SESSION_KIND,
         payload=dict(payload),
         visibility=owner.private_visibility,
     )
 
 
-async def save_session(principal: Any, site: Site, storage_state: Mapping[str, Any]) -> Dict[str, Any]:
+async def save_session(
+    principal: Any, site: Site, storage_state: Mapping[str, Any], *, login: Optional[str] = None
+) -> Dict[str, Any]:
     """Store a signed-in browser session under the site owner; settles a "sign in again" wait."""
     if getattr(principal, "user_id", None) != site.owner_user_id:
         raise SiteError("only the site's owner can sign in for it", 403)
+    login = resolve_login(site, login)
     if not (storage_state or {}).get("cookies"):
         raise SiteError("the browser has no sign-in cookies yet; finish signing in first", 409)
     now = datetime.now(timezone.utc).isoformat()
-    await _put_session(site, {"storage_state": json.dumps(storage_state), "saved_at": now, "checked_at": now})
-    await _settle_session_wait(site, principal)
+    await _put_session(
+        site, {"storage_state": json.dumps(storage_state), "saved_at": now, "checked_at": now}, login
+    )
+    await _settle_session_wait(site, principal, login)
     return {"saved_at": now, "checked_at": now, "expired_at": None}
 
 
-async def note_session_checked(site: Site, *, expired: bool) -> None:
+async def note_session_checked(site: Site, *, expired: bool, login: Optional[str] = None) -> None:
     """Record that a run's saved session worked, or raise "sign in again" in Needs you."""
     try:
-        payload = await load_session(site)
+        login = resolve_login(site, login)
+        payload = await load_session(site, login)
         if payload is None:
             return
         now = datetime.now(timezone.utc).isoformat()
@@ -1612,9 +1697,9 @@ async def note_session_checked(site: Site, *, expired: bool) -> None:
         else:
             payload["checked_at"] = now
             payload.pop("expired_at", None)
-        await _put_session(site, payload)
+        await _put_session(site, payload, login)
         if expired:
-            await _raise_session_wait(site)
+            await _raise_session_wait(site, login)
     except Exception:  # noqa: BLE001 - the run's own result is what matters
         logger.warning("site %s: recording the saved session's state failed", site.slug, exc_info=True)
 
@@ -1628,39 +1713,140 @@ def _notifications() -> Any:
     return NotificationStore(get_store("supabase-app", "prod", config=config), config=config)
 
 
-async def _raise_session_wait(site: Site) -> None:
+def _session_wait_key(site: Site, login: Optional[str]) -> str:
+    return f"{SESSION_NEEDS_YOU}:{site.id}" + (f":{login}" if login else "")
+
+
+async def _raise_session_wait(site: Site, login: Optional[str] = None) -> None:
     store = _notifications()
     await store.initialize()
+    who = f" (login {login})" if login else ""
     await store.create(
         kind="proactive_ask",
         target_user_id=site.owner_user_id,
-        title=f"Site {site.name} needs you to sign in again",
-        body=(f"The saved sign-in for {site.base_url} stopped working, so its refresh stopped before "
+        title=f"Site {site.name}{who} needs you to sign in again",
+        body=(f"The saved sign-in{who} for {site.base_url} stopped working, so its refresh stopped before "
               "reading any data. Open the site and use Sign in with live browser."),
         reversible=False,
-        dedupe_key=f"{SESSION_NEEDS_YOU}:{site.id}",
-        context={"site_id": site.id},
+        dedupe_key=_session_wait_key(site, login),
+        context={"site_id": site.id, **({"login": login} if login else {})},
     )
 
 
-async def _settle_session_wait(site: Site, principal: Any) -> None:
+async def _settle_session_wait(site: Site, principal: Any, login: Optional[str] = None) -> None:
     try:
         store = _notifications()
         await store.initialize()
-        pending = await store.get_by_dedupe_key(f"{SESSION_NEEDS_YOU}:{site.id}", principal)
+        pending = await store.get_by_dedupe_key(_session_wait_key(site, login), principal)
         if pending is not None and getattr(pending, "is_pending", False):
             await store.answer(pending.id, principal, answer="signed in", via="web")
     except Exception:  # noqa: BLE001
         logger.debug("site %s: settling the sign-in wait failed", site.slug, exc_info=True)
 
 
-async def run_credential(site: Site) -> Optional[Dict[str, Any]]:
+async def run_credential(site: Site, login: Optional[str] = None) -> Optional[Dict[str, Any]]:
     """What a refresh logs in with: the saved login plus the saved browser session."""
-    credential = await load_login(site)
-    session = await load_session(site)
+    login = resolve_login(site, login)
+    credential = await load_login(site, login)
+    session = await load_session(site, login)
     if session and session.get("storage_state"):
         credential = {**(credential or {}), "session_state": session["storage_state"]}
     return credential
+
+
+# ---------------------------------------------------------------------------
+# Named logins: one site, several accounts (the ``login`` column)
+# ---------------------------------------------------------------------------
+
+
+async def _store_logins(site: Site, logins: List[Dict[str, str]], db: Optional[SiteDatabase]) -> None:
+    async with _registry(db) as conn:
+        await conn.execute(
+            "UPDATE public.site_sources SET logins = $2::jsonb, updated_at = now() WHERE id = $1::uuid",
+            site.id,
+            json.dumps(logins),
+        )
+    site.logins = logins
+
+
+def _login_label(body: Mapping[str, Any]) -> str:
+    label = str(body.get("label") or "").strip()
+    if len(label) > 80 or _CONTROL_RE.search(label):
+        raise SiteError("a login label is at most 80 plain characters")
+    return label
+
+
+async def add_login(
+    principal: Any, site: Site, body: Mapping[str, Any], *, db: Optional[SiteDatabase] = None
+) -> Dict[str, str]:
+    """Add a named login (owner only); its credentials are saved when given."""
+    if getattr(principal, "user_id", None) != site.owner_user_id:
+        raise SiteError("only the site's owner can add logins", 403)
+    name = str(body.get("name") or "").strip().lower()
+    if not _LOGIN_RE.fullmatch(name):
+        raise SiteError("a login name is lower-case letters, digits and _ (starting with a letter, max 32)")
+    if name in site.login_names:
+        raise SiteError(f"this site already has a login named {name!r}", 409)
+    if len(site.logins) >= MAX_LOGINS:
+        raise SiteError(f"a site has at most {MAX_LOGINS} logins")
+    entry = {"name": name, "label": _login_label(body)}
+    has_secret = any(isinstance(body.get(k), str) and body.get(k) for k in ("password", "api_token"))
+    await _store_logins(site, [*site.logins, entry], db)
+    if has_secret:
+        try:
+            await save_login(principal, site, body, login=name, db=db)
+        except BaseException:
+            await _store_logins(site, [x for x in site.logins if x["name"] != name], db)
+            raise
+    return entry
+
+
+async def update_login(
+    principal: Any, site: Site, name: str, body: Mapping[str, Any], *, db: Optional[SiteDatabase] = None
+) -> Dict[str, str]:
+    """Change a login's label and/or its saved credentials (owner only)."""
+    if getattr(principal, "user_id", None) != site.owner_user_id:
+        raise SiteError("only the site's owner can change logins", 403)
+    resolve_login(site, name)
+    if "label" in body:
+        label = _login_label(body)
+        await _store_logins(
+            site, [{**x, "label": label} if x["name"] == name else x for x in site.logins], db
+        )
+    if any(isinstance(body.get(k), str) and body.get(k) for k in ("username", "password", "api_token")):
+        await save_login(principal, site, body, login=name, db=db)
+    return next(x for x in site.logins if x["name"] == name)
+
+
+async def remove_login(principal: Any, site: Site, name: str, *, db: Optional[SiteDatabase] = None) -> None:
+    """Forget a login and its saved credentials (owner only); its rows stay in the tables."""
+    from hermes_cli.credential_store import default_credential_store
+
+    if getattr(principal, "user_id", None) != site.owner_user_id:
+        raise SiteError("only the site's owner can remove logins", 403)
+    resolve_login(site, name)
+    store = default_credential_store()
+    for provider in (CREDENTIAL_PROVIDER, SESSION_PROVIDER):
+        await store.delete(principal, provider, credential_name(site, name))
+    await _store_logins(site, [x for x in site.logins if x["name"] != name], db)
+
+
+async def login_statuses(site: Site) -> List[Dict[str, Any]]:
+    """Each named login with what is saved for it (never the secrets themselves)."""
+    out: List[Dict[str, Any]] = []
+    for entry in site.logins:
+        try:
+            saved = await load_login(site, entry["name"]) or {}
+        except Exception:  # noqa: BLE001 - a status line, never fatal
+            logger.debug("site %s: reading login %s failed", site.slug, entry["name"], exc_info=True)
+            saved = {}
+        out.append({
+            **entry,
+            "password_saved": bool(saved.get("username") and saved.get("password")),
+            "api_token_saved": bool(saved.get("api_token")),
+            "session": await session_info(site, entry["name"]),
+        })
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -1960,6 +2146,21 @@ class SiteWriter:
         self.conn = connection
         self.entities = {e["name"]: e for e in self.design["entities"]}
         self.run: Optional[SiteRun] = None
+        #: The named login whose records are being written (per-login designs).
+        self.login: Optional[str] = None
+
+    def _stamped(self, spec: Mapping[str, Any], key: Any, payload: Mapping[str, Any]) -> Tuple[Any, Dict[str, Any]]:
+        """Put the current login in the record's login column and in front of its key."""
+        payload = dict(payload)
+        if not self.login:
+            return key, payload
+        payload[LOGIN_COLUMN] = self.login
+        if key in (None, ""):
+            return record_key(spec, payload), payload
+        key = str(key)
+        if key != self.login and not key.startswith(self.login + "|"):
+            key = f"{self.login}|{key}"
+        return key, payload
 
     def _entity(self, name: str, kind: str) -> Mapping[str, Any]:
         entity = self.entities.get(name)
@@ -2024,7 +2225,7 @@ class SiteWriter:
         seen = run.seen.setdefault(entity, set())
         async with self.conn.transaction():
             for record in records:
-                key, payload = _split_record(spec, record)
+                key, payload = _split_record(spec, self._stamped(spec, *_record_pair(record)))
                 new_hash = content_hash(payload)
                 values = [coerce(payload.get(n), t, self.zone) for n, t in cols]
                 existing = await self.conn.fetchrow(
@@ -2078,7 +2279,7 @@ class SiteWriter:
         """Version fixed content: a new version only when it changed."""
         run = self._need_run()
         spec = self._entity(entity, "fixed")
-        payload = dict(payload)
+        key, payload = self._stamped(spec, key, payload)
         key = str(key) if key not in (None, "") else record_key(spec, payload)
         new_hash = content_hash(payload)
         run.seen.setdefault(entity, set()).add(key)
@@ -2141,25 +2342,33 @@ class SiteWriter:
         else:
             run.status = "ok"
         removed_for: List[str] = []
-        if run.status != "error" and "*" not in run.failed_entities:
-            for name in dict.fromkeys(full_entities):
+        failed = run.failed_entities
+        if run.status != "error" and "*" not in failed:
+            for name, logins in _full_by_entity(full_entities).items():
                 spec = self.entities.get(name)
-                if spec is None or name in run.failed_entities:
+                if spec is None or name in failed:
                     continue
-                if not run.seen.get(name) and await self._live_count(spec):
+                if logins is not None:
+                    logins = [x for x in logins if f"{name}@{x}" not in failed and f"*@{x}" not in failed]
+                    if not logins:
+                        continue
+                if not _seen_for(run.seen.get(name), logins) and await self._live_count(spec, logins):
                     # An empty full load of a populated entity looks like a broken
                     # extraction (layout change, lost session), not a mass removal.
                     run.warnings.append(
-                        f"{name}: the full refresh returned no rows; existing rows were not marked removed"
+                        f"{name}: the full refresh returned no rows"
+                        + (f" for {', '.join(logins)}" if logins else "")
+                        + "; existing rows were not marked removed"
                     )
                     continue
-                run.removed += await self._remove_unseen(spec, run)
+                run.removed += await self._remove_unseen(spec, run, logins)
                 removed_for.append(name)
+                removed_for.extend(f"{name}@{x}" for x in logins or [])
         if cursors and run.status != "error":
             keep = {
                 n: jsonable(v)
                 for n, v in cursors.items()
-                if n in self.entities and n not in run.failed_entities and v is not None
+                if _cursor_kept(n, self.entities, failed) and v is not None
             }
             if keep:
                 await self.conn.execute(
@@ -2194,37 +2403,96 @@ class SiteWriter:
         )
         return run
 
-    async def _live_count(self, spec: Mapping[str, Any]) -> int:
+    async def _live_count(self, spec: Mapping[str, Any], logins: Optional[Sequence[str]] = None) -> int:
         if spec["kind"] == "variable":
+            if logins is not None:
+                return await self.conn.fetchval(
+                    f"SELECT count(*) FROM {_ident(spec['name'])} WHERE _removed_at IS NULL "
+                    "AND split_part(_key, '|', 1) = ANY($1::text[])",
+                    list(logins),
+                )
             return await self.conn.fetchval(
                 f"SELECT count(*) FROM {_ident(spec['name'])} WHERE _removed_at IS NULL"
+            )
+        if logins is not None:
+            return await self.conn.fetchval(
+                "SELECT count(*) FROM _fixed_versions WHERE entity = $1 AND valid_to IS NULL "
+                "AND split_part(content_key, '|', 1) = ANY($2::text[])",
+                spec["name"],
+                list(logins),
             )
         return await self.conn.fetchval(
             "SELECT count(*) FROM _fixed_versions WHERE entity = $1 AND valid_to IS NULL", spec["name"]
         )
 
-    async def _remove_unseen(self, spec: Mapping[str, Any], run: SiteRun) -> int:
+    async def _remove_unseen(
+        self, spec: Mapping[str, Any], run: SiteRun, logins: Optional[Sequence[str]] = None
+    ) -> int:
+        """Mark rows the full load did not see removed (only those of ``logins`` when given)."""
         seen = sorted(run.seen.get(spec["name"], set()))
         name = spec["name"]
+        scope = [] if logins is None else [list(logins)]
         async with self.conn.transaction():
             if spec["kind"] == "variable":
                 rows = await self.conn.fetch(
                     f"UPDATE {_ident(name)} SET _removed_at = now() "
-                    "WHERE _removed_at IS NULL AND NOT (_key = ANY($1::text[])) RETURNING _key, _payload",
+                    "WHERE _removed_at IS NULL AND NOT (_key = ANY($1::text[]))"
+                    + (" AND split_part(_key, '|', 1) = ANY($2::text[])" if scope else "")
+                    + " RETURNING _key, _payload",
                     seen,
+                    *scope,
                 )
                 for row in rows:
                     await self._change(name, row["_key"], "remove", row["_payload"], None)
                 return len(rows)
             rows = await self.conn.fetch(
                 "UPDATE _fixed_versions SET valid_to = now() WHERE entity = $1 AND valid_to IS NULL "
-                "AND NOT (content_key = ANY($2::text[])) RETURNING content_key, payload",
+                "AND NOT (content_key = ANY($2::text[]))"
+                + (" AND split_part(content_key, '|', 1) = ANY($3::text[])" if scope else "")
+                + " RETURNING content_key, payload",
                 name,
                 seen,
+                *scope,
             )
             for row in rows:
                 await self._change(name, row["content_key"], "remove", row["payload"], None)
             return len(rows)
+
+
+def _full_by_entity(full_entities: Sequence[str]) -> Dict[str, Optional[List[str]]]:
+    """``entity`` (every row) or ``entity@login`` (that login's rows) -> logins (None = all)."""
+    out: Dict[str, Optional[List[str]]] = {}
+    for item in dict.fromkeys(full_entities):
+        name, _, login = str(item).partition("@")
+        if not login:
+            out[name] = None
+        elif name not in out or out[name] is not None:
+            out.setdefault(name, [])
+            out[name].append(login)  # type: ignore[union-attr]
+    return out
+
+
+def _seen_for(seen: Optional[Set[str]], logins: Optional[Sequence[str]]) -> bool:
+    if not seen:
+        return False
+    if logins is None:
+        return True
+    return any(k.split("|", 1)[0] in logins for k in seen)
+
+
+def _cursor_kept(name: str, entities: Mapping[str, Any], failed: Set[str]) -> bool:
+    entity, _, login = name.partition("@")
+    if entity not in entities or name in failed or entity in failed:
+        return False
+    return not (login and f"*@{login}" in failed)
+
+
+def _record_pair(record: Any) -> Tuple[Any, Mapping[str, Any]]:
+    if isinstance(record, tuple) and len(record) == 2 and isinstance(record[1], Mapping):
+        return record[0], record[1]
+    if isinstance(record, Mapping):
+        return None, record
+    return record, record  # not a record: _split_record rejects it
 
 
 def _split_record(spec: Mapping[str, Any], record: Any) -> Tuple[str, Dict[str, Any]]:
@@ -2492,7 +2760,9 @@ async def _entity_spec(site: Site, entity: str, db: Optional[SiteDatabase]) -> M
     raise SiteError(f"no table {entity!r}", 404)
 
 
-def _rows_sql(spec: Mapping[str, Any], *, include_removed: bool, q: Optional[str]) -> Tuple[str, List[Any]]:
+def _rows_sql(
+    spec: Mapping[str, Any], *, include_removed: bool, q: Optional[str], login: Optional[str] = None
+) -> Tuple[str, List[Any]]:
     params: List[Any] = []
     if spec["kind"] == "variable":
         cols = ", ".join(_ident(c["name"]) for c in spec["columns"])
@@ -2500,6 +2770,9 @@ def _rows_sql(spec: Mapping[str, Any], *, include_removed: bool, q: Optional[str
         if q:
             params.append(f"%{q}%")
             where.append(f"_payload::text ILIKE ${len(params)}")
+        if login:
+            params.append(login)
+            where.append(f"split_part(_key, '|', 1) = ${len(params)}")
         sql = (
             f"SELECT _key{', ' + cols if cols else ''}, _first_seen, _last_seen, _removed_at "
             f"FROM {_ident(spec['name'])}"
@@ -2512,6 +2785,9 @@ def _rows_sql(spec: Mapping[str, Any], *, include_removed: bool, q: Optional[str
     if q:
         params.append(f"%{q}%")
         where.append(f"payload::text ILIKE ${len(params)}")
+    if login:
+        params.append(login)
+        where.append(f"split_part(content_key, '|', 1) = ${len(params)}")
     inner = (
         "SELECT DISTINCT ON (content_key) content_key AS _key, version, payload, valid_from, valid_to "
         "FROM _fixed_versions WHERE " + " AND ".join(where) + " ORDER BY content_key, version DESC"
@@ -2530,12 +2806,14 @@ async def table_rows(
     page: int = 1,
     page_size: int = PAGE_SIZE,
     include_removed: bool = False,
+    login: Optional[str] = None,
     db: Optional[SiteDatabase] = None,
 ) -> Dict[str, Any]:
     spec = await _entity_spec(site, entity, db)
     page = max(1, int(page or 1))
     page_size = max(1, min(int(page_size or PAGE_SIZE), MAX_QUERY_ROWS))
-    sql, params = _rows_sql(spec, include_removed=include_removed, q=(q or "").strip() or None)
+    login = login if login and any(c["name"] == LOGIN_COLUMN for c in spec["columns"]) else None
+    sql, params = _rows_sql(spec, include_removed=include_removed, q=(q or "").strip() or None, login=login)
     async with _reader(site, db) as conn:
         total = await conn.fetchval(f"SELECT count(*) FROM ({sql}) t", *params)
         rows = await conn.fetch(
@@ -2816,8 +3094,13 @@ async def _last_full_by_entity(conn: Any, site: Site) -> Dict[str, datetime]:
     return out
 
 
-async def _cursors(conn: Any, design: Mapping[str, Any], modes: Mapping[str, str]) -> Dict[str, Any]:
-    """Next cursor per incremental entity: the runner's last report, else the column max."""
+async def _cursors(
+    conn: Any, design: Mapping[str, Any], modes: Mapping[str, str], login: Optional[str] = None
+) -> Dict[str, Any]:
+    """Next cursor per incremental entity: the runner's last report, else the column max.
+
+    With ``login`` it is that login's cursor (stored as ``entity@login``).
+    """
     out: Dict[str, Any] = {}
     stored = await conn.fetchval("SELECT value FROM _meta WHERE key = 'cursors'")
     stored = _json_in(stored) if stored is not None else {}
@@ -2827,12 +3110,20 @@ async def _cursors(conn: Any, design: Mapping[str, Any], modes: Mapping[str, str
         cursor = (spec.get("refresh") or {}).get("cursor")
         if modes.get(spec["name"]) != "incremental" or not cursor:
             continue
-        if stored.get(spec["name"]) is not None:
-            out[spec["name"]] = stored[spec["name"]]
+        stored_key = f"{spec['name']}@{login}" if login else spec["name"]
+        if stored.get(stored_key) is not None:
+            out[spec["name"]] = stored[stored_key]
             continue
-        value = await conn.fetchval(
-            f"SELECT max({_ident(cursor)}) FROM {_ident(spec['name'])} WHERE _removed_at IS NULL"
-        )
+        if login:
+            value = await conn.fetchval(
+                f"SELECT max({_ident(cursor)}) FROM {_ident(spec['name'])} WHERE _removed_at IS NULL "
+                "AND split_part(_key, '|', 1) = $1",
+                login,
+            )
+        else:
+            value = await conn.fetchval(
+                f"SELECT max({_ident(cursor)}) FROM {_ident(spec['name'])} WHERE _removed_at IS NULL"
+            )
         out[spec["name"]] = jsonable(value)
     return out
 
@@ -2903,7 +3194,7 @@ async def start_refresh(
                 last_full=await _last_full_by_entity(lock_conn, site),
                 recipe=recipe,
             )
-            credential = await run_credential(site)
+            targets = await _refresh_targets(site, design)
             writer_conn = await db.restricted(site, write=True)
         except BaseException:
             await lock_conn.execute("SELECT pg_advisory_unlock($1, $2)", _LOCK_NS, _lock_key(site))
@@ -2911,7 +3202,7 @@ async def start_refresh(
         writer = SiteWriter(site, design, writer_conn)
         run_mode = "incremental" if "incremental" in modes.values() else "full"
         try:
-            cursors = await _cursors(writer_conn, design, modes)
+            cursors = {login: await _cursors(writer_conn, design, modes, login) for login, _ in targets}
             await writer.close_orphaned_runs()
             run = await writer.begin_run(run_mode, trigger)
         except BaseException:
@@ -2920,7 +3211,7 @@ async def start_refresh(
             raise
         run.entity_modes = dict(modes)
         task = asyncio.create_task(
-            _drive(writer, run, run_recipe, recipe, credential, modes, cursors, lock_conn, site)
+            _drive(writer, run, run_recipe, recipe, targets, modes, cursors, lock_conn, site)
         )
         handed_off = True
         _background.add(task)
@@ -2936,7 +3227,28 @@ async def start_refresh(
             await lock_conn.close()
 
 
-async def _drive(
+async def _refresh_targets(
+    site: Site, design: Mapping[str, Any]
+) -> List[Tuple[Optional[str], Optional[Dict[str, Any]]]]:
+    """``(login, credential)`` per login a refresh reads: every named login of a per-login design."""
+    if validate_design(design).get("per_login"):
+        if not site.logins:
+            raise SiteError("add a login to this site before refreshing it", 409)
+        return [(name, await run_credential(site, name)) for name in site.login_names]
+    return [(None, await run_credential(site))]
+
+
+def _run_error(exc: BaseException, credential: Optional[Mapping[str, Any]]) -> str:
+    # BrowserNotInstalled already reads as a run error; others keep their class.
+    error = str(exc) if type(exc).__name__ == "BrowserNotInstalled" else f"{type(exc).__name__}: {exc}"
+    for field_name in ("password", "api_token"):
+        secret = str((credential or {}).get(field_name) or "")
+        if secret:
+            error = error.replace(secret, "***")
+    return error
+
+
+async def _drive_login(
     writer: SiteWriter,
     run: SiteRun,
     run_recipe: Callable[..., Iterator[Any]],
@@ -2944,63 +3256,111 @@ async def _drive(
     credential: Optional[Mapping[str, Any]],
     modes: Mapping[str, str],
     cursors: Mapping[str, Any],
+    login: Optional[str],
+    full: List[str],
+    next_cursors: Dict[str, Any],
+) -> None:
+    """Run the recipe once for one login; entity names it reports carry ``@login``."""
+    suffix = f"@{login}" if login else ""
+    prefix = f"{login}: " if login else ""
+    for group_mode in REFRESH_MODES:
+        names = [n for n, m in modes.items() if m == group_mode]
+        if not names:
+            continue
+        report = _new_report(run_recipe)
+        kwargs: Dict[str, Any] = {
+            "entities": names,
+            "mode": group_mode,
+            "cursors": {n: cursors.get(n) for n in names if n in cursors},
+        }
+        if report is not None:
+            kwargs["report"] = report
+        iterator = run_recipe(recipe, credential, **kwargs)
+        try:
+            await _consume(writer, run, iterator, set(names))
+        except Exception as exc:
+            # RecipeRunError: some entities failed, the rest completed and
+            # the report says which. Anything else fails this login.
+            if report is None or type(exc).__name__ != "RecipeRunError":
+                raise
+        if report is None:
+            if group_mode == "full":
+                full.extend(
+                    n + suffix for n in names if recipe_entity(recipe, n).get("removal_safe", True) is not False
+                )
+            continue
+        data = _report_dict(report)
+        _merge_report(run.report, data)
+        if login:
+            per_login = run.report.setdefault("logins", {}).setdefault(login, {})
+            _merge_report(per_login, data)
+        run.pages += int(data.get("pages") or 0)
+        for name, message in (data.get("failed") or {}).items():
+            run.failed_entities.add(str(name) + suffix)
+            run.errors.append(f"{prefix}{name}: {message}")
+        full.extend(n + suffix for n in data.get("full_entities") or [] if n in names)
+        next_cursors.update(
+            {n + suffix: v for n, v in (data.get("cursors") or {}).items() if n in names}
+        )
+
+
+async def _drive(
+    writer: SiteWriter,
+    run: SiteRun,
+    run_recipe: Callable[..., Iterator[Any]],
+    recipe: Mapping[str, Any],
+    targets: Sequence[Tuple[Optional[str], Optional[Mapping[str, Any]]]],
+    modes: Mapping[str, str],
+    cursors: Mapping[Optional[str], Mapping[str, Any]],
     lock_conn: Any,
     site: Site,
 ) -> None:
+    """Refresh every login in turn into one run.
+
+    A login that fails (refused login, signed-out session, rejected token)
+    only stops that login: its rows are neither removed nor its cursors moved,
+    and the other logins still refresh. The run fails as a whole only when
+    every login failed.
+    """
     error: Optional[str] = None
     interrupted: Optional[BaseException] = None
-    session_expired = False
     full: List[str] = []
     next_cursors: Dict[str, Any] = {}
+    checked: List[Tuple[Optional[str], bool]] = []  # (login, session expired) for logins with a session
+    login_errors: List[str] = []
     try:
-        for group_mode in REFRESH_MODES:
-            names = [n for n, m in modes.items() if m == group_mode]
-            if not names:
-                continue
-            report = _new_report(run_recipe)
-            kwargs: Dict[str, Any] = {
-                "entities": names,
-                "mode": group_mode,
-                "cursors": {n: cursors.get(n) for n in names if n in cursors},
-            }
-            if report is not None:
-                kwargs["report"] = report
-            iterator = run_recipe(recipe, credential, **kwargs)
+        for login, credential in targets:
+            writer.login = login
+            has_session = bool((credential or {}).get("session_state"))
             try:
-                await _consume(writer, run, iterator, set(names))
-            except Exception as exc:
-                # RecipeRunError: some entities failed, the rest completed and
-                # the report says which. Anything else fails the whole run.
-                if report is None or type(exc).__name__ != "RecipeRunError":
-                    raise
-            if report is None:
-                if group_mode == "full":
-                    full.extend(
-                        n for n in names if recipe_entity(recipe, n).get("removal_safe", True) is not False
-                    )
+                await _drive_login(
+                    writer, run, run_recipe, recipe, credential, modes, cursors.get(login) or {},
+                    login, full, next_cursors,
+                )
+            except Exception as exc:  # noqa: BLE001 - recorded on the run
+                expired = type(exc).__name__ == "SessionExpired"
+                if has_session and expired:
+                    checked.append((login, True))
+                message = _run_error(exc, credential)
+                logger.warning("site %s%s refresh failed: %s", site.slug, f" ({login})" if login else "", message)
+                if login is None:
+                    error = message
+                    continue
+                login_errors.append(f"{login}: {message}")
+                run.errors.append(f"{login}: {message}")
+                run.failed_entities.add(f"*@{login}")
+                run.report.setdefault("logins", {}).setdefault(login, {})["error"] = message
                 continue
-            data = _report_dict(report)
-            _merge_report(run.report, data)
-            run.pages += int(data.get("pages") or 0)
-            for name, message in (data.get("failed") or {}).items():
-                run.failed_entities.add(str(name))
-                run.errors.append(f"{name}: {message}")
-            full.extend(n for n in data.get("full_entities") or [] if n in names)
-            next_cursors.update(
-                {n: v for n, v in (data.get("cursors") or {}).items() if n in names}
-            )
-    except Exception as exc:  # noqa: BLE001 - recorded on the run
-        session_expired = type(exc).__name__ == "SessionExpired"
-        password = str((credential or {}).get("password") or "")
-        # BrowserNotInstalled already reads as a run error; others keep their class.
-        error = str(exc) if type(exc).__name__ == "BrowserNotInstalled" else f"{type(exc).__name__}: {exc}"
-        if password:
-            error = error.replace(password, "***")
-        logger.warning("site %s refresh failed: %s", site.slug, error)
+            if has_session:
+                checked.append((login, False))
+        if targets and len(login_errors) == len(targets):
+            error = "; ".join(login_errors)[:2000]
     except BaseException as exc:  # cancelled (its loop is closing) or shutting down
         interrupted = exc
         error = CANCELLED_RUN_ERROR
         logger.warning("site %s refresh interrupted: %s", site.slug, type(exc).__name__)
+    finally:
+        writer.login = None
     # Close the run, then release everything, even if cancelled again on the way.
     steps: List[Callable[[], Awaitable[Any]]] = [
         lambda: writer.finish_run(run, full_entities=full, error=error, cursors=next_cursors),
@@ -3016,8 +3376,9 @@ async def _drive(
                 logger.exception("site %s: could not close run %s", site.slug, run.id)
         except BaseException as exc:
             interrupted = interrupted or exc
-    if (credential or {}).get("session_state") and (error is None or session_expired):
-        await note_session_checked(site, expired=session_expired)
+    if interrupted is None:
+        for login, expired in checked:
+            await note_session_checked(site, expired=expired, login=login)
     if interrupted is not None:
         raise interrupted
 

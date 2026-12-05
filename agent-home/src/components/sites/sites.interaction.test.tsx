@@ -262,3 +262,50 @@ describe("SiteDetail", () => {
     });
   });
 });
+
+describe("Logins", () => {
+  const props = { designs: [PROPOSED], tables: TABLES, runs: [], directory: PEOPLE, initialTab: "design" as const };
+  const logins = [
+    { name: "prime", label: "PRIME", api_token_saved: true, password_saved: false, session: null },
+    {
+      name: "dunare",
+      api_token_saved: false,
+      password_saved: false,
+      session: { saved_at: "2026-12-04T09:00:00Z", checked_at: null, expired_at: "2026-12-05T09:00:00Z" },
+    },
+  ];
+
+  it("filters rows by login", () => {
+    expect(rowsUrl("s1", "orders", "", 1, false, "prime")).toBe(
+      "/api/sites/s1/tables/orders?page=1&page_size=50&login=prime",
+    );
+  });
+
+  it("shows each login's token and session and replaces the single sign-in button", () => {
+    render(<SiteDetail {...props} site={site({ logins })} grants={[]} me="leo" />);
+    const card = within(document.querySelector('[data-component="LoginsCard"]') as HTMLElement);
+    expect(card.getByText("API token saved")).toBeTruthy();
+    expect(card.getByText("No API token")).toBeTruthy();
+    expect(card.getByText(/Sign-in needed/)).toBeTruthy();
+    expect(card.getAllByRole("button", { name: "Sign in again" })).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "Sign in with live browser" })).toBeNull();
+  });
+
+  it("adds a login with only the fields filled in", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(json({ logins: [] }));
+    render(<SiteDetail {...props} site={site({ logins })} grants={[]} me="leo" />);
+    fireEvent.click(screen.getByRole("button", { name: "Add login" }));
+    fireEvent.change(screen.getByLabelText("Name (a-z, 0-9, _)"), { target: { value: "bluewave" } });
+    fireEvent.change(screen.getByLabelText("API token"), { target: { value: "tok" } });
+    const form = within(screen.getByRole("form", { name: "Login" }));
+    fireEvent.click(form.getByRole("button", { name: "Add login" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/sites/s1/logins");
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({ name: "bluewave", api_token: "tok" });
+  });
+
+  it("hides the logins card from a reader when the site has none", () => {
+    render(<SiteDetail {...props} site={site({ access: "read" })} grants={null} me="ken" />);
+    expect(document.querySelector('[data-component="LoginsCard"]')).toBeNull();
+  });
+});

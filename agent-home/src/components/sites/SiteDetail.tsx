@@ -16,6 +16,7 @@ import type { SiteDesign, SiteGrant, SiteRun, SiteSource, SiteTable } from "@/ty
 import { DataTab } from "./DataTab";
 import { DesignTab } from "./DesignTab";
 import { LiveSignIn } from "./LiveSignIn";
+import { LoginsCard } from "./LoginsCard";
 import { RunsTab } from "./RunsTab";
 import { ScheduleTab } from "./ScheduleTab";
 import { SharingTab } from "./SharingTab";
@@ -68,7 +69,8 @@ export function SiteDetail({
   const tabs = SITE_TABS.filter((x) => x !== "sharing" || (canManage && grants !== null));
   const [tab, setTab] = useState<SiteTab>(tabs.includes(initialTab) ? initialTab : "design");
   const [error, setError] = useState<string | null>(null);
-  const [live, setLive] = useState(false);
+  const [live, setLive] = useState<{ login?: string } | null>(null);
+  const named = (site.logins?.length ?? 0) > 0;
   const isOwner = site.owner_user_id === me;
   const session = site.session ?? null;
   const people = Object.fromEntries(directory.map((p) => [p.user_id, p.display || p.user_id]));
@@ -105,7 +107,7 @@ export function SiteDetail({
         <span className="text-[var(--color-muted)]">
           · {t("detail.owner", { who: site.owner_user_id === me ? t("list.you") : personName(people, site.owner_user_id) })}
         </span>
-        {session?.expired_at ? (
+        {named ? null : session?.expired_at ? (
           <Pill tone="warning">● {t("detail.signInNeeded")}</Pill>
         ) : session ? (
           <Pill tone="success">● {t("detail.signedIn", { when: formatWhen(session.checked_at ?? session.saved_at) })}</Pill>
@@ -115,11 +117,11 @@ export function SiteDetail({
           </span>
         )}
         <span className="text-[var(--color-muted)]">· {t(`access.${site.access ?? "read"}`)}</span>
-        {isOwner && site.login_url ? (
+        {isOwner && site.login_url && !named ? (
           <button
             type="button"
             className={session && !session.expired_at ? `${secondaryButtonClass} ml-auto` : `${primaryButtonClass} ml-auto`}
-            onClick={() => setLive(true)}
+            onClick={() => setLive({})}
             data-appmcp-hint="Open the server's browser to sign in to this site by hand"
           >
             {session ? t("detail.signInAgain") : t("detail.signInLive")}
@@ -135,13 +137,15 @@ export function SiteDetail({
         ) : null}
       </div>
       {error ? <InlineAlert tone="danger">{error}</InlineAlert> : null}
+      <LoginsCard site={site} isOwner={isOwner} onSignIn={(login) => setLive({ login })} />
       {live ? (
         <LiveSignIn
           siteId={site.id}
           host={hostOf(site.login_url ?? site.base_url)}
-          onClose={() => setLive(false)}
+          login={live.login}
+          onClose={() => setLive(null)}
           onSaved={() => {
-            setLive(false);
+            setLive(null);
             refresh();
           }}
         />
@@ -191,7 +195,7 @@ export function SiteDetail({
             </InlineAlert>
           </div>
         ) : null}
-        {tab === "data" ? <DataTab siteId={site.id} tables={tables} /> : null}
+        {tab === "data" ? <DataTab siteId={site.id} tables={tables} logins={site.logins} /> : null}
         {tab === "sharing" && grants && dataSourceId ? (
           <p className="mb-3 text-[13px] text-[var(--color-muted)]">
             {t("sharing.separate")}{" "}

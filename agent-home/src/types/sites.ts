@@ -23,6 +23,25 @@ export interface SiteSource {
   design_version?: number | null;
   /** The saved signed-in browser session (Sign in with live browser); null when none. */
   session?: SiteSession | null;
+  /** Named logins (one site, several accounts); each table then has a `login` column. */
+  logins?: SiteLogin[];
+}
+
+export interface SiteLogin {
+  name: string;
+  label?: string;
+  /** Set on the site detail only: what is saved for this login (never the secrets). */
+  password_saved?: boolean;
+  api_token_saved?: boolean;
+  session?: SiteSession | null;
+}
+
+export interface SiteLoginInput {
+  name?: string;
+  label?: string;
+  username?: string;
+  password?: string;
+  api_token?: string;
 }
 
 export interface SiteSession {
@@ -130,4 +149,5 @@ export interface SiteTableQuery {
   page?: number;
   page_size?: number;
   include_removed?: boolean;
+  login?: string;
 }

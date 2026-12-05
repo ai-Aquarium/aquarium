@@ -157,7 +157,9 @@
     "noMatch": "沒有符合的資料列。",
     "prev": "上一頁",
     "next": "下一頁",
-    "page": "第 {page} / {pages} 頁 · 共 {total} 列"
+    "page": "第 {page} / {pages} 頁 · 共 {total} 列",
+    "login": "登入帳戶",
+    "allLogins": "所有登入帳戶"
   },
   "history": {
     "title": "歷史 · {key}",
@@ -269,5 +271,29 @@
     "cancel": "取消",
     "save": "保存工作階段",
     "saved": "已保存工作階段。之後的更新會以已登入狀態開始。"
+  },
+  "logins": {
+    "title": "登入帳戶",
+    "hint": "每個登入帳戶的資料都寫入相同的資料表，以 login 欄區分。",
+    "empty": "單一帳戶。新增登入帳戶即可把多個帳戶的資料讀入相同的資料表。",
+    "add": "新增登入帳戶",
+    "edit": "編輯",
+    "remove": "移除",
+    "save": "儲存",
+    "cancel": "取消",
+    "signIn": "登入",
+    "removeConfirm": "移除登入帳戶 {name}？已儲存的權杖、密碼及登入狀態會被刪除，已讀取的資料列會保留。",
+    "tokenSaved": "已儲存 API 權杖",
+    "noToken": "沒有 API 權杖",
+    "keepSaved": "留空以保留已儲存的值",
+    "tokenHint": "API 權杖、用戶名稱及密碼，或兩者皆可。",
+    "formLabel": "登入帳戶",
+    "field": {
+      "name": "名稱（a-z、0-9、_）",
+      "label": "標籤",
+      "api_token": "API 權杖",
+      "username": "用戶名稱",
+      "password": "密碼"
+    }
   }
 }

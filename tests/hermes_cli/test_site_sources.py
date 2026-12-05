@@ -484,7 +484,7 @@ def _refresh_world(monkeypatch, runner):
     async def none(*_a, **_k):
         return {}
 
-    async def login(_site):
+    async def login(_site, _login=None):
         from hermes_constants import get_hermes_home_override
 
         seen["home"] = get_hermes_home_override()
@@ -601,10 +601,10 @@ def session_store(monkeypatch):
     waits = []
     monkeypatch.setattr(cs, "default_credential_store", lambda: store)
 
-    async def raise_wait(site):
+    async def raise_wait(site, login=None):
         waits.append(("raise", site.id))
 
-    async def settle_wait(site, principal):
+    async def settle_wait(site, principal, login=None):
         waits.append(("settle", principal.user_id))
 
     monkeypatch.setattr(ss, "_raise_session_wait", raise_wait)
@@ -630,7 +630,7 @@ def test_a_saved_session_belongs_to_the_owner_and_feeds_refreshes(session_store,
     assert list(session_store.rows) == [("alice", ss.SESSION_PROVIDER, "shop")]
     assert session_store.waits == [("settle", "alice")]
 
-    async def login(_site):
+    async def login(_site, _login=None):
         return {"username": "u", "password": "p"}
 
     monkeypatch.setattr(ss, "load_login", login)
@@ -648,3 +648,82 @@ def test_an_expired_session_raises_needs_you_and_a_good_run_clears_it(session_st
     assert ("raise", "s1") in session_store.waits
     asyncio.run(ss.note_session_checked(site, expired=False))
     assert asyncio.run(ss.session_info(site))["expired_at"] is None
+
+
+def test_a_per_login_design_leads_every_key_with_the_login_column():
+    design = ss.validate_design({"per_login": True, "entities": [
+        {"name": "orders", "kind": "variable", "columns": [{"name": "id", "type": "text"}], "key": ["id"]},
+        {"name": "about", "kind": "fixed", "columns": [{"name": "body", "type": "text"}]},
+    ]})
+    orders, about = design["entities"]
+    assert orders["columns"][0] == {"name": "login", "type": "text"} and orders["key"] == ["login", "id"]
+    assert about["key"] == ["login"]
+    assert ss.validate_design(design) == design  # stable when validated again
+    with pytest.raises(ss.SiteError):
+        ss.validate_design({"per_login": True, "entities": [
+            {"name": "orders", "kind": "variable", "columns": [{"name": "id"}, {"name": "login", "type": "int"}],
+             "key": ["id"]}]})
+    with pytest.raises(ss.SiteError):
+        ss.validate_design({"per_login": True, "entities": [
+            {"name": "orders", "kind": "variable", "columns": [{"name": "id"}]}]})
+
+
+def test_full_loads_and_cursors_are_scoped_to_their_login():
+    assert ss._full_by_entity(["orders@a", "orders@b", "about"]) == {"orders": ["a", "b"], "about": None}
+    assert ss._full_by_entity(["orders", "orders@a"]) == {"orders": None}
+    failed = {"orders@b", "*@c"}
+    entities = {"orders": {}}
+    assert ss._cursor_kept("orders@a", entities, failed)
+    assert not ss._cursor_kept("orders@b", entities, failed)
+    assert not ss._cursor_kept("orders@c", entities, failed)
+    assert not ss._cursor_kept("gone@a", entities, failed)
+    assert ss._seen_for({"a|1"}, ["a"]) and not ss._seen_for({"a|1"}, ["b"])
+
+
+class _LoginStore(_SessionStore):
+    async def put(self, principal, *, provider, name, kind, payload, visibility):
+        from hermes_cli.credential_store import validate_payload
+
+        validate_payload(kind, payload)
+        self.rows[(principal.user_id, provider, name)] = dict(payload)
+
+    async def delete(self, principal, provider, name):
+        return self.rows.pop((principal.user_id, provider, name), None) is not None
+
+
+def test_named_logins_keep_their_own_api_token_and_session(monkeypatch):
+    import hermes_cli.credential_store as cs
+
+    store = _LoginStore()
+    monkeypatch.setattr(cs, "default_credential_store", lambda: store)
+
+    async def stored(site, logins, db):
+        site.logins = logins
+
+    monkeypatch.setattr(ss, "_store_logins", stored)
+    site = _owned_site()
+    alice = SimpleNamespace(user_id="alice", private_visibility="private")
+    with pytest.raises(ss.SiteError) as err:
+        asyncio.run(ss.add_login(SimpleNamespace(user_id="mallory"), site, {"name": "prime"}))
+    assert err.value.status == 403
+    for bad in ("1x", "a b", "x-y", "x" * 40):
+        with pytest.raises(ss.SiteError):
+            asyncio.run(ss.add_login(alice, site, {"name": bad}))
+    asyncio.run(ss.add_login(alice, site, {"name": "prime", "label": "PRIME", "api_token": "tok-1"}))
+    asyncio.run(ss.add_login(alice, site, {"name": "dunare"}))
+    with pytest.raises(ss.SiteError):
+        asyncio.run(ss.add_login(alice, site, {"name": "prime"}))
+    assert ("alice", ss.CREDENTIAL_PROVIDER, "shop~prime") in store.rows
+    with pytest.raises(ss.SiteError):  # neither a password nor a token
+        asyncio.run(ss.update_login(alice, site, "dunare", {"username": "u"}))
+    asyncio.run(ss.update_login(alice, site, "dunare", {"api_token": "tok-2", "label": "DUNARE"}))
+    assert asyncio.run(ss.run_credential(site, "dunare"))["api_token"] == "tok-2"
+    assert asyncio.run(ss.run_credential(site))["api_token"] == "tok-1"  # first login by default
+    with pytest.raises(ss.SiteError):
+        asyncio.run(ss.run_credential(site, "nobody"))
+    statuses = asyncio.run(ss.login_statuses(site))
+    assert [(s["name"], s["label"], s["api_token_saved"]) for s in statuses] == [
+        ("prime", "PRIME", True), ("dunare", "DUNARE", True)]
+    assert "tok-" not in json.dumps(statuses)
+    asyncio.run(ss.remove_login(alice, site, "prime"))
+    assert site.login_names == ["dunare"] and ("alice", ss.CREDENTIAL_PROVIDER, "shop~prime") not in store.rows

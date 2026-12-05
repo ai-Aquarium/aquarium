@@ -34,9 +34,11 @@ export function toViewport(
  * page. Its screen refreshes every SCREEN_MS; clicks and keys are forwarded.
  * Save session keeps the signed-in cookies for the site's refreshes.
  */
-export function LiveSignIn({ siteId, host, onClose, onSaved }: {
+export function LiveSignIn({ siteId, host, login, onClose, onSaved }: {
   siteId: string;
   host: string;
+  /** The named login to sign in as; the site's only login when omitted. */
+  login?: string;
   onClose(): void;
   onSaved(): void;
 }) {
@@ -51,7 +53,7 @@ export function LiveSignIn({ siteId, host, onClose, onSaved }: {
 
   useEffect(() => {
     let alive = true;
-    fetch(base, { method: "POST" })
+    fetch(login ? `${base}?login=${encodeURIComponent(login)}` : base, { method: "POST" })
       .then((res) => readJson<SiteLiveSignIn>(res))
       .then((s) => alive && setState(s))
       .catch((err) => alive && setError(err instanceof Error ? err.message : String(err)));
@@ -59,7 +61,7 @@ export function LiveSignIn({ siteId, host, onClose, onSaved }: {
       alive = false;
       void fetch(base, { method: "DELETE" }).catch(() => undefined);
     };
-  }, [base]);
+  }, [base, login]);
 
   useEffect(() => {
     if (!state?.active) return;

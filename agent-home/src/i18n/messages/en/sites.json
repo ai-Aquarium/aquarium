@@ -157,7 +157,9 @@
     "noMatch": "No rows match.",
     "prev": "Previous",
     "next": "Next",
-    "page": "Page {page} of {pages} · {total} rows"
+    "page": "Page {page} of {pages} · {total} rows",
+    "login": "Login",
+    "allLogins": "All logins"
   },
   "history": {
     "title": "History · {key}",
@@ -269,5 +271,29 @@
     "cancel": "Cancel",
     "save": "Save session",
     "saved": "Session saved. Refreshes now start signed in."
+  },
+  "logins": {
+    "title": "Logins",
+    "hint": "Each login is read into the same tables; the login column tells them apart.",
+    "empty": "One account. Add logins to read several accounts into the same tables.",
+    "add": "Add login",
+    "edit": "Edit",
+    "remove": "Remove",
+    "save": "Save",
+    "cancel": "Cancel",
+    "signIn": "Sign in",
+    "removeConfirm": "Remove login {name}? Its saved token, password and session are deleted. Rows already read stay.",
+    "tokenSaved": "API token saved",
+    "noToken": "No API token",
+    "keepSaved": "Leave blank to keep the saved one",
+    "tokenHint": "An API token, a username and password, or both.",
+    "formLabel": "Login",
+    "field": {
+      "name": "Name (a-z, 0-9, _)",
+      "label": "Label",
+      "api_token": "API token",
+      "username": "Username",
+      "password": "Password"
+    }
   }
 }

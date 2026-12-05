@@ -1,5 +1,5 @@
 /**
- * GET /api/sites/{id}/tables/{entity}?q=&page=&page_size=&include_removed= — one
+ * GET /api/sites/{id}/tables/{entity}?q=&page=&page_size=&include_removed=&login= — one
  * page of a table, read under the site's read-only role.
  */
 import { NextResponse } from "next/server";
@@ -22,6 +22,7 @@ export async function GET(req: Request, ctx: Ctx): Promise<NextResponse> {
         page: num(sp.get("page")),
         page_size: num(sp.get("page_size")),
         include_removed: ["1", "true", "yes"].includes((sp.get("include_removed") ?? "").toLowerCase()),
+        login: sp.get("login") || undefined,
       }),
     );
   } catch (err) {

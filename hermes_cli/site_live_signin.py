@@ -48,8 +48,11 @@ class LiveBrowser:
     """One live browser on its own thread (the Playwright sync API is thread-bound)."""
 
     def __init__(self, site_id: str, start_url: str, base_url: str, login_hosts: Sequence[str], *,
-                 headless: bool = True, driver_factory: Optional[Callable[..., Any]] = None):
+                 headless: bool = True, driver_factory: Optional[Callable[..., Any]] = None,
+                 login: Optional[str] = None):
         self.site_id = site_id
+        #: The site's named login this sign-in is for (None = the one site login).
+        self.login = login
         self.start_url = start_url
         self.base_url = base_url
         self.login_hosts = list(login_hosts)
@@ -126,7 +129,8 @@ class LiveBrowser:
 
     async def status(self) -> Dict[str, Any]:
         url = await self.call(lambda d: d.current_url())
-        return {"active": True, "url": url, "viewport": {"width": VIEWPORT[0], "height": VIEWPORT[1]}}
+        return {"active": True, "url": url, "viewport": {"width": VIEWPORT[0], "height": VIEWPORT[1]},
+                "login": self.login}
 
     async def screen(self) -> bytes:
         return await self.call(lambda d: d.screen())
@@ -178,7 +182,7 @@ def get(site_id: str) -> Optional[LiveBrowser]:
 
 
 async def start(site: Any, recipe: Optional[Mapping[str, Any]], *, headless: bool = True,
-                driver_factory: Optional[Callable[..., Any]] = None) -> LiveBrowser:
+                driver_factory: Optional[Callable[..., Any]] = None, login: Optional[str] = None) -> LiveBrowser:
     """Open (or reopen) the live browser of ``site`` on its login page."""
     from hermes_cli import site_recipe_runner as srr
 
@@ -189,7 +193,7 @@ async def start(site: Any, recipe: Optional[Mapping[str, Any]], *, headless: boo
     start_url = site.login_url or site.base_url
     hosts = srr._login_hosts({"login": {**login, "url": start_url}})
     live = LiveBrowser(site.id, start_url, site.base_url, hosts, headless=headless,
-                       driver_factory=driver_factory)
+                       driver_factory=driver_factory, login=login)
     _LIVE[site.id] = live
     try:
         await live.ready()

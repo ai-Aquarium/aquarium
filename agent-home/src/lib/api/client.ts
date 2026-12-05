@@ -33,6 +33,8 @@ import type {
   SiteInput,
   SiteLiveInput,
   SiteLiveSignIn,
+  SiteLogin,
+  SiteLoginInput,
   SiteRefreshMode,
   SiteRun,
   SiteSession,
@@ -380,6 +382,7 @@ export function siteTableParams(query: SiteTableQuery): string {
   if (query.page) qs.set("page", String(query.page));
   if (query.page_size) qs.set("page_size", String(query.page_size));
   if (query.include_removed) qs.set("include_removed", "true");
+  if (query.login) qs.set("login", query.login);
   return qs.toString();
 }
 
@@ -4339,9 +4342,31 @@ export class HermesApiClient {
   }
 
   // Sign in with live browser (site owner only; Hermes checks).
-  async liveSignIn(id: string, action: "start" | "status" | "cancel"): Promise<SiteLiveSignIn | { closed: boolean }> {
+  async liveSignIn(
+    id: string,
+    action: "start" | "status" | "cancel",
+    login?: string,
+  ): Promise<SiteLiveSignIn | { closed: boolean }> {
     const method = action === "start" ? "POST" : action === "cancel" ? "DELETE" : "GET";
-    return this.request(`/api/sites/${encodeURIComponent(id)}/live-sign-in`, { method });
+    const qs = action === "start" && login ? `?login=${encodeURIComponent(login)}` : "";
+    return this.request(`/api/sites/${encodeURIComponent(id)}/live-sign-in${qs}`, { method });
+  }
+
+  async addSiteLogin(id: string, body: SiteLoginInput): Promise<{ logins: SiteLogin[] }> {
+    return this.request(`/api/sites/${encodeURIComponent(id)}/logins`, { method: "POST", json: body });
+  }
+
+  async updateSiteLogin(id: string, name: string, body: SiteLoginInput): Promise<{ logins: SiteLogin[] }> {
+    return this.request(`/api/sites/${encodeURIComponent(id)}/logins/${encodeURIComponent(name)}`, {
+      method: "PATCH",
+      json: body,
+    });
+  }
+
+  async removeSiteLogin(id: string, name: string): Promise<{ logins: SiteLogin[] }> {
+    return this.request(`/api/sites/${encodeURIComponent(id)}/logins/${encodeURIComponent(name)}`, {
+      method: "DELETE",
+    });
   }
 
   async liveSignInInput(id: string, event: SiteLiveInput): Promise<{ ok: boolean }> {
