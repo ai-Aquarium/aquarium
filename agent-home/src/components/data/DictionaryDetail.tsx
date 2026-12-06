@@ -147,7 +147,7 @@ export function DictionaryDetail({
             type="button"
             data-action="improve"
             disabled={!canImprove || run?.status === "running"}
-            title={!canImprove ? t("improve.notAllowed") : run?.status === "running" ? t("improve.card.leave") : t("improve.hint")}
+            title={!canImprove ? t(source.kind === "app" ? "improve.notAllowedApp" : "improve.notAllowed") : run?.status === "running" ? t("improve.card.leave") : t("improve.hint")}
             className={`${secondaryButtonClass} min-h-9`}
             onClick={() => setImproving(true)}
           >

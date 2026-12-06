@@ -389,6 +389,7 @@
     "listButton": "Improve",
     "listAbout": "Improve the dictionary of {name}",
     "notAllowed": "Only the source's owner, an admin or the box owner can improve this dictionary.",
+    "notAllowedApp": "Only the box owner or an admin can improve Aquarium's own data.",
     "running": "Improving…",
     "runningAbout": "Improving the dictionary of {name}: see progress",
     "hint": "Runs the dictionary tools on this source without a chat. Everything they find waits in Review draft.",
