@@ -24,13 +24,20 @@ logger = logging.getLogger(__name__)
 
 TOOLS = ("joins", "mine", "eval")
 NOT_ALLOWED = "Only the source's owner, an admin or the box owner can improve this dictionary."
+NOT_ALLOWED_APP = "Only the box owner or an admin can improve Aquarium's own data."
 REVIEW_NOTE = "Improve dictionary: join suggestions for review"
 _LEFT_OUT_SHOWN = 50
 
 
-def can_improve(access: Optional[str], principal: Any) -> bool:
-    """The source's owner (``manage``), a profile admin or the box owner."""
-    return access == "manage" or (access is not None and ss._is_profile_admin(principal))
+def can_improve(access: Optional[str], principal: Any, kind: Optional[str] = None) -> bool:
+    """The source's owner (``manage``), a profile admin or the box owner.
+
+    Aquarium's own data (``kind="app"``) is the box owner's or an admin's only:
+    query-history mining copies everyone's logged SQL, values included.
+    """
+    if access is None:
+        return False
+    return ss._is_profile_admin(principal) or (access == "manage" and kind != "app")
 
 
 @dataclass

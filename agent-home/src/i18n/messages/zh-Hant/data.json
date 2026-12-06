@@ -389,6 +389,7 @@
     "listButton": "改進",
     "listAbout": "改進 {name} 的字典",
     "notAllowed": "只有資料來源的擁有者、管理員或主機擁有者可以改進這個字典。",
+    "notAllowedApp": "只有主機擁有者或管理員可以改進 Aquarium 自己的資料。",
     "running": "改進中…",
     "runningAbout": "正在改進 {name} 的字典：查看進度",
     "hint": "不經對話，直接在這個資料來源上執行字典工具。找到的一切都會在「審閱草稿」中等候。",

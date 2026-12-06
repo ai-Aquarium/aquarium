@@ -199,7 +199,7 @@ export function DataList({ sources, people, me = "" }: { sources: DataSource[]; 
                       {s.improving ? t("improve.running") : t("improve.listButton")}
                     </Link>
                   ) : (
-                    <button type="button" data-action="improve" disabled title={t("improve.notAllowed")} aria-label={`${t("improve.listAbout", { name: s.name })}: ${t("improve.notAllowed")}`} className={`${secondaryButtonClass} min-h-9 cursor-not-allowed opacity-50`}>
+                    <button type="button" data-action="improve" disabled title={t(s.kind === "app" ? "improve.notAllowedApp" : "improve.notAllowed")} aria-label={`${t("improve.listAbout", { name: s.name })}: ${t(s.kind === "app" ? "improve.notAllowedApp" : "improve.notAllowed")}`} className={`${secondaryButtonClass} min-h-9 cursor-not-allowed opacity-50`}>
                       {t("improve.listButton")}
                     </button>
                   )}

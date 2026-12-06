@@ -77,6 +77,15 @@ def test_can_improve_is_owner_admin_or_box_owner():
     assert not di.can_improve(None, admin)  # can't see it at all → still no
 
 
+def test_aquarium_data_is_box_owner_or_admin_only():
+    member = SimpleNamespace(user_id="m", role="member", is_owner=False)
+    admin = SimpleNamespace(user_id="a", role="admin", is_owner=False)
+    owner = SimpleNamespace(user_id="o", role="member", is_owner=True)
+    assert not di.can_improve("manage", member, "app")
+    assert di.can_improve("read", admin, "app") and di.can_improve("read", owner, "app")
+    assert di.can_improve("manage", member, "connection")
+
+
 @pytest.mark.parametrize("path,method", [
     ("/improve", "GET"), ("/improve", "POST"), ("/improve", "DELETE"),
     ("/eval-questions", "GET"), ("/eval-questions", "POST"),
@@ -99,6 +108,20 @@ def test_only_improvers_reach_the_routes(client, monkeypatch, path, method):
     for user in ("alice", "admin", "boxowner"):
         di._reset_for_tests()
         assert client.request(method, url, json=body, headers=h(user)).status_code < 300, user
+
+
+def test_aquarium_data_refuses_its_manage_grant_holder(client, monkeypatch):
+    app_source = dd.Source(id=SID, kind="app", profile="default", name="Aquarium data", owner_user_id="alice")
+
+    async def get_source(source_id, **_kw):
+        return app_source
+
+    monkeypatch.setattr(dd, "get_source", get_source)
+    r = client.post(f"/api/data/sources/{SID}/improve", json={"tools": ["joins"]}, headers=h("alice"))
+    assert r.status_code == 403 and r.json()["detail"] == di.NOT_ALLOWED_APP
+    for user in ("admin", "boxowner"):
+        di._reset_for_tests()
+        assert client.get(f"/api/data/sources/{SID}/improve", headers=h(user)).status_code == 200, user
 
 
 def test_list_and_detail_carry_can_improve(client, monkeypatch):

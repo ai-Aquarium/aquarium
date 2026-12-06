@@ -71,7 +71,7 @@ async def _run(coro):
 
 
 def _improve_flags(item: Dict[str, Any], principal: Any) -> Dict[str, Any]:
-    item["can_improve"] = di.can_improve(item.get("access"), principal)
+    item["can_improve"] = di.can_improve(item.get("access"), principal, item.get("kind"))
     item["improving"] = item["can_improve"] and di.is_running(item["id"])
     return item
 
@@ -262,8 +262,8 @@ async def check_schema(source_id: str, request: Request):
 
 async def _improver(request: Request, source_id: str) -> Tuple[Any, Any, str]:
     principal, source, access = await _source_for(request, source_id)
-    if not di.can_improve(access, principal):
-        raise HTTPException(403, di.NOT_ALLOWED)
+    if not di.can_improve(access, principal, source.kind):
+        raise HTTPException(403, di.NOT_ALLOWED_APP if source.kind == "app" else di.NOT_ALLOWED)
     return principal, source, access
 
 
