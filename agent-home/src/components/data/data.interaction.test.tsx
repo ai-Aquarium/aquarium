@@ -84,6 +84,17 @@ describe("data pages", () => {
     await waitFor(() => expect(router.push).toHaveBeenCalledWith("/data/s1"));
   });
 
+  it("sends the draft's revision and reloads when the draft changed meanwhile", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({ detail: "changed" }), { status: 409 }));
+    const d = doc("manage");
+    render(<ReviewDraft doc={{ ...d, draft: { ...d.draft!, revision: "r1" } }} directory={[]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Approve v2" }));
+    await waitFor(() => expect(screen.getByText(/This draft changed since you opened it/)).toBeTruthy());
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toMatchObject({ version: 2, revision: "r1" });
+    expect(router.refresh).toHaveBeenCalled();
+    expect(router.push).not.toHaveBeenCalled();
+  });
+
   it("shows proposers the draft read-only", () => {
     render(<ReviewDraft doc={doc("propose")} directory={[]} />);
     expect(screen.queryByRole("button", { name: /Approve/ })).toBeNull();

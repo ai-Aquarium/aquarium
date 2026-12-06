@@ -158,6 +158,7 @@
     }
   },
   "review": {
+    "changedSince": "This draft changed since you opened it. It has been reloaded: review the new changes, then approve again.",
     "title": "Review draft",
     "noneTitle": "No draft to review",
     "noneBody": "Suggested changes from chats, edits and studies collect here.",

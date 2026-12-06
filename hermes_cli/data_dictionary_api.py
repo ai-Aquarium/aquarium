@@ -146,7 +146,10 @@ async def approve(source_id: str, request: Request):
     reject = body.get("reject") or []
     if not isinstance(reject, list):
         raise HTTPException(400, "reject must be a list of table names")
-    return await _run(dd.approve(source, body["version"], reject=reject, by=principal.user_id))
+    revision = body.get("revision")
+    if revision is not None and not isinstance(revision, str):
+        raise HTTPException(400, "revision must be the draft's revision string")
+    return await _run(dd.approve(source, body["version"], reject=reject, by=principal.user_id, revision=revision))
 
 
 @router.delete("/sources/{source_id}/draft")

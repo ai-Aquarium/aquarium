@@ -53,13 +53,21 @@ export function ReviewDraft({ doc, directory }: { doc: DataSourceDoc; directory:
   async function approve() {
     setError(null);
     try {
-      await readJson(
-        await fetch(dataPath(source.id, "draft", "approve"), {
-          method: "POST",
-          headers: JSON_HEADERS,
-          body: JSON.stringify({ version: draft!.version, reject: [...rejected] }),
+      const res = await fetch(dataPath(source.id, "draft", "approve"), {
+        method: "POST",
+        headers: JSON_HEADERS,
+        body: JSON.stringify({
+          version: draft!.version,
+          reject: [...rejected],
+          ...(draft!.revision ? { revision: draft!.revision } : {}),
         }),
-      );
+      });
+      if (res.status === 409) {
+        setError(t("review.changedSince"));
+        router.refresh();
+        return;
+      }
+      await readJson(res);
       router.push(`/data/${source.id}`);
       router.refresh();
     } catch (err) {

@@ -166,7 +166,14 @@ def test_draft_review_approve_and_restore(env):
     assert second["version"] == 1 and second["changed_tables"] == ["goals", "tasks"]
     with pytest.raises(ss.SiteError, match="not the open draft"):
         run(dd.approve(app, 2, by="boss"))
-    done = run(dd.approve(app, 1, reject=["goals"], by="boss"))
+    opened = run(dd.dictionary(app, draft=True))["draft"]["revision"]
+    run(dd.propose(app, tables={"notes": {"meaning": "Notes"}}, origin="query_history", by="bob"))
+    with pytest.raises(ss.SiteError, match="changed since you opened it") as changed:
+        run(dd.approve(app, 1, reject=["goals"], by="boss", revision=opened))
+    assert changed.value.status == 409
+    seen = run(dd.dictionary(app, draft=True))["draft"]
+    assert seen["revision"] != opened and "notes" in seen["changed_tables"]
+    done = run(dd.approve(app, 1, reject=["goals", "notes"], by="boss", revision=seen["revision"]))
     assert done["changed_tables"] == ["tasks"]
     approved = run(dd.dictionary(app, draft=True))
     assert set(approved["approved"]["entries"]["tables"]) == {"tasks"} and approved["draft"] is None

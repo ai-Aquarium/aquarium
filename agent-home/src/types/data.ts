@@ -128,6 +128,8 @@ export interface DictionaryVersion {
   approved_at: string | null;
   entries?: DictionaryEntries;
   changed_tables?: string[];
+  /** Changes whenever the draft's content does; Approve sends it back. */
+  revision?: string | null;
 }
 
 export interface DataSourceDoc {
