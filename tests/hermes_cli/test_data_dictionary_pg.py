@@ -240,6 +240,14 @@ def test_draft_of_aquariums_own_data_is_for_managers_only(env):
     assert out["changed_tables"] == ["tasks"]
     tasks = run(dd.dictionary(app, draft=True))["draft"]["entries"]["tables"]["tasks"]
     assert tasks["meaning"] == "Tasks people work on" and tasks["examples"] == [mined]
+    # A confirmed answer lands as given, even when it restores the approved list.
+    run(dd.approve(app, run(dd.dictionary(app, draft=True))["draft"]["version"], by="boss"))
+    other = {"question": mined["question"], "sql": "select * from tasks"}
+    run(dd.propose(app, tables={"tasks": {**tasks, "examples": [other]}}, by="boss"))
+    out = run(dd.add_example(app, table="tasks", question=mined["question"], sql=mined["sql"],
+                             by="bob", blind=True))
+    assert out["changed_tables"] == []
+    assert run(dd.dictionary(app, draft=True))["draft"]["entries"]["tables"]["tasks"]["examples"] == [mined]
 
 
 def test_confirmed_answer_becomes_a_feedback_example(env):

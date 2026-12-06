@@ -807,9 +807,13 @@ async def add_example(
         raise SiteError("give the question and its SQL")
     examples = [e for e in entry.get("examples") or [] if e.get("question") != example["question"]]
     entry["examples"] = (examples + [example])[-_MAX_ITEMS:]
-    return await propose(
-        source, tables={table: entry}, origin="feedback", note="Confirmed answer", by=by, blind=blind, db=db
+    # Built on the draft itself, so no blind merge; a blind caller hears only of its table.
+    out = await propose(
+        source, tables={table: entry}, origin="feedback", note="Confirmed answer", by=by, db=db
     )
+    if blind:
+        out["changed_tables"] = [t for t in out["changed_tables"] if t == table]
+    return out
 
 
 async def approve(
