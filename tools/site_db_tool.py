@@ -374,7 +374,7 @@ async def _dictionary_action(action: str, principal: Any, args: Mapping[str, Any
     proposed = await dd.propose(
         source, tables=args.get("tables"), remove=args.get("remove") or [],
         glossary=args.get("glossary"), origin=origin, note=str(args.get("note") or ""),
-        by=principal.user_id,
+        by=principal.user_id, blind=not dd.sees_draft(source, access),
     )
     return _result(
         proposed=proposed,

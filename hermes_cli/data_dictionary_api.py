@@ -110,7 +110,7 @@ async def get_version(source_id: str, version: int, request: Request):
 
 @router.post("/sources/{source_id}/draft")
 async def propose(source_id: str, request: Request):
-    principal, source, _a = await _source_for(request, source_id, "propose")
+    principal, source, access = await _source_for(request, source_id, "propose")
     body = await _body(request)
     origin = str(body.get("origin") or "edit")
     if origin in ("design", "restore", "query_history"):
@@ -123,13 +123,14 @@ async def propose(source_id: str, request: Request):
         origin=origin,
         note=str(body.get("note") or ""),
         by=principal.user_id,
+        blind=not dd.sees_draft(source, access),
     ))
 
 
 @router.post("/sources/{source_id}/feedback")
 async def feedback(source_id: str, request: Request):
     """"Was this right?" → Yes: the answer's question and SQL become a suggested example."""
-    principal, source, _a = await _source_for(request, source_id, "propose")
+    principal, source, access = await _source_for(request, source_id, "propose")
     body = await _body(request)
     return await _run(dd.add_example(
         source,
@@ -137,6 +138,7 @@ async def feedback(source_id: str, request: Request):
         question=str(body.get("question") or ""),
         sql=str(body.get("sql") or ""),
         by=principal.user_id,
+        blind=not dd.sees_draft(source, access),
     ))
 
 

@@ -224,14 +224,22 @@ def test_draft_of_aquariums_own_data_is_for_managers_only(env):
     app_id = sources(BOSS, profile)["app"]["id"]
     run(dd.put_grant(app_id, "bob", "propose", by="boss"))
     app = run(dd.get_source(app_id))
-    run(dd.propose(app, tables={"tasks": {"meaning": "Tasks", "examples": [
-        {"question": "Chan Tai Man's orders", "sql": "select * from tasks where title = 'Chan Tai Man'"}]}},
-        origin="query_history", by="boss"))
+    first = run(dd.propose(app, tables={"tasks": {"meaning": "Tasks", "grain": "task"}}, by="boss"))
+    run(dd.approve(app, first["version"], by="boss"))
+    mined = {"question": "Chan Tai Man's tasks", "sql": "select * from tasks where title = 'Chan Tai Man'"}
+    run(dd.propose(app, tables={"tasks": {"meaning": "Tasks", "grain": "task", "examples": [mined]},
+                                "goals": {"meaning": "Goals"}}, origin="query_history", by="boss"))
     assert sources(BOB, profile)["app"]["draft_version"] is None
     assert sources(BOSS, profile)["app"]["draft_version"] is not None
     assert not dd.sees_draft(app, run(dd.resolve_access(app, BOB)))
     assert dd.sees_draft(app, run(dd.resolve_access(app, BOSS)))
-    run(dd.propose(app, tables={"tasks": {"meaning": "Tasks people work on"}}, by="bob"))
+    # Bob edits the approved entry he sees; the pending examples survive and
+    # he only hears about his own table.
+    out = run(dd.propose(app, tables={"tasks": {"meaning": "Tasks people work on", "grain": "task"}},
+                         by="bob", blind=True))
+    assert out["changed_tables"] == ["tasks"]
+    tasks = run(dd.dictionary(app, draft=True))["draft"]["entries"]["tables"]["tasks"]
+    assert tasks["meaning"] == "Tasks people work on" and tasks["examples"] == [mined]
 
 
 def test_confirmed_answer_becomes_a_feedback_example(env):

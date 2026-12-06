@@ -719,9 +719,15 @@ async def propose(
     origin: str = "edit",
     note: str = "",
     by: str,
+    blind: bool = False,
     db: Any = None,
 ) -> Dict[str, Any]:
-    """Put whole-table entries (and removals, glossary) into the open draft."""
+    """Put whole-table entries (and removals, glossary) into the open draft.
+
+    ``blind``: the proposer can't see the draft (see ``sees_draft``) and edited
+    the approved entry, so fields they left as approved keep the draft's
+    pending value, and only their own tables are reported back.
+    """
     if origin not in ORIGINS:
         raise SiteError("origin must be one of: " + ", ".join(ORIGINS))
     if tables is not None and not isinstance(tables, Mapping):
@@ -752,6 +758,13 @@ async def propose(
                 entries = _json(approved["entries"]) if approved else _empty()
                 changes = []
             entries.setdefault("tables", {})
+            if blind and draft is not None:
+                seen = ((_json(approved["entries"]) if approved else _empty()).get("tables") or {})
+                for table, entry in clean.items():
+                    pending = entries["tables"].get(table)
+                    if pending is not None:
+                        base = seen.get(table) or {}
+                        clean[table] = {**pending, **{k: v for k, v in entry.items() if v != base.get(k)}}
             entries["tables"].update(clean)
             for table in dropped:
                 entries["tables"].pop(table, None)
@@ -775,11 +788,14 @@ async def propose(
                     source.id, version, json.dumps(entries), json.dumps(changes),
                 )
     before = _json(approved["entries"]) if approved else _empty()
-    return {"version": version, "status": "draft", "changed_tables": changed_tables(before, entries)}
+    changed = changed_tables(before, entries)
+    if blind:
+        changed = [t for t in changed if t in clean or t in dropped]
+    return {"version": version, "status": "draft", "changed_tables": changed}
 
 
 async def add_example(
-    source: Source, *, table: str, question: str, sql: str, by: str, db: Any = None
+    source: Source, *, table: str, question: str, sql: str, by: str, blind: bool = False, db: Any = None
 ) -> Dict[str, Any]:
     """Put a confirmed question and its SQL into ``table``'s examples in the draft."""
     table = _name(table, "table")
@@ -792,7 +808,7 @@ async def add_example(
     examples = [e for e in entry.get("examples") or [] if e.get("question") != example["question"]]
     entry["examples"] = (examples + [example])[-_MAX_ITEMS:]
     return await propose(
-        source, tables={table: entry}, origin="feedback", note="Confirmed answer", by=by, db=db
+        source, tables={table: entry}, origin="feedback", note="Confirmed answer", by=by, blind=blind, db=db
     )
 
 
