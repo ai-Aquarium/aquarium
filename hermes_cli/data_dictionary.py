@@ -264,6 +264,15 @@ def allows(access: Optional[str], need: str) -> bool:
     return _rank(access) >= _rank(need)
 
 
+def sees_draft(source: Source, access: Optional[str]) -> bool:
+    """Proposers see the open draft, except on Aquarium's own data.
+
+    Its draft can hold everyone's mined SQL, values included, so only the box
+    owner and admins (``manage``) see it; members may still propose to it.
+    """
+    return allows(access, "manage" if source.kind == "app" else "propose")
+
+
 # -- entries -----------------------------------------------------------------
 
 
@@ -594,7 +603,7 @@ async def list_sources(principal: Any, profile: str, *, db: Any = None) -> List[
         item["approved_version"] = approved["version"] if approved else None
         item["approved_at"] = jsonable(approved["approved_at"]) if approved else None
         item["tables_described"] = len((_json(approved["entries"]) or {}).get("tables") or {}) if approved else 0
-        if draft is not None and allows(access, "propose"):
+        if draft is not None and sees_draft(source, access):
             item["draft_version"] = draft["version"]
             item["draft_changes"] = len(changed_tables(
                 _json(approved["entries"]) if approved else _empty(), _json(draft["entries"])

@@ -86,21 +86,24 @@ async def list_sources(request: Request):
 @router.get("/sources/{source_id}")
 async def get_source(source_id: str, request: Request):
     principal, source, access = await _source_for(request, source_id)
-    found = await _run(dd.dictionary(source, draft=dd.allows(access, "propose")))
+    found = await _run(dd.dictionary(source, draft=dd.sees_draft(source, access)))
     return {"source": _improve_flags(source.view(access), principal), **found}
 
 
 @router.get("/sources/{source_id}/versions")
 async def list_versions(source_id: str, request: Request):
-    _p, source, _a = await _source_for(request, source_id)
-    return {"versions": await _run(dd.list_versions(source))}
+    _p, source, access = await _source_for(request, source_id)
+    versions = await _run(dd.list_versions(source))
+    if not dd.sees_draft(source, access):
+        versions = [v for v in versions if v["status"] not in ("draft", "rejected")]
+    return {"versions": versions}
 
 
 @router.get("/sources/{source_id}/versions/{version}")
 async def get_version(source_id: str, version: int, request: Request):
     _p, source, access = await _source_for(request, source_id)
     found = await _run(dd.get_version(source, version))
-    if found["status"] in ("draft", "rejected") and not dd.allows(access, "propose"):
+    if found["status"] in ("draft", "rejected") and not dd.sees_draft(source, access):
         raise HTTPException(404, "No such version.")
     return found
 

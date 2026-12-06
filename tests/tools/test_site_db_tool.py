@@ -351,7 +351,7 @@ def test_dictionary_actions(fake_registry, monkeypatch):
     from hermes_cli import data_dictionary as dd
 
     app = dd.Source(id="s1", kind="app", profile="default", name="Aquarium data")
-    levels = {"reader": "read", "editor": "propose"}
+    levels = {"reader": "read", "editor": "propose", "boss": "manage"}
     proposed = []
 
     async def sync_sources(profile, **_kw):
@@ -374,7 +374,9 @@ def test_dictionary_actions(fake_registry, monkeypatch):
     monkeypatch.setattr(dd, "propose", propose)
     out = call("reader", "member", action="dictionary", source="app")
     assert out["approved"]["version"] == 3 and "draft" not in out
-    assert call("editor", "member", action="dictionary")["draft"]["version"] == 4
+    # Aquarium's own draft can hold everyone's mined SQL: only managers see it.
+    assert "draft" not in call("editor", "member", action="dictionary")
+    assert call("boss", "member", action="dictionary")["draft"]["version"] == 4
     assert "not suggest" in call("reader", "member", action="propose_dictionary", source="app",
                                  tables={"todos": {}})["error"]
     assert "shared with you" in call("stranger", "member", action="dictionary", source="app")["error"]
