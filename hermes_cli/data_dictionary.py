@@ -612,6 +612,12 @@ async def list_sources(principal: Any, profile: str, *, db: Any = None) -> List[
     return out
 
 
+# A draft keeps its version while proposals update it in place; the revision
+# changes with its content, so Approve can refuse text the reviewer didn't see.
+_REVISION = "md5(entries::text || changes::text)"
+DRAFT_CHANGED = "This draft changed since you opened it; reload and review it again"
+
+
 def _version_view(row: Mapping[str, Any], *, entries: bool = True) -> Dict[str, Any]:
     out = {
         "version": row["version"],
@@ -622,6 +628,7 @@ def _version_view(row: Mapping[str, Any], *, entries: bool = True) -> Dict[str, 
         "proposed_at": jsonable(row["proposed_at"]),
         "approved_by": row["approved_by"],
         "approved_at": jsonable(row["approved_at"]),
+        "revision": row.get("revision"),
     }
     if entries:
         out["entries"] = _json(row["entries"])
@@ -629,7 +636,8 @@ def _version_view(row: Mapping[str, Any], *, entries: bool = True) -> Dict[str, 
 
 
 _VERSION_COLUMNS = (
-    "version, status, entries, changes, based_on, proposed_by, proposed_at, approved_by, approved_at"
+    "version, status, entries, changes, based_on, proposed_by, proposed_at, approved_by, approved_at, "
+    f"{_REVISION} AS revision"
 )
 
 
@@ -780,24 +788,35 @@ async def add_example(
 
 
 async def approve(
-    source: Source, version: int, *, reject: Iterable[str] = (), by: str, db: Any = None
+    source: Source,
+    version: int,
+    *,
+    reject: Iterable[str] = (),
+    by: str,
+    revision: Optional[str] = None,
+    db: Any = None,
 ) -> Dict[str, Any]:
     """Approve draft ``version``; tables in ``reject`` keep their approved text.
 
-    ``version`` must be the open draft, so approving a draft that changed or
-    was replaced since the reviewer loaded it fails instead of passing unseen text.
+    ``version`` must be the open draft, so approving a draft that was replaced
+    since the reviewer loaded it fails instead of passing unseen text.
+    ``revision``, when given, must match the draft's current content: proposals
+    update an open draft in place, so this catches suggestions added since.
     """
     rejected = {str(t) for t in reject or ()}
     async with _Conn(db) as conn:
         async with conn.transaction():
             approved = await _lock(conn, source)
             draft = await conn.fetchrow(
-                "SELECT version, entries FROM public.data_dictionary_versions "
+                f"SELECT version, entries, {_REVISION} AS revision "
+                "FROM public.data_dictionary_versions "
                 "WHERE source_id = $1::uuid AND status = 'draft'",
                 source.id,
             )
             if draft is None or draft["version"] != int(version):
                 raise SiteError(f"version {version} is not the open draft; reload and review again", 409)
+            if revision is not None and draft["revision"] != revision:
+                raise SiteError(DRAFT_CHANGED, 409)
             before = _json(approved["entries"]) if approved else _empty()
             entries = _json(draft["entries"])
             for table in rejected:

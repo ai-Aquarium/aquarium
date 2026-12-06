@@ -16,7 +16,11 @@ export async function POST(req: Request, ctx: Ctx): Promise<NextResponse> {
     return NextResponse.json({ error: "invalid_body", detail: "Give the draft's version." }, { status: 400 });
   }
   try {
-    return NextResponse.json(await (await apiClientForRequest()).approveDictionary(id, { version: body.version, reject }));
+    return NextResponse.json(await (await apiClientForRequest()).approveDictionary(id, {
+      version: body.version,
+      reject,
+      ...(typeof body.revision === "string" ? { revision: body.revision } : {}),
+    }));
   } catch (err) {
     return hermesError(err);
   }
