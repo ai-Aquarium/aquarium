@@ -140,14 +140,17 @@ def total_failure(summaries: Sequence[IngestSummary]) -> str:
 
 
 def cmd_rag_ingest_drive(args: argparse.Namespace) -> None:
-    rag, principals = _stores(args)
     directory = _credentials_dir(args)
     accounts = accounts_to_ingest(directory, args.account or [])
     if not accounts:
-        raise SystemExit(
-            f"No Google credentials in {directory}. Complete consent first "
-            "(see the google-workspace skill)."
+        # A box with no Drive connected has nothing to ingest; the nightly
+        # timer must not fail for it. A named account still errors above.
+        print(
+            f"No Google Drive account is connected ({directory}); nothing to "
+            "ingest. Connect one through the google-workspace skill."
         )
+        return
+    rag, principals = _stores(args)
 
     async def run():
         principal = await _principal(principals, args.acting_as)

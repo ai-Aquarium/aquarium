@@ -515,3 +515,36 @@ def test_a_partial_failure_still_succeeds_and_a_clean_run_is_silent() -> None:
     assert total_failure([_summary(unchanged=40, failures=1)]) == ""
     assert total_failure([_summary(ingested=3)]) == ""
     assert total_failure([]) == ""
+
+
+def test_a_box_with_no_drive_connected_skips_without_touching_the_store(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    """The nightly timer runs on every box; one without Drive is not a failure."""
+    import hermes_cli.rag_cmd as rag_cmd
+
+    def no_store(_args):
+        raise AssertionError("the store is not needed when there is nothing to ingest")
+
+    monkeypatch.setattr(rag_cmd, "_stores", no_store)
+    args = _parser().parse_args(
+        ["rag", "--as", "leo_owner", "ingest-drive", "--credentials-dir", str(tmp_path)]
+    )
+
+    rag_cmd.cmd_rag_ingest_drive(args)
+
+    assert "nothing to ingest" in capsys.readouterr().out
+
+
+def test_naming_an_account_on_a_box_with_no_drive_still_fails(tmp_path: Path) -> None:
+    from hermes_cli.rag_cmd import cmd_rag_ingest_drive
+
+    args = _parser().parse_args(
+        [
+            "rag", "--as", "leo_owner", "ingest-drive",
+            "--credentials-dir", str(tmp_path), "--account", "a@x.com",
+        ]
+    )
+
+    with pytest.raises(DriveError, match="no accounts are connected"):
+        cmd_rag_ingest_drive(args)

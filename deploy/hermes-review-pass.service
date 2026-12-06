@@ -34,6 +34,11 @@ User=hermes
 Group=hermes
 WorkingDirectory=/opt/data/hermes-agent
 Environment=HERMES_HOME=/opt/data/hermes-home
+# App settings (DATABASE_URL, SUPABASE_*): /opt/data/hermes.env on installer-built
+# boxes, /opt/data/hermes-staging.env on the original box. Loaded before the
+# home override so that override still wins.
+EnvironmentFile=-/opt/data/hermes.env
+EnvironmentFile=-/opt/data/hermes-staging.env
 # Per-box override — a box whose home differs declares it in
 # /etc/aquarium/hermes-home.env (EnvironmentFile wins over Environment=).
 EnvironmentFile=-/etc/aquarium/hermes-home.env
