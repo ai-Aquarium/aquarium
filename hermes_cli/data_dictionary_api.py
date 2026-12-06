@@ -104,7 +104,7 @@ async def get_version(source_id: str, version: int, request: Request):
     _p, source, access = await _source_for(request, source_id)
     found = await _run(dd.get_version(source, version))
     if found["status"] in ("draft", "rejected") and not dd.sees_draft(source, access):
-        raise HTTPException(404, "No such version.")
+        raise HTTPException(404, f"no dictionary version {version}")
     return found
 
 
