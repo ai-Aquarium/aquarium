@@ -62,3 +62,20 @@ def test_home_units_load_the_app_settings_before_the_home_override(unit):
         assert lines.index(app_env) < lines.index(HOME_ENV), (
             f"{unit.name}: {app_env} must come before {HOME_ENV} so the override wins"
         )
+
+
+DB_UNITS = [unit for unit in UNITS if APP_ENVS[0] in unit.read_text().splitlines()]
+
+
+def test_units_load_the_database_address():
+    assert DB_UNITS
+
+
+@pytest.mark.parametrize("unit", DB_UNITS, ids=lambda unit: unit.name)
+def test_database_units_hide_home_with_an_empty_tmpfs(unit):
+    # libpq stats ~/.postgresql/postgresql.key on connect. ProtectHome=yes makes
+    # that EACCES (fatal) when the service user's home is under /home, as on
+    # installer-built boxes; an empty tmpfs makes it ENOENT (skipped).
+    assert "ProtectHome=yes" not in unit.read_text().splitlines(), (
+        f"{unit.name} loads the database address, so it needs ProtectHome=tmpfs"
+    )
