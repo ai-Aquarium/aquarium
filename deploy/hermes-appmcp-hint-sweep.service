@@ -46,7 +46,9 @@ PrivateTmp=yes
 # (box-specific, so not nameable here) stays as writable as the hermes user's
 # own permissions make it.
 ProtectSystem=full
-ProtectHome=yes
+# tmpfs, not yes: libpq stats ~/.postgresql/postgresql.key, and on a box whose
+# hermes home is under /home, "yes" turns that into EACCES and the DB connect fails.
+ProtectHome=tmpfs
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes

@@ -45,7 +45,9 @@ CPUWeight=20
 NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectSystem=strict
-ProtectHome=yes
+# tmpfs, not yes: libpq stats ~/.postgresql/postgresql.key, and on a box whose
+# hermes home is under /home, "yes" turns that into EACCES and the DB connect fails.
+ProtectHome=tmpfs
 ReadWritePaths=-/opt/data/hermes-home -/opt/data/hermes-home-staging /opt/data/hermes-agent
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
