@@ -938,6 +938,8 @@ def _seed_projects_db() -> sqlite3.Connection:
         "added_at) VALUES ('p1', 'file', 'growth', '/data/wholesale.csv', "
         "'wholesale buyers', 1)"
     )
+    # The pass opens its own projects-DB connection; it only sees committed rows.
+    conn.commit()
     return conn
 
 
@@ -1024,9 +1026,14 @@ async def test_pass_writes_suggestions_edges_and_needs_you(
             "WHERE goal_id = $1",
             child.id,
         )
-        assert [
+        # The child also overlaps the project's data ref, so adopt_input
+        # lands a suggested data edge beside the project edge.
+        assert sorted(
             (e["kind"], e["ref"], e["edge_source"]) for e in edges
-        ] == [("project", "supplier-negotiation", "suggested")]
+        ) == [
+            ("data", "/data/wholesale.csv", "suggested"),
+            ("project", "supplier-negotiation", "suggested"),
+        ]
 
         # Needs-you: one pending notification per created suggestion.
         notifs = await conn.fetch(
@@ -1231,6 +1238,12 @@ async def test_every_activation_appends_a_graph_version(
     owner = Principal(user_id="root", display="root", role="owner")
     goal = await registry.create_goal(
         owner, "Grow revenue", visibility="shared", tier="participant"
+    )
+    from hermes_cli.goals import GoalMetric
+
+    # link_project needs a term overlap with the seeded supplier project.
+    await registry.add_metric(
+        owner, goal.id, GoalMetric(name="supplier deals", target=None)
     )
     tree = SimpleNamespace(registry=registry)
     await run_suggestion_pass(app_store, [goal], marked=set(), deliver=False)

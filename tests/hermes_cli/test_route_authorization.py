@@ -371,6 +371,25 @@ SIGNED_IN = {
     "GET /api/registry/goals/purpose",
     # goals_atlas_api: one goal's atlas; C2 scope applies (invisible = 404)
     "GET /api/registry/goals/{goal_id}/atlas",
+    "GET /api/registry/goals/{goal_id}/atlas/versions/{version}",
+    # goals_atlas_api writes: a verified human (_require_human) who may write
+    # the goal (goal_activations._require_writable); invisible = 404
+    "POST /api/registry/goals/{goal_id}/atlas/suggestions/{sid}/activate",
+    "POST /api/registry/goals/{goal_id}/atlas/suggestions/{sid}/decline",
+    "POST /api/registry/goals/{goal_id}/atlas/versions/{version}/restore",
+    # "Evaluate now": any verified human starts the same pass the nightly timer
+    # runs; the status reports only running/exit_code, not the log tail
+    "POST /api/registry/goals/atlas/suggest-run",
+    "GET /api/registry/goals/atlas/suggest-run/status",
+    # goal_measurements_api: reads are C2-scoped; writes go through
+    # _writable_goal (verified human + goal write access)
+    "GET /api/registry/goals/{goal_id}/measurements",
+    "GET /api/registry/goals/{goal_id}/measurements/suggest",
+    "PUT /api/registry/goals/{goal_id}/measurements",
+    "POST /api/registry/goals/{goal_id}/metrics",
+    "PATCH /api/registry/goals/{goal_id}/metrics/{name}",
+    "DELETE /api/registry/goals/{goal_id}/metrics/{name}",
+    "POST /api/registry/goals/{goal_id}/metrics/{name}/primary",
     # projects_categories_api: shared board columns any signed-in user manages
     "GET /api/registry/project-categories",
     "POST /api/registry/project-categories",

@@ -658,4 +658,23 @@ async def run_suggestion_pass_now(request: Request) -> Dict[str, Any]:
     return {"ok": True, "name": "goal-suggest", "pid": proc.pid}
 
 
+@router.get("/atlas/suggest-run/status")
+async def suggestion_pass_status(request: Request) -> Dict[str, Any]:
+    """Whether the "Evaluate now" pass is still running, and its exit code.
+
+    Any signed-in user may start the pass, so any signed-in user may poll it.
+    The admin-only ``/api/actions/{name}/status`` also tails the log, which
+    names other people's goals; this returns only the liveness fields.
+    """
+    await _resolve_principal(request, allow_as=False)
+    from hermes_cli.web_server import get_action_status
+
+    status = await get_action_status("goal-suggest", lines=1)
+    return {
+        "name": "goal-suggest",
+        "running": status["running"],
+        "exit_code": status["exit_code"],
+    }
+
+
 __all__ = ["router"]

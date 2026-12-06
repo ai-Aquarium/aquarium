@@ -879,3 +879,25 @@ async def test_suggest_run_spawn_failure_is_a_500(
     with pytest.raises(HTTPException) as excinfo:
         await goals_atlas_api.run_suggestion_pass_now(_Request())
     assert excinfo.value.status_code == 500
+
+
+@pytest.mark.asyncio
+async def test_a_member_polls_the_pass_without_the_log_tail(
+    wired: _Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import hermes_cli.web_server as web_server
+
+    _bind(monkeypatch, MEMBER)
+    asked: list = []
+
+    async def _status(name, lines=200):
+        asked.append(name)
+        return {
+            "name": name, "running": False, "exit_code": 0, "pid": 7,
+            "lines": ["goal Secret plan: 3 suggestions"],
+        }
+
+    monkeypatch.setattr(web_server, "get_action_status", _status)
+    out = await goals_atlas_api.suggestion_pass_status(_Request())
+    assert out == {"name": "goal-suggest", "running": False, "exit_code": 0}
+    assert asked == ["goal-suggest"]
