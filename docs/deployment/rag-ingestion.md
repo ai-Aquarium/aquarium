@@ -71,7 +71,9 @@ Accounts come from the credential directory
 (`$HERMES_HOME/google-workspace/credentials/<email>.json` — the files the Google
 Workspace MCP server already keeps), not from config, so connecting an account is
 completing consent rather than editing YAML. Naming an account that has no
-credential file is an error, not a silent no-op.
+credential file is an error, not a silent no-op. With no account connected at
+all, a run prints so and exits 0, so the nightly timer stays green on a box
+without Drive.
 
 ## Files that are not in Drive
 
