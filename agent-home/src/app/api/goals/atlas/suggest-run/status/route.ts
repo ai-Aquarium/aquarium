@@ -1,9 +1,10 @@
 /**
- * GET /api/goals/atlas/suggest-run/status — liveness + log tail for the
- * spawned `goal-suggest` action ("Evaluate now" progress).
+ * GET /api/goals/atlas/suggest-run/status — whether the spawned
+ * `goal-suggest` action ("Evaluate now") is still running, and its exit code.
  *
- * Forwards to the Python `/api/actions/goal-suggest/status` under the
- * bridged C1 principal — the upstream `_ADMIN` gate decides.
+ * Forwards to the Python `/api/registry/goals/atlas/suggest-run/status` under
+ * the bridged C1 principal. Anyone who may start the pass may poll it; the
+ * admin-only action log tail is not exposed.
  */
 import { NextResponse } from "next/server";
 
@@ -30,7 +31,7 @@ export async function GET(): Promise<NextResponse> {
   }
   try {
     const client = await apiClientForRequest();
-    return NextResponse.json(await client.getActionStatus("goal-suggest"));
+    return NextResponse.json(await client.getGoalSuggestionPassStatus());
   } catch (err) {
     return failure(err);
   }

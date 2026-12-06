@@ -2534,6 +2534,16 @@ export class HermesApiClient {
     });
   }
 
+  /** Whether the "Evaluate now" suggestion pass is still running. Open to
+   * any signed-in user, unlike the admin-only `getActionStatus`. */
+  async getGoalSuggestionPassStatus(): Promise<{
+    name: string;
+    running: boolean;
+    exit_code: number | null;
+  }> {
+    return this.request("/api/registry/goals/atlas/suggest-run/status");
+  }
+
   /** Liveness + log tail for a spawned background action
    * (`curator-run`, `goal-suggest`, …). */
   async getActionStatus(name: string): Promise<{
