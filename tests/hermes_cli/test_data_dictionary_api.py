@@ -103,9 +103,42 @@ def test_readers_do_not_see_drafts(client, monkeypatch):
         return {"approved": None}
 
     monkeypatch.setattr(dd, "dictionary", dictionary)
+    monkeypatch.setattr(api.dd, "get_source", _source_of_kind("site"))
     call(client, "GET", f"/api/data/sources/{SID}", "reader")
     call(client, "GET", f"/api/data/sources/{SID}", "proposer")
     assert seen == [False, True]
+
+
+def _source_of_kind(kind):
+    async def get_source(source_id, **_kw):
+        return dd.Source(id=SID, kind=kind, profile="default", name="Shop", owner_user_id="alice") if source_id == SID else None
+
+    return get_source
+
+
+def test_only_managers_see_the_draft_of_aquariums_own_data(client, monkeypatch):
+    # It can hold every user's mined SQL, values included.
+    seen = []
+
+    async def dictionary(source, *, draft=False, **_kw):
+        seen.append(draft)
+        return {"approved": None}
+
+    versions = [{"version": 3, "status": "draft"}, {"version": 2, "status": "rejected"},
+                {"version": 1, "status": "approved"}]
+    monkeypatch.setattr(dd, "dictionary", dictionary)
+    monkeypatch.setattr(dd, "list_versions", lambda *_a, **_k: asyncio.sleep(0, versions))
+    monkeypatch.setattr(dd, "get_version", lambda _s, v, **_k: asyncio.sleep(0, versions[3 - v]))
+    for user in ("proposer", "alice"):
+        call(client, "GET", f"/api/data/sources/{SID}", user)
+    assert seen == [False, True]
+    listed = call(client, "GET", f"/api/data/sources/{SID}/versions", "proposer").json()["versions"]
+    assert [v["version"] for v in listed] == [1]
+    assert call(client, "GET", f"/api/data/sources/{SID}/versions/3", "proposer").status_code == 404
+    assert call(client, "GET", f"/api/data/sources/{SID}/versions/3", "alice").status_code == 200
+    assert len(call(client, "GET", f"/api/data/sources/{SID}/versions", "alice").json()["versions"]) == 3
+    # Members still suggest changes to it.
+    assert call(client, "POST", f"/api/data/sources/{SID}/draft", "proposer").status_code == 200
 
 
 def test_guards(client):

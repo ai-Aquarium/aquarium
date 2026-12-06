@@ -276,7 +276,7 @@ async def _dictionary_action(action: str, principal: Any, args: Mapping[str, Any
         return _result(matches=await dds.search_all(
             principal, ss.current_profile(), str(args.get("q") or "")))
     source, access, site = await _dict_source(principal, args.get("source"), need=need)
-    found = await dd.dictionary(source, draft=dd.allows(access, "propose"))
+    found = await dd.dictionary(source, draft=dd.sees_draft(source, access))
     approved = found["approved"]
     if action == "check_answerable":
         q = str(args.get("q") or "").strip()
@@ -374,7 +374,7 @@ async def _dictionary_action(action: str, principal: Any, args: Mapping[str, Any
     proposed = await dd.propose(
         source, tables=args.get("tables"), remove=args.get("remove") or [],
         glossary=args.get("glossary"), origin=origin, note=str(args.get("note") or ""),
-        by=principal.user_id,
+        by=principal.user_id, blind=not dd.sees_draft(source, access),
     )
     return _result(
         proposed=proposed,

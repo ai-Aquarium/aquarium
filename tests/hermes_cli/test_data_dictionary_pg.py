@@ -219,6 +219,37 @@ def test_grants_and_validation(env):
         run(dd.propose(app, by="boss"))
 
 
+def test_draft_of_aquariums_own_data_is_for_managers_only(env):
+    profile, _site = env
+    app_id = sources(BOSS, profile)["app"]["id"]
+    run(dd.put_grant(app_id, "bob", "propose", by="boss"))
+    app = run(dd.get_source(app_id))
+    first = run(dd.propose(app, tables={"tasks": {"meaning": "Tasks", "grain": "task"}}, by="boss"))
+    run(dd.approve(app, first["version"], by="boss"))
+    mined = {"question": "Chan Tai Man's tasks", "sql": "select * from tasks where title = 'Chan Tai Man'"}
+    run(dd.propose(app, tables={"tasks": {"meaning": "Tasks", "grain": "task", "examples": [mined]},
+                                "goals": {"meaning": "Goals"}}, origin="query_history", by="boss"))
+    assert sources(BOB, profile)["app"]["draft_version"] is None
+    assert sources(BOSS, profile)["app"]["draft_version"] is not None
+    assert not dd.sees_draft(app, run(dd.resolve_access(app, BOB)))
+    assert dd.sees_draft(app, run(dd.resolve_access(app, BOSS)))
+    # Bob edits the approved entry he sees; the pending examples survive and
+    # he only hears about his own table.
+    out = run(dd.propose(app, tables={"tasks": {"meaning": "Tasks people work on", "grain": "task"}},
+                         by="bob", blind=True))
+    assert out["changed_tables"] == ["tasks"]
+    tasks = run(dd.dictionary(app, draft=True))["draft"]["entries"]["tables"]["tasks"]
+    assert tasks["meaning"] == "Tasks people work on" and tasks["examples"] == [mined]
+    # A confirmed answer lands as given, even when it restores the approved list.
+    run(dd.approve(app, run(dd.dictionary(app, draft=True))["draft"]["version"], by="boss"))
+    other = {"question": mined["question"], "sql": "select * from tasks"}
+    run(dd.propose(app, tables={"tasks": {**tasks, "examples": [other]}}, by="boss"))
+    out = run(dd.add_example(app, table="tasks", question=mined["question"], sql=mined["sql"],
+                             by="bob", blind=True))
+    assert out["changed_tables"] == []
+    assert run(dd.dictionary(app, draft=True))["draft"]["entries"]["tables"]["tasks"]["examples"] == [mined]
+
+
 def test_confirmed_answer_becomes_a_feedback_example(env):
     profile, _site = env
     app = run(dd.get_source(sources(BOSS, profile)["app"]["id"]))
