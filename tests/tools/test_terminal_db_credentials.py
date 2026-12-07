@@ -19,6 +19,7 @@ from tools.terminal_db_credentials import HIDDEN_MARKER, SETTING
 REPO = Path(__file__).resolve().parents[2]
 DSN = "postgres://postgres:pw-canary@127.0.0.1:5432/postgres"
 KEY = "service-role-canary"
+PAT = "sbp_pat-canary"
 
 
 def _write_config(home: Path, value=None) -> None:
@@ -36,6 +37,7 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setenv("DATABASE_URL", DSN)
     monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", KEY)
     monkeypatch.setenv("HERMES_DASHBOARD_SUPABASE_SERVICE_ROLE_KEY", KEY)
+    monkeypatch.setenv("SUPABASE_ACCESS_TOKEN", PAT)
     monkeypatch.setattr(env_passthrough, "_config_passthrough", None)
     env_passthrough.clear_env_passthrough()
     yield h
@@ -53,8 +55,18 @@ def _shell(home: Path, command: str) -> str:
 def test_terminal_hides_db_credentials_by_default(home):
     _write_config(home)
     out = _shell(home, "env")
-    assert DSN not in out and KEY not in out
+    assert DSN not in out and KEY not in out and PAT not in out
     assert f"{HIDDEN_MARKER}=1" in out
+
+
+def test_skill_passthrough_does_not_reopen_the_access_token(home):
+    """The supabase-cli skill declares SUPABASE_ACCESS_TOKEN; loading it must
+    not hand the account-wide token to the shell while the setting is off."""
+    _write_config(home)
+    env_passthrough.register_env_passthrough(["SUPABASE_ACCESS_TOKEN"])
+    assert PAT not in _shell(home, "printenv SUPABASE_ACCESS_TOKEN")
+    _write_config(home, True)
+    assert PAT in _shell(home, "printenv SUPABASE_ACCESS_TOKEN")
 
 
 def test_explicit_false_hides_them(home):
