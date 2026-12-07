@@ -45,6 +45,35 @@ ACTIONS = (
     "list_sources",
 )
 
+def _items(*fields: str) -> dict:
+    return {
+        "type": "array",
+        "items": {
+            "type": "object",
+            "properties": {f: {"type": "string"} for f in fields},
+            "required": [fields[0]],
+        },
+    }
+
+
+# The shape hermes_cli.data_dictionary.validate_entry accepts.
+_DICTIONARY_ENTRY = {
+    "type": "object",
+    "properties": {
+        "meaning": {"type": "string", "description": "what the table holds"},
+        "row": {"type": "string", "description": "what one row is"},
+        "grain": {"type": "string"},
+        "columns": {
+            "type": "object",
+            "description": "{column name: what it means}",
+            "additionalProperties": {"type": "string"},
+        },
+        "joins": _items("to", "on", "note"),
+        "metrics": _items("name", "definition", "sql"),
+        "examples": _items("question", "sql"),
+    },
+}
+
 SCHEMA = {
     "name": "site_db",
     "description": (
@@ -126,9 +155,20 @@ SCHEMA = {
             "params": {"type": "object", "description": "query: values for :name placeholders"},
             "schemas": {"type": "array", "items": {"type": "string"},
                         "description": "study: only tables in these schemas"},
-            "tables": {"type": "object", "description": "propose_dictionary: {table: entry}"},
+            "tables": {
+                "type": "object",
+                "description": "propose_dictionary: {table name: entry}, the whole entry for each table",
+                "additionalProperties": _DICTIONARY_ENTRY,
+            },
             "remove": {"type": "array", "items": {"type": "string"}},
-            "glossary": {"type": "array", "items": {"type": "object"}},
+            "glossary": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {"term": {"type": "string"}, "definition": {"type": "string"}},
+                    "required": ["term"],
+                },
+            },
             "note": {"type": "string"},
             "origin": {"type": "string", "enum": ["chat", "study", "feedback"]},
             "areas": {"type": "array", "items": {"type": "string"}, "description": "app_query: areas to copy"},
