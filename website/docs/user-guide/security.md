@@ -568,6 +568,12 @@ mcp_servers:
       GITHUB_PERSONAL_ACCESS_TOKEN: "ghp_..."  # Only this is passed
 ```
 
+### MCP credentials stay out of the agent's terminal {#mcp-credentials-terminal}
+
+A credential that an `mcp_servers` entry references as `${NAME}` is stripped from the agent's terminal, background processes and `execute_code`. That covers a header such as `Authorization: Bearer ${RAILWAY_API_TOKEN}`, the URL and a stdio server's `env`. `env_passthrough` cannot re-allow it. The gateway still sends it to the MCP server, so the agent uses that service through its MCP tools (`mcp_railway_*` for Railway), and the token never reaches a command or sudo's log.
+
+Only names that look like credentials are stripped (`..._TOKEN`, `..._KEY`, `..._SECRET`, `..._PASSWORD` and similar); `${HOME}` and other plain settings are left alone. The database credentials follow [`security.terminal_database_credentials`](#terminal-database-credentials) instead.
+
 ### Credential Redaction
 
 Error messages from MCP tools are sanitized before being returned to the LLM. The following patterns are replaced with `[REDACTED]`:
