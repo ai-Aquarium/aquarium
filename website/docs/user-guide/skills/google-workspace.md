@@ -11,6 +11,10 @@ Gmail, Calendar, Drive, Contacts, Sheets, and Docs integration for Hermes. Uses 
 
 **Skill path:** `skills/productivity/google-workspace/`
 
+:::info In chat
+On a gateway with a Google OAuth client, chats use the `google_workspace` tool instead of these scripts: it calls the Google APIs from the gateway with the token of the person you are chatting with, only on the accounts they connected under Settings → Connected accounts, and downloads/uploads Drive files in their own folder. The token never reaches the agent's terminal.
+:::
+
 ## Setup
 
 The setup is fully agent-driven — ask Hermes to set up Google Workspace and it walks you through each step. The flow:
