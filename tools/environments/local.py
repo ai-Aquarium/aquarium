@@ -244,6 +244,60 @@ _HERMES_DEPLOY_SECRET_ENV_VARS = frozenset({
 })
 
 
+#: ``${NAME}`` references in ``config.yaml`` ``mcp_servers`` entries.
+_MCP_ENV_REF = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
+#: A referenced name that looks like a credential (``PATH``/``HOME`` don't).
+_CREDENTIAL_NAME = re.compile(
+    r"(?:^|_)(?:API_?KEY|KEY|TOKEN|SECRET|PASSWORD|PASSWD|PAT|CREDENTIALS?|AUTH)(?:_|$)"
+)
+_mcp_credential_cache: tuple = (None, frozenset())
+
+
+def _mcp_credential_env_names() -> frozenset:
+    """Credentials ``config.yaml`` hands to MCP servers as ``${NAME}``.
+
+    The gateway sends them to the MCP server itself (a header such as
+    ``Authorization: Bearer ${RAILWAY_API_TOKEN}``, or a stdio server's env),
+    so the agent's own commands never need them. The database credentials are
+    left to ``security.terminal_database_credentials``.
+    """
+    global _mcp_credential_cache
+    try:
+        from hermes_cli.config import get_config_path, read_raw_config
+
+        st = get_config_path().stat()
+        key = (str(get_config_path()), st.st_mtime_ns, st.st_size)
+    except Exception:
+        return frozenset()
+    if _mcp_credential_cache[0] == key:
+        return _mcp_credential_cache[1]
+    names: set[str] = set()
+
+    def walk(value) -> None:
+        if isinstance(value, str):
+            names.update(_MCP_ENV_REF.findall(value))
+        elif isinstance(value, dict):
+            for item in value.values():
+                walk(item)
+        elif isinstance(value, list):
+            for item in value:
+                walk(item)
+
+    try:
+        servers = read_raw_config().get("mcp_servers") or {}
+        if isinstance(servers, dict):
+            walk(list(servers.values()))
+        from tools.terminal_db_credentials import GATED_ENV_VARS
+    except Exception:
+        return frozenset()
+    found = frozenset(
+        n.upper() for n in names
+        if _CREDENTIAL_NAME.search(n.upper()) and n.upper() not in GATED_ENV_VARS
+    )
+    _mcp_credential_cache = (key, found)
+    return found
+
+
 def _is_hermes_internal_secret(key: str) -> bool:
     """Return True for Hermes-internal secrets injected under *dynamic* names.
 
@@ -295,6 +349,11 @@ def _is_hermes_internal_secret(key: str) -> bool:
     # app-mcp's shared secrets: with them a shell could call the loopback MCP
     # endpoint directly and skip the approval gate (security review F19).
     if upper in _APP_MCP_SECRETS:
+        return True
+    # Credentials the gateway passes to MCP servers from config.yaml; with
+    # them in the shell, every command (and sudo's log) carries an account
+    # token the agent reaches through the MCP tools anyway.
+    if upper in _mcp_credential_env_names():
         return True
     return False
 

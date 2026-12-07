@@ -1,7 +1,7 @@
 ---
 name: railway-cli
 description: "Railway deploys, logs, and vars via CLI + GraphQL API tokens."
-version: 1.0.0
+version: 1.1.0
 author: Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -21,6 +21,12 @@ Manage Railway projects, services, deployments, variables, and logs with the
 not connected — its OAuth access tokens last **one hour** and Railway does not
 issue refresh tokens to self-registered clients, so an API token is the only
 non-interactive path.
+
+**On an Aquarium box with the Railway MCP server** (`mcp_servers.railway` in
+`config.yaml`), `RAILWAY_API_TOKEN` is held back from the terminal on purpose:
+use the `mcp_railway_*` tools instead and don't look for the token. If those
+tools are missing, the token was refused (the gateway log says `401`); tell the
+person to create a new account token rather than working around it.
 
 ## When to Use
 

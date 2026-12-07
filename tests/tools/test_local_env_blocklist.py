@@ -768,3 +768,66 @@ class TestDeploySecretsStripped:
             env = hermes_subprocess_env()
         for key in self.DEPLOY_SECRETS:
             assert key not in env, key
+
+
+def _write_mcp_config(home, servers: str) -> None:
+    (home / "config.yaml").write_text("mcp_servers:\n" + servers)
+
+
+MCP_SERVERS = (
+    "  railway:\n"
+    "    url: https://mcp.railway.com\n"
+    "    headers:\n"
+    "      Authorization: Bearer ${RAILWAY_API_TOKEN}\n"
+    "  figma:\n"
+    "    command: npx\n"
+    "    env:\n"
+    "      FIGMA_API_KEY: ${FIGMA_API_KEY}\n"
+    "      WORKDIR: ${HOME}\n"
+    "  db:\n"
+    "    command: pg-mcp\n"
+    "    env:\n"
+    "      DSN: ${DATABASE_URL}\n"
+)
+
+
+class TestMcpCredentials:
+    """Credentials config.yaml hands to MCP servers never reach a command."""
+
+    def test_referenced_credentials_are_stripped(self, tmp_path):
+        _write_mcp_config(tmp_path, MCP_SERVERS)
+        result = _run_with_env(extra_os_env={
+            "HERMES_HOME": str(tmp_path),
+            "RAILWAY_API_TOKEN": "rw-secret",
+            "FIGMA_API_KEY": "fig-secret",
+            "UNRELATED_TOKEN": "kept",
+        })
+        assert "RAILWAY_API_TOKEN" not in result
+        assert "FIGMA_API_KEY" not in result
+        assert result["UNRELATED_TOKEN"] == "kept"
+        assert result["HOME"] == "/home/user"
+
+    def test_passthrough_cannot_reallow_them(self, tmp_path, monkeypatch):
+        from tools.env_passthrough import _is_hermes_provider_credential
+
+        _write_mcp_config(tmp_path, MCP_SERVERS)
+        monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+        assert _is_hermes_provider_credential("RAILWAY_API_TOKEN")
+        assert not _is_hermes_provider_credential("UNRELATED_TOKEN")
+
+    def test_database_credentials_follow_their_own_setting(self, tmp_path, monkeypatch):
+        from tools.environments.local import _mcp_credential_env_names
+
+        _write_mcp_config(tmp_path, MCP_SERVERS)
+        monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+        names = _mcp_credential_env_names()
+        assert {"RAILWAY_API_TOKEN", "FIGMA_API_KEY"} <= names
+        assert "DATABASE_URL" not in names
+        assert "HOME" not in names
+
+    def test_follows_config_changes(self, tmp_path):
+        _write_mcp_config(tmp_path, MCP_SERVERS)
+        env = {"HERMES_HOME": str(tmp_path), "RAILWAY_API_TOKEN": "rw-secret"}
+        assert "RAILWAY_API_TOKEN" not in _run_with_env(extra_os_env=env)
+        _write_mcp_config(tmp_path, "  aws:\n    url: https://knowledge-mcp.global.api.aws/mcp\n")
+        assert _run_with_env(extra_os_env=env)["RAILWAY_API_TOKEN"] == "rw-secret"
