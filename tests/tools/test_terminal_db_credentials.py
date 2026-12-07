@@ -199,3 +199,103 @@ def test_deploy_script_runs_the_switch_as_hermes():
 def test_installer_writes_explicit_false():
     text = (REPO / "install-aquarium.sh").read_text()
     assert 'setdefault("terminal_database_credentials", False)' in text
+
+
+# --- Credential hunting -------------------------------------------------------
+
+
+def _terminal(monkeypatch, tmp_path, command, output="", session="s1"):
+    import json
+    from unittest.mock import MagicMock
+
+    import tools.terminal_tool as tt
+
+    env = MagicMock()
+    env.execute.return_value = {"output": output, "returncode": 1}
+    monkeypatch.setattr(tt, "_get_env_config", lambda: {
+        "env_type": "local", "timeout": 30, "cwd": str(tmp_path), "host_cwd": None,
+        "modal_mode": "auto", "docker_image": "", "singularity_image": "",
+        "modal_image": "", "daytona_image": "",
+    })
+    monkeypatch.setattr(tt, "_start_cleanup_thread", lambda: None)
+    monkeypatch.setattr(tt, "_check_all_guards", lambda *a, **k: {"approved": True})
+    monkeypatch.setitem(tt._active_environments, "default", env)
+    monkeypatch.setitem(tt._last_activity, "default", 0.0)
+    result = json.loads(tt.terminal_tool(command=command, session_id=session))
+    return result, env
+
+
+@pytest.fixture
+def hunts(monkeypatch):
+    from tools import terminal_db_credentials as tdc
+
+    monkeypatch.setattr(tdc, "_hunts", {})
+    return tdc
+
+
+@pytest.mark.parametrize("command", [
+    "printenv DATABASE_URL",
+    "env | grep -i supabase_service_role_key",
+    "python3 -c 'import os; print(os.environ[\"DATABASE_URL\"])'",
+    "cat /proc/1234/environ | tr '\\0' '\\n'",
+    "ls /opt/data/hermes-home-staging/credentials-materialized/",
+    "set -a && . /opt/data/hermes-home-staging/.env",
+    "grep -n dsn /opt/data/hermes-agent/hermes_cli/credential_store.py",
+])
+def test_hunting_commands_are_recognised(hunts, command):
+    assert hunts.looks_like_hunting(command)
+
+
+@pytest.mark.parametrize("command", [
+    "ls -la",
+    "python3 build_pricing_v03.py",
+    "cat ./project/.env.example",
+    "hermes incomings list --since 7d",
+    "grep -rn database README.md",
+])
+def test_ordinary_commands_are_not(hunts, command):
+    assert not hunts.looks_like_hunting(command)
+
+
+def test_refused_postgres_login_counts(hunts):
+    assert hunts.looks_like_hunting(
+        "python3 try.py", 'fail password authentication failed for user "postgres"'
+    )
+
+
+def test_notice_then_refusal_after_the_limit(home, hunts, monkeypatch, tmp_path):
+    _write_config(home)
+    for _ in range(hunts.HUNT_LIMIT):
+        result, env = _terminal(monkeypatch, tmp_path, "printenv DATABASE_URL")
+        assert result["credentials_notice"] == hunts.HUNT_NOTICE
+        assert env.execute.called
+
+    result, env = _terminal(monkeypatch, tmp_path, "cat /proc/1/environ")
+    assert result["status"] == "blocked"
+    assert SETTING in result["error"]
+    assert not env.execute.called
+
+    # Ordinary work in the same session still runs, without a notice.
+    result, env = _terminal(monkeypatch, tmp_path, "ls -la")
+    assert env.execute.called and "credentials_notice" not in result
+
+    # Another session is not affected.
+    result, env = _terminal(monkeypatch, tmp_path, "printenv DATABASE_URL", session="s2")
+    assert env.execute.called and "credentials_notice" in result
+
+
+def test_output_hunting_counts_toward_the_limit(home, hunts, monkeypatch, tmp_path):
+    _write_config(home)
+    refused = 'fail password authentication failed for user "postgres"'
+    for _ in range(hunts.HUNT_LIMIT):
+        result, _ = _terminal(monkeypatch, tmp_path, "python3 try.py", output=refused)
+        assert "credentials_notice" in result
+    result, env = _terminal(monkeypatch, tmp_path, "printenv DATABASE_URL")
+    assert result["status"] == "blocked" and not env.execute.called
+
+
+def test_no_guard_when_the_setting_is_on(home, hunts, monkeypatch, tmp_path):
+    _write_config(home, True)
+    for _ in range(hunts.HUNT_LIMIT + 2):
+        result, env = _terminal(monkeypatch, tmp_path, "printenv DATABASE_URL")
+        assert env.execute.called and "credentials_notice" not in result

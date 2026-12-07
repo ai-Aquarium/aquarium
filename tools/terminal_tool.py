@@ -2168,6 +2168,18 @@ def terminal_tool(
                     "status": "error",
                 }, ensure_ascii=False)
 
+        from tools.terminal_db_credentials import refuse_hunting
+
+        hunt_key = session_id or task_id or effective_task_id or "default"
+        hunt_refusal = refuse_hunting(command, hunt_key)
+        if hunt_refusal:
+            return json.dumps({
+                "output": "",
+                "exit_code": -1,
+                "error": hunt_refusal,
+                "status": "blocked",
+            }, ensure_ascii=False)
+
         # Start cleanup thread
         _start_cleanup_thread()
 
@@ -2780,6 +2792,11 @@ def terminal_tool(
                 logger.debug("verification evidence recording failed", exc_info=True)
             if approval_note:
                 result_dict["approval"] = approval_note
+            from tools.terminal_db_credentials import note_hunting
+
+            hunt_notice = note_hunting(command, output, hunt_key)
+            if hunt_notice:
+                result_dict["credentials_notice"] = hunt_notice
             if exit_note:
                 result_dict["exit_code_meaning"] = exit_note
             if sudo_auth_failed:
