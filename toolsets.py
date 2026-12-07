@@ -54,6 +54,8 @@ _HERMES_CORE_TOOLS = [
     "todo", "memory",
     # The person's own IMAP/SMTP mailboxes (Settings -> Email mailboxes)
     "email_mailbox",
+    # The person's own Google accounts (Settings -> Connected accounts; gated on a Google client)
+    "google_workspace",
     # The person's own SQL Server databases (Settings -> In&Out; gated on the driver)
     "mssql_query",
     # The person's stored secrets, by name only (values go via terminal secret_env)
@@ -227,6 +229,12 @@ TOOLSETS = {
     "email_mailbox": {
         "description": "Read and send mail from the person's own IMAP/SMTP mailboxes",
         "tools": ["email_mailbox"],
+        "includes": []
+    },
+
+    "google_workspace": {
+        "description": "Gmail, Calendar, Drive, Sheets and Docs on the person's own connected Google accounts",
+        "tools": ["google_workspace"],
         "includes": []
     },
 
@@ -470,6 +478,8 @@ TOOLSETS = {
             "todo", "memory",
             # The person's own IMAP/SMTP mailboxes (Settings -> Email mailboxes)
             "email_mailbox",
+            # The person's own Google accounts (Settings -> Connected accounts; gated on a Google client)
+            "google_workspace",
             # The person's own SQL Server databases (Settings -> In&Out; gated on the driver)
             "mssql_query",
             # The person's stored secrets, by name only

@@ -26,6 +26,22 @@ managed from agent-home **Settings → Connected accounts**; this script is the
 CLI/chat-side surface over it. Legacy single-file tokens (`google_token.json`)
 are migrated with `--migrate-legacy`.
 
+## In chat: the `google_workspace` tool
+
+When the `google_workspace` tool is available (the gateway has a Google OAuth
+client), use it instead of the scripts below. It acts for the person you are
+chatting with, only on the Google accounts **they** connected under Settings →
+Connected accounts, and applies their token for you, so nothing in the terminal
+ever needs a token:
+
+- `action=list_accounts` — their connected accounts; pass `account=EMAIL` when there are several.
+- `action=request` — any Gmail / Calendar / Drive / Sheets / Docs / People / Tasks REST call (`method`, `url` such as `gmail/v1/users/me/messages` or `drive/v3/files/ID/copy`, `params`, `body`).
+- `action=download` — `file_id` saves a Drive file into their folder (Docs/Sheets/Slides are exported; `export_mime` picks the type), or `url` for any other GET such as a Gmail attachment.
+- `action=upload` — sends a file from their folder to Drive (`parent`, `name`), or replaces a file's content (`file_id`).
+
+Deleting, trashing and changing Drive sharing ask the person to approve in the
+chat. Never read Google tokens from files, the database or the environment.
+
 ## References
 
 - `references/gmail-search-syntax.md` — Gmail search operators (is:unread, from:, newer_than:, etc.)
@@ -300,11 +316,12 @@ All commands return JSON. Parse with `jq` or read directly. Key fields:
 
 ## Rules
 
-1. **Never send email, create/delete calendar events, delete Drive files, share files, or modify Docs/Sheets without confirming with the user first.** Show what will be done (recipients, file IDs, content, share role) and ask for approval. For `drive delete`, prefer the default trash (reversible) over `--permanent`.
-2. **Check auth before first use** — run `setup.py --check`. If it fails, guide the user through setup (or to Settings → Connected accounts on multi-user boxes).
-3. **Use the Gmail search syntax reference** for complex queries — load it with `skill_view("google-workspace", file_path="references/gmail-search-syntax.md")`.
-4. **Calendar times must include timezone** — always use ISO 8601 with offset (e.g. `2026-03-01T10:00:00-06:00`) or UTC (`Z`).
-5. **Respect rate limits** — avoid rapid-fire sequential API calls. Batch reads when possible.
+1. **In chat, use the `google_workspace` tool when it is available** — never look for Google tokens in the credential store, the database, files or the environment.
+2. **Never send email, create/delete calendar events, delete Drive files, share files, or modify Docs/Sheets without confirming with the user first.** Show what will be done (recipients, file IDs, content, share role) and ask for approval. For `drive delete`, prefer the default trash (reversible) over `--permanent`.
+3. **Check auth before first use** — run `setup.py --check`. If it fails, guide the user through setup (or to Settings → Connected accounts on multi-user boxes).
+4. **Use the Gmail search syntax reference** for complex queries — load it with `skill_view("google-workspace", file_path="references/gmail-search-syntax.md")`.
+5. **Calendar times must include timezone** — always use ISO 8601 with offset (e.g. `2026-03-01T10:00:00-06:00`) or UTC (`Z`).
+6. **Respect rate limits** — avoid rapid-fire sequential API calls. Batch reads when possible.
 
 ## Troubleshooting
 
