@@ -222,3 +222,139 @@ def test_app_links_unchanged_without_public_url(entries, smtp, monkeypatch):
     _call(action="send", to=["bob@example.com"], body="Open /view/abc-1")
     msg = smtp.send_message.call_args.args[0]
     assert msg.get_body(("plain",)).get_content().strip() == "Open /view/abc-1"
+
+
+# ---------------------------------------------------------------- Gmail over IMAP
+
+GMAIL_SCOPE = "https://mail.google.com/"
+
+
+def _google(name="leo@gmail.example", scopes=(GMAIL_SCOPE,)):
+    return SimpleNamespace(
+        name=name, owner_user_id="u1", provider="google", kind="google-oauth2",
+        payload={"refresh_token": "rt-secret", "scopes": list(scopes)},
+    )
+
+
+@pytest.fixture
+def google(monkeypatch, entries):
+    entries.clear()
+    found = [_google()]
+    import tools.google_workspace_tool as gw
+
+    async def own(principal):
+        assert principal.user_id == "u1"
+        return found
+
+    async def token(entry):
+        return "at-fresh"
+
+    monkeypatch.setattr(gw, "own_accounts", own)
+    monkeypatch.setattr(gw, "_access_token", token)
+    return found
+
+
+@pytest.fixture
+def gmail_imap(monkeypatch):
+    conn = MagicMock()
+    conn.select.return_value = ("OK", [b"1"])
+    conn.uid.side_effect = lambda cmd, *a: ("OK", [(b"x", RAW)]) if cmd == "FETCH" else ("OK", [b"7"])
+    conn.list.return_value = ("OK", [
+        b'(\\HasNoChildren) "/" "INBOX"',
+        b'(\\Drafts \\HasNoChildren) "/" "[Gmail]/Drafts"',
+    ])
+    conn.append.return_value = ("OK", [b""])
+    seen = {}
+    import hermes_cli.email_mailboxes as mb
+
+    def opener(payload):
+        seen.update(payload)
+        return conn
+
+    monkeypatch.setattr(mb, "open_imap", opener)
+    conn.seen = seen
+    return conn
+
+
+def test_google_account_is_a_mailbox_without_secrets(google):
+    out = _call(action="list_mailboxes")
+    assert out["mailboxes"] == [{
+        "address": "leo@gmail.example", "kind": "google",
+        "imap_host": "imap.gmail.com", "smtp_host": "smtp.gmail.com",
+    }]
+    assert "rt-secret" not in json.dumps(out) and "at-fresh" not in json.dumps(out)
+
+
+def test_google_account_without_mail_scope_is_not_a_mailbox(google):
+    google[0] = _google(scopes=("https://www.googleapis.com/auth/gmail.readonly",))
+    out = _call(action="list_mailboxes")
+    assert out["mailboxes"] == []
+
+
+def test_draft_lands_in_gmail_drafts_over_xoauth2(google, gmail_imap):
+    out = _call(action="draft", to="dino@example.com", subject="Correction", body="Revised figures")
+    assert out["drafted"] is True and out["folder"] == "[Gmail]/Drafts"
+    assert gmail_imap.seen["imap_host"] == "imap.gmail.com"
+    assert gmail_imap.seen["xoauth2_token"] == "at-fresh"
+    assert "password" not in gmail_imap.seen
+    folder, flags, _when, raw = gmail_imap.append.call_args.args
+    assert folder == '"[Gmail]/Drafts"' and flags == "(\\Draft)"
+    assert b"To: dino@example.com" in raw and b"Revised figures" in raw
+    assert "at-fresh" not in json.dumps(out)
+
+
+def test_draft_needs_no_recipient(google, gmail_imap):
+    out = _call(action="draft", subject="Notes", body="later")
+    assert out["drafted"] is True and out["to"] == ""
+
+
+def test_draft_reply_keeps_the_thread(google, gmail_imap):
+    out = _call(action="draft", uid="7", body="Thanks")
+    assert out["in_reply_to"] == "<m1@example.com>"
+    assert out["subject"] == "Re: Quote" and "ada@example.com" in out["to"]
+
+
+def test_draft_without_drafts_flag_uses_drafts(entries, imap):
+    imap.append.return_value = ("OK", [b""])
+    out = _call(action="draft", to="a@example.com", subject="s", body="b")
+    assert out["folder"] == "Drafts"
+    assert imap.append.call_args.args[0] == '"Drafts"'
+
+
+def test_gmail_send_authenticates_with_xoauth2(google, monkeypatch):
+    conn = MagicMock()
+    monkeypatch.setattr(tool.smtplib, "SMTP_SSL", MagicMock(return_value=conn))
+    out = _call(action="send", to="dino@example.com", subject="s", body="b")
+    assert out["sent"] is True
+    tool.smtplib.SMTP_SSL.assert_called_once()
+    assert tool.smtplib.SMTP_SSL.call_args.args[:2] == ("smtp.gmail.com", 465)
+    mech, auth = conn.auth.call_args.args
+    assert mech == "XOAUTH2"
+    assert auth() == "user=leo@gmail.example\x01auth=Bearer at-fresh\x01\x01"
+    conn.login.assert_not_called()
+
+
+def test_gmail_token_failure_is_plain(google, monkeypatch):
+    import tools.google_workspace_tool as gw
+
+    async def broken(entry):
+        raise gw.GoogleToolError("reconnect leo@gmail.example in Settings")
+
+    monkeypatch.setattr(gw, "_access_token", broken)
+    out = _call(action="search")
+    assert out["success"] is False and "reconnect" in out["error"]
+
+
+def test_open_imap_uses_xoauth2_for_google(monkeypatch):
+    import hermes_cli.email_mailboxes as mb
+
+    conn = MagicMock()
+    monkeypatch.setattr(mb.imaplib, "IMAP4_SSL", MagicMock(return_value=conn))
+    mb.open_imap({
+        "imap_host": "imap.gmail.com", "imap_port": 993, "imap_security": "ssl",
+        "username": "leo@gmail.example", "xoauth2_token": "at-fresh",
+    })
+    mech, auth = conn.authenticate.call_args.args
+    assert mech == "XOAUTH2"
+    assert auth(b"") == b"user=leo@gmail.example\x01auth=Bearer at-fresh\x01\x01"
+    conn.login.assert_not_called()

@@ -163,7 +163,13 @@ def open_imap(payload: Mapping[str, Any]) -> imaplib.IMAP4:
     else:
         conn = imaplib.IMAP4_SSL(host, port, ssl_context=context, timeout=TIMEOUT_SECONDS)
     try:
-        conn.login(payload["username"], payload["password"])
+        if payload.get("xoauth2_token"):
+            from hermes_cli.google_oauth import xoauth2_string
+
+            auth = xoauth2_string(payload["username"], payload["xoauth2_token"]).encode()
+            conn.authenticate("XOAUTH2", lambda _challenge: auth)
+        else:
+            conn.login(payload["username"], payload["password"])
     except BaseException:
         try:
             conn.shutdown()

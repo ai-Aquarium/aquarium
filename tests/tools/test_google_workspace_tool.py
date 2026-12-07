@@ -356,3 +356,25 @@ def test_short_download_is_not_saved(store, google):
                 "url": "drive/v3/files/F1"})
     assert out["success"] is False and "stopped early" in out["error"]
     assert not (_folder("u1") / "cut.bin").exists()
+
+
+def test_gmail_api_off_points_to_email_mailbox(monkeypatch):
+    import asyncio as _asyncio
+    import json as _json
+    from types import SimpleNamespace as _NS
+
+    import tools.google_workspace_tool as gw
+
+    raw = _json.dumps({"error": {"message": (
+        "Gmail API has not been used in project 981 before or it is disabled."
+    )}}).encode()
+
+    async def call(entry, method, url, **kw):
+        return 403, {}, None
+
+    monkeypatch.setattr(gw, "_call", call)
+    monkeypatch.setattr(gw, "_read_capped", lambda resp, cap: raw)
+    entry = _NS(name="leo@gmail.example", payload={})
+    with pytest.raises(gw.GoogleToolError) as err:
+        _asyncio.run(gw._request(entry, {"url": "https://gmail.googleapis.com/gmail/v1/users/me/drafts", "method": "GET"}))
+    assert "email_mailbox" in str(err.value) and "leo@gmail.example" in str(err.value)

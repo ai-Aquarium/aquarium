@@ -19,7 +19,7 @@ On a gateway with a Google OAuth client, chats use the `google_workspace` tool i
 
 The setup is fully agent-driven — ask Hermes to set up Google Workspace and it walks you through each step. The flow:
 
-1. **Create a Google Cloud project** and enable the required APIs (Gmail, Calendar, Drive, Sheets, Docs, People)
+1. **Create a Google Cloud project** and enable the required APIs (Gmail, Calendar, Drive, Sheets, Docs, People). The Gmail API is optional: in chat, the `email_mailbox` tool reaches a connected Google account's mail over IMAP/SMTP without it
 2. **Create OAuth 2.0 credentials** (Desktop app type) and download the client secret JSON
 3. **Authorize** — Hermes generates an auth URL, you approve in the browser, paste back the redirect URL
 4. **Done** — token auto-refreshes from that point on

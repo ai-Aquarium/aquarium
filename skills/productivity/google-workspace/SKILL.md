@@ -1,7 +1,7 @@
 ---
 name: google-workspace
 description: "Gmail, Calendar, Drive, Sheets and Docs for the person."
-version: 2.0.0
+version: 2.1.0
 author: Nous Research
 license: MIT
 platforms: [linux, macos, windows]
@@ -73,6 +73,7 @@ one they mean (ask if unclear) and pass `account=EMAIL` on every call.
 | Task | Call |
 |---|---|
 | Gmail profile | `request`, GET `gmail/v1/users/me/profile` |
+| Save a Gmail draft, or mail when the Gmail API is off | `email_mailbox` with `mailbox=<the Google address>` (`draft`, `search`, `read`, `send`, `reply`) |
 | Search mail | `request`, GET `gmail/v1/users/me/messages`, `params={"q": "is:unread newer_than:2d", "maxResults": 10}` |
 | Read a message | `request`, GET `gmail/v1/users/me/messages/ID`, `params={"format": "full"}` |
 | Attachment to file | `download`, `url="gmail/v1/users/me/messages/ID/attachments/AID"`, `path="invoice.pdf"` (saved as the file's bytes) |
@@ -116,6 +117,7 @@ What the tool says when it refuses, and what to do:
 | Refusal | Do |
 |---|---|
 | `google_workspace` not in your tools | The box has no Google client: tell the owner to set it up in Get ready → Google. |
+| Gmail call fails with 403 "Gmail API has not been used … or it is disabled" | The box's Google project has the Gmail API off. Switch to `email_mailbox` with `mailbox=<the Google address>`: it reaches Gmail over IMAP/SMTP without the API. Don't look for tokens or other routes. |
 | `no signed-in person is bound to this request` | Only signed-in chats can use it; ask the person to sign in. |
 | `no Google account is connected` | Ask them to connect one in Settings → Connected accounts. |
 | `several Google accounts are connected; pass account=` | Ask which one, then pass `account=`. |

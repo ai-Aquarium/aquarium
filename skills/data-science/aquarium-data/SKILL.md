@@ -1,7 +1,7 @@
 ---
 name: aquarium-data
 description: Reach Aquarium's own data without database keys.
-version: 1.1.0
+version: 1.2.0
 author: Leo Lau (leolau), Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -50,7 +50,7 @@ Pick the row that matches the job:
 | Keep an inbox arrival or a /files file in memory | `terminal`: `hermes incomings remember ID`, `hermes memory rag remember-file ASSET_ID` |
 | Put a file on the person's Files page | `terminal`: `hermes files publish PATH --name NAME` |
 | Gmail, Calendar, Drive on their Google accounts | `google_workspace` (see the google-workspace skill) |
-| Email on a connected mailbox (IMAP/SMTP) | `email_mailbox` |
+| Email on a connected mailbox (IMAP/SMTP) or a connected Google account: search, read, draft, send, reply (no Gmail API needed) | `email_mailbox` |
 | Owner/admin question none of the above can answer | `site_db` `admin_query` (approval every call) |
 
 Load the related skill for the details: data-questions (`site_db`),

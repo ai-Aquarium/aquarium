@@ -559,7 +559,16 @@ async def _request(entry: Any, args: Mapping[str, Any]) -> Dict[str, Any]:
     status, resp_headers, resp = await _call(entry, method, url, data=data, headers=headers)
     raw = await asyncio.to_thread(_read_capped, resp, MAX_RESPONSE_CHARS * 4)
     if status >= 400:
-        raise GoogleToolError(_google_error(status, raw))
+        message = _google_error(status, raw)
+        if status == 403 and urllib.parse.urlsplit(url).hostname == "gmail.googleapis.com" and (
+            "has not been used" in message or "is disabled" in message
+        ):
+            message += (
+                " For mail, use the email_mailbox tool with mailbox="
+                f"'{entry.name}' (search, read, draft, send, reply): it reaches "
+                "Gmail over IMAP/SMTP and does not need the Gmail API."
+            )
+        raise GoogleToolError(message)
     response, truncated = _decode_body(raw, resp_headers.get("Content-Type", ""))
     out: Dict[str, Any] = {"status": status, "response": response}
     if truncated:
