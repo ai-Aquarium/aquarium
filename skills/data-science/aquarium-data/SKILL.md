@@ -1,7 +1,7 @@
 ---
 name: aquarium-data
 description: Reach Aquarium's own data without database keys.
-version: 1.0.0
+version: 1.1.0
 author: Leo Lau (leolau), Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -91,6 +91,11 @@ hermes files publish ./quote.pdf --name "Quotation.pdf"
   instead of looking for a wider way in.
 - **No database credentials**: this is intentional. Never ask the person to
   turn `security.terminal_database_credentials` on so you can finish a task.
+- **A script or command needs the credentials**: don't go looking for them.
+  No `.env`, config or credential-store code, process environments, other
+  scripts' DSNs, internal APIs or guessed passwords. The terminal adds a
+  `credentials_notice` to each such command and refuses them after 3. Use
+  the table; if no row fits, tell the person what you couldn't do and stop.
 
 ## Verification
 
