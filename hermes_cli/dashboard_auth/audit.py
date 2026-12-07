@@ -57,6 +57,9 @@ class AuditEvent(enum.Enum):
     SKILL_PROFILE_ADDED = "skill_profile_added"
     SKILL_PROFILE_REMOVED = "skill_profile_removed"
     SKILL_PROFILE_DELETED = "skill_profile_deleted"
+    # Each owner/admin break-glass read of the app database (site_db
+    # admin_query), refused, denied or run.
+    APP_ADMIN_QUERY = "app_admin_query"
 
 
 def _resolve_log_path() -> Path:

@@ -2950,6 +2950,65 @@ def check_all_command_guards(command: str, env_type: str,
             "user_approved": True, "description": combined_desc}
 
 
+def request_one_time_approval(command: str, description: str, *, pattern_key: str) -> dict:
+    """Ask the person to approve this one call, every time; never reused.
+
+    For break-glass tools (``site_db`` ``admin_query``): unlike the command
+    guards, ``approvals.mode`` (off/yolo/smart), session and permanent
+    approvals are ignored and nothing is stored, so an "approve for session"
+    or "always" answer still covers only this call. With no one to ask (cron,
+    a kanban card worker, a daemon without a notifier) it refuses.
+
+    Returns ``{"approved": bool, "outcome": "approved"|"denied"|"timeout"|
+    "notify_failed"|"no_surface", "message": str|None}``.
+    """
+    from agent.redact import redact_sensitive_text
+
+    def blocked(outcome: str, why: str) -> dict:
+        return {
+            "approved": False,
+            "outcome": outcome,
+            "message": (
+                f"BLOCKED: {why}. The user has NOT approved this. Do NOT retry it or "
+                "get the same result another way."
+            ),
+        }
+
+    session_key = get_current_session_key(default="")
+    if env_var_enabled("HERMES_CRON_SESSION") or _kanban_card_task(session_key):
+        return blocked("no_surface", "this needs a person to approve each call, and nobody can be asked here")
+    notify_cb = None
+    if session_key:
+        with _lock:
+            notify_cb = _gateway_notify_cbs.get(session_key)
+    if notify_cb is not None:
+        decision = _await_gateway_decision(
+            session_key,
+            notify_cb,
+            {
+                "command": redact_sensitive_text(command),
+                "pattern_key": pattern_key,
+                "pattern_keys": [pattern_key],
+                "description": redact_sensitive_text(description),
+                "allow_permanent": False,
+            },
+            surface="gateway",
+        )
+        if decision.get("notify_failed"):
+            return blocked("notify_failed", "the approval request could not be sent")
+        choice = decision.get("choice")
+    elif not _is_gateway_approval_context() and _has_interactive_prompt_surface():
+        choice = prompt_dangerous_approval(command, description, allow_permanent=False)
+        decision = {"resolved": True}
+    else:
+        return blocked("no_surface", "there is no way to ask the user for approval here")
+    if not decision.get("resolved"):
+        return blocked("timeout", "the approval request timed out. Silence is not consent")
+    if choice in (None, "deny"):
+        return blocked("denied", "the user denied it")
+    return {"approved": True, "outcome": "approved", "message": None}
+
+
 def check_execute_code_guard(code: str, env_type: str,
                              has_host_access: bool = False) -> dict:
     """Approve an execute_code script before its child process is spawned.
