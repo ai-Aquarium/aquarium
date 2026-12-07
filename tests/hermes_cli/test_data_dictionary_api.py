@@ -232,7 +232,7 @@ def admin_client(client, monkeypatch):
                              "created_at": None}], "total": 1, "keep_days": 365}
 
     monkeypatch.setattr(dd, "admin_queries", admin_queries)
-    monkeypatch.setattr(api, "_chat_titles", lambda ids: {"s1": "Inbox this week"})
+    monkeypatch.setattr(api, "_chats", lambda queries, principal, profile: {"s1": ("s1b", "Inbox this week")})
     monkeypatch.setattr(ss, "_is_profile_admin", lambda p: p.user_id == "alice")
     client.asked = asked
     return client
@@ -247,6 +247,7 @@ def test_admin_queries_only_for_owner_or_admin(admin_client):
     res = admin_client.get(path + "?outcome=ran&offset=20", headers={"x-test-user": "alice"})
     assert res.status_code == 200
     assert res.json()["queries"][0]["chat_title"] == "Inbox this week"
+    assert res.json()["queries"][0]["chat_id"] == "s1b"
     assert admin_client.asked == [("default", {"outcome": "ran", "offset": 20, "limit": 20})]
 
 
@@ -267,3 +268,38 @@ def test_source_says_who_sees_admin_queries(admin_client):
 
     assert sees("alice") is True
     assert sees("reader") is False
+
+
+def test_admin_queries_link_only_chats_the_viewer_may_open(monkeypatch):
+    """An admin gets links to their own chats only; archived chats get none; compressed ones open the newest part."""
+    import hermes_cli.web_server as ws
+
+    sessions = {
+        "mine": {"user_id": "ann", "title": "Mine"},
+        "mine2": {"user_id": "ann", "title": "Mine, continued"},
+        "old": {"user_id": "ann", "title": "Old", "archived": 1},
+        "bobs": {"user_id": "bob", "title": "Bob's private chat"},
+    }
+
+    class FakeDB:
+        def get_compression_tip(self, sid):
+            return "mine2" if sid == "mine" else sid
+
+        def get_session(self, sid):
+            return sessions.get(sid)
+
+        def get_session_title(self, sid):
+            return sessions.get(sid, {}).get("title")
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(ws, "_open_session_db_for_profile", lambda profile: FakeDB())
+    queries = [{"session_id": s, "user_id": sessions[s]["user_id"]} for s in ("mine", "old", "bobs")]
+
+    class Who:
+        def __init__(self, user_id, is_owner):
+            self.user_id, self.is_owner = user_id, is_owner
+
+    assert api._chats(queries, Who("ann", False), ss.current_profile()) == {"mine": ("mine2", "Mine, continued")}
+    assert set(api._chats(queries, Who("owner", True), ss.current_profile())) == {"mine", "bobs"}

@@ -13,7 +13,7 @@ afterEach(() => {
 });
 
 function q(over: Partial<AdminQuery>): AdminQuery {
-  return { id: "q", user_id: "leo", role: "owner", session_id: "", chat_title: null, outcome: "ok", sql: "SELECT 1", reason: "", ms: 400, rows: 37, truncated: false, created_at: null, ...over };
+  return { id: "q", user_id: "leo", role: "owner", session_id: "", chat_id: null, chat_title: null, outcome: "ok", sql: "SELECT 1", reason: "", ms: 400, rows: 37, truncated: false, created_at: null, ...over };
 }
 
 function reply(queries: AdminQuery[], total = queries.length) {
@@ -22,24 +22,24 @@ function reply(queries: AdminQuery[], total = queries.length) {
 
 describe("AdminQueries", () => {
   it("maps every recorded outcome to one filter", () => {
-    expect(["ok", "denied", "timeout", "blocked", "refused", "failed", "invalid"].map(adminOutcome)).toEqual(
-      ["ran", "denied", "denied", "denied", "refused", "failed", "failed"]);
+    expect(["ok", "denied", "timeout", "blocked", "no_surface", "refused", "failed", "invalid"].map(adminOutcome)).toEqual(
+      ["ran", "denied", "denied", "denied", "denied", "refused", "failed", "failed"]);
   });
 
   it("lists who asked, from which chat, the SQL and the outcome, and pages older ones", async () => {
     const fetchMock = vi.spyOn(globalThis, "fetch")
-      .mockResolvedValueOnce(reply([q({ id: "a", session_id: "s1", chat_title: "Inbox this week" }), q({ id: "b", user_id: "sam", role: "member", outcome: "refused", sql: "SELECT count(*) FROM inbound_items" })], 3))
-      .mockResolvedValueOnce(reply([q({ id: "c", outcome: "failed", reason: "permission denied for column payload" })], 3));
+      .mockResolvedValueOnce(reply([q({ id: "a", session_id: "s1", chat_id: "s1b", chat_title: "Inbox this week" }), q({ id: "d", user_id: "sam", session_id: "s2" }), q({ id: "b", user_id: "sam", role: "member", outcome: "refused", sql: "SELECT count(*) FROM inbound_items" })], 4))
+      .mockResolvedValueOnce(reply([q({ id: "c", outcome: "failed", reason: "permission denied for column payload" })], 4));
     render(<AdminQueries sourceId="s1" people={{ leo: "Leo", sam: "Sam" }} me="leo" />);
     expect(await screen.findByText("Leo (you) · owner")).toBeTruthy();
     expect(screen.getByText(/chat “Inbox this week”/)).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Open chat" }).getAttribute("href")).toBe("/chat?session=s1");
+    expect(screen.getAllByRole("link", { name: "Open chat" }).map((a) => a.getAttribute("href"))).toEqual(["/chat?session=s1b"]);
     expect(screen.getByText("SELECT count(*) FROM inbound_items")).toBeTruthy();
     expect(screen.getByText(/Nothing was asked or run/)).toBeTruthy();
-    expect(screen.getByText("Showing 2 of 3")).toBeTruthy();
+    expect(screen.getByText("Showing 3 of 4")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Show older" }));
     expect(await screen.findByText("permission denied for column payload")).toBeTruthy();
-    expect(String(fetchMock.mock.calls[1][0])).toBe("/api/data/sources/s1/admin-queries?offset=2");
+    expect(String(fetchMock.mock.calls[1][0])).toBe("/api/data/sources/s1/admin-queries?offset=3");
     expect(screen.queryByRole("button", { name: "Show older" })).toBeNull();
   });
 

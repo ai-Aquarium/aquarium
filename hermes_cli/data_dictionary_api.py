@@ -7,7 +7,7 @@ gives 404, the same as a missing source; too little gives 403.
 
 from __future__ import annotations
 
-from typing import Any, Dict, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 from fastapi import APIRouter, HTTPException, Request
 
@@ -221,21 +221,39 @@ async def put_assignee(source_id: str, request: Request):
 ADMIN_ONLY = "Only the box owner or an admin can see admin queries."
 
 
-def _chat_titles(session_ids: Any) -> Dict[str, str]:
-    """Best effort: a missing or unreadable session store just drops the titles."""
-    wanted = {s for s in session_ids if s}
+def _chats(queries: Any, principal: Any, profile: str) -> Dict[str, Tuple[str, Optional[str]]]:
+    """``session_id -> (chat to open, title)`` for the chats *principal* may open.
+
+    Chats are private to whoever started them (only the owner sees every one),
+    so another person's chat is left out. A chat compressed into a newer one
+    opens at its latest part; an archived or missing chat is left out.
+    Best effort: an unreadable session store drops every link.
+    """
+    from hermes_cli.web_server import _chat_scope_for, _open_session_db_for_profile
+
+    scope = _chat_scope_for(principal)
+    wanted = {q["session_id"] for q in queries if q["session_id"] and (scope is None or q["user_id"] == scope)}
     if not wanted:
         return {}
     try:
-        from hermes_cli.web_server import _open_session_db_for_profile
-
-        db = _open_session_db_for_profile(None)
-        try:
-            return {s: t for s in wanted if (t := db.get_session_title(s))}
-        finally:
-            db.close()
+        db = _open_session_db_for_profile(None if profile == ss.current_profile() else profile)
     except Exception:
         return {}
+    out: Dict[str, Tuple[str, Optional[str]]] = {}
+    try:
+        for sid in wanted:
+            tip = db.get_compression_tip(sid) or sid
+            row = db.get_session(tip)
+            if not row or row.get("archived") or row.get("source") == "project_chat":
+                continue
+            if scope is not None and row.get("user_id") not in (None, "", scope):
+                continue
+            out[sid] = (tip, row.get("title") or db.get_session_title(sid))
+    except Exception:
+        return {}
+    finally:
+        db.close()
+    return out
 
 
 @router.get("/sources/{source_id}/admin-queries")
@@ -247,9 +265,9 @@ async def list_admin_queries(source_id: str, request: Request, outcome: str = ""
     if not ss._is_profile_admin(principal):
         raise HTTPException(403, ADMIN_ONLY)
     page = await _run(dd.admin_queries(source.profile, outcome=outcome, offset=offset, limit=limit))
-    titles = _chat_titles(q["session_id"] for q in page["queries"])
+    chats = _chats(page["queries"], principal, source.profile)
     for q in page["queries"]:
-        q["chat_title"] = titles.get(q["session_id"])
+        q["chat_id"], q["chat_title"] = chats.get(q["session_id"], (None, None))
     return page
 
 

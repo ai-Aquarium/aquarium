@@ -172,8 +172,8 @@ function AdminQueryRow({ q, people, me, locale }: { q: AdminQuery; people: Recor
             {q.chat_title ? ` · ${t("adminQueries.chat", { title: q.chat_title })}` : null}
             {facts.length ? <span className="sm:hidden">{` · ${facts.join(" · ")}`}</span> : null}
           </p>
-          {q.session_id ? (
-            <Link href={`/chat?session=${encodeURIComponent(q.session_id)}`} className="text-xs text-[var(--color-accent)] underline-offset-2 hover:underline">
+          {q.chat_id ? (
+            <Link href={`/chat?session=${encodeURIComponent(q.chat_id)}`} className="text-xs text-[var(--color-accent)] underline-offset-2 hover:underline">
               {t("adminQueries.openChat")}
             </Link>
           ) : null}

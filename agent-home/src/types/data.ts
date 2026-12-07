@@ -66,6 +66,8 @@ export interface AdminQuery {
   user_id: string;
   role: string;
   session_id: string;
+  /** The chat to open, only when the viewer may open it; null hides the link. */
+  chat_id: string | null;
   chat_title: string | null;
   /** ok, denied, timeout, blocked, notify_failed, refused, invalid or failed. */
   outcome: string;
