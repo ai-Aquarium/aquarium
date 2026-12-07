@@ -12301,7 +12301,7 @@ _BUILTIN_SUBCOMMANDS = frozenset(
         "computer-use",
         "changes", "config", "cron", "curator", "dashboard", "serve", "debug", "doctor",
         "incomings",
-        "compression", "data-dictionary", "datastore", "db", "dump", "fallback", "gateway", "goal", "hooks", "import", "insights",
+        "compression", "data-dictionary", "datastore", "db", "dump", "fallback", "files", "gateway", "goal", "hooks", "import", "insights",
         "promotion",
         "gui", "desktop", "kanban", "login", "logout", "logs", "lsp", "mcp", "memory", "migrate", "moa",
         "journey", "memory-graph", "learning",
@@ -13189,6 +13189,10 @@ def main():
     from hermes_cli.incomings_backfill import register_incomings_subparser
 
     register_incomings_subparser(subparsers)
+
+    from hermes_cli.files_cmd import register_files_subparser
+
+    register_files_subparser(subparsers)
 
     # =========================================================================
     # goal / promotion commands — the entity goal tree and the audited skill

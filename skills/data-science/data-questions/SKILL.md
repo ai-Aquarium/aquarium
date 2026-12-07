@@ -1,7 +1,7 @@
 ---
 name: data-questions
 description: "Answer questions from Supabase data using the dictionary."
-version: 1.2.0
+version: 1.3.0
 author: Leo Lau (leolau), Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -51,6 +51,9 @@ Call the `site_db` tool with an `action`:
 | Their own Aquarium data (`source=app`) | `app_describe` | `app_query` (areas, sql) |
 | A site (`source` = slug from `list_sites`) | `describe` (site, entity?, q?) | `query` (site, sql, params?) |
 | A connected database (`source` = ref, e.g. `mssql:erp`) | `describe` (source, entity?, q?) | `query` (source, sql, params?) |
+
+Owner/admin only, when the areas can't answer: `admin_query` (sql,
+max_rows?) over Aquarium's own app tables (see below).
 
 Dictionary actions on any source: `dictionary` (source, q?, entity?,
 top_k?), `study`, `propose_dictionary`; `list_sources` lists every source.
@@ -124,6 +127,33 @@ with `areas=["inbox", "files"]`. Check `source_kind` values with a
 
    `version` is null with no approved dictionary; `undescribed` lists the
    tables you used that have no entry. One JSON object, nothing after it.
+
+### Owner/admin last resort: `admin_query`
+
+Only when `app_describe`/`app_query` (and the other `site_db` sources) can't
+answer, and the person chatting is the owner or an admin. Never reach the app
+database from the `terminal` (`psql`, `DATABASE_URL`, the Supabase service
+key) or pull OAuth tokens out of it; this is the path instead.
+
+- **Call:** `site_db` `action=admin_query`, `sql` = one read-only SELECT (or
+  `WITH … SELECT`) over Aquarium's own app tables, unqualified names;
+  `max_rows` optional. It runs in the gateway as the person chatting, under
+  their row rules.
+- **Approval:** the person is asked to approve every call; an earlier
+  "approve for session" doesn't carry over. Say what you'll read and why
+  before you call it, and make each query count.
+- **Caps:** at most 200 rows and 15 s. Aggregate in SQL; if `truncated`,
+  say the list is cut off.
+- **Secrets:** `credentials`, `invitations`, `secret_requests` and similar
+  tables, and columns that look like passwords, tokens, hashes, keys or
+  payloads, can't be read; the result's `hidden` lists them. Name the
+  columns you need instead of `*`.
+- **Refusals:** a member or viewer is refused: answer from their areas or
+  tell them to ask the owner or an admin. "denied", "timed out" or "nobody
+  can be asked" (cron, kanban workers): don't retry or try another way; say
+  what you couldn't check. `permission denied` on a table or column: it's
+  secret by design; drop it from the query. "not set up on this box": an
+  admin needs to run `hermes db migrate`.
 
 ### Improve the dictionary
 

@@ -2420,3 +2420,94 @@ class TestApprovalPromptRedaction:
         # The script's credential must not appear in the user-facing message.
         assert "sk-proj-abc123xyz4567890abcdef" not in result["message"]
         assert "sk-proj-abc123xyz4567890abcdef" not in result["command"]
+
+
+class TestOneTimeApproval:
+    """request_one_time_approval: asks every call, stores nothing, fails closed."""
+
+    KEY = "site_db:admin_query"
+
+    def _session(self, monkeypatch, name):
+        token = approval_module.set_current_session_key(name)
+        _clear_session(name)
+        for var in ("HERMES_CRON_SESSION", "HERMES_GATEWAY_SESSION", "HERMES_KANBAN_TASK",
+                    "HERMES_INTERACTIVE", "HERMES_YOLO_MODE"):
+            monkeypatch.delenv(var, raising=False)
+        return token
+
+    def test_gateway_choice_never_outlives_the_call(self, monkeypatch):
+        token = self._session(monkeypatch, "otp-gw")
+        asked = []
+
+        def decide(session_key, notify_cb, data, **_kw):
+            asked.append(data)
+            return {"resolved": True, "choice": "always"}
+
+        monkeypatch.setattr(approval_module, "_await_gateway_decision", decide)
+        approval_module.register_gateway_notify("otp-gw", lambda data: None)
+        try:
+            approval_module.enable_session_yolo("otp-gw")
+            approve_session("otp-gw", self.KEY)
+            for _ in range(2):
+                out = approval_module.request_one_time_approval("q", "d", pattern_key=self.KEY)
+                assert out["approved"] and out["outcome"] == "approved"
+            assert len(asked) == 2
+            assert all(d["allow_permanent"] is False for d in asked)
+            assert self.KEY not in approval_module.load_permanent_allowlist()
+        finally:
+            approval_module.unregister_gateway_notify("otp-gw")
+            approval_module.disable_session_yolo("otp-gw")
+            approval_module.reset_current_session_key(token)
+
+    def test_gateway_deny_and_timeout_block(self, monkeypatch):
+        token = self._session(monkeypatch, "otp-deny")
+        decisions = iter([
+            {"resolved": True, "choice": "deny"},
+            {"resolved": False, "choice": None},
+            {"resolved": False, "choice": None, "notify_failed": True},
+        ])
+        monkeypatch.setattr(approval_module, "_await_gateway_decision",
+                            lambda *a, **k: next(decisions))
+        approval_module.register_gateway_notify("otp-deny", lambda data: None)
+        try:
+            outcomes = [
+                approval_module.request_one_time_approval("q", "d", pattern_key=self.KEY)
+                for _ in range(3)
+            ]
+        finally:
+            approval_module.unregister_gateway_notify("otp-deny")
+            approval_module.reset_current_session_key(token)
+        assert [o["outcome"] for o in outcomes] == ["denied", "timeout", "notify_failed"]
+        assert not any(o["approved"] for o in outcomes)
+        assert all(o["message"].startswith("BLOCKED") for o in outcomes)
+
+    def test_cli_prompt_hides_always_and_asks_each_time(self, monkeypatch):
+        token = self._session(monkeypatch, "otp-cli")
+        monkeypatch.setenv("HERMES_INTERACTIVE", "1")
+        prompts = []
+
+        def prompt(command, description, allow_permanent=True, **_kw):
+            prompts.append(allow_permanent)
+            return "session"
+
+        monkeypatch.setattr(approval_module, "prompt_dangerous_approval", prompt)
+        try:
+            for _ in range(2):
+                assert approval_module.request_one_time_approval("q", "d", pattern_key=self.KEY)["approved"]
+        finally:
+            approval_module.reset_current_session_key(token)
+        assert prompts == [False, False]
+        assert not is_approved("otp-cli", self.KEY)
+
+    def test_no_one_to_ask_refuses_even_with_approvals_off(self, monkeypatch):
+        token = self._session(monkeypatch, "otp-none")
+        monkeypatch.setattr(approval_module, "_get_approval_mode", lambda: "off")
+        monkeypatch.setattr(approval_module, "_stdin_is_a_tty", lambda: False)
+        try:
+            out = approval_module.request_one_time_approval("q", "d", pattern_key=self.KEY)
+            monkeypatch.setenv("HERMES_CRON_SESSION", "1")
+            cron = approval_module.request_one_time_approval("q", "d", pattern_key=self.KEY)
+        finally:
+            approval_module.reset_current_session_key(token)
+        assert (out["approved"], out["outcome"]) == (False, "no_surface")
+        assert (cron["approved"], cron["outcome"]) == (False, "no_surface")

@@ -31,6 +31,8 @@ from hermes_cli.rag_files import (
     collect_files,
     extract_text_from_bytes,
     ingest_files,
+    read_document,
+    read_tar,
 )
 
 #: Where the Google Workspace MCP server keeps its per-account credentials,
@@ -96,9 +98,28 @@ def _add_project_args(parser: argparse.ArgumentParser) -> None:
     )
 
 
+_NO_TICKET = (
+    "refused: `hermes memory rag` from the agent's terminal acts only as the "
+    "person in this chat, and this call has no valid principal ticket (missing, "
+    "forged or expired)."
+)
+
+
+def _agent_requester():
+    from hermes_cli import principal_ticket
+
+    try:
+        return principal_ticket.agent_requester()
+    except principal_ticket.NoTicket:
+        raise SystemExit(_NO_TICKET) from None
+
+
 async def _principal(principals: PrincipalStore, user_id: str):
+    requester = _agent_requester()
+    if requester is not None and requester != user_id:
+        raise SystemExit("refused: --as does not match the requester's principal ticket.")
     principal = await principals.get(user_id)
-    if principal is None:
+    if principal is None or (requester is not None and not principal.active):
         raise SystemExit(
             f"No principal '{user_id}'. Run 'hermes member list' to see who "
             "is enrolled."
@@ -198,7 +219,13 @@ def _report_files(summary: FileIngestSummary) -> None:
 
 def cmd_rag_ingest_files(args: argparse.Namespace) -> None:
     rag, principals = _stores(args)
-    files = collect_files(args.paths, recursive=not args.no_recursive)
+    read = read_document
+    if args.paths == ["-"]:
+        documents = read_tar(sys.stdin.buffer, recursive=not args.no_recursive)
+        files = list(documents)
+        read = documents.__getitem__
+    else:
+        files = collect_files(args.paths, recursive=not args.no_recursive)
     if not files:
         raise SystemExit(
             "No files matched. Name files directly, or a directory holding "
@@ -217,6 +244,7 @@ def cmd_rag_ingest_files(args: argparse.Namespace) -> None:
             source_kind=args.source_kind,
             progress=_progress if args.verbose else None,
             project=project,
+            read=read,
         )
 
     _report_files(asyncio.run(run()))
@@ -266,6 +294,12 @@ def cmd_rag_documents(args: argparse.Namespace) -> None:
         return await rag.documents(principal, source_kind=args.source_kind)
 
     documents = asyncio.run(run())
+    if getattr(args, "json", False):
+        import dataclasses
+        import json
+
+        print(json.dumps([dataclasses.asdict(d) for d in documents], ensure_ascii=False))
+        return
     if not documents:
         print("\n  no documents ingested\n")
         return
@@ -275,8 +309,28 @@ def cmd_rag_documents(args: argparse.Namespace) -> None:
             f"  {document.chunk_count:4} chunks  {document.visibility:22} "
             f"{document.title[:50]}"
         )
-        print(f"                  {document.source_kind}:{document.source_ref}")
+        print(f"                  {document.id}  {document.source_kind}:{document.source_ref}")
     print()
+
+
+def cmd_rag_delete(args: argparse.Namespace) -> None:
+    rag, principals = _stores(args)
+
+    async def run():
+        principal = await _principal(principals, args.acting_as)
+        return await rag.delete_document(principal, args.document_id)
+
+    removed = asyncio.run(run())
+    if removed is not None:
+        print(f"\n  ✓ deleted {args.document_id} ({removed} chunk(s))\n")
+        return
+    print(
+        f"\n  ✗ {args.acting_as} cannot delete document {args.document_id}: it "
+        "does not exist, or it is not theirs, a project of theirs, or (for an "
+        "owner or admin) a shared one; nothing was removed\n",
+        file=sys.stderr,
+    )
+    raise SystemExit(1)
 
 
 def cmd_rag_forget(args: argparse.Namespace) -> None:
@@ -624,6 +678,7 @@ def cmd_memory_rag(args: argparse.Namespace) -> None:
         "search": cmd_rag_search,
         "documents": cmd_rag_documents,
         "forget": cmd_rag_forget,
+        "delete": cmd_rag_delete,
         "share": cmd_rag_share,
         "remember-file": cmd_rag_remember_file,
         "backfill-files": cmd_rag_backfill_files,
@@ -633,7 +688,7 @@ def cmd_memory_rag(args: argparse.Namespace) -> None:
     if handler is None:
         print(
             "Usage: hermes memory rag "
-            "<ingest-drive|ingest-files|search|documents|forget|share"
+            "<ingest-drive|ingest-files|search|documents|forget|delete|share"
             "|remember-file|backfill-files|folders>",
             file=sys.stderr,
         )
@@ -720,7 +775,11 @@ def register_rag_subparser(memory_sub: argparse._SubParsersAction) -> None:
     ingest_local.add_argument(
         "paths",
         nargs="+",
-        help="Files, or directories to walk for .md/.txt/.rst/.csv documents",
+        help=(
+            "Files, or directories to walk for .md/.txt/.rst/.csv documents; "
+            "'-' reads a tar of them from stdin (how the agent's terminal "
+            "hands them over)"
+        ),
     )
     ingest_local.add_argument(
         "--no-recursive",
@@ -748,6 +807,18 @@ def register_rag_subparser(memory_sub: argparse._SubParsersAction) -> None:
         "documents", help="List the documents you can read"
     )
     documents.add_argument("--source-kind", default=None)
+    documents.add_argument("--json", action="store_true", help="Print JSON")
+
+    delete = actions.add_parser(
+        "delete",
+        help="Delete one document (by id) and its chunks",
+        description=(
+            "Deletes a document you own, one filed under a project you "
+            "created, or (owner/admin) a shared one. Another person's "
+            "private document is never deleted."
+        ),
+    )
+    delete.add_argument("document_id", help="UUID from 'hermes memory rag documents'")
 
     forget = actions.add_parser(
         "forget", help="Delete one ingested document and its chunks"

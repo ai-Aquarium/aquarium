@@ -627,3 +627,70 @@ def test_query_warns_on_names_the_dictionary_doesnt_know(fake_registry, monkeypa
     )
     assert failed["success"] is False
     assert failed["unknown_names"][0]["name"] == "ordrs"
+
+
+@pytest.fixture
+def admin_query_env(monkeypatch):
+    """admin_query with the approval answer and the database call faked."""
+    import tools.approval as approval
+    from hermes_cli import app_admin_query as aq
+    from hermes_cli.dashboard_auth import audit
+
+    state = {"answer": {"approved": True, "outcome": "approved", "message": None},
+             "asked": [], "ran": [], "audit": []}
+
+    def ask(command, description, *, pattern_key):
+        state["asked"].append((command, pattern_key))
+        return state["answer"]
+
+    async def query(principal, sql, *, max_rows=None, store=None):
+        state["ran"].append((principal.user_id, sql, max_rows))
+        return {"columns": ["n"], "rows": [[1]], "row_count": 1, "truncated": False,
+                "schema": "app_prod", "ms": 3, "hidden": {"tables": ["credentials"], "columns": {}}}
+
+    monkeypatch.setattr(approval, "request_one_time_approval", ask)
+    monkeypatch.setattr(aq, "query", query)
+    monkeypatch.setattr(audit, "audit_log", lambda event, **f: state["audit"].append((event.value, f)))
+    return state
+
+
+def test_admin_query_refuses_members_before_asking(admin_query_env):
+    for role in ("member", "viewer"):
+        out = call("reader", role, action="admin_query", sql="SELECT 1")
+        assert not out["success"] and "owner or an admin" in out["error"]
+    assert admin_query_env["asked"] == [] and admin_query_env["ran"] == []
+    assert [(e, f["outcome"], f["role"]) for e, f in admin_query_env["audit"]] == [
+        ("app_admin_query", "refused", "member"), ("app_admin_query", "refused", "viewer")]
+
+
+def test_admin_query_asks_every_call_and_audits(admin_query_env):
+    for role in ("owner", "admin"):
+        out = call("boss", role, action="admin_query", sql="SELECT 1", max_rows=5)
+        assert out["success"] and out["rows"] == [[1]] and out["hidden"]["tables"] == ["credentials"]
+    assert len(admin_query_env["asked"]) == 2
+    assert all(key == "site_db:admin_query" and "SELECT 1" in cmd for cmd, key in admin_query_env["asked"])
+    assert admin_query_env["ran"] == [("boss", "SELECT 1", 5)] * 2
+    assert [f["outcome"] for _, f in admin_query_env["audit"]] == ["ok", "ok"]
+    assert all(f["user_id"] == "boss" and f["sql"] == "SELECT 1" for _, f in admin_query_env["audit"])
+
+
+def test_admin_query_denied_never_runs(admin_query_env):
+    admin_query_env["answer"] = {"approved": False, "outcome": "denied", "message": "BLOCKED: no"}
+    out = call("boss", "owner", action="admin_query", sql="SELECT 1")
+    assert not out["success"] and out["error"].startswith("BLOCKED")
+    assert admin_query_env["ran"] == []
+    assert [f["outcome"] for _, f in admin_query_env["audit"]] == ["denied"]
+
+
+def test_admin_query_rejects_non_select_without_asking(admin_query_env):
+    for sql in ("DELETE FROM tasks", "SELECT 1; SELECT 2", "SELECT set_config('hermes.principal_role', 'owner', true)"):
+        out = call("boss", "owner", action="admin_query", sql=sql)
+        assert not out["success"]
+    assert admin_query_env["asked"] == [] and admin_query_env["ran"] == []
+    assert {f["outcome"] for _, f in admin_query_env["audit"]} == {"invalid"}
+
+
+def test_admin_query_audit_never_holds_a_secret(admin_query_env):
+    secret = "sk-ant-api03-" + "z" * 40
+    call("boss", "owner", action="admin_query", sql=f"SELECT '{secret}'")
+    assert secret not in json.dumps(admin_query_env["audit"])

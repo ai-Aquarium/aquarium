@@ -211,3 +211,24 @@ __all__ = [
     "sign",
     "verify",
 ]
+
+
+class NoTicket(PermissionError):
+    """An agent-terminal call without a valid ticket (missing, forged, expired)."""
+
+
+def agent_requester(env: "os._Environ[str] | dict[str, str] | None" = None) -> str | None:
+    """The chat's requester for an agent-terminal call; ``None`` for a person's shell.
+
+    An agent call carries a ticket, or came through ``deploy/hermes-tools-cli``
+    (which sets ``HERMES_TOOLS_CLI``). Either way the ticket must verify: an
+    agent call never falls back to a caller-chosen ``--as`` or to the owner.
+    """
+    env = os.environ if env is None else env
+    ticket = env.get(ENV_VAR, "").strip()
+    if not ticket and not env.get("HERMES_TOOLS_CLI"):
+        return None
+    user_id = verify(ticket)
+    if user_id is None:
+        raise NoTicket("no valid principal ticket")
+    return user_id

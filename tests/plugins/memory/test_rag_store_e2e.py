@@ -523,6 +523,45 @@ async def test_only_the_owner_may_share_or_forget_a_document(
 
 
 @pytest.mark.asyncio
+async def test_delete_takes_only_what_the_person_owns_or_administers(
+    postgres_dsn: str,
+) -> None:
+    """Chat's ``rag delete``: own documents, a project's documents for its
+    creator, shared ones for an owner/admin — never another person's private
+    document, however elevated the reader."""
+    from types import SimpleNamespace
+
+    from hermes_cli.access import project_visibility
+
+    store = await _fresh(postgres_dsn, role_reads=True)
+    await _ingest_corpus(store)
+    project = SimpleNamespace(id="p1", visibility=project_visibility("p1", "moe"), name="Bid")
+    await store.ingest(
+        MEMBER, source_kind="local", source_ref="/bid/notes.md", title="Bid notes",
+        text=PRIVATE_NOTE, project=project,
+    )
+    docs = {d.source_ref: d for d in await store.documents(OWNER)}
+    mia_note, tender = docs["file-mia-note"].id, docs["file-tender-0418"].id
+    bid = next(d.id for d in await store.documents(MEMBER) if d.source_ref == "/bid/notes.md")
+
+    # Readable is not deletable: admin/owner see Mia's private note (role_reads).
+    assert await store.delete_document(ADMIN, mia_note) is None
+    assert await store.delete_document(OWNER, mia_note) is None
+    assert await store.delete_document(MEMBER2, mia_note) is None
+    # A member cannot delete the shared tender; nor can anyone delete a missing id.
+    assert await store.delete_document(MEMBER, tender) is None
+    assert await store.delete_document(ADMIN, "0b5b6f3e-6a49-4d3c-9a7e-5c4f8d2e1a00") is None
+    assert await store.delete_document(ADMIN, "not-a-uuid") is None
+    # The project's creator administers what was filed under it.
+    assert await store.delete_document(ADMIN, bid) is None
+    assert await store.delete_document(MEMBER2, bid) is not None
+    # An admin administers the shared corpus; Mia deletes her own note.
+    assert await store.delete_document(ADMIN, tender) == 3
+    assert await store.delete_document(MEMBER, mia_note) is not None
+    assert await store.documents(OWNER) == []
+
+
+@pytest.mark.asyncio
 async def test_forget_removes_the_document_and_its_chunks(
     postgres_dsn: str,
 ) -> None:

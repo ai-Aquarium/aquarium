@@ -1,7 +1,7 @@
 ---
 name: office-documents
 description: "Parse, read, update and create PDF and Excel files on the box."
-version: 1.0.0
+version: 1.1.0
 author: Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -34,7 +34,8 @@ Everything runs through the terminal with three scripts under
 - "Make a PDF summary / cover letter / table report" → `pdf_tool.py create`
 - "Combine these PDFs" / "just pages 2-4" / "watermark DRAFT" → `merge` / `select` / `stamp`
 - The user imported files via Folder Bridge and wants them processed →
-  `registry_file.py list` + `get`, then the tools above, then `put` the result.
+  `registry_file.py list` + `get`, then the tools above, then
+  `hermes files publish` the result.
 
 Not this skill: scanned PDFs needing OCR or table-heavy extraction
 (`ocr-and-documents`), rewriting words inside an existing PDF (`nano-pdf`),
@@ -115,12 +116,14 @@ Values are typed automatically (`42` → int, `3.5` → float, `true` → bool,
 ```bash
 $PY $S/registry_file.py --as leo_owner list --query invoice
 $PY $S/registry_file.py --as leo_owner get  <asset_id> --out /tmp/work/
-$PY $S/registry_file.py --as leo_owner put  /tmp/work/summary.pdf --conversation "invoices/Q3 summary"
+hermes files publish /tmp/work/summary.pdf --conversation "invoices/Q3 summary"
 ```
 
-`get` verifies the download's sha256 against the registry row; `put`
-uploads, registers the file on `/files` (surface `agent_home`) and
-re-downloads to confirm the stored bytes match.
+`get` verifies the download's sha256 against the registry row. `hermes files
+publish` (`--name`, `--content-type`, `--conversation`) uploads, registers the
+file on the chatting person's `/files` (surface `agent_home`) and re-downloads
+to confirm the stored bytes match. From chat it acts only as that person — no
+`--as`. `registry_file.py put` does the same from an operator's own shell.
 
 ## Quick Reference
 
@@ -136,7 +139,7 @@ re-downloads to confirm the stored bytes match.
 | New workbook | `xlsx_tool.py create OUT.xlsx --csv rows.csv` |
 | Change cells | `xlsx_tool.py set X.xlsx --cell A1=v` |
 | Add rows | `xlsx_tool.py append X.xlsx --csv rows.csv` |
-| Fetch / publish via /files | `registry_file.py --as U get ID` / `put PATH` |
+| Fetch / publish via /files | `registry_file.py --as U get ID` / `hermes files publish PATH` |
 
 ## Procedure
 
@@ -147,8 +150,11 @@ re-downloads to confirm the stored bytes match.
    original stays intact; the scripts print a JSON line with bytes / pages /
    sheet dimensions you can quote back.
 4. Re-read the output (`text` / `dump`) to confirm it says what you intended.
-5. If the user should see it in agent-home, `registry_file.py put` it and
-   report the `asset_id`; the file appears on `/files`. Give the user the
+5. If the user should see it in agent-home, publish it with
+   `hermes files publish OUT [--name NAME] [--conversation LABEL]` from the
+   `terminal`. In chat it always lands on the chatting person's Files page
+   (never pass `--as`; it is refused) and prints JSON with `asset_id`,
+   `verified` and the links. Report the `asset_id`; the file appears on `/files`. Give the user the
    printed link as Markdown: `open_url` (`/view/<asset_id>`) for an HTML
    page such as an interactive chart or report — it opens in agent-home's
    isolated viewer — and `download_url` for any other file. Never start a
@@ -171,7 +177,13 @@ re-downloads to confirm the stored bytes match.
 - `stamp`/`create` use built-in Helvetica: non-Latin text will render as
   boxes — say so instead of shipping a broken PDF.
 - Do not write back into the user's Mac folder: Folder Bridge is read-only;
-  publish results via `registry_file.py put`.
+  publish results via `hermes files publish`.
+- Never upload with terminal SQL, `DATABASE_URL`, the Supabase service key
+  or a Storage key — `hermes files publish` is the path. `refused: ... no
+  valid principal ticket` means this chat has no signed-in person (or the
+  ticket expired): tell the user to ask again from a chat signed in as
+  themselves. `verified: false` (exit 1) means the upload did not land
+  intact — retry once, then report it.
 
 ## Verification
 

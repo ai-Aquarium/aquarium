@@ -48,9 +48,10 @@ KEEP_ENV = {
 }
 #: The requester ticket the gateway mints per chat turn (hermes_cli/principal_ticket.py).
 #: Verified here with the key only hermes can read, and turned into
-#: ``hermes tool --as=<user>`` (``hermes tool`` refuses to run without it) or
-#: ``hermes projects --actor=<user>`` (refused here without it: that CLI would
-#: otherwise act as the owner).
+#: ``hermes tool --as=<user>`` (``hermes tool`` refuses to run without it),
+#: ``hermes projects --actor=<user>``, ``hermes memory rag --as=<user>`` or
+#: ``hermes files --as=<user>`` (refused here without it: those CLIs would
+#: otherwise take a caller's --as or act as the owner). See AS_REQUESTER.
 TICKET_ENV = "HERMES_PRINCIPAL_TICKET"
 TICKET_KEY = "auth/principal-ticket.key"
 #: The chat a ``projects create --from-chat`` runs in (gateway session var),
@@ -83,12 +84,32 @@ _NUM = re.compile(r"[0-9]{1,9}")
 #: A project slug/ref or step key: one URL path segment, never ``..`` or ``/``.
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
 ARGS = "args"  # a leaf's check of its positional arguments
+_SOURCE_KIND = re.compile(r"[a-z][a-z0-9_-]{0,31}")
+_UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+#: A file name to register: one path segment, no control characters.
+_FILENAME = re.compile(r"(?![.-])[^/\\\x00-\x1f\x7f]{1,200}")
+_CONTENT_TYPE = re.compile(r"[a-z0-9][a-z0-9.+-]{0,63}/[a-z0-9][a-z0-9.+-]{0,127}")
+_LABEL = re.compile(r"[^\x00-\x1f\x7f]{1,200}")
 
 
 def _one(what):
     def check_args(pos):
         if len(pos) != 1:
             raise Refused(f"needs exactly one {what}")
+    return check_args
+
+
+def _stdin(what):
+    def check_args(pos):
+        if pos != ["-"]:
+            raise Refused(f"{what} reads stdin ('-'): name the file to the shim, never to the helper")
+    return check_args
+
+
+def _uuid_arg(what):
+    def check_args(pos):
+        if len(pos) != 1 or not _UUID.fullmatch(pos[0]):
+            raise Refused(f"needs one {what} (a UUID)")
     return check_args
 
 
@@ -223,7 +244,27 @@ COMMANDS = {
         "list": {"--source": V, "--enabled-only": F},
         "inspect": {},
     }},
-    "memory": {"subs": {"status": {}}},
+    # The knowledge base, as the chatting person (ticket -> --as; refused without
+    # one, and --as is never the caller's). Files arrive as a tar on stdin, made
+    # by the shim as hermes-tools. delete removes only a document the person owns
+    # or administers (rag.may_delete_document); remember-file only a file asset
+    # the person can see. Off: ingest-drive, search (the rag_search tool),
+    # forget, share, backfill-files, folders.
+    "memory": {"subs": {"status": {}, "rag": {"opts": {"--mode": MODES}, "subs": {
+        "ingest-files": {ARGS: _stdin("rag ingest-files"), "--no-recursive": F,
+                         "--source-kind": _SOURCE_KIND, "--verbose": F,
+                         "--project": _NAME, "--personal": F},
+        "documents": {"--source-kind": _SOURCE_KIND, "--json": F},
+        "delete": {ARGS: _uuid_arg("document id from `rag documents`")},
+        "remember-file": {ARGS: _uuid_arg("file asset id from /files"), "--remembered-by": _NAME,
+                          "--force": F, "--project": _NAME, "--personal": F},
+    }}}},
+    # Publish one file to the chatting person's /files (Storage + file_assets),
+    # as that person (ticket -> --as). The shim reads the file as hermes-tools.
+    "files": {"opts": {"--mode": MODES}, "subs": {
+        "publish": {ARGS: _stdin("files publish"), "--name": _FILENAME,
+                    "--content-type": _CONTENT_TYPE, "--conversation": _LABEL},
+    }},
     # Start a project from chat and propose its playbook, as the chatting person
     # (ticket -> --actor; an --actor given must be that person). The host is the
     # chat's profile. Off: --as-human, --host-profile, delete/archive/restore,
@@ -400,40 +441,59 @@ def _ticket_key(home, uids, bad_gids):
 
 
 #: Commands that act as the chatting person, and the option that names them.
-AS_REQUESTER = {"tool": "--as", "projects": "--actor"}
+AS_REQUESTER = {
+    ("tool",): "--as",
+    ("projects",): "--actor",
+    ("memory", "rag"): "--as",
+    ("files",): "--as",
+}
+#: Refused here without a valid ticket (the CLI would otherwise take ``--as``
+#: or act as the owner); ``hermes tool`` refuses by itself.
+TICKET_ONLY = frozenset({("projects",), ("memory", "rag"), ("files",)})
+
+
+def requester_family(path):
+    """The AS_REQUESTER prefix *path* falls under, or None."""
+    return next((p for p in AS_REQUESTER if tuple(path[:len(p)]) == p), None)
 
 
 def as_requester(path, argv, ticket, key, now_ms=None, worker=False):
     """``(argv, ticket)`` for the real CLI: a verified ticket becomes
-    ``tool --as=<user>`` or ``projects --actor=<user>``.
+    ``tool --as=<user>``, ``projects --actor=<user>``, ``memory rag --as=<user>``
+    or ``files --as=<user>``.
 
     Anything else passes no ticket on. For ``hermes tool`` a ticket that does not
-    verify passes nothing on and the CLI refuses (fails closed); ``hermes projects``
-    would act as the owner without one, so it is refused here — except
-    ``projects outputs`` from a card worker (``worker``: the caller carried a
-    valid ``HERMES_KANBAN_TASK``), which files its card's delivery as the box
-    owner. A worker can never pass ``--actor``: it is not a person.
+    verify passes nothing on and the CLI refuses (fails closed); the other
+    families would take a caller's ``--as`` or act as the owner without one, so
+    they are refused here — except ``projects outputs`` from a card worker
+    (``worker``: the caller carried a valid ``HERMES_KANBAN_TASK``), which files
+    its card's delivery as the box owner. A worker can never pass ``--actor``:
+    it is not a person.
     """
-    if not path or path[0] not in AS_REQUESTER:
+    family = requester_family(path or [])
+    if family is None:
         return argv, ""
     user_id = verify_ticket(ticket, key, now_ms)
     if user_id is None:
-        if path[0] == "projects":
+        if family == ("projects",):
             if worker and path[:2] == ["projects", "outputs"]:
                 _rest, named = _without_option(argv[1:], "--actor")
                 if named:
                     raise Refused("`projects outputs` from a card runs as the "
                                   "box owner — never as --actor")
                 return argv, ""
-            raise Refused("`hermes projects` runs only for the person in this chat "
-                          "(no valid requester ticket)")
+        if family in TICKET_ONLY:
+            raise Refused(f"`hermes {' '.join(family)}` runs only for the person in "
+                          "this chat (no valid requester ticket)")
         return argv, ""
-    rest = argv[1:]
-    if path[0] == "projects":
-        rest, named = _without_option(rest, "--actor")
-        if any(n != user_id for n in named):
-            raise Refused("--actor can only be the person in this chat")
-    return [argv[0], f"{AS_REQUESTER[path[0]]}={user_id}", *rest], ticket
+    n = len(family)
+    if argv[:n] != list(family):
+        raise Refused(f"`hermes {' '.join(family)}` takes no option before its subcommand")
+    option = AS_REQUESTER[family]
+    rest, named = _without_option(argv[n:], option)
+    if any(name != user_id for name in named):
+        raise Refused(f"{option} can only be the person in this chat")
+    return [*argv[:n], f"{option}={user_id}", *rest], ticket
 
 
 def _without_option(argv, name):
@@ -501,7 +561,8 @@ def main(argv):
         env.pop(key, None)
     ticket = os.environ.get(TICKET_ENV, "")
     worker = bool(env.get("HERMES_KANBAN_TASK"))
-    if path[0] in AS_REQUESTER and (ticket or path[0] == "projects"):
+    family = requester_family(path)
+    if family and (ticket or family in TICKET_ONLY):
         try:
             ticket_key = _ticket_key(conf["HERMES_HOME"], {0, me.pw_uid}, bad_gids)
         except (Refused, OSError):

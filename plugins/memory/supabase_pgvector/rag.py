@@ -29,10 +29,12 @@ models are not comparable.
 from __future__ import annotations
 
 import hashlib
+import uuid
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Dict, List, Optional
 
 from hermes_cli.access import (
+    SHARED,
     Principal,
     apply_item_grants_rls,
     apply_scope_rls,
@@ -42,6 +44,7 @@ from hermes_cli.access import (
     initialize_access,
     ITEM_GRANTS_SCHEMA_SQL,
     normalize_visibility,
+    parse_project_visibility,
     revoke_item_grant,
     scope_filter,
 )
@@ -180,6 +183,25 @@ ALTER TABLE {RAG_DOCUMENTS_TABLE} ADD COLUMN IF NOT EXISTS project_deleted_name 
 CREATE INDEX IF NOT EXISTS {RAG_DOCUMENTS_TABLE}_project_idx
     ON {RAG_DOCUMENTS_TABLE} (project_id) WHERE project_id IS NOT NULL;
 """
+
+
+def may_delete_document(principal: Principal, owner_user_id: str, visibility: str) -> bool:
+    """Whether *principal* may delete a document: one they own or administer.
+
+    They own it when they ingested it. They administer it when it is filed
+    under a project they created, or when it is ``shared`` and they are an
+    instance owner/admin. Being able to *read* a document (an elevated role,
+    a grant, a shared tag) is not enough, and nobody deletes another person's
+    private document.
+    """
+    if not principal.active:
+        return False
+    if owner_user_id == principal.user_id:
+        return True
+    project = parse_project_visibility(visibility)
+    if project is not None:
+        return project[1] == principal.user_id
+    return visibility == SHARED and principal.role in ("owner", "admin")
 
 
 @dataclass(frozen=True)
@@ -911,6 +933,52 @@ class RagStore:
                 user_id=grantee_user_id,
                 granted_by=principal.user_id,
             )
+        finally:
+            if own:
+                await conn.close()
+
+    async def delete_document(
+        self,
+        principal: Principal,
+        document_id: str,
+        *,
+        connection: Optional["asyncpg.Connection"] = None,
+    ) -> Optional[int]:
+        """Delete one document by id when :func:`may_delete_document` allows it.
+
+        Returns the chunks removed, or ``None`` when there is no such document
+        or this principal may not delete it (the two are not distinguished, so
+        a refusal does not confirm that somebody else's document exists).
+        """
+        try:
+            uuid.UUID(str(document_id))
+        except ValueError:
+            return None
+        own = connection is None
+        conn = connection or await self._connect()
+        try:
+            if not own:
+                await self._adopt(conn)
+            async with conn.transaction():
+                row = await conn.fetchrow(
+                    f"""
+                    SELECT owner_user_id, visibility FROM {RAG_DOCUMENTS_TABLE}
+                    WHERE id = $1::uuid FOR UPDATE
+                    """,
+                    str(document_id),
+                )
+                if row is None or not may_delete_document(
+                    principal, row["owner_user_id"], row["visibility"]
+                ):
+                    return None
+                deleted = await conn.fetchrow(
+                    f"""
+                    DELETE FROM {RAG_DOCUMENTS_TABLE} WHERE id = $1::uuid
+                    RETURNING chunk_count
+                    """,
+                    str(document_id),
+                )
+                return int(deleted["chunk_count"]) if deleted else 0
         finally:
             if own:
                 await conn.close()
