@@ -7,7 +7,7 @@ sees a token, ``DATABASE_URL`` or the service-role key. It only ever acts for
 the person the tool call is bound to, and only on the ``google-oauth2``
 entries that person owns (the box owner included: never someone else's).
 
-``request`` is any Gmail / Calendar / Drive / Sheets / Docs / People / Tasks
+``request`` is any Gmail / Calendar / Drive / Sheets / Docs / People
 REST call; ``download`` saves a response (a Drive file, an export, a Gmail
 attachment) to a local file and ``upload`` sends a local file to Drive, both
 inside the person's own folder. Deleting anything or changing who a Drive
@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+import hashlib
 import json
 import re
 import mimetypes
@@ -51,7 +52,6 @@ API_HOSTS = frozenset({
     "docs.googleapis.com",
     "slides.googleapis.com",
     "people.googleapis.com",
-    "tasks.googleapis.com",
     "forms.googleapis.com",
 })
 #: Redirect targets a download may follow, without the Authorization header.
@@ -75,7 +75,7 @@ NATIVE_EXPORTS = {
 SCHEMA = {
     "name": "google_workspace",
     "description": (
-        "Call Google APIs (Gmail, Calendar, Drive, Sheets, Docs, People, Tasks) "
+        "Call Google APIs (Gmail, Calendar, Drive, Sheets, Docs, People) "
         "on the signed-in person's own Google accounts connected under Settings -> "
         "Connected accounts. The token is applied for you: never look for Google "
         "tokens in files, the database or the environment. Actions: list_accounts; "
@@ -143,14 +143,26 @@ def _error(message: str) -> str:
     return json.dumps({"success": False, "error": message}, ensure_ascii=False)
 
 
-def _principal():
+async def _principal():
     from hermes_cli.access import Principal, normalize_role
-    from tools.access_policy import current_principal
+    from tools.access_policy import current_principal_binding
 
-    user_id, role = current_principal()
-    if not user_id:
-        raise GoogleToolError("no signed-in person is bound to this request")
-    return Principal(user_id=user_id, display=user_id, role=normalize_role(role))
+    user_id, role, trusted_local = current_principal_binding()
+    if user_id:
+        return Principal(user_id=user_id, display=user_id, role=normalize_role(role))
+    if trusted_local:
+        # The local CLI is run by the box owner; it acts on the owner's accounts.
+        from hermes_cli.credential_store import default_credential_store
+
+        store = default_credential_store()
+        if store.backend != "supabase":
+            return Principal(user_id="owner", display="owner", role="owner")
+        from hermes_cli.access import PrincipalStore
+
+        owner = await PrincipalStore(store._store).get_owner()
+        if owner is not None:
+            return owner
+    raise GoogleToolError("no signed-in person is bound to this request")
 
 
 async def own_accounts(principal: Any) -> list:
@@ -188,16 +200,23 @@ def _pick(entries: list, account: Optional[str]):
 
 # ---------------------------------------------------------------- tokens
 
-_tokens: Dict[Tuple[str, str], Tuple[str, float]] = {}
+_tokens: Dict[Tuple[str, str, str], Tuple[str, float]] = {}
+
+
+def _token_key(entry: Any, refresh: Optional[str] = None) -> Tuple[str, str, str]:
+    # Keyed on the refresh token too, so a reconnected account never reuses the old grant.
+    if refresh is None:
+        refresh = str(entry.payload.get("refresh_token") or "")
+    return (entry.owner_user_id, entry.name, hashlib.sha256(refresh.encode()).hexdigest())
 
 
 def _forget_token(entry: Any) -> None:
-    _tokens.pop((entry.owner_user_id, entry.name), None)
+    _tokens.pop(_token_key(entry), None)
 
 
 async def _access_token(entry: Any) -> str:
     """A live access token for *entry*, refreshed and written back as needed."""
-    key = (entry.owner_user_id, entry.name)
+    key = _token_key(entry)
     cached = _tokens.get(key)
     if cached and cached[1] > time.time():
         return cached[0]
@@ -240,6 +259,8 @@ async def _access_token(entry: Any) -> str:
         pass
     ttl = min(TOKEN_TTL, max(60, int(doc.get("expires_in") or 3600) - 300))
     _tokens[key] = (token, time.time() + ttl)
+    if doc.get("refresh_token"):
+        _tokens[_token_key(entry, str(doc["refresh_token"]))] = _tokens[key]
     return token
 
 
@@ -361,7 +382,7 @@ async def _call(entry: Any, method: str, url: str, **kw: Any):
 
 
 def needs_approval(method: str, url: str, body: Any = None) -> bool:
-    """Deleting, trashing, emptying trash and Drive sharing changes."""
+    """Deleting, trashing, clearing a calendar and Drive sharing changes."""
     path = urllib.parse.urlsplit(url).path.rstrip("/")
     if method == "DELETE":
         return True
@@ -370,6 +391,8 @@ def needs_approval(method: str, url: str, body: Any = None) -> bool:
     if "/drive/" in path and ("/permissions" in path or path.endswith("/trash")):
         return True
     if "/gmail/" in path and (path.endswith("/batchDelete") or path.endswith("/trash")):
+        return True
+    if "/calendar/" in path and path.endswith("/clear"):
         return True
     return False
 
@@ -420,13 +443,27 @@ def _local_path(raw: Any) -> Path:
 
 def _write_target(raw: Any) -> Path:
     from agent.file_safety import is_write_denied
+    from tools.access_policy import current_principal_binding, denied_tools
 
+    user_id, role, trusted_local = current_principal_binding()
+    if "write_file" in denied_tools(user_id, role, trusted_local=trusted_local):
+        raise GoogleToolError("your role may not save files here; ask the owner for access")
     path = _local_path(raw)
     if is_write_denied(str(path)):
         raise GoogleToolError(f"writing to {path} is not allowed")
     if path.is_dir():
         raise GoogleToolError(f"{path} is a folder; give a file name")
     return path
+
+
+def _free_name(path: Path) -> Path:
+    """*path*, or ``name (n).ext`` when a file of that name already exists."""
+    n = 1
+    candidate = path
+    while candidate.exists():
+        candidate = path.with_name(f"{path.stem} ({n}){path.suffix}")
+        n += 1
+    return candidate
 
 
 def _read_source(raw: Any) -> Path:
@@ -442,6 +479,16 @@ def _read_source(raw: Any) -> Path:
     if size > MAX_TRANSFER_BYTES:
         raise GoogleToolError(f"file is larger than {MAX_TRANSFER_BYTES // (1024 * 1024)} MB")
     return path
+
+
+def _content_length(resp: Any) -> Optional[int]:
+    headers = getattr(resp, "headers", None)
+    if headers is None or headers.get("Content-Encoding"):
+        return None
+    try:
+        return int(headers.get("Content-Length"))
+    except (TypeError, ValueError):
+        return None
 
 
 def _save_stream(resp: Any, dest: Path) -> int:
@@ -460,6 +507,11 @@ def _save_stream(resp: Any, dest: Path) -> int:
                         f"download is larger than {MAX_TRANSFER_BYTES // (1024 * 1024)} MB"
                     )
                 fh.write(chunk)
+        expected = _content_length(resp)
+        if expected is not None and total != expected:
+            raise GoogleToolError(
+                f"the download stopped early ({total} of {expected} bytes); try again"
+            )
         os.replace(tmp, dest)
     finally:
         resp.close()
@@ -545,8 +597,9 @@ async def _download(entry: Any, args: Mapping[str, Any]) -> Dict[str, Any]:
         name = str(meta.get("name") or file_id or "download").replace("/", "_")
         if file_id and str(meta.get("mimeType")) in NATIVE_EXPORTS and not Path(name).suffix:
             name += NATIVE_EXPORTS[str(meta["mimeType"])][1]
-        raw_path = name
-    dest = _write_target(raw_path)
+        dest = _free_name(_write_target(name))
+    else:
+        dest = _write_target(raw_path)
     status, _h, resp = await _call(entry, "GET", url, follow=True)
     if status >= 400:
         raw = await asyncio.to_thread(_read_capped, resp, 65536)
@@ -604,7 +657,7 @@ async def google_workspace_tool(args: Mapping[str, Any], **_kw: Any) -> str:
     if action not in ACTIONS:
         return _error(f"action must be one of {', '.join(ACTIONS)}")
     try:
-        entries = await own_accounts(_principal())
+        entries = await own_accounts(await _principal())
         if action == "list_accounts":
             return _result(accounts=[
                 {"account": e.name, "services": list(e.services or []),

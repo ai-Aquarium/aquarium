@@ -31,7 +31,7 @@ The following is the complete skill definition that Hermes loads when this skill
 
 # Google Workspace Skill
 
-Gmail, Calendar, Drive, Sheets, Docs, Contacts and Tasks on the Google accounts
+Gmail, Calendar, Drive, Sheets, Docs and Contacts on the Google accounts
 the person you are chatting with connected under **Settings → Connected
 accounts**. In chat everything goes through the `google_workspace` tool: the
 gateway holds and refreshes the OAuth token, so you never see one. This skill
@@ -119,8 +119,8 @@ Gmail search operators: `references/gmail-search-syntax.md`.
    `maxResults` to keep responses small.
 3. Before sending email, creating or changing events, or editing Docs/Sheets,
    show the person what will happen (recipients, ids, content) and get a yes.
-4. Deleting, trashing and sharing changes also raise an approval prompt in the
-   chat; if they decline, stop.
+4. Deleting, trashing, clearing a calendar and sharing changes also raise an
+   approval prompt in the chat; if they decline, stop.
 5. For files, `download` into their folder and read it with `read_file` /
    `vision_analyze`; `upload` from their folder.
 
@@ -140,6 +140,7 @@ What the tool says when it refuses, and what to do:
 | `… was not approved` | The person declined; do not retry without asking. |
 | `url must be a Google API address` / `that Google endpoint is not available` | Only Google API hosts are allowed; fix the URL. |
 | path outside the person's folder | Use a path inside their folder. |
+| `your role may not save files here` | Their role cannot save files; read with `request` instead, or ask the owner. |
 | response `truncated` | Narrow it with `fields` / `maxResults`, or `download` it. |
 
 - Calendar times need a timezone (`2026-03-01T10:00:00+08:00` or `Z`).

@@ -7,6 +7,7 @@ HTTP endpoints are faked.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import io
 import json
 import urllib.error
@@ -120,8 +121,9 @@ def test_lists_only_the_callers_own_accounts_even_for_the_owner(store, google):
     assert "r-" not in json.dumps(mine) + json.dumps(owner)
 
 
-def test_unbound_call_is_refused(store, google):
-    out = json.loads(asyncio.run(tool.google_workspace_tool({"action": "list_accounts"})))
+def test_unbound_gateway_call_is_refused(store, google):
+    with acting_as(None, None):
+        out = json.loads(asyncio.run(tool.google_workspace_tool({"action": "list_accounts"})))
     assert out["success"] is False and "signed-in" in out["error"]
 
 
@@ -158,7 +160,7 @@ def test_stale_token_is_refreshed_once(store, google):
         return (401, b'{"error": {"message": "expired"}}', {}) if len(seen) == 1 else (200, b'{"emailAddress": "ada@example.com"}', {})
 
     google["routes"][("GET", "/gmail/v1/users/me/profile")] = profile
-    tool._tokens[("u1", "ada@example.com")] = ("stale", 1e12)
+    tool._tokens[("u1", "ada@example.com", hashlib.sha256(b"r-ada").hexdigest())] = ("stale", 1e12)
     out = _run({"action": "request", "account": "ada@example.com", "url": "gmail/v1/users/me/profile"})
     assert out["success"] and seen == ["Bearer stale", "Bearer at-r-ada-1"]
 
@@ -191,6 +193,7 @@ def test_drive_copy_and_create_go_through(store, google):
     ("POST", "drive/v3/files/F1/permissions", {"role": "reader", "type": "anyone"}),
     ("DELETE", "calendar/v3/calendars/primary/events/E1", None),
     ("POST", "gmail/v1/users/me/messages/M1/trash", None),
+    ("POST", "calendar/v3/calendars/primary/clear", None),
 ])
 def test_deleting_and_sharing_need_the_persons_approval(store, google, monkeypatch, method, url, body):
     asked = []
@@ -305,3 +308,51 @@ def test_registered_in_the_default_chat_toolsets_and_gated_on_a_google_client(mo
     assert tool.check_google_requirements() is False
     monkeypatch.setattr(go, "resolve_google_client", lambda: {"client_id": "c", "client_secret": "s"})
     assert tool.check_google_requirements() is True
+
+
+def test_local_cli_acts_on_the_owners_accounts(store, google):
+    with acting_as(None, None, trusted_local=True):
+        out = json.loads(asyncio.run(tool.google_workspace_tool({"action": "list_accounts"})))
+    assert [a["account"] for a in out["accounts"]] == ["leo@example.com"]
+
+
+def test_viewer_cannot_save_downloads(store, google):
+    google["routes"][("GET", "/drive/v3/files/F1")] = (200, b"data", {})
+    out = _run({"action": "download", "account": "ada@example.com", "path": "x.bin",
+                "url": "drive/v3/files/F1"}, role="viewer")
+    assert out["success"] is False and "role" in out["error"]
+    assert google["calls"] == []
+
+
+def test_reconnected_account_does_not_reuse_the_old_grant(store, google):
+    google["routes"][("GET", "/gmail/v1/users/me/profile")] = (200, b"{}", {})
+    args = {"action": "request", "account": "ada@example.com", "url": "gmail/v1/users/me/profile"}
+    assert _run(args)["success"]
+    u1 = Principal(user_id="u1", display="u1", role="member")
+    asyncio.run(store.put(u1, provider="google", name="ada@example.com", kind="google-oauth2",
+                          payload=_payload("r-new"), services=["drive"]))
+    assert _run(args)["success"]
+    assert google["refreshes"] == ["r-ada", "r-new"]
+    assert google["calls"][-1]["auth"] == "Bearer at-r-new-2"
+
+
+def test_download_without_path_keeps_an_existing_file(store, google):
+    folder = _folder("u1")
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "scan.pdf").write_bytes(b"mine")
+    google["routes"][("GET", "/drive/v3/files/F1")] = lambda req: (
+        (200, b"remote", {}) if "alt=media" in req.full_url
+        else (200, b'{"id": "F1", "name": "scan.pdf", "mimeType": "application/pdf"}', {})
+    )
+    out = _run({"action": "download", "account": "ada@example.com", "file_id": "F1"})
+    assert out["success"] and Path(out["path"]).name == "scan (1).pdf"
+    assert (folder / "scan.pdf").read_bytes() == b"mine"
+    assert Path(out["path"]).read_bytes() == b"remote"
+
+
+def test_short_download_is_not_saved(store, google):
+    google["routes"][("GET", "/drive/v3/files/F1")] = (200, b"half", {"Content-Length": "10"})
+    out = _run({"action": "download", "account": "ada@example.com", "path": "cut.bin",
+                "url": "drive/v3/files/F1"})
+    assert out["success"] is False and "stopped early" in out["error"]
+    assert not (_folder("u1") / "cut.bin").exists()
