@@ -3915,9 +3915,10 @@ def follow_up(last: Optional[Mapping[str, Any]], now: datetime, *, ok_since: boo
     """Whether the latest scheduled run needs one re-run, and of which entities.
 
     Called under the site's refresh lock, so a run still ``running`` was
-    orphaned by a stopped process (a service restart): it is caught up at
-    once, in full. A ``partial`` run re-runs only its failed entities and an
-    ``error`` run everything, :data:`RETRY_AFTER` after it finished. A re-run
+    orphaned by a killed process; it and a run interrupted by a shutdown are
+    caught up at once, in full. Otherwise a ``partial`` run re-runs only its
+    failed entities and an ``error`` run everything, :data:`RETRY_AFTER`
+    after it finished. A re-run
     is never re-run itself, nor is a run that a later refresh already
     finished cleanly after (``ok_since``).
     """
@@ -3929,7 +3930,8 @@ def follow_up(last: Optional[Mapping[str, Any]], now: datetime, *, ok_since: boo
     if detail.get("retry_of"):
         return None
     status = last.get("status")
-    if status == "running":
+    interrupted = status == "error" and last.get("error") in (ORPHANED_RUN_ERROR, CANCELLED_RUN_ERROR)
+    if status == "running" or interrupted:
         return {"entities": None, "retry_of": str(last["id"])}
     if status not in ("partial", "error") or last.get("finished_at") is None:
         return None
@@ -3946,7 +3948,7 @@ def _follow_up_check(site: Site) -> Callable[[Any], Any]:
     async def _due(conn: Any) -> Optional[Dict[str, Any]]:
         runs = f"{_ident(site.schema_name)}._runs"
         last = await conn.fetchrow(
-            f"SELECT id, status, started_at, finished_at, detail FROM {runs} "
+            f"SELECT id, status, started_at, finished_at, error, detail FROM {runs} "
             "WHERE trigger = 'schedule' ORDER BY started_at DESC LIMIT 1"
         )
         if last is None:

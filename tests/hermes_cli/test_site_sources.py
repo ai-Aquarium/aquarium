@@ -817,6 +817,9 @@ def test_follow_up_waits_after_a_failed_run_but_catches_up_an_orphan_at_once():
     assert ss.follow_up(last, now) == {"entities": None, "retry_of": "r1"}
     last, now = _scheduled("running")
     assert ss.follow_up(last, now) == {"entities": None, "retry_of": "r1"}
+    for error in (ss.ORPHANED_RUN_ERROR, ss.CANCELLED_RUN_ERROR):
+        last, now = _scheduled("error", ago=timedelta(seconds=5))
+        assert ss.follow_up(dict(last, error=error), now) == {"entities": None, "retry_of": "r1"}
 
 
 def test_follow_up_runs_once_and_not_after_a_clean_run():
