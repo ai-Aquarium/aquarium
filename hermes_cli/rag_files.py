@@ -13,8 +13,9 @@ unchanged file costs nothing (the content hash short-circuits before embedding).
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from pathlib import Path
-from typing import Callable, Iterable, List, Optional, Sequence
+import tarfile
+from pathlib import Path, PurePath, PurePosixPath
+from typing import Any, BinaryIO, Callable, Iterable, List, Optional, Sequence
 
 #: Suffixes read as UTF-8 text. Deliberately an allowlist: a directory walk
 #: would otherwise try to "read" images and binaries and fill the corpus with
@@ -45,7 +46,7 @@ class FileIngestSummary:
     failures: List[str] = field(default_factory=list)
 
 
-def _title_for(path: Path, text: str) -> str:
+def _title_for(path: PurePath, text: str) -> str:
     """Prefer the document's own first Markdown H1 over its filename."""
     for line in text.splitlines()[:20]:
         stripped = line.strip()
@@ -91,17 +92,36 @@ def collect_files(
     return found
 
 
+def _suffix_refusal(path: PurePath) -> str:
+    suffix = path.suffix.lower()
+    if suffix in CONVERTIBLE_SUFFIXES:
+        return f"{suffix} is not text — convert it first (e.g. to .md/.txt)"
+    if suffix not in TEXT_SUFFIXES:
+        return f"unsupported suffix {suffix or '(none)'}"
+    return ""
+
+
+def _decode(data: bytes) -> tuple[str, str]:
+    if len(data) > MAX_BYTES:
+        return "", f"{len(data)} bytes exceeds the {MAX_BYTES}-byte limit"
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return "", "not valid UTF-8 text"
+    if not text.strip():
+        return "", "empty"
+    return text, ""
+
+
 def read_document(path: Path) -> tuple[str, str]:
     """Return ``(text, skip_reason)`` for one file; text is empty when skipped."""
     if not path.exists():
         return "", "no such file"
     if not path.is_file():
         return "", "not a file"
-    suffix = path.suffix.lower()
-    if suffix in CONVERTIBLE_SUFFIXES:
-        return "", f"{suffix} is not text — convert it first (e.g. to .md/.txt)"
-    if suffix not in TEXT_SUFFIXES:
-        return "", f"unsupported suffix {suffix or '(none)'}"
+    refusal = _suffix_refusal(path)
+    if refusal:
+        return "", refusal
     try:
         size = path.stat().st_size
     except OSError as exc:
@@ -109,14 +129,70 @@ def read_document(path: Path) -> tuple[str, str]:
     if size > MAX_BYTES:
         return "", f"{size} bytes exceeds the {MAX_BYTES}-byte limit"
     try:
-        text = path.read_text(encoding="utf-8")
-    except UnicodeDecodeError:
-        return "", "not valid UTF-8 text"
+        data = path.read_bytes()
     except OSError as exc:
         return "", f"unreadable: {exc}"
-    if not text.strip():
-        return "", "empty"
-    return text, ""
+    return _decode(data)
+
+
+#: A tar on stdin holds at most this much: the agent's terminal hands the files
+#: over this way (deploy/hermes-tools-shim), and one call is one ingest run.
+MAX_TAR_FILES = 500
+MAX_TAR_BYTES = 64 * 1024 * 1024
+
+
+def read_tar(stream: BinaryIO, *, recursive: bool = True) -> dict[PurePosixPath, tuple[str, str]]:
+    """``{path: (text, skip_reason)}`` for the files in a tar stream.
+
+    The paths named on the command line arrive as a tar made by whoever could
+    read them (``hermes memory rag ingest-files -``). Nothing is extracted: the
+    member bytes are read into memory, and the member name is only the
+    document's identity. The walk rules match :func:`collect_files`: a file
+    named directly is always reported, a file found under a named directory
+    only when its suffix is text, and only its direct children with
+    ``recursive=False``.
+    """
+    files: dict[PurePosixPath, bytes | None] = {}
+    dirs: set[PurePosixPath] = set()
+    total = 0
+    with tarfile.open(fileobj=stream, mode="r|") as archive:
+        for member in archive:
+            name = PurePosixPath("/" + member.name.lstrip("/"))
+            if ".." in name.parts:
+                raise ValueError(f"refusing tar member {member.name!r}")
+            if member.isdir():
+                dirs.add(name)
+                continue
+            if not member.isfile():
+                continue
+            if len(files) >= MAX_TAR_FILES:
+                raise ValueError(f"more than {MAX_TAR_FILES} files in one run")
+            if member.size > MAX_BYTES:
+                files[name] = None
+                continue
+            total += member.size
+            if total > MAX_TAR_BYTES:
+                raise ValueError(f"more than {MAX_TAR_BYTES} bytes in one run")
+            handle = archive.extractfile(member)
+            files[name] = handle.read() if handle is not None else b""
+    tops = {d for d in dirs if not any(p in dirs for p in d.parents)}
+    out: dict[PurePosixPath, tuple[str, str]] = {}
+    for name in sorted(files):
+        top = next((p for p in name.parents if p in tops), None)
+        if top is not None and (
+            name.suffix.lower() not in TEXT_SUFFIXES
+            or (not recursive and name.parent != top)
+        ):
+            continue
+        data = files[name]
+        refusal = _suffix_refusal(name)
+        if refusal:
+            out[name] = ("", refusal)
+        elif data is None:
+            out[name] = ("", f"exceeds the {MAX_BYTES}-byte limit")
+        else:
+            out[name] = _decode(data)
+    return out
 
 
 def extract_text_from_bytes(
@@ -138,15 +214,7 @@ def extract_text_from_bytes(
     if not data:
         return "", "empty"
     if suffix in TEXT_SUFFIXES:
-        if len(data) > MAX_BYTES:
-            return "", f"{len(data)} bytes exceeds the {MAX_BYTES}-byte limit"
-        try:
-            text = data.decode("utf-8")
-        except UnicodeDecodeError:
-            return "", "not valid UTF-8 text"
-        if not text.strip():
-            return "", "empty"
-        return text, ""
+        return _decode(data)
     if suffix == ".pdf":
         return _extract_pdf(data)
     if suffix == ".docx":
@@ -207,11 +275,12 @@ def _extract_docx(data: bytes) -> tuple[str, str]:
 async def ingest_files(
     rag,
     principal,
-    paths: Sequence[Path],
+    paths: Sequence[PurePath],
     *,
     source_kind: str = "local",
-    progress: Optional[Callable[[Path, str], None]] = None,
+    progress: Optional[Callable[[PurePath, str], None]] = None,
     project=None,
+    read: Callable[[Any], tuple[str, str]] = read_document,
 ) -> FileIngestSummary:
     """Ingest each file, recording rather than raising per-file problems.
 
@@ -226,7 +295,7 @@ async def ingest_files(
     summary = FileIngestSummary()
     for path in paths:
         summary.seen += 1
-        text, skip_reason = read_document(path)
+        text, skip_reason = read(path)
         if skip_reason:
             summary.skipped += 1
             if progress is not None:

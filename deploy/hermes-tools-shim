@@ -9,8 +9,10 @@
 #
 # Files the agent names are read here, as hermes-tools, so the helper never opens
 # a path chosen by the agent: `hermes tool config NAME --file F` is passed on as
-# --json, and `hermes projects create --description F` / `hermes projects playbook
-# SLUG save F` become stdin ('-'). Install only a root-owned copy:
+# --json, `hermes projects create --description F` / `hermes projects playbook
+# SLUG save F` / `hermes files publish F` become stdin ('-'), and the paths of
+# `hermes memory rag ingest-files P...` become a tar on stdin. Install only a
+# root-owned copy:
 #
 #   install -D -m 0755 -o root -g root deploy/hermes-tools-shim /usr/local/lib/hermes-tools/bin/hermes
 set -euo pipefail
@@ -52,6 +54,45 @@ if [[ ${#args[@]} -ge 1 && ${args[0]} == projects ]]; then
       stdin_file=${args[i+3]}; args[i+3]=-
     fi
   done
+fi
+# `hermes files publish PATH` sends the file on stdin, named after PATH unless
+# --name says otherwise.
+if [[ ${#args[@]} -ge 2 && ${args[0]} == files ]]; then
+  named=0; seen=0
+  for ((i = 1; i < ${#args[@]}; i++)); do
+    a=${args[i]}
+    if [[ $a == --name || $a == --name=* ]]; then named=1; fi
+    if [[ $a == --mode || $a == --name || $a == --content-type || $a == --conversation ]]; then
+      i=$((i + 1)); continue
+    fi
+    if (( ! seen )) && [[ $a == publish ]]; then seen=1; continue; fi
+    if (( seen )) && [[ -z $stdin_file && $a != -* ]]; then stdin_file=$a; args[i]=-; fi
+  done
+  if [[ -n $stdin_file ]] && (( ! named )); then args+=("--name=$(basename -- "$stdin_file")"); fi
+fi
+# `hermes memory rag ingest-files PATH...` sends a tar of the paths on stdin
+# ('-'); the absolute path stays each document's identity.
+if [[ ${#args[@]} -ge 3 && ${args[0]} == memory && ${args[1]} == rag ]]; then
+  out=(); paths=(); seen=0
+  for ((i = 0; i < ${#args[@]}; i++)); do
+    a=${args[i]}
+    if [[ $a == --mode || $a == --source-kind || $a == --project ]] && ((i + 1 < ${#args[@]})); then
+      out+=("$a" "${args[i+1]}"); i=$((i + 1)); continue
+    fi
+    if (( seen )) && [[ $a != -* ]]; then paths+=("$a"); continue; fi
+    [[ $a == ingest-files ]] && seen=1
+    out+=("$a")
+  done
+  if (( ${#paths[@]} )); then
+    abs=()
+    for a in "${paths[@]}"; do
+      r=$(realpath -e -- "$a") || { echo "hermes: no such file: $a" >&2; exit 2; }
+      abs+=("$r")
+    done
+    tar --create --file=- --absolute-names --dereference -- "${abs[@]}" \
+      | sudo -n -u hermes /usr/local/sbin/hermes-tools-cli "${out[@]}" -
+    exit
+  fi
 fi
 if [[ -n $stdin_file ]]; then
   exec sudo -n -u hermes /usr/local/sbin/hermes-tools-cli "${args[@]}" < "$stdin_file"

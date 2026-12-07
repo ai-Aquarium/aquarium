@@ -163,6 +163,40 @@ def test_cli_refuses_projects_without_a_valid_ticket_never_running_as_the_owner(
         cli.as_requester(cli.check(argv), argv, pt.sign("mia", KEY, _future()), b"")
 
 
+@pytest.mark.parametrize("argv,injected", [
+    (["memory", "rag", "ingest-files", "-", "--verbose"],
+     ["memory", "rag", "--as=mia", "ingest-files", "-", "--verbose"]),
+    (["memory", "rag", "--mode", "dev", "delete", "0b5b6f3e-6a49-4d3c-9a7e-5c4f8d2e1a00"],
+     ["memory", "rag", "--as=mia", "--mode", "dev", "delete",
+      "0b5b6f3e-6a49-4d3c-9a7e-5c4f8d2e1a00"]),
+    (["files", "publish", "-", "--name", "a.pdf"],
+     ["files", "--as=mia", "publish", "-", "--name", "a.pdf"]),
+])
+def test_cli_runs_kb_and_file_publishing_as_the_ticket_person(argv, injected):
+    ticket = pt.sign("mia", KEY, _future())
+    assert cli.as_requester(cli.check(argv), argv, ticket, KEY) == (injected, ticket)
+
+
+@pytest.mark.parametrize("ticket", ["", "garbage", pt.sign("root", b"guessed", _future()),
+                                    pt.sign("mia", KEY, _future(-60))])
+@pytest.mark.parametrize("argv", [
+    ["memory", "rag", "documents"],
+    ["memory", "rag", "ingest-files", "-"],
+    ["memory", "rag", "delete", "0b5b6f3e-6a49-4d3c-9a7e-5c4f8d2e1a00"],
+    ["files", "publish", "-", "--name", "a.pdf"],
+])
+def test_cli_refuses_kb_and_file_publishing_without_a_valid_ticket(argv, ticket):
+    with pytest.raises(cli.Refused):
+        cli.as_requester(cli.check(argv), argv, ticket, KEY)
+    with pytest.raises(cli.Refused):
+        cli.as_requester(cli.check(argv), argv, pt.sign("mia", KEY, _future()), b"")
+
+
+def test_cli_memory_status_still_needs_no_ticket():
+    argv = ["memory", "status"]
+    assert cli.as_requester(cli.check(argv), argv, "", KEY) == (argv, "")
+
+
 def test_cli_keeps_the_chat_only_for_projects_create():
     env = {"HERMES_SESSION_ID": "20261123_141100_ab12", "HERMES_SESSION_PROFILE": "sales",
            "HERMES_SESSION_USER_ID": "mia"}

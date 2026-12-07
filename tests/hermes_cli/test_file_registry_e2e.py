@@ -522,3 +522,41 @@ async def test_owners_filter_keeps_an_admin_on_the_downward_ladder(
     assert [r.id for r in rows] == [a.id]
     # A peer admin's and the owner's private files stay out of reach.
     assert await registry.list(mia, owners=["kit", "leo"]) == ([], 0)
+
+
+@pytest.mark.asyncio
+async def test_files_publish_lands_on_the_requesters_files_only(postgres_dsn: str) -> None:
+    """``hermes files publish`` from chat: the bytes in Storage, a row the
+    requester sees on /files, nobody else's view changed, the upload verified."""
+    from hermes_cli.files_cmd import publish
+
+    registry = await _registry(postgres_dsn)
+    objects: dict[str, bytes] = {}
+
+    class _Storage:
+        bucket = "agent-home-media"
+
+        async def upload(self, path, data, *, content_type="application/octet-stream"):
+            objects[path] = data
+            return path
+
+        async def download(self, path):
+            return objects[path]
+
+    ada = _principal("ada")
+    result = await publish(
+        ada, b"<h1>Q3</h1>", filename="q3.html", conversation="Q3 summary",
+        registry=registry, storage=_Storage(),
+    )
+
+    assert result["verified"] is True
+    assert result["open_url"] == f"/view/{result['asset_id']}"
+    assert objects[result["storage_path"]] == b"<h1>Q3</h1>"
+    mine, _ = await registry.list(ada)
+    assert [(a.id, a.surface, a.conversation) for a in mine] == [
+        (result["asset_id"], "agent_home", "Q3 summary")]
+    assert (await registry.list(_principal("bob")))[0] == []
+    with pytest.raises(ValueError):
+        await publish(ada, b"", filename="empty.txt", registry=registry, storage=_Storage())
+    with pytest.raises(ValueError):
+        await publish(ada, b"x", filename="../.env", registry=registry, storage=_Storage())

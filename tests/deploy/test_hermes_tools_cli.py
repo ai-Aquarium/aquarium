@@ -52,6 +52,19 @@ cli = _load()
     (["vpn", "status", "--json"], ["vpn", "status"]),
     (["skills", "install", "official/productivity/telephony", "--yes"], ["skills", "install"]),
     (["memory", "status"], ["memory", "status"]),
+    (["memory", "rag", "ingest-files", "-", "--source-kind", "notes", "--verbose"],
+     ["memory", "rag", "ingest-files"]),
+    (["memory", "rag", "--mode", "dev", "ingest-files", "-", "--project=p12"],
+     ["memory", "rag", "ingest-files"]),
+    (["memory", "rag", "documents", "--json"], ["memory", "rag", "documents"]),
+    (["memory", "rag", "delete", "0b5b6f3e-6a49-4d3c-9a7e-5c4f8d2e1a00"],
+     ["memory", "rag", "delete"]),
+    (["memory", "rag", "remember-file", "0b5b6f3e-6a49-4d3c-9a7e-5c4f8d2e1a00",
+      "--remembered-by", "email-triage", "--force"], ["memory", "rag", "remember-file"]),
+    (["files", "publish", "-", "--name", "Q3 報告.pdf", "--conversation", "Q3 summary"],
+     ["files", "publish"]),
+    (["files", "publish", "-", "--name=chart.html", "--content-type=text/html"],
+     ["files", "publish"]),
     (["tool", "new", "--help"], ["tool", "new"]),
     (["projects", "create", "Weekly report", "--description", "-", "--output", "Report",
       "--from-chat", "2", "--chat-summary", "Leo asked for it.", "--json"], ["projects", "create"]),
@@ -152,6 +165,37 @@ def test_allowed(argv, path):
     ["projects", "outputs", "p", "deliver", "o_1", "--file", "/x"],
     ["projects", "outputs", "p", "list", "extra"],
     ["projects", "outputs", "p", "add"],
+    # Knowledge base and file publishing: never a caller's --as, never a path
+    # the helper would open as hermes, only the agreed verbs.
+    ["memory", "rag", "--as", "root", "documents"],
+    ["memory", "rag", "documents", "--as=root"],
+    ["memory", "rag", "ingest-files", "-", "--as", "root"],
+    ["memory", "rag", "ingest-files", "/opt/data/.env"],
+    ["memory", "rag", "ingest-files", "-", "/etc/shadow"],
+    ["memory", "rag", "ingest-files"],
+    ["memory", "rag", "ingest-files", "-", "--source-kind", "../x"],
+    ["memory", "rag", "ingest-files", "-", "--project", "../p"],
+    ["memory", "rag", "delete", "not-a-uuid"],
+    ["memory", "rag", "delete"],
+    ["memory", "rag", "delete", "0b5b6f3e-6a49-4d3c-9a7e-5c4f8d2e1a00", "--as", "root"],
+    ["memory", "rag", "forget", "file-x"],
+    ["memory", "rag", "share", "doc", "moe"],
+    ["memory", "rag", "search", "tender"],
+    ["memory", "rag", "ingest-drive", "--folder", "x"],
+    ["memory", "rag", "remember-file", "a1"],
+    ["memory", "rag", "remember-file", "0b5b6f3e-6a49-4d3c-9a7e-5c4f8d2e1a00", "--as", "root"],
+    ["memory", "rag", "backfill-files"],
+    ["memory", "rag", "--mode", "staging", "documents"],
+    ["memory", "forget"],
+    ["files", "--as", "root", "publish", "-", "--name", "x.pdf"],
+    ["files", "publish", "/opt/data/.env", "--name", "x"],
+    ["files", "publish", "-", "--name", "../.env"],
+    ["files", "publish", "-", "--name", ".env"],
+    ["files", "publish", "-", "--name", "a/b.pdf"],
+    ["files", "publish", "-", "--content-type", "text/html; charset=x"],
+    ["files", "publish", "-", "--surface", "whatsapp"],
+    ["files", "get", "a1"],
+    ["files", "list"],
 ])
 def test_refused(argv):
     with pytest.raises(cli.Refused):
@@ -218,6 +262,54 @@ def test_shim_reads_the_projects_files_as_the_agent_and_passes_stdin(tmp_path):
         assert str(brief) not in "\n".join(out) and "STDIN:the brief" in out
     out = _shim(tmp_path, "projects", "create", "Goal", "--description", "-", "--output", "O")
     assert "STDIN:" in out and "-" in out
+
+
+def test_shim_hands_rag_ingest_paths_over_as_a_tar_it_made_itself(tmp_path):
+    import io
+    import tarfile
+
+    docs = tmp_path / "docs"
+    (docs / "sub").mkdir(parents=True)
+    (docs / "a.md").write_text("alpha")
+    (docs / "sub" / "b.txt").write_text("beta")
+    note = tmp_path / "note.md"
+    note.write_text("gamma")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake = bin_dir / "sudo"
+    fake.write_text(f'#!/bin/bash\nprintf "%s\\n" "$@" > {tmp_path}/argv; cat > {tmp_path}/stdin\n')
+    fake.chmod(0o755)
+    subprocess.run(
+        ["bash", str(REPO / "deploy/hermes-tools-shim"), "memory", "rag", "ingest-files",
+         str(docs), "--source-kind", "notes", str(note), "--no-recursive"],
+        env={"PATH": f"{bin_dir}:/usr/bin:/bin"}, stdin=subprocess.DEVNULL, check=True,
+    )
+    argv = (tmp_path / "argv").read_text().splitlines()
+    assert argv == ["-n", "-u", "hermes", "/usr/local/sbin/hermes-tools-cli", "memory", "rag",
+                    "ingest-files", "--source-kind", "notes", "--no-recursive", "-"]
+    assert cli.check(argv[4:]) == ["memory", "rag", "ingest-files"]
+    with tarfile.open(fileobj=io.BytesIO((tmp_path / "stdin").read_bytes())) as tar:
+        names = {"/" + m.name.lstrip("/") for m in tar.getmembers() if m.isfile()}
+    assert names == {str(docs / "a.md"), str(docs / "sub" / "b.txt"), str(note)}
+    # A path that does not exist (or the agent cannot see) stops at the shim.
+    proc = subprocess.run(
+        ["bash", str(REPO / "deploy/hermes-tools-shim"), "memory", "rag", "ingest-files",
+         str(tmp_path / "missing.md")],
+        env={"PATH": f"{bin_dir}:/usr/bin:/bin"}, capture_output=True, text=True,
+    )
+    assert proc.returncode == 2 and "no such file" in proc.stderr
+
+
+def test_shim_reads_the_file_to_publish_as_the_agent_and_names_it(tmp_path):
+    report = tmp_path / "Q3 report.pdf"
+    report.write_text("%PDF-1.7 body")
+    out = _shim(tmp_path, "files", "publish", str(report), "--conversation", "Q3")
+    assert out[:-1] == ["-n", "-u", "hermes", "/usr/local/sbin/hermes-tools-cli", "files",
+                        "publish", "-", "--conversation", "Q3", "--name=Q3 report.pdf"]
+    assert out[-1] == "STDIN:%PDF-1.7 body"
+    assert cli.check(out[4:-1]) == ["files", "publish"]
+    out = _shim(tmp_path, "files", "publish", "--name", "final.pdf", str(report))
+    assert out[4:-1] == ["files", "publish", "--name", "final.pdf", "-"]
 
 
 def test_rule_lets_hermes_tools_reach_the_cli_as_hermes_only():
