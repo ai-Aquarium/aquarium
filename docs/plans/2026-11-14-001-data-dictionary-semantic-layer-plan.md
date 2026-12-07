@@ -40,6 +40,14 @@ Log:
   can read any table or run a SECURITY DEFINER/dblink function, the question is
   refused. Each area copies at most 50,000 rows. Projects and runs are not
   areas yet: they live in the box's SQLite `projects.db`, not Supabase.
+- 2026-12-07 — Knowledge base areas `knowledge_documents` (`rag_documents`) and
+  `knowledge_chunks` (`rag_chunks`), read with the knowledge base's own rule
+  (C2 + document grants + project rows; role elevation stays off, as for every
+  area). Chunk `text` is copied as its first 300 characters only (a whole chunk
+  is ~2-3 KB, so a full copy could reach 100+ MB). `inbox` gains `metadata`,
+  sender/account ids and attention columns; `files` gains `storage_bucket`,
+  `storage_path`, `sha256` and `inbound_item_id`. With these, chat answers
+  inbox, files and ingestion questions without `DATABASE_URL`.
 - 2026-11-14 — Phase 1 done: `describe` takes `q` keywords (name, reason,
   column names). Site tables have no `COMMENT ON` text; the design's reasons
   serve instead. App-data tests also pass on Supabase's Postgres image.

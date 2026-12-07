@@ -1,7 +1,7 @@
 ---
 name: incomings
 description: Read WhatsApp, email, calendar, Telegram arrivals.
-version: 1.0.0
+version: 1.1.0
 author: core
 license: MIT
 platforms: [linux, macos, windows]
@@ -24,8 +24,16 @@ from the terminal. Read-only: it never replies, sends, or marks anything.
   an event — when `session_search` (conversation history) is the wrong
   store: inbound messages are not sessions.
 
+For counts, joins or audits over arrivals ("how many emails from Ada this
+month", "which arrivals had attachments", "which attachments are not in the
+knowledge base") use the `site_db` tool instead: `app_query` with
+`areas=["inbox", "files"]` (see the data-questions skill). Never read the
+inbox with `DATABASE_URL`, `psql` or the Supabase key from the `terminal`.
+
 ## Prerequisites
 
+- A signed-in person bound to the chat: every verb shows only arrivals that
+  person may see (their own, shared, or granted to them; the owner sees all).
 - A Hermes install with an enrolled owner principal.
 - The Supabase-backed datastore configured (true on any running box; the
   verbs report a clean error otherwise).
@@ -66,10 +74,12 @@ hermes incomings show <item-id>
 ## Pitfalls
 
 - Only the first page is shown by default — raise `--limit` or follow
-  `more:`; there is no total count by design.
+  `more:`; there is no total count by design: count with `site_db`
+  `app_query` (`SELECT count(*) FROM inbox WHERE …`), not by paging.
 - `show` needs the full id exactly as printed; prefixes do not resolve.
 - "No arrival … visible to you" means absent *or* not yours — the registry
-  deliberately gives the same answer for both.
+  deliberately gives the same answer for both. Say so; do not look it up
+  another way (`terminal` SQL, `DATABASE_URL`, raw OAuth tokens).
 - These verbs never write. To keep an arrival in memory, use the existing
   `hermes incomings remember <id>`.
 - Search covers names and bodies, CJK included; quote multi-word text.

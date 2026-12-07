@@ -56,3 +56,10 @@ def test_covers_every_channel():
     lowered = _read().lower()
     for channel in ("whatsapp", "email", "calendar", "telegram"):
         assert channel in lowered, f"missing {channel}"
+
+
+def test_points_sql_questions_at_app_query_not_database_keys():
+    content = _read()
+    assert "`site_db`" in content and "app_query" in content
+    assert 'areas=["inbox", "files"]' in content
+    assert "Never read the" in content and "DATABASE_URL" in content
