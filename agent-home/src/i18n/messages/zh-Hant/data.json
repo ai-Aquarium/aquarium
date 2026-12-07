@@ -473,5 +473,40 @@
       "done": "完成",
       "cancel": "取消"
     }
+  },
+  "adminQueries": {
+    "title": "管理員查詢",
+    "only": "只有擁有者和管理員看得到",
+    "intro": "擁有者或管理員每次要求聊天直接讀取 Aquarium 資料表的紀錄：這是個人資料無法回答時的最後手段。每個請求都會列出，無論是已執行、被拒絕或被拒用。機密欄位永遠無法讀取。保留 {days} 天。",
+    "filterLabel": "顯示",
+    "filter": {
+      "all": "全部",
+      "ran": "已執行",
+      "denied": "未批准",
+      "refused": "已拒用",
+      "failed": "失敗"
+    },
+    "who": "{who} · {role}",
+    "you": "{who}（你）",
+    "chat": "聊天「{title}」",
+    "openChat": "開啟聊天",
+    "rows": "{n} 行",
+    "capped": "{n} 行（已達上限）",
+    "seconds": "{s} 秒",
+    "note": {
+      "denied": "未獲批准，因此沒有執行。",
+      "refused": "只有擁有者或管理員可以執行。沒有詢問也沒有執行。",
+      "invalid": "不是單一唯讀 SELECT，因此沒有詢問也沒有執行：{reason}",
+      "failed": "{reason}",
+      "capped": "已在行數上限停止。"
+    },
+    "loading": "正在載入管理員查詢…",
+    "error": "無法載入管理員查詢：{error}",
+    "retry": "再試一次",
+    "empty": "尚未有管理員查詢。",
+    "emptyFilter": "沒有此結果的查詢。",
+    "showing": "顯示 {total} 項中的 {n} 項",
+    "more": "顯示較舊的",
+    "moreBusy": "載入中…"
   }
 }

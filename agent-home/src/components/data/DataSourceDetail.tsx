@@ -15,6 +15,7 @@ import type { DataSourceDoc, DictionaryVersion } from "@/types/data";
 import { DictionaryPill, HealthPill, TypeBadge, askHref } from "./DataList";
 import { ConnectionHealth } from "./ConnectionHealth";
 import { DictionaryDetail } from "./DictionaryDetail";
+import { AdminQueries } from "./AdminQueries";
 import { AssigneeCard } from "./AssigneeCard";
 import { ShareSheet } from "./ShareSheet";
 import { DATA_TABS, accessOwnerOf, allows, healthOf, type DataTab } from "./format";
@@ -216,6 +217,7 @@ export function DataSourceDetail({
         {tab === "source" ? (
           <div className="flex flex-col gap-3">
             {source.kind === "app" ? <InlineAlert tone="info">{t("source.about")}</InlineAlert> : null}
+            {source.kind === "app" && source.sees_admin_queries ? <AdminQueries sourceId={source.id} people={people} me={me} /> : null}
             {source.kind === "site" && source.site_id ? (
               <Card
                 title={t("tabs.website")}

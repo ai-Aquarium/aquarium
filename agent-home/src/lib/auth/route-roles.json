@@ -21,6 +21,7 @@
   "GET /api/data/sources/[id]/grants": "signed-in",
   "GET /api/data/sources/[id]/study-schemas": "signed-in",
   "PUT /api/data/sources/[id]/study-schemas": "signed-in",
+  "GET /api/data/sources/[id]/admin-queries": "signed-in",
   "GET /api/data/sources/[id]/improve": "signed-in",
   "POST /api/data/sources/[id]/improve": "signed-in",
   "DELETE /api/data/sources/[id]/improve": "signed-in",

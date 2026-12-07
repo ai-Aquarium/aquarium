@@ -53,6 +53,34 @@ export interface DataSource {
   can_improve?: boolean;
   /** An Improve dictionary run is going on this source now. */
   improving?: boolean;
+  /** Aquarium data only: the box owner or an admin, who see the Admin queries list. */
+  sees_admin_queries?: boolean;
+}
+
+/** The Admin queries list's outcome filter; Hermes maps each to the outcomes it records. */
+export type AdminQueryFilter = "ran" | "denied" | "refused" | "failed";
+
+/** One `site_db.admin_query` request: who asked, the (redacted) SQL and how it ended. */
+export interface AdminQuery {
+  id: string;
+  user_id: string;
+  role: string;
+  session_id: string;
+  chat_title: string | null;
+  /** ok, denied, timeout, blocked, notify_failed, refused, invalid or failed. */
+  outcome: string;
+  sql: string;
+  reason: string;
+  ms: number;
+  rows: number;
+  truncated: boolean;
+  created_at: string | null;
+}
+
+export interface AdminQueryPage {
+  queries: AdminQuery[];
+  total: number;
+  keep_days: number;
 }
 
 export type ImproveTool = "joins" | "mine" | "eval";

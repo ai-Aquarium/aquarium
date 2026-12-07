@@ -72,6 +72,7 @@ async def _run(coro):
 
 def _improve_flags(item: Dict[str, Any], principal: Any) -> Dict[str, Any]:
     item["can_improve"] = di.can_improve(item.get("access"), principal, item.get("kind"))
+    item["sees_admin_queries"] = item.get("kind") == "app" and ss._is_profile_admin(principal)
     item["improving"] = item["can_improve"] and di.is_running(item["id"])
     return item
 
@@ -213,6 +214,43 @@ async def put_assignee(source_id: str, request: Request):
     if user_id and not await _is_admin(user_id):
         raise HTTPException(400, "Only an owner or admin can be assigned.")
     return {"owner_user_id": await _run(dd.assign(source, user_id))}
+
+
+# -- admin queries: owner/admin reads of Aquarium's raw tables -----------------------------
+
+ADMIN_ONLY = "Only the box owner or an admin can see admin queries."
+
+
+def _chat_titles(session_ids: Any) -> Dict[str, str]:
+    """Best effort: a missing or unreadable session store just drops the titles."""
+    wanted = {s for s in session_ids if s}
+    if not wanted:
+        return {}
+    try:
+        from hermes_cli.web_server import _open_session_db_for_profile
+
+        db = _open_session_db_for_profile(None)
+        try:
+            return {s: t for s in wanted if (t := db.get_session_title(s))}
+        finally:
+            db.close()
+    except Exception:
+        return {}
+
+
+@router.get("/sources/{source_id}/admin-queries")
+async def list_admin_queries(source_id: str, request: Request, outcome: str = "", offset: int = 0, limit: int = 20):
+    """Every ``site_db.admin_query`` request on this box's Aquarium data, newest first."""
+    principal, source, _a = await _source_for(request, source_id)
+    if source.kind != "app":
+        raise HTTPException(404, NOT_FOUND)
+    if not ss._is_profile_admin(principal):
+        raise HTTPException(403, ADMIN_ONLY)
+    page = await _run(dd.admin_queries(source.profile, outcome=outcome, offset=offset, limit=limit))
+    titles = _chat_titles(q["session_id"] for q in page["queries"])
+    for q in page["queries"]:
+        q["chat_title"] = titles.get(q["session_id"])
+    return page
 
 
 # -- live structure (engine adapters, plan Phase 7) ---------------------------------------

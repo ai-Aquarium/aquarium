@@ -216,3 +216,54 @@ def test_being_assigned_aquarium_data_grants_no_access_of_its_own(monkeypatch):
 
     monkeypatch.setattr(dd, "grant_for", no_grant)
     assert asyncio.run(dd.resolve_access(app, ken, db=object())) is None
+
+
+# -- admin queries: owner/admin only, Aquarium data only ---------------------------------
+
+
+@pytest.fixture
+def admin_client(client, monkeypatch):
+    asked = []
+
+    async def admin_queries(profile, **kw):
+        asked.append((profile, kw))
+        return {"queries": [{"id": "q1", "user_id": "alice", "role": "owner", "session_id": "s1", "outcome": "ok",
+                             "sql": "SELECT 1", "reason": "", "ms": 3, "rows": 1, "truncated": False,
+                             "created_at": None}], "total": 1, "keep_days": 365}
+
+    monkeypatch.setattr(dd, "admin_queries", admin_queries)
+    monkeypatch.setattr(api, "_chat_titles", lambda ids: {"s1": "Inbox this week"})
+    monkeypatch.setattr(ss, "_is_profile_admin", lambda p: p.user_id == "alice")
+    client.asked = asked
+    return client
+
+
+def test_admin_queries_only_for_owner_or_admin(admin_client):
+    path = f"/api/data/sources/{SID}/admin-queries"
+    for user in ("proposer", "reader"):
+        assert admin_client.get(path, headers={"x-test-user": user}).status_code == 403
+    assert admin_client.get(path, headers={"x-test-user": "stranger"}).status_code == 404
+    assert admin_client.asked == []
+    res = admin_client.get(path + "?outcome=ran&offset=20", headers={"x-test-user": "alice"})
+    assert res.status_code == 200
+    assert res.json()["queries"][0]["chat_title"] == "Inbox this week"
+    assert admin_client.asked == [("default", {"outcome": "ran", "offset": 20, "limit": 20})]
+
+
+def test_admin_queries_not_on_other_sources(admin_client, monkeypatch):
+    site = dd.Source(id=SID, kind="site", profile="default", name="Shop", owner_user_id="alice")
+
+    async def get_source(source_id, **_kw):
+        return site
+
+    monkeypatch.setattr(dd, "get_source", get_source)
+    res = admin_client.get(f"/api/data/sources/{SID}/admin-queries", headers={"x-test-user": "alice"})
+    assert res.status_code == 404 and admin_client.asked == []
+
+
+def test_source_says_who_sees_admin_queries(admin_client):
+    def sees(user):
+        return admin_client.get(f"/api/data/sources/{SID}", headers={"x-test-user": user}).json()["source"]["sees_admin_queries"]
+
+    assert sees("alice") is True
+    assert sees("reader") is False

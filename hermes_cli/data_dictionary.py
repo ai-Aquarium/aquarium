@@ -145,6 +145,23 @@ END $$;
 CREATE UNIQUE INDEX IF NOT EXISTS data_sources_one_connection
     ON public.data_sources (profile, engine, owner_user_id, connection_name)
     WHERE kind = 'connection';
+CREATE TABLE IF NOT EXISTS public.app_admin_queries (
+    id uuid PRIMARY KEY,
+    profile text NOT NULL,
+    user_id text NOT NULL,
+    role text NOT NULL DEFAULT '',
+    session_id text NOT NULL DEFAULT '',
+    outcome text NOT NULL,
+    sql text NOT NULL DEFAULT '',
+    reason text NOT NULL DEFAULT '',
+    ms integer NOT NULL DEFAULT 0,
+    rows integer NOT NULL DEFAULT 0,
+    truncated boolean NOT NULL DEFAULT false,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS app_admin_queries_profile
+    ON public.app_admin_queries (profile, created_at DESC);
+REVOKE ALL ON public.app_admin_queries FROM PUBLIC;
 """
 
 _TABLES = (
@@ -154,6 +171,9 @@ _TABLES = (
     "data_source_queries",
     "eval_questions",
 )
+#: Created by the upgrade DDL rather than checked for: a login that cannot
+#: create it keeps the dictionary working and the admin-query list empty.
+_UPGRADE_TABLES = ("app_admin_queries",)
 _ready: set = set()
 
 
@@ -413,7 +433,7 @@ async def migrate(conn: Any, *, app_role: Optional[str] = None) -> None:
     if await conn.fetchval("SELECT 1 FROM pg_roles WHERE rolname = $1", role):
         await conn.execute(
             f"GRANT USAGE ON SCHEMA public TO {role}; GRANT SELECT, INSERT, UPDATE, DELETE ON "
-            + ", ".join(f"public.{t}" for t in _TABLES)
+            + ", ".join(f"public.{t}" for t in _TABLES + _UPGRADE_TABLES)
             + f" TO {role}"
         )
 
@@ -1325,3 +1345,111 @@ async def log_query(
                 "WHERE created_at < now() - make_interval(days => $1)",
                 QUERY_LOG_KEEP_DAYS,
             )
+
+
+# -- admin queries (site_db admin_query) --------------------------------------
+#
+# Kept apart from ``data_source_queries``: these ran against Aquarium's raw
+# tables, which mining must never learn from, and only owners and admins see
+# them.
+
+ADMIN_QUERY_KEEP_DAYS = 365
+_ADMIN_QUERY_PRUNE_EVERY = 50
+#: The list's outcome filter → the outcomes ``site_db.admin_query`` records.
+ADMIN_QUERY_FILTERS = {
+    "ran": ("ok",),
+    "denied": ("denied", "timeout", "blocked", "notify_failed"),
+    "refused": ("refused",),
+    "failed": ("failed", "invalid"),
+}
+
+
+async def log_admin_query(
+    principal: Any,
+    *,
+    profile: str,
+    outcome: str,
+    sql: str,
+    session_id: str = "",
+    reason: str = "",
+    ms: int = 0,
+    rows: int = 0,
+    truncated: bool = False,
+    db: Any = None,
+) -> None:
+    """Record one ``admin_query`` request, whatever its outcome. The caller
+    redacts ``sql`` and ``reason``; logging must never break the query."""
+    async with _Conn(db) as conn:
+        ident = uuid.uuid4()
+        await conn.execute(
+            "INSERT INTO public.app_admin_queries "
+            "(id, profile, user_id, role, session_id, outcome, sql, reason, ms, rows, truncated) "
+            "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+            ident,
+            profile,
+            str(getattr(principal, "user_id", "") or ""),
+            str(getattr(principal, "role", "") or ""),
+            str(session_id or "")[:200],
+            str(outcome)[:40],
+            str(sql or "")[:_QUERY_LOG_SQL_CHARS],
+            str(reason or "")[:500],
+            max(0, int(ms)),
+            max(0, int(rows or 0)),
+            bool(truncated),
+        )
+        if ident.int % _ADMIN_QUERY_PRUNE_EVERY == 0:
+            await conn.execute(
+                "DELETE FROM public.app_admin_queries "
+                "WHERE created_at < now() - make_interval(days => $1)",
+                ADMIN_QUERY_KEEP_DAYS,
+            )
+
+
+async def admin_queries(
+    profile: str,
+    *,
+    outcome: str = "",
+    offset: int = 0,
+    limit: int = 20,
+    db: Any = None,
+) -> Dict[str, Any]:
+    """Newest first, within the kept window; ``outcome`` is a key of ADMIN_QUERY_FILTERS."""
+    if outcome and outcome not in ADMIN_QUERY_FILTERS:
+        raise SiteError(f"outcome must be one of {', '.join(ADMIN_QUERY_FILTERS)}", 400)
+    limit = max(1, min(int(limit), 50))
+    offset = max(0, int(offset))
+    outcomes = list(ADMIN_QUERY_FILTERS[outcome]) if outcome else None
+    where = (
+        "profile = $1 AND created_at >= now() - make_interval(days => $2) "
+        "AND ($3::text[] IS NULL OR outcome = ANY($3::text[]))"
+    )
+    async with _Conn(db) as conn:
+        if not await conn.fetchval("SELECT to_regclass('public.app_admin_queries') IS NOT NULL"):
+            return {"queries": [], "total": 0, "keep_days": ADMIN_QUERY_KEEP_DAYS}
+        total = await conn.fetchval(
+            f"SELECT count(*) FROM public.app_admin_queries WHERE {where}",
+            profile, ADMIN_QUERY_KEEP_DAYS, outcomes,
+        )
+        rows = await conn.fetch(
+            "SELECT id, user_id, role, session_id, outcome, sql, reason, ms, rows, truncated, created_at "
+            f"FROM public.app_admin_queries WHERE {where} "
+            "ORDER BY created_at DESC, id DESC OFFSET $4 LIMIT $5",
+            profile, ADMIN_QUERY_KEEP_DAYS, outcomes, offset, limit,
+        )
+    queries = [
+        {
+            "id": str(r["id"]),
+            "user_id": r["user_id"],
+            "role": r["role"],
+            "session_id": r["session_id"],
+            "outcome": r["outcome"],
+            "sql": r["sql"],
+            "reason": r["reason"],
+            "ms": r["ms"],
+            "rows": r["rows"],
+            "truncated": r["truncated"],
+            "created_at": r["created_at"].isoformat() if r["created_at"] else None,
+        }
+        for r in rows
+    ]
+    return {"queries": queries, "total": int(total or 0), "keep_days": ADMIN_QUERY_KEEP_DAYS}
