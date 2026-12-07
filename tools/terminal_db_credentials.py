@@ -1,10 +1,12 @@
 """Whether the agent's terminal may see the database credentials (F16).
 
 ``DATABASE_URL`` and the Supabase service-role key give full access to the
-app database. The gateway needs them, but a shell command the model writes
-does not, unless the operator wants the agent to run database CLIs itself
-(``hermes promote``, ``hermes owner transfer``, the office-documents registry
-script). That is what ``security.terminal_database_credentials`` turns on.
+app database; a Supabase personal access token (``SUPABASE_ACCESS_TOKEN``)
+manages every project in its account. The gateway needs them, but a shell
+command the model writes does not, unless the operator wants the agent to
+run database CLIs itself (``hermes promote``, ``hermes owner transfer``, the
+office-documents registry script, the ``supabase`` CLI). That is what
+``security.terminal_database_credentials`` turns on.
 """
 
 from __future__ import annotations
@@ -19,6 +21,7 @@ GATED_ENV_VARS = frozenset({
     "SUPABASE_SERVICE_KEY",
     "HERMES_SUPABASE_SERVICE_ROLE_KEY",
     "HERMES_DASHBOARD_SUPABASE_SERVICE_ROLE_KEY",
+    "SUPABASE_ACCESS_TOKEN",
 })
 
 # Set in the agent's shell when the variables above were held back, so a
@@ -57,8 +60,8 @@ def hidden_hint() -> str:
     if os.environ.get(HIDDEN_MARKER) != "1":
         return ""
     return (
-        " The agent's terminal does not get DATABASE_URL or "
-        "SUPABASE_SERVICE_ROLE_KEY by default. To let the agent run this, an "
+        " The agent's terminal does not get DATABASE_URL, "
+        "SUPABASE_SERVICE_ROLE_KEY or SUPABASE_ACCESS_TOKEN by default. To let the agent run this, an "
         f"operator sets {SETTING}: true in config.yaml "
         f"(hermes config set {SETTING} true)."
     )
