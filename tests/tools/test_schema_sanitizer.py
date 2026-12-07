@@ -94,7 +94,7 @@ def test_anyof_nested_objects_sanitized():
     })]
     out = sanitize_tool_schemas(tools)
     variants = out[0]["function"]["parameters"]["properties"]["opt"]["anyOf"]
-    assert variants[0] == {"type": "object", "properties": {}}
+    assert variants[0] == {"type": "object", "properties": {}, "additionalProperties": True}
     assert variants[1] == {"type": "string"}
 
 
@@ -172,7 +172,9 @@ def test_additional_properties_schema_sanitized():
     })]
     out = sanitize_tool_schemas(tools)
     field = out[0]["function"]["parameters"]["properties"]["dict_field"]
-    assert field["additionalProperties"] == {"type": "object", "properties": {}}
+    assert field["additionalProperties"] == {
+        "type": "object", "properties": {}, "additionalProperties": True,
+    }
 
 
 def test_deepcopy_does_not_mutate_input():
@@ -198,7 +200,7 @@ def test_items_sanitized_in_array_schema():
     })]
     out = sanitize_tool_schemas(tools)
     items = out[0]["function"]["parameters"]["properties"]["bag"]["items"]
-    assert items == {"type": "object", "properties": {}}
+    assert items == {"type": "object", "properties": {}, "additionalProperties": True}
 
 
 def test_ref_with_default_sibling_stripped():
@@ -700,3 +702,31 @@ def test_strip_slash_enum_ignores_non_string_enum_values():
     props = tools[0]["function"]["parameters"]["properties"]
     assert props["level"]["enum"] == [1, 2, 3]
     assert props["flag"]["enum"] == [True, False]
+
+
+def test_nested_free_form_objects_say_they_take_any_keys():
+    """Qwen reads a bare ``properties: {}`` as "must be empty" and sends ``{}``."""
+    tools = [_tool("t", {
+        "type": "object",
+        "properties": {
+            "bare": {"type": "object"},
+            "empty": {"type": "object", "properties": {}},
+            "closed": {"type": "object", "additionalProperties": False},
+            "typed": {"type": "object", "additionalProperties": {"type": "string"}},
+            "shaped": {"type": "object", "properties": {"a": {"type": "string"}}},
+            "stray": "object",
+        },
+    })]
+    props = sanitize_tool_schemas(tools)[0]["function"]["parameters"]["properties"]
+    assert props["bare"]["additionalProperties"] is True
+    assert props["empty"]["additionalProperties"] is True
+    assert props["stray"]["additionalProperties"] is True
+    assert props["closed"]["additionalProperties"] is False
+    assert props["typed"]["additionalProperties"] == {"type": "string"}
+    assert "additionalProperties" not in props["shaped"]
+
+
+def test_top_level_of_a_no_argument_tool_stays_closed():
+    for params in ({"type": "object"}, {"type": "object", "properties": {}}):
+        out = sanitize_tool_schemas([_tool("t", copy.deepcopy(params))])
+        assert "additionalProperties" not in out[0]["function"]["parameters"]

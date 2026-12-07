@@ -21,6 +21,10 @@ The failure modes we've seen in the wild:
   optional fields (common Pydantic/MCP shape). Anthropic rejects these at
   the top of ``input_schema``; collapse them to the non-null branch.
 * Unconstrained ``additionalProperties`` on objects with empty properties.
+* Free-form objects (no ``properties``): llama.cpp needs ``properties: {}``,
+  but some models (Qwen on Alibaba) read ``properties: {}`` alone as "must be
+  empty" and send ``{}``. Nested free-form objects therefore also get
+  ``additionalProperties: true``, which says the same thing explicitly.
 * ``default`` (and other annotation keywords) alongside ``$ref`` — strict
   backends (Fireworks-hosted Kimi, JSON Schema draft-07 validators) reject
   sibling keywords at the same level as ``$ref``.  Common MCP/Pydantic shape
@@ -74,7 +78,7 @@ def _sanitize_single_tool(tool: dict) -> dict:
         fn["parameters"] = {"type": "object", "properties": {}}
         return out
 
-    fn["parameters"] = _sanitize_node(params, path=fn.get("name", "<tool>"))
+    fn["parameters"] = _sanitize_node(params, path=fn.get("name", "<tool>"), nested=False)
     # After recursion, guarantee the top-level is an object with properties.
     top = fn["parameters"]
     if not isinstance(top, dict):
@@ -228,12 +232,13 @@ def strip_nullable_unions(
     return stripped
 
 
-def _sanitize_node(node: Any, path: str) -> Any:
+def _sanitize_node(node: Any, path: str, nested: bool = True) -> Any:
     """Recursively sanitize a JSON-Schema fragment.
 
     - Replaces bare-string schema values ("object", "string", ...) with
       ``{"type": <value>}`` so downstream consumers see a dict.
-    - Injects ``properties: {}`` into object-typed nodes missing it.
+    - Injects ``properties: {}`` into object-typed nodes missing it, and
+      ``additionalProperties: true`` into nested ones with no properties.
     - Normalizes ``type: [X, "null"]`` arrays to single ``type: X`` (keeping
       ``nullable: true`` as a hint).
     - Recurses into ``properties``, ``items``, ``additionalProperties``,
@@ -247,10 +252,9 @@ def _sanitize_node(node: Any, path: str) -> Any:
                 "with {'type': %r}",
                 path, node, node,
             )
-            return {"type": node} if node != "object" else {
-                "type": "object",
-                "properties": {},
-            }
+            if node != "object":
+                return {"type": node}
+            return {"type": "object", "properties": {}, **({"additionalProperties": True} if nested else {})}
         # Any other stray string is not a schema — drop it by replacing with
         # a permissive object schema rather than propagate something the
         # backend will reject.
@@ -258,7 +262,7 @@ def _sanitize_node(node: Any, path: str) -> Any:
             "schema_sanitizer[%s]: replacing non-schema string %r "
             "with empty object schema", path, node,
         )
-        return {"type": "object", "properties": {}}
+        return {"type": "object", "properties": {}, **({"additionalProperties": True} if nested else {})}
 
     if isinstance(node, list):
         return [_sanitize_node(item, f"{path}[{i}]") for i, item in enumerate(node)]
@@ -321,6 +325,15 @@ def _sanitize_node(node: Any, path: str) -> Any:
     # llama.cpp's grammar generator can't constrain a free-form object.
     if out.get("type") == "object" and not isinstance(out.get("properties"), dict):
         out["properties"] = {}
+    # A nested object with no properties is free-form; say so, or models like
+    # Qwen fill it with ``{}``. The top level stays closed: no-argument tools.
+    if (
+        nested
+        and out.get("type") == "object"
+        and not out["properties"]
+        and "additionalProperties" not in out
+    ):
+        out["additionalProperties"] = True
 
     # Prune ``required`` entries that don't exist in properties (defense
     # against malformed MCP schemas; also caught upstream for MCP tools, but

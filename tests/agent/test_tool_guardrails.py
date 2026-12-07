@@ -33,11 +33,11 @@ def test_tool_call_signature_hashes_canonical_nested_unicode_args_without_exposi
     assert "☤" not in json.dumps(metadata)
 
 
-def test_default_config_is_soft_warning_only_with_hard_stop_disabled():
+def test_default_config_warns_then_hard_stops():
     cfg = ToolCallGuardrailConfig()
 
     assert cfg.warnings_enabled is True
-    assert cfg.hard_stop_enabled is False
+    assert cfg.hard_stop_enabled is True
     assert cfg.exact_failure_warn_after == 2
     assert cfg.same_tool_failure_warn_after == 3
     assert cfg.no_progress_warn_after == 2
@@ -74,8 +74,8 @@ def test_config_parses_nested_warn_and_hard_stop_thresholds():
     assert cfg.no_progress_block_after == 8
 
 
-def test_default_repeated_identical_failed_call_warns_without_blocking():
-    controller = ToolCallGuardrailController()
+def test_repeated_identical_failed_call_only_warns_when_hard_stops_are_off():
+    controller = ToolCallGuardrailController(ToolCallGuardrailConfig(hard_stop_enabled=False))
     args = {"query": "same"}
 
     decisions = []
@@ -147,9 +147,11 @@ def test_file_mutation_lint_error_result_is_not_a_tool_failure():
     assert classify_tool_failure("patch", patch_result) == (False, "")
 
 
-def test_same_tool_varying_args_warns_by_default_without_halting():
+def test_same_tool_varying_args_only_warns_when_hard_stops_are_off():
     controller = ToolCallGuardrailController(
-        ToolCallGuardrailConfig(same_tool_failure_warn_after=2, same_tool_failure_halt_after=3)
+        ToolCallGuardrailConfig(
+            hard_stop_enabled=False, same_tool_failure_warn_after=2, same_tool_failure_halt_after=3
+        )
     )
 
     first = controller.after_call("terminal", {"command": "cmd-1"}, '{"exit_code":1}', failed=True)
@@ -188,9 +190,9 @@ def test_hard_stop_enabled_halts_same_tool_varying_args_failure_streak():
     assert third.count == 3
 
 
-def test_idempotent_no_progress_repeated_result_warns_without_blocking_by_default():
+def test_idempotent_no_progress_repeated_result_only_warns_when_hard_stops_are_off():
     controller = ToolCallGuardrailController(
-        ToolCallGuardrailConfig(no_progress_warn_after=2, no_progress_block_after=2)
+        ToolCallGuardrailConfig(hard_stop_enabled=False, no_progress_warn_after=2, no_progress_block_after=2)
     )
     args = {"path": "/tmp/same.txt"}
     result = "same file contents"
@@ -256,3 +258,14 @@ def test_reset_for_turn_clears_bounded_guardrail_state():
 
     assert controller.before_call("web_search", {"query": "same"}).action == "allow"
     assert controller.before_call("read_file", {"path": "/tmp/x"}).action == "allow"
+
+
+def test_default_config_halts_a_tool_after_eight_failures_in_a_turn():
+    controller = ToolCallGuardrailController()
+    decisions = [
+        controller.after_call("site_db", {"note": f"try {i}"}, '{"success": false}', failed=True)
+        for i in range(8)
+    ]
+    assert [d.action for d in decisions[:7]].count("halt") == 0
+    assert decisions[7].action == "halt"
+    assert controller.halt_decision is decisions[7]

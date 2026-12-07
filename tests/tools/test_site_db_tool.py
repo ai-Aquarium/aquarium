@@ -727,3 +727,26 @@ def test_admin_query_list_failure_never_breaks_the_query(admin_query_env, monkey
     monkeypatch.setattr(dd, "log_admin_query", broken)
     out = call("boss", "owner", action="admin_query", sql="SELECT 1")
     assert out["success"] and out["rows"] == [[1]]
+
+
+def test_propose_dictionary_schema_matches_what_the_dictionary_accepts():
+    """Models fill only the fields the schema names: it must name every one the
+    validator reads, and keep table names and column names open."""
+    from hermes_cli import data_dictionary as dd
+    from tools.schema_sanitizer import sanitize_tool_schemas
+
+    props = sanitize_tool_schemas([{"type": "function", "function": tool.SCHEMA}])[0][
+        "function"]["parameters"]["properties"]
+    entry = props["tables"]["additionalProperties"]
+    assert set(entry["properties"]) == set(dd._TEXT) | set(dd._LISTS) | {"columns"}
+    assert entry["properties"]["columns"]["additionalProperties"] == {"type": "string"}
+    for key, fields in dd._LISTS.items():
+        item = entry["properties"][key]["items"]
+        assert list(item["properties"]) == [f for f, _ in fields]
+        assert item["required"] == [fields[0][0]]
+    sample = {f: "x" for f in entry["properties"] if f not in dd._LISTS and f != "columns"}
+    sample.update(columns={"id": "row id"}, joins=[{"to": "t", "on": "a = b"}])
+    assert dd.validate_entry("orders", sample)["columns"] == {"id": "row id"}
+    term = props["glossary"]["items"]
+    assert set(term["properties"]) == {"term", "definition"} and term["required"] == ["term"]
+    assert dd.validate_glossary([{"term": "AOV", "definition": "average order value"}])
