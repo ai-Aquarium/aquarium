@@ -19,7 +19,6 @@ import argparse
 import asyncio
 import hashlib
 import json
-import mimetypes
 import os
 import sys
 from pathlib import Path
@@ -111,47 +110,31 @@ def _links(asset_id: str, filename: str, content_type: str) -> dict[str, str]:
 
 
 async def cmd_put(args: argparse.Namespace) -> None:
-    from hermes_cli.file_registry import MAX_REGISTER_BYTES, store_and_register
+    from hermes_cli.files_cmd import publish
 
     principal, registry, storage = await _context(args)
     path = Path(args.path)
-    data = path.read_bytes()
-    if not data:
-        raise SystemExit(f"{path} is empty")
-    if len(data) > MAX_REGISTER_BYTES:
-        raise SystemExit(f"{path} is {len(data)} bytes; the registry cap is {MAX_REGISTER_BYTES}")
-    content_type = args.content_type or mimetypes.guess_type(path.name)[0] or "application/octet-stream"
-    asset = await store_and_register(
-        principal,
-        data,
-        surface=SURFACE,
-        filename=path.name,
-        content_type=content_type,
-        conversation=args.conversation,
-        sender_id=principal.user_id,
-        sender_name="hermes",
-        registry=registry,
-        storage=storage,
-    )
-    if asset is None:
-        raise SystemExit("upload/registration failed (see agent log for the warning)")
-    echoed = await storage.download(asset.storage_path)
-    verified = _sha256(echoed) == asset.sha256 == _sha256(data)
-    print(
-        json.dumps(
-            {
-                "asset_id": asset.id,
-                "filename": asset.filename,
-                "bytes": asset.byte_size,
-                "sha256": asset.sha256,
-                "storage_path": asset.storage_path,
-                "verified": verified,
-                **_links(asset.id, asset.filename, content_type),
-            }
+    try:
+        result = await publish(
+            principal,
+            path.read_bytes(),
+            filename=path.name,
+            content_type=args.content_type,
+            conversation=args.conversation,
+            registry=registry,
+            storage=storage,
         )
-    )
-    if not verified:
+    except (ValueError, RuntimeError) as exc:
+        raise SystemExit(str(exc)) from None
+    print(json.dumps(result))
+    if not result["verified"]:
         raise SystemExit(1)
+
+
+def _links(asset_id: str, filename: str, content_type: str) -> dict[str, str]:
+    from hermes_cli.files_cmd import links
+
+    return links(asset_id, filename, content_type)
 
 
 def main(argv: list[str] | None = None) -> None:
