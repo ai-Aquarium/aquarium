@@ -373,3 +373,30 @@ def test_dashboard_tool_writes_are_attributed_to_the_caller(dashboard):
     assert client.post("/api/tools/demo/promote", json={}).status_code == 200
     assert seen["enabled"] == seen["config"] == seen["promote"] == "ann"
     assert seen["provenance"] == ["ann", "ann"]
+
+
+@pytest.mark.parametrize("argv,injected", [
+    (["incomings", "list", "--since", "7d"], ["incomings", "list", "--actor=mia", "--since", "7d"]),
+    (["incomings", "search", "invoice", "--actor", "mia"],
+     ["incomings", "search", "--actor=mia", "invoice"]),
+    (["incomings", "show", "0b5b6f3e-6a49-4d3c-9a7e-5c4f8d2e1a00"],
+     ["incomings", "show", "--actor=mia", "0b5b6f3e-6a49-4d3c-9a7e-5c4f8d2e1a00"]),
+])
+def test_cli_reads_the_inbox_as_the_ticket_person(argv, injected):
+    ticket = pt.sign("mia", KEY, _future())
+    assert cli.as_requester(cli.check(argv), argv, ticket, KEY) == (injected, ticket)
+
+
+@pytest.mark.parametrize("ticket", ["", pt.sign("root", b"guessed", _future()),
+                                    pt.sign("mia", KEY, _future(-60))])
+def test_cli_refuses_the_inbox_without_a_valid_ticket_never_reading_as_the_owner(ticket):
+    argv = ["incomings", "list"]
+    with pytest.raises(cli.Refused):
+        cli.as_requester(cli.check(argv), argv, ticket, KEY)
+
+
+def test_cli_refuses_reading_another_persons_inbox():
+    ticket = pt.sign("mia", KEY, _future())
+    argv = ["incomings", "list", "--actor", "leo"]
+    with pytest.raises(cli.Refused):
+        cli.as_requester(cli.check(argv), argv, ticket, KEY)
