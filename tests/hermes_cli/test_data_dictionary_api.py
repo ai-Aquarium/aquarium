@@ -296,10 +296,13 @@ def test_admin_queries_link_only_chats_the_viewer_may_open(monkeypatch):
 
     monkeypatch.setattr(ws, "_open_session_db_for_profile", lambda profile: FakeDB())
     queries = [{"session_id": s, "user_id": sessions[s]["user_id"]} for s in ("mine", "old", "bobs")]
+    queries.append({"session_id": "mine", "user_id": "owner"})  # the owner asked in ann's chat
 
     class Who:
         def __init__(self, user_id, is_owner):
             self.user_id, self.is_owner = user_id, is_owner
 
     assert api._chats(queries, Who("ann", False), ss.current_profile()) == {"mine": ("mine2", "Mine, continued")}
+    assert api._chats(queries[-1:], Who("ann", False), ss.current_profile()) == {"mine": ("mine2", "Mine, continued")}
+    assert api._chats([{"session_id": "bobs", "user_id": "ann"}], Who("ann", False), ss.current_profile()) == {}
     assert set(api._chats(queries, Who("owner", True), ss.current_profile())) == {"mine", "bobs"}

@@ -232,7 +232,7 @@ def _chats(queries: Any, principal: Any, profile: str) -> Dict[str, Tuple[str, O
     from hermes_cli.web_server import _chat_scope_for, _open_session_db_for_profile
 
     scope = _chat_scope_for(principal)
-    wanted = {q["session_id"] for q in queries if q["session_id"] and (scope is None or q["user_id"] == scope)}
+    wanted = {q["session_id"] for q in queries if q["session_id"]}
     if not wanted:
         return {}
     try:
@@ -246,7 +246,7 @@ def _chats(queries: Any, principal: Any, profile: str) -> Dict[str, Tuple[str, O
             row = db.get_session(tip)
             if not row or row.get("archived") or row.get("source") == "project_chat":
                 continue
-            if scope is not None and row.get("user_id") not in (None, "", scope):
+            if scope is not None and row.get("user_id") != scope:
                 continue
             out[sid] = (tip, row.get("title") or db.get_session_title(sid))
     except Exception:
