@@ -18,6 +18,7 @@ import mimetypes
 import os
 import re
 import smtplib
+import time
 from email.message import EmailMessage
 from typing import Any, Dict, List, Mapping, Optional
 
@@ -27,14 +28,25 @@ MAX_RESULTS = 50
 MAX_BODY_CHARS = 20000
 MAX_ATTACHMENTS = 10
 MAX_ATTACHMENT_TOTAL_BYTES = 20 * 1024 * 1024
-ACTIONS = ("list_mailboxes", "search", "read", "send", "reply", "folders", "modify")
+ACTIONS = ("list_mailboxes", "search", "read", "draft", "send", "reply", "folders", "modify")
+#: Connected Google accounts (Settings -> Connected accounts) with the IMAP/SMTP
+#: scope are mailboxes too: XOAUTH2 over IMAP/SMTP needs no Gmail API enabled.
+GMAIL_SERVERS = {
+    "imap_host": "imap.gmail.com", "imap_port": 993, "imap_security": "ssl",
+    "smtp_host": "smtp.gmail.com", "smtp_port": 465, "smtp_security": "ssl",
+}
+GMAIL_IMAP_SCOPE = "https://mail.google.com/"
 
 SCHEMA = {
     "name": "email_mailbox",
     "description": (
-        "Use the signed-in person's own email mailboxes added under Settings -> "
-        "Email mailboxes (any IMAP/SMTP provider). Actions: list_mailboxes; "
-        "search (IMAP search in a folder, newest first); read (one message by uid); "
+        "Use the signed-in person's own email mailboxes: those added under Settings -> "
+        "Email mailboxes (any IMAP/SMTP provider) and their connected Google accounts "
+        "(Gmail over IMAP/SMTP, which works even when the Gmail API is off). "
+        "Actions: list_mailboxes; "
+        "search (IMAP search in a folder, newest first; Gmail also takes "
+        "'X-GM-RAW \"from:ada newer_than:7d\"'); read (one message by uid); "
+        "draft (save a new email, or a reply to uid, in the Drafts folder without sending); "
         "send (new email via SMTP); reply (answer a message by uid, keeps the thread); "
         "folders; modify (mark read/unread, flag/unflag, move to a folder). "
         "Confirm recipients and content with the person before sending. "
@@ -57,7 +69,7 @@ SCHEMA = {
                 "description": "search: raw IMAP criteria, e.g. 'UNSEEN', 'FROM \"ada@x.com\"', 'SINCE 01-Oct-2026'. Default ALL.",
             },
             "limit": {"type": "integer", "description": f"search: max results (<= {MAX_RESULTS})."},
-            "uid": {"type": "string", "description": "read/reply/modify: message UID from search."},
+            "uid": {"type": "string", "description": "read/reply/modify: message UID from search; draft: optional message to reply to."},
             "to": {"type": "array", "items": {"type": "string"}},
             "cc": {"type": "array", "items": {"type": "string"}},
             "bcc": {"type": "array", "items": {"type": "string"}},
@@ -106,13 +118,50 @@ def _principal():
 async def _mailboxes() -> list:
     from hermes_cli import email_mailboxes as mb
 
-    return await mb._own_entries(_principal())
+    principal = _principal()
+    entries = list(await mb._own_entries(principal))
+    taken = {e.name.lower() for e in entries}
+    for entry in await _google_accounts(principal):
+        if entry.name.lower() not in taken:
+            entries.append(entry)
+    return entries
+
+
+async def _google_accounts(principal) -> list:
+    """The person's own connected Google accounts that may use IMAP/SMTP."""
+    try:
+        from tools.google_workspace_tool import own_accounts
+    except Exception:
+        return []
+    try:
+        found = await own_accounts(principal)
+    except Exception:
+        return []
+    return [e for e in found if GMAIL_IMAP_SCOPE in (e.payload.get("scopes") or [])]
+
+
+def _is_google(entry) -> bool:
+    return getattr(entry, "kind", "") == "google-oauth2"
+
+
+async def _payload(entry) -> Dict[str, Any]:
+    """Connection details for *entry*; a Google account gets a fresh access token."""
+    if not _is_google(entry):
+        return entry.payload
+    from tools.google_workspace_tool import GoogleToolError, _access_token
+
+    try:
+        token = await _access_token(entry)
+    except GoogleToolError as exc:
+        raise MailboxToolError(str(exc)) from None
+    return {**GMAIL_SERVERS, "username": entry.name, "xoauth2_token": token}
 
 
 def _pick(entries: list, address: Optional[str]):
     if not entries:
         raise MailboxToolError(
-            "no email mailbox is set up; add one in Settings -> Email mailboxes"
+            "no email mailbox is set up; add one in Settings -> Email mailboxes, "
+            "or connect a Google account under Settings -> Connected accounts"
         )
     if address:
         wanted = address.strip().lower()
@@ -213,7 +262,13 @@ def _smtp_send(payload: Mapping[str, Any], msg: EmailMessage) -> None:
         else:
             conn = smtplib.SMTP_SSL(host, port, timeout=mb.TIMEOUT_SECONDS, context=context)
         try:
-            conn.login(payload["username"], payload["password"])
+            if payload.get("xoauth2_token"):
+                from hermes_cli.google_oauth import xoauth2_string
+
+                auth = xoauth2_string(payload["username"], payload["xoauth2_token"])
+                conn.auth("XOAUTH2", lambda _challenge=None: auth)
+            else:
+                conn.login(payload["username"], payload["password"])
             conn.send_message(msg)
         finally:
             try:
@@ -277,13 +332,14 @@ def _attach(msg: EmailMessage, paths: Any) -> None:
         msg.add_attachment(data, maintype=maintype, subtype=subtype, filename=name)
 
 
-def _compose(sender: str, args: Mapping[str, Any]) -> EmailMessage:
+def _compose(sender: str, args: Mapping[str, Any], *, need_to: bool = True) -> EmailMessage:
     to = _addresses(args.get("to"))
-    if not to:
+    if not to and need_to:
         raise MailboxToolError("to is required")
     msg = EmailMessage()
     msg["From"] = sender
-    msg["To"] = ", ".join(to)
+    if to:
+        msg["To"] = ", ".join(to)
     if _addresses(args.get("cc")):
         msg["Cc"] = ", ".join(_addresses(args.get("cc")))
     if _addresses(args.get("bcc")):
@@ -340,7 +396,8 @@ def _read(payload, args):
     return _with_imap(payload, run)
 
 
-def _reply(entry, args):
+def _reply_message(entry, payload, args) -> EmailMessage:
+    """A reply to message ``uid`` (keeps the thread), not yet sent."""
     uid, folder = str(args.get("uid") or ""), str(args.get("folder") or "INBOX")
     if not uid:
         raise MailboxToolError("uid is required")
@@ -349,10 +406,11 @@ def _reply(entry, args):
         _select(conn, folder, readonly=True)
         return _fetch(conn, uid, "(BODY.PEEK[HEADER])")
 
-    orig = _with_imap(entry.payload, original)
+    orig = _with_imap(payload, original)
     subject = _decode(orig.get("Subject"))
     reply_args = dict(args)
-    reply_args.setdefault("to", [orig.get("Reply-To") or orig.get("From") or ""])
+    if not _addresses(args.get("to")):
+        reply_args["to"] = [orig.get("Reply-To") or orig.get("From") or ""]
     if not args.get("subject"):
         reply_args["subject"] = subject if subject.lower().startswith("re:") else f"Re: {subject}"
     msg = _compose(entry.name, reply_args)
@@ -361,8 +419,49 @@ def _reply(entry, args):
         msg["References"] = " ".join(
             x for x in (orig.get("References"), orig["Message-ID"]) if x
         )
-    _smtp_send(entry.payload, msg)
-    return {"sent": True, "to": msg["To"], "subject": msg["Subject"], "in_reply_to": orig.get("Message-ID", "")}
+    return msg
+
+
+def _reply(entry, payload, args):
+    msg = _reply_message(entry, payload, args)
+    _smtp_send(payload, msg)
+    return {"sent": True, "to": msg["To"], "subject": msg["Subject"], "in_reply_to": msg["In-Reply-To"] or ""}
+
+
+def _drafts_folder(conn) -> str:
+    """The folder flagged ``\\Drafts`` (Gmail: ``[Gmail]/Drafts``), else ``Drafts``."""
+    status, data = conn.list()
+    for line in data or [] if status == "OK" else []:
+        text = line.decode(errors="replace") if isinstance(line, bytes) else str(line)
+        if "\\Drafts" in text.split(")")[0]:
+            match = re.search(r'"([^"]*)"\s*$|(\S+)\s*$', text)
+            if match:
+                return match.group(1) if match.group(1) is not None else match.group(2)
+    return "Drafts"
+
+
+def _draft(entry, payload, args):
+    if args.get("uid"):
+        msg = _reply_message(entry, payload, args)
+    else:
+        msg = _compose(entry.name, args, need_to=False)
+
+    def run(conn):
+        folder = _drafts_folder(conn)
+        status, data = conn.append(
+            _quote_folder(folder), "(\\Draft)", imaplib.Time2Internaldate(time.time()),
+            msg.as_bytes(),
+        )
+        if status != "OK":
+            raise MailboxToolError(f"could not save the draft in {folder}")
+        return folder
+
+    folder = _with_imap(payload, run)
+    return {
+        "drafted": True, "folder": folder, "to": msg["To"] or "", "subject": msg["Subject"],
+        "in_reply_to": msg["In-Reply-To"] or "",
+        "attachments": [p.get_filename() for p in msg.iter_attachments()],
+    }
 
 
 def _folders(payload):
@@ -415,27 +514,31 @@ async def email_mailbox_tool(args: Mapping[str, Any], **_kw: Any) -> str:
         entries = await _mailboxes()
         if action == "list_mailboxes":
             return _result(mailboxes=[
-                {"address": e.name, "imap_host": e.payload.get("imap_host"),
-                 "smtp_host": e.payload.get("smtp_host")}
+                {"address": e.name, "kind": "google" if _is_google(e) else "imap",
+                 "imap_host": GMAIL_SERVERS["imap_host"] if _is_google(e) else e.payload.get("imap_host"),
+                 "smtp_host": GMAIL_SERVERS["smtp_host"] if _is_google(e) else e.payload.get("smtp_host")}
                 for e in entries
             ])
         entry = _pick(entries, args.get("mailbox"))
+        payload = await _payload(entry)
         if action == "search":
-            return _result(mailbox=entry.name, messages=_search(entry.payload, args))
+            return _result(mailbox=entry.name, messages=_search(payload, args))
         if action == "read":
-            return _result(mailbox=entry.name, message=_read(entry.payload, args))
+            return _result(mailbox=entry.name, message=_read(payload, args))
+        if action == "draft":
+            return _result(mailbox=entry.name, **_draft(entry, payload, args))
         if action == "send":
             msg = _compose(entry.name, args)
-            _smtp_send(entry.payload, msg)
+            _smtp_send(payload, msg)
             return _result(
                 mailbox=entry.name, sent=True, to=msg["To"], subject=msg["Subject"],
                 attachments=[p.get_filename() for p in msg.iter_attachments()],
             )
         if action == "reply":
-            return _result(mailbox=entry.name, **_reply(entry, args))
+            return _result(mailbox=entry.name, **_reply(entry, payload, args))
         if action == "folders":
-            return _result(mailbox=entry.name, folders=_folders(entry.payload))
-        return _result(mailbox=entry.name, **_modify(entry.payload, args))
+            return _result(mailbox=entry.name, folders=_folders(payload))
+        return _result(mailbox=entry.name, **_modify(payload, args))
     except MailboxToolError as exc:
         return _error(str(exc))
 
