@@ -1358,7 +1358,7 @@ _ADMIN_QUERY_PRUNE_EVERY = 50
 #: The list's outcome filter → the outcomes ``site_db.admin_query`` records.
 ADMIN_QUERY_FILTERS = {
     "ran": ("ok",),
-    "denied": ("denied", "timeout", "blocked", "notify_failed"),
+    "denied": ("denied", "timeout", "blocked", "notify_failed", "no_surface"),
     "refused": ("refused",),
     "failed": ("failed", "invalid"),
 }
