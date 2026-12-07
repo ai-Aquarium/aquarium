@@ -228,12 +228,12 @@ def test_google_doc_is_exported(store, google):
 
 
 def test_redirected_download_drops_the_token_off_api_hosts(store, google, monkeypatch):
-    google["routes"][("GET", "/gmail/v1/users/me/messages/M1/attachments/A1")] = (
+    google["routes"][("GET", "/drive/v3/files/F9/export")] = (
         302, b"", {"Location": "https://doc-0.googleusercontent.com/blob"})
 
     def blob(req):
         assert req.get_header("Authorization") is None
-        return 200, b"attachment", {"Content-Type": "application/octet-stream"}
+        return 200, b"exported", {"Content-Type": "application/octet-stream"}
 
     real = tool._open
 
@@ -246,8 +246,22 @@ def test_redirected_download_drops_the_token_off_api_hosts(store, google, monkey
 
     monkeypatch.setattr(tool, "_open", opener)
     out = _run({"action": "download", "account": "ada@example.com", "path": "a.bin",
+                "url": "drive/v3/files/F9/export", "params": {"mimeType": "text/plain"}})
+    assert out["success"], out
+    assert Path(out["path"]).read_bytes() == b"exported"
+
+
+def test_gmail_attachment_is_saved_as_its_bytes(store, google):
+    import base64
+
+    pdf = b"%PDF-1.4 \xff\xfe binary"
+    encoded = base64.urlsafe_b64encode(pdf).decode().rstrip("=")
+    google["routes"][("GET", "/gmail/v1/users/me/messages/M1/attachments/A1")] = (
+        200, json.dumps({"size": len(pdf), "data": encoded}).encode(), {})
+    out = _run({"action": "download", "account": "ada@example.com", "path": "invoice.pdf",
                 "url": "gmail/v1/users/me/messages/M1/attachments/A1"})
     assert out["success"], out
+    assert Path(out["path"]).read_bytes() == pdf and out["bytes"] == len(pdf)
 
 
 def test_files_outside_the_persons_folder_are_refused(store, google, tmp_path):

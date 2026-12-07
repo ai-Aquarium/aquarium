@@ -20,7 +20,10 @@ Service-gated: it only appears once the box has a Google OAuth client
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import json
+import re
 import mimetypes
 import os
 import time
@@ -53,6 +56,7 @@ API_HOSTS = frozenset({
 })
 #: Redirect targets a download may follow, without the Authorization header.
 REDIRECT_SUFFIXES = (".googleusercontent.com", ".googleapis.com")
+GMAIL_ATTACHMENT = re.compile(r"/gmail/v1/users/[^/]+/messages/[^/]+/attachments/[^/]+$")
 BLOCKED_PATH_PREFIXES = ("/oauth2", "/identitytoolkit", "/upload/oauth2")
 MAX_RESPONSE_CHARS = 60000
 MAX_TRANSFER_BYTES = 200 * 1024 * 1024
@@ -80,7 +84,7 @@ SCHEMA = {
         "'drive/v3/files' or 'calendar/v3/users/me/calendarList', with params and "
         "a JSON body; returns the JSON); download (save a response to a local "
         "file: file_id downloads a Drive file, exporting Docs/Sheets/Slides, or "
-        "give url for any other GET such as an attachment); upload (send a local "
+        "give url for any other GET; Gmail attachments are decoded); upload (send a local "
         "file to Drive, or replace a file's content with file_id). Files must be "
         "in the person's own folder. Deleting and changing Drive sharing ask the "
         "person to approve first; confirm before sending email."
@@ -464,6 +468,23 @@ def _save_stream(resp: Any, dest: Path) -> int:
     return total
 
 
+def _save_attachment(resp: Any, dest: Path) -> int:
+    """Gmail returns attachments as JSON with base64url ``data``; save the bytes."""
+    raw = _read_capped(resp, MAX_TRANSFER_BYTES * 4 // 3 + 4096)
+    try:
+        encoded = str(json.loads(raw.decode()).get("data") or "")
+        data = base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4))
+    except (ValueError, AttributeError, binascii.Error):
+        raise GoogleToolError("Gmail returned an attachment that could not be decoded") from None
+    if len(data) > MAX_TRANSFER_BYTES:
+        raise GoogleToolError(f"download is larger than {MAX_TRANSFER_BYTES // (1024 * 1024)} MB")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_name(f".{dest.name}.{uuid.uuid4().hex[:8]}.part")
+    tmp.write_bytes(data)
+    os.replace(tmp, dest)
+    return len(data)
+
+
 # ---------------------------------------------------------------- actions
 
 
@@ -530,7 +551,10 @@ async def _download(entry: Any, args: Mapping[str, Any]) -> Dict[str, Any]:
     if status >= 400:
         raw = await asyncio.to_thread(_read_capped, resp, 65536)
         raise GoogleToolError(_google_error(status, raw))
-    size = await asyncio.to_thread(_save_stream, resp, dest)
+    if GMAIL_ATTACHMENT.search(urllib.parse.urlsplit(url).path):
+        size = await asyncio.to_thread(_save_attachment, resp, dest)
+    else:
+        size = await asyncio.to_thread(_save_stream, resp, dest)
     out: Dict[str, Any] = {"path": str(dest), "bytes": size}
     if meta:
         out.update(file_id=meta.get("id"), name=meta.get("name"), mimeType=meta.get("mimeType"))
