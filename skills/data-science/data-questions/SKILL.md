@@ -59,6 +59,11 @@ person asking: they only ever see rows they may see.
    app data each area is a table named after it (`todos`, `goals`, `files`,
    `inbox`). Results stop at 500 rows: if `truncated` is true, aggregate in SQL
    or say the list is cut off. Never page through raw rows to count them.
+   Only if the areas truly can't answer and the person is the owner or an
+   admin: `admin_query` (sql) reads Aquarium's own app tables directly. The
+   person approves every call, results stop at 200 rows and 15 s, and secret
+   tables and columns (credentials, tokens, password hashes) are refused —
+   name the columns you need, never `*`. Never use it for a member.
 6. **Answer**, then in one line: the source, the dictionary version used
    ("dictionary v3", or "no dictionary yet") and the SQL in a code block.
 7. **End the message with a `data-answer` block** so agent-home can show the

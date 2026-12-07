@@ -13,6 +13,7 @@ Service-gated: it only appears when the app database is configured.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Any, Mapping, Optional
 
@@ -32,6 +33,7 @@ ACTIONS = (
     "preview",
     "app_describe",
     "app_query",
+    "admin_query",
     "dictionary",
     "check_answerable",
     "study",
@@ -59,6 +61,10 @@ SCHEMA = {
         "Aquarium's own data (no site): app_describe — areas (todos, goals, files, inbox) with "
         "columns and the rows this person can see; app_query (areas, sql) — one SELECT over "
         "private copies of those areas, each a table named after its area, at most 500 rows. "
+        "admin_query (sql) — owner/admin only, break-glass for what the areas can't answer: one "
+        "SELECT over Aquarium's own app tables, at most 200 rows and 15 s; the person approves "
+        "every call. Secret tables and columns (credentials, tokens, password hashes, payloads) "
+        "can't be read; the result lists them under hidden. "
         "Data sources beyond sites: list_sources — every source this person can see: sites, "
         "app, and databases connected in Settings (SQL Server, PostgreSQL, MySQL, SQLite) with ref "
         "<engine>:<connection>; describe / query also take source= (site slug, app, ref or id) "
@@ -539,6 +545,56 @@ async def _source_action(action: str, principal: Any, args: Mapping[str, Any]) -
     )
 
 
+async def _admin_query(principal: Any, args: Mapping[str, Any]) -> str:
+    """Break-glass read of the app schema: refused, approved per call, audited."""
+    import time
+
+    from agent.redact import redact_sensitive_text
+    from hermes_cli import app_admin_query as aq
+    from hermes_cli.dashboard_auth.audit import AuditEvent, audit_log
+    from hermes_cli.site_sources import SiteError
+    from tools.approval import get_current_session_key, request_one_time_approval
+
+    sql = str(args.get("sql") or "")
+    started = time.monotonic()
+
+    def audit(outcome: str, **extra: Any) -> None:
+        audit_log(
+            AuditEvent.APP_ADMIN_QUERY,
+            user_id=principal.user_id,
+            role=principal.role,
+            session=get_current_session_key(default=""),
+            outcome=outcome,
+            sql=redact_sensitive_text(sql)[:4000],
+            ms=int((time.monotonic() - started) * 1000),
+            **extra,
+        )
+
+    why = aq.refusal(principal)
+    if why:
+        audit("refused", reason=why)
+        raise SiteError(why)
+    try:
+        sql = aq.check_sql(sql)
+    except SiteError as exc:
+        audit("invalid", reason=str(exc))
+        raise
+    command, description = aq.summary(sql)
+    approval = await asyncio.to_thread(
+        request_one_time_approval, command, description, pattern_key="site_db:admin_query"
+    )
+    if not approval["approved"]:
+        audit(approval["outcome"])
+        return _error(approval["message"])
+    try:
+        result = await aq.query(principal, sql, max_rows=args.get("max_rows"))
+    except Exception as exc:
+        audit("failed", reason=redact_sensitive_text(str(exc))[:500])
+        raise
+    audit("ok", rows=result["row_count"], truncated=result["truncated"])
+    return _result(**result)
+
+
 async def site_db_tool(args: Mapping[str, Any], **_kw: Any) -> str:
     from hermes_cli import site_sources as ss
     from hermes_cli.config import load_config_readonly
@@ -567,6 +623,8 @@ async def site_db_tool(args: Mapping[str, Any], **_kw: Any) -> str:
             from hermes_cli import app_data
 
             return _result(areas=await app_data.describe(principal))
+        if action == "admin_query":
+            return await _admin_query(principal, args)
         if action == "app_query":
             from hermes_cli import data_engines as de
 
