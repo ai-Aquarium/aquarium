@@ -795,3 +795,34 @@ def test_a_site_without_a_saved_login_adds_logins_as_before(monkeypatch):
     site.credential_ref = None
     asyncio.run(ss.add_login(alice, site, {"name": "prime"}))
     assert site.login_names == ["prime"]
+
+
+def _scheduled(status, *, ago=timedelta(hours=2), **detail):
+    now = datetime(2026, 12, 6, 17, 0, tzinfo=timezone.utc)
+    return {"id": "r1", "status": status, "finished_at": None if status == "running" else now - ago,
+            "detail": detail or None}, now
+
+
+def test_follow_up_reruns_only_the_failed_entities_of_a_partial_scheduled_run():
+    last, now = _scheduled("partial", failed_entities=["devices", "rma@bob"])
+    assert ss.follow_up(last, now) == {"entities": ["devices", "rma"], "retry_of": "r1"}
+    last, now = _scheduled("partial", failed_entities=["*@bob"])
+    assert ss.follow_up(last, now) == {"entities": None, "retry_of": "r1"}
+
+
+def test_follow_up_waits_after_a_failed_run_but_catches_up_an_orphan_at_once():
+    last, now = _scheduled("partial", ago=ss.RETRY_AFTER - timedelta(minutes=1), failed_entities=["devices"])
+    assert ss.follow_up(last, now) is None
+    last, now = _scheduled("error", error="boom")
+    assert ss.follow_up(last, now) == {"entities": None, "retry_of": "r1"}
+    last, now = _scheduled("running")
+    assert ss.follow_up(last, now) == {"entities": None, "retry_of": "r1"}
+
+
+def test_follow_up_runs_once_and_not_after_a_clean_run():
+    last, now = _scheduled("partial", failed_entities=["devices"], retry_of="r0")
+    assert ss.follow_up(last, now) is None
+    last, now = _scheduled("partial", failed_entities=["devices"])
+    assert ss.follow_up(last, now, ok_since=True) is None
+    assert ss.follow_up(_scheduled("ok")[0], now) is None
+    assert ss.follow_up(None, now) is None

@@ -1659,3 +1659,49 @@ def test_e2e_many_csrf_tokens_do_not_hide_a_later_password_hash(site):
                           CRED, allow_private=True))["p"]
     assert inv["inline_secrets"] == ["hidden input: password_hash"]
     assert inv["security"] and "$2y$" not in json.dumps(inv)
+
+
+class _ScriptedFetch(FakeDriver):
+    def __init__(self, answers):
+        super().__init__({})
+        self.answers = list(answers)
+        self.fetches = 0
+
+    def fetch(self, url, **kwargs):
+        self.fetches += 1
+        return self.answers.pop(0)
+
+
+def _fetch(answers):
+    driver, sleeps, report = _ScriptedFetch(answers), [], RunReport()
+    run = srr._Run({"base_url": "https://wms.example.test/"}, driver, None, None, report, sleep=sleeps.append)
+    call = lambda: run.fetch_json("devices", {"method": "POST"}, "https://wms.example.test/search", {}, {}, None)  # noqa: E731
+    return call, driver, sleeps, report
+
+
+OK_JSON = {"status": 200, "content_type": "application/json", "text": '{"data": []}'}
+
+
+@pytest.mark.parametrize("failure", [{"status": 502, "text": "Bad Gateway"}, {"status": 429, "text": ""},
+                                     {"error": "Failed to fetch"}])
+def test_fetch_json_tries_a_brief_failure_again_after_a_pause(failure):
+    call, driver, sleeps, report = _fetch([failure, failure, OK_JSON])
+    assert call() == {"data": []}
+    assert driver.fetches == 3
+    assert sleeps == list(srr.TRANSIENT_RETRY_DELAYS)
+    assert len(report.warnings) == 2 and "tried again" in report.warnings[0]
+
+
+def test_fetch_json_gives_up_after_the_last_retry():
+    call, driver, sleeps, _ = _fetch([{"status": 502, "text": ""}] * (len(srr.TRANSIENT_RETRY_DELAYS) + 1))
+    with pytest.raises(RecipeError, match="answered HTTP 502"):
+        call()
+    assert driver.fetches == len(srr.TRANSIENT_RETRY_DELAYS) + 1
+
+
+@pytest.mark.parametrize("answer", [{"status": 404, "text": ""}, {"status": 403, "text": ""}, {"too_big": 99}])
+def test_fetch_json_does_not_retry_a_lasting_failure(answer):
+    call, driver, sleeps, _ = _fetch([answer, OK_JSON])
+    with pytest.raises(RecipeError):
+        call()
+    assert driver.fetches == 1 and sleeps == []
