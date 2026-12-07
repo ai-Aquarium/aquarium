@@ -63,5 +63,7 @@ def hidden_hint() -> str:
         " The agent's terminal does not get DATABASE_URL, "
         "SUPABASE_SERVICE_ROLE_KEY or SUPABASE_ACCESS_TOKEN by default. To let the agent run this, an "
         f"operator sets {SETTING}: true in config.yaml "
-        f"(hermes config set {SETTING} true)."
+        f"(hermes config set {SETTING} true). Usually you don't need them: "
+        "load the aquarium-data skill for the per-person tools and commands "
+        "that do this work."
     )

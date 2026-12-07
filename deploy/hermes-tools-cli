@@ -77,6 +77,10 @@ _KANBAN_LIST = {"--mine": F, "--assignee": V, "--status": V, "--tenant": V,
 _CRON_JOB = {"--name": V, "--deliver": V, "--repeat": V, "--skill": V,
              "--script": V, "--no-agent": F, "--workdir": V}
 _VPN = {"--json": F}
+_INCOMINGS_LIST = {"--surface": V, "--kind": V, "--sender": V, "--importance": V,
+                   "--since": V, "--until": V, "--remembered": F, "--unremembered": F,
+                   "--limit": re.compile(r"[0-9]{1,3}"), "--cursor": V, "--actor": V,
+                   "--json": F}
 #: Text read from stdin only: the shim turns a file the agent names into stdin.
 STDIN = frozenset({"-"})
 CADENCES = frozenset({"one_off", "repeatable", "standing"})
@@ -259,6 +263,15 @@ COMMANDS = {
         "remember-file": {ARGS: _uuid_arg("file asset id from /files"), "--remembered-by": _NAME,
                           "--force": F, "--project": _NAME, "--personal": F},
     }}}},
+    # The person's inbox (/inbox), read as that person (ticket -> --actor on
+    # each verb; an --actor given must be that person). remember files one
+    # arrival into their knowledge base. Off: backfill (an operator's replay).
+    "incomings": {"subs": {
+        "list": _INCOMINGS_LIST,
+        "search": {**_INCOMINGS_LIST, ARGS: _one("search text")},
+        "show": {"--actor": V, ARGS: _uuid_arg("arrival id from `incomings list`")},
+        "remember": {"--actor": V, ARGS: _uuid_arg("arrival id from `incomings list`")},
+    }},
     # Publish one file to the chatting person's /files (Storage + file_assets),
     # as that person (ticket -> --as). The shim reads the file as hermes-tools.
     "files": {"opts": {"--mode": MODES}, "subs": {
@@ -446,10 +459,15 @@ AS_REQUESTER = {
     ("projects",): "--actor",
     ("memory", "rag"): "--as",
     ("files",): "--as",
+    ("incomings", "list"): "--actor",
+    ("incomings", "search"): "--actor",
+    ("incomings", "show"): "--actor",
+    ("incomings", "remember"): "--actor",
 }
 #: Refused here without a valid ticket (the CLI would otherwise take ``--as``
 #: or act as the owner); ``hermes tool`` refuses by itself.
-TICKET_ONLY = frozenset({("projects",), ("memory", "rag"), ("files",)})
+TICKET_ONLY = frozenset({("projects",), ("memory", "rag"), ("files",),
+                         *(f for f in AS_REQUESTER if f[0] == "incomings")})
 
 
 def requester_family(path):
@@ -459,8 +477,8 @@ def requester_family(path):
 
 def as_requester(path, argv, ticket, key, now_ms=None, worker=False):
     """``(argv, ticket)`` for the real CLI: a verified ticket becomes
-    ``tool --as=<user>``, ``projects --actor=<user>``, ``memory rag --as=<user>``
-    or ``files --as=<user>``.
+    ``tool --as=<user>``, ``projects --actor=<user>``, ``memory rag --as=<user>``,
+    ``files --as=<user>`` or ``incomings <verb> --actor=<user>``.
 
     Anything else passes no ticket on. For ``hermes tool`` a ticket that does not
     verify passes nothing on and the CLI refuses (fails closed); the other
