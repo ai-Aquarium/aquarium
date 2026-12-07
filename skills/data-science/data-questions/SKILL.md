@@ -1,7 +1,7 @@
 ---
 name: data-questions
 description: "Answer questions from Supabase data using the dictionary."
-version: 1.1.0
+version: 1.2.0
 author: Leo Lau (leolau), Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -57,7 +57,13 @@ person asking: they only ever see rows they may see.
    (areas, sql); write it in the source's own dialect (T-SQL `TOP`, MySQL
    backticks) and put values in `params` as `:name` placeholders; in
    app data each area is a table named after it (`todos`, `goals`, `files`,
-   `inbox`). Results stop at 500 rows: if `truncated` is true, aggregate in SQL
+   `inbox`, `knowledge_documents`, `knowledge_chunks`): "which documents
+   from Drive are ingested, how many chunks each" is `knowledge_documents`
+   (`source_kind`, `source_ref`, `chunk_count`); a file is in the knowledge
+   base when `files.document_id` is set; an inbox item's attachments are
+   `files` rows with `inbound_item_id` = its id. Chunk `text` is only the
+   first characters: read passages with `rag_search`. Never use
+   `DATABASE_URL` or `psql` for app data. Results stop at 500 rows: if `truncated` is true, aggregate in SQL
    or say the list is cut off. Never page through raw rows to count them.
 6. **Answer**, then in one line: the source, the dictionary version used
    ("dictionary v3", or "no dictionary yet") and the SQL in a code block.
