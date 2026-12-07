@@ -44,7 +44,7 @@ import type {
   SiteTableQuery,
   SiteTableRows,
 } from "@/types/sites";
-import type { DataGrant, DataGrantLevel, DataSource, DataSourceDoc, DictionaryVersion, EvalQuestion, ImproveRun, ImproveState } from "@/types/data";
+import type { AdminQueryPage, DataGrant, DataGrantLevel, DataSource, DataSourceDoc, DictionaryVersion, EvalQuestion, ImproveRun, ImproveState } from "@/types/data";
 import type {
   ChatInputMode,
   ActivityItem,
@@ -4321,6 +4321,14 @@ export class HermesApiClient {
 
   async putStudySchemas(id: string, schemas: string[]): Promise<{ chosen: string[] }> {
     return this.request(`/api/data/sources/${encodeURIComponent(id)}/study-schemas`, { method: "PUT", json: { schemas } });
+  }
+
+  async adminQueries(id: string, params: { outcome?: string; offset?: number }): Promise<AdminQueryPage> {
+    const qs = new URLSearchParams();
+    if (params.outcome) qs.set("outcome", params.outcome);
+    if (params.offset) qs.set("offset", String(params.offset));
+    const tail = qs.toString();
+    return this.request(`/api/data/sources/${encodeURIComponent(id)}/admin-queries${tail ? `?${tail}` : ""}`);
   }
 
   async improveState(id: string): Promise<ImproveState> {

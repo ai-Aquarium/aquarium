@@ -402,3 +402,32 @@ def test_known_identifiers_come_from_the_index(env):
     assert run(dds.known_identifiers(f"site:{site.slug}")) == names
     out = de.validate_identifiers("SELECT * FROM ordrs o JOIN orders x ON true", names)
     assert out == [{"name": "ordrs", "suggestions": ["orders"]}]
+
+
+def test_admin_queries_listed_newest_first_filtered_and_kept_apart(env):
+    """Admin queries go to their own table: listed per profile, by outcome, never to the mining log."""
+    profile, _site = env
+
+    async def go():
+        async def logged():
+            async with dd._Conn() as conn:
+                return await conn.fetchval("SELECT count(*) FROM public.data_source_queries")
+
+        before = await logged()
+        for outcome, sql in (("refused", "SELECT 1"), ("ok", "SELECT 2"), ("denied", "SELECT 3"), ("timeout", "SELECT 4")):
+            await dd.log_admin_query(BOSS, profile=profile, outcome=outcome, sql=sql, session_id="s1", rows=2)
+        await dd.log_admin_query(BOSS, profile="other" + profile, outcome="ok", sql="SELECT 9")
+        everything = await dd.admin_queries(profile)
+        denied = await dd.admin_queries(profile, outcome="denied")
+        older = await dd.admin_queries(profile, offset=3, limit=2)
+        after = await logged()
+        return everything, denied, older, before, after
+
+    everything, denied, older, before, after = run(go())
+    assert [q["sql"] for q in everything["queries"]] == ["SELECT 4", "SELECT 3", "SELECT 2", "SELECT 1"]
+    assert everything["total"] == 4 and everything["queries"][0]["user_id"] == "boss"
+    assert {q["outcome"] for q in denied["queries"]} == {"denied", "timeout"} and denied["total"] == 2
+    assert [q["sql"] for q in older["queries"]] == ["SELECT 1"]
+    assert before == after
+    with pytest.raises(ss.SiteError):
+        run(dd.admin_queries(profile, outcome="bogus"))

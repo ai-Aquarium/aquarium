@@ -473,5 +473,40 @@
       "done": "Done",
       "cancel": "Cancel"
     }
+  },
+  "adminQueries": {
+    "title": "Admin queries",
+    "only": "Only owners and admins see this",
+    "intro": "Each time the owner or an admin asked chat to read Aquarium's tables directly: the last resort when the per-person data can't answer. Every request is listed, whether it ran, was denied or was refused. Secret columns are never readable. Kept for {days} days.",
+    "filterLabel": "Show",
+    "filter": {
+      "all": "All",
+      "ran": "Ran",
+      "denied": "Denied",
+      "refused": "Refused",
+      "failed": "Failed"
+    },
+    "who": "{who} · {role}",
+    "you": "{who} (you)",
+    "chat": "chat “{title}”",
+    "openChat": "Open chat",
+    "rows": "{n} rows",
+    "capped": "{n} rows (capped)",
+    "seconds": "{s} s",
+    "note": {
+      "denied": "The approval wasn't given, so nothing ran.",
+      "refused": "Only the owner or an admin can run this. Nothing was asked or run.",
+      "invalid": "Not one read-only SELECT, so nothing was asked or run: {reason}",
+      "failed": "{reason}",
+      "capped": "Stopped at the row limit."
+    },
+    "loading": "Loading admin queries…",
+    "error": "Couldn't load admin queries: {error}",
+    "retry": "Try again",
+    "empty": "No admin queries yet.",
+    "emptyFilter": "None with this outcome.",
+    "showing": "Showing {n} of {total}",
+    "more": "Show older",
+    "moreBusy": "Loading…"
   }
 }

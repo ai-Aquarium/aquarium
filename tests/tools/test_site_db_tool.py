@@ -651,6 +651,14 @@ def admin_query_env(monkeypatch):
     monkeypatch.setattr(approval, "request_one_time_approval", ask)
     monkeypatch.setattr(aq, "query", query)
     monkeypatch.setattr(audit, "audit_log", lambda event, **f: state["audit"].append((event.value, f)))
+    state["listed"] = []
+
+    async def listed(principal, **f):
+        state["listed"].append((principal.user_id, f))
+
+    from hermes_cli import data_dictionary as dd
+
+    monkeypatch.setattr(dd, "log_admin_query", listed)
     return state
 
 
@@ -694,3 +702,28 @@ def test_admin_query_audit_never_holds_a_secret(admin_query_env):
     secret = "sk-ant-api03-" + "z" * 40
     call("boss", "owner", action="admin_query", sql=f"SELECT '{secret}'")
     assert secret not in json.dumps(admin_query_env["audit"])
+
+
+def test_admin_query_every_outcome_reaches_the_admin_list(admin_query_env):
+    """Refused, invalid, denied and ran all land in the Admin queries list, redacted like the audit."""
+    call("reader", "member", action="admin_query", sql="SELECT 1")
+    call("boss", "owner", action="admin_query", sql="DELETE FROM tasks")
+    call("boss", "owner", action="admin_query", sql="SELECT 1", max_rows=5)
+    admin_query_env["answer"] = {"approved": False, "outcome": "denied", "message": "BLOCKED: no"}
+    call("boss", "owner", action="admin_query", sql="SELECT 2")
+    listed = admin_query_env["listed"]
+    assert [(who, f["outcome"]) for who, f in listed] == [
+        ("reader", "refused"), ("boss", "invalid"), ("boss", "ok"), ("boss", "denied")]
+    assert [f["sql"] for _, f in listed] == [f["sql"] for _, f in admin_query_env["audit"]]
+    assert listed[2][1]["rows"] == 1 and "owner or an admin" in listed[0][1]["reason"]
+
+
+def test_admin_query_list_failure_never_breaks_the_query(admin_query_env, monkeypatch):
+    from hermes_cli import data_dictionary as dd
+
+    async def broken(*_a, **_kw):
+        raise RuntimeError("table missing")
+
+    monkeypatch.setattr(dd, "log_admin_query", broken)
+    out = call("boss", "owner", action="admin_query", sql="SELECT 1")
+    assert out["success"] and out["rows"] == [[1]]

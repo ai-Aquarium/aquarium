@@ -7,7 +7,7 @@ gives 404, the same as a missing source; too little gives 403.
 
 from __future__ import annotations
 
-from typing import Any, Dict, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 from fastapi import APIRouter, HTTPException, Request
 
@@ -72,6 +72,7 @@ async def _run(coro):
 
 def _improve_flags(item: Dict[str, Any], principal: Any) -> Dict[str, Any]:
     item["can_improve"] = di.can_improve(item.get("access"), principal, item.get("kind"))
+    item["sees_admin_queries"] = item.get("kind") == "app" and ss._is_profile_admin(principal)
     item["improving"] = item["can_improve"] and di.is_running(item["id"])
     return item
 
@@ -213,6 +214,61 @@ async def put_assignee(source_id: str, request: Request):
     if user_id and not await _is_admin(user_id):
         raise HTTPException(400, "Only an owner or admin can be assigned.")
     return {"owner_user_id": await _run(dd.assign(source, user_id))}
+
+
+# -- admin queries: owner/admin reads of Aquarium's raw tables -----------------------------
+
+ADMIN_ONLY = "Only the box owner or an admin can see admin queries."
+
+
+def _chats(queries: Any, principal: Any, profile: str) -> Dict[str, Tuple[str, Optional[str]]]:
+    """``session_id -> (chat to open, title)`` for the chats *principal* may open.
+
+    Chats are private to whoever started them (only the owner sees every one),
+    so another person's chat is left out. A chat compressed into a newer one
+    opens at its latest part; an archived or missing chat is left out.
+    Best effort: an unreadable session store drops every link.
+    """
+    from hermes_cli.web_server import _chat_scope_for, _open_session_db_for_profile
+
+    scope = _chat_scope_for(principal)
+    wanted = {q["session_id"] for q in queries if q["session_id"]}
+    if not wanted:
+        return {}
+    try:
+        db = _open_session_db_for_profile(None if profile == ss.current_profile() else profile)
+    except Exception:
+        return {}
+    out: Dict[str, Tuple[str, Optional[str]]] = {}
+    try:
+        for sid in wanted:
+            tip = db.get_compression_tip(sid) or sid
+            row = db.get_session(tip)
+            if not row or row.get("archived") or row.get("source") == "project_chat":
+                continue
+            if scope is not None and row.get("user_id") != scope:
+                continue
+            out[sid] = (tip, row.get("title") or db.get_session_title(sid))
+    except Exception:
+        return {}
+    finally:
+        db.close()
+    return out
+
+
+@router.get("/sources/{source_id}/admin-queries")
+async def list_admin_queries(source_id: str, request: Request, outcome: str = "", offset: int = 0, limit: int = 20):
+    """Every ``site_db.admin_query`` request on this box's Aquarium data, newest first."""
+    principal, source, _a = await _source_for(request, source_id)
+    if source.kind != "app":
+        raise HTTPException(404, NOT_FOUND)
+    if not ss._is_profile_admin(principal):
+        raise HTTPException(403, ADMIN_ONLY)
+    page = await _run(dd.admin_queries(source.profile, outcome=outcome, offset=offset, limit=limit))
+    chats = _chats(page["queries"], principal, source.profile)
+    for q in page["queries"]:
+        q["chat_id"], q["chat_title"] = chats.get(q["session_id"], (None, None))
+    return page
 
 
 # -- live structure (engine adapters, plan Phase 7) ---------------------------------------

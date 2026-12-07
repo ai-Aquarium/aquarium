@@ -216,3 +216,93 @@ def test_being_assigned_aquarium_data_grants_no_access_of_its_own(monkeypatch):
 
     monkeypatch.setattr(dd, "grant_for", no_grant)
     assert asyncio.run(dd.resolve_access(app, ken, db=object())) is None
+
+
+# -- admin queries: owner/admin only, Aquarium data only ---------------------------------
+
+
+@pytest.fixture
+def admin_client(client, monkeypatch):
+    asked = []
+
+    async def admin_queries(profile, **kw):
+        asked.append((profile, kw))
+        return {"queries": [{"id": "q1", "user_id": "alice", "role": "owner", "session_id": "s1", "outcome": "ok",
+                             "sql": "SELECT 1", "reason": "", "ms": 3, "rows": 1, "truncated": False,
+                             "created_at": None}], "total": 1, "keep_days": 365}
+
+    monkeypatch.setattr(dd, "admin_queries", admin_queries)
+    monkeypatch.setattr(api, "_chats", lambda queries, principal, profile: {"s1": ("s1b", "Inbox this week")})
+    monkeypatch.setattr(ss, "_is_profile_admin", lambda p: p.user_id == "alice")
+    client.asked = asked
+    return client
+
+
+def test_admin_queries_only_for_owner_or_admin(admin_client):
+    path = f"/api/data/sources/{SID}/admin-queries"
+    for user in ("proposer", "reader"):
+        assert admin_client.get(path, headers={"x-test-user": user}).status_code == 403
+    assert admin_client.get(path, headers={"x-test-user": "stranger"}).status_code == 404
+    assert admin_client.asked == []
+    res = admin_client.get(path + "?outcome=ran&offset=20", headers={"x-test-user": "alice"})
+    assert res.status_code == 200
+    assert res.json()["queries"][0]["chat_title"] == "Inbox this week"
+    assert res.json()["queries"][0]["chat_id"] == "s1b"
+    assert admin_client.asked == [("default", {"outcome": "ran", "offset": 20, "limit": 20})]
+
+
+def test_admin_queries_not_on_other_sources(admin_client, monkeypatch):
+    site = dd.Source(id=SID, kind="site", profile="default", name="Shop", owner_user_id="alice")
+
+    async def get_source(source_id, **_kw):
+        return site
+
+    monkeypatch.setattr(dd, "get_source", get_source)
+    res = admin_client.get(f"/api/data/sources/{SID}/admin-queries", headers={"x-test-user": "alice"})
+    assert res.status_code == 404 and admin_client.asked == []
+
+
+def test_source_says_who_sees_admin_queries(admin_client):
+    def sees(user):
+        return admin_client.get(f"/api/data/sources/{SID}", headers={"x-test-user": user}).json()["source"]["sees_admin_queries"]
+
+    assert sees("alice") is True
+    assert sees("reader") is False
+
+
+def test_admin_queries_link_only_chats_the_viewer_may_open(monkeypatch):
+    """An admin gets links to their own chats only; archived chats get none; compressed ones open the newest part."""
+    import hermes_cli.web_server as ws
+
+    sessions = {
+        "mine": {"user_id": "ann", "title": "Mine"},
+        "mine2": {"user_id": "ann", "title": "Mine, continued"},
+        "old": {"user_id": "ann", "title": "Old", "archived": 1},
+        "bobs": {"user_id": "bob", "title": "Bob's private chat"},
+    }
+
+    class FakeDB:
+        def get_compression_tip(self, sid):
+            return "mine2" if sid == "mine" else sid
+
+        def get_session(self, sid):
+            return sessions.get(sid)
+
+        def get_session_title(self, sid):
+            return sessions.get(sid, {}).get("title")
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(ws, "_open_session_db_for_profile", lambda profile: FakeDB())
+    queries = [{"session_id": s, "user_id": sessions[s]["user_id"]} for s in ("mine", "old", "bobs")]
+    queries.append({"session_id": "mine", "user_id": "owner"})  # the owner asked in ann's chat
+
+    class Who:
+        def __init__(self, user_id, is_owner):
+            self.user_id, self.is_owner = user_id, is_owner
+
+    assert api._chats(queries, Who("ann", False), ss.current_profile()) == {"mine": ("mine2", "Mine, continued")}
+    assert api._chats(queries[-1:], Who("ann", False), ss.current_profile()) == {"mine": ("mine2", "Mine, continued")}
+    assert api._chats([{"session_id": "bobs", "user_id": "ann"}], Who("ann", False), ss.current_profile()) == {}
+    assert set(api._chats(queries, Who("owner", True), ss.current_profile())) == {"mine", "bobs"}
