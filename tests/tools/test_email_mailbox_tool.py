@@ -322,12 +322,14 @@ def test_draft_without_drafts_flag_uses_drafts(entries, imap):
 
 
 def test_gmail_send_authenticates_with_xoauth2(google, monkeypatch):
+    # 587 + STARTTLS: cloud hosts (Hetzner among them) block outbound 465.
     conn = MagicMock()
-    monkeypatch.setattr(tool.smtplib, "SMTP_SSL", MagicMock(return_value=conn))
+    monkeypatch.setattr(tool.smtplib, "SMTP", MagicMock(return_value=conn))
+    monkeypatch.setattr(tool.smtplib, "SMTP_SSL", MagicMock(side_effect=AssertionError("port 465")))
     out = _call(action="send", to="dino@example.com", subject="s", body="b")
     assert out["sent"] is True
-    tool.smtplib.SMTP_SSL.assert_called_once()
-    assert tool.smtplib.SMTP_SSL.call_args.args[:2] == ("smtp.gmail.com", 465)
+    assert tool.smtplib.SMTP.call_args.args[:2] == ("smtp.gmail.com", 587)
+    conn.starttls.assert_called_once()
     mech, auth = conn.auth.call_args.args
     assert mech == "XOAUTH2"
     assert auth() == "user=leo@gmail.example\x01auth=Bearer at-fresh\x01\x01"
