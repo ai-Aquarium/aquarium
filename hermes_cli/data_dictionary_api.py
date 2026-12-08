@@ -246,7 +246,7 @@ def _chats(queries: Any, principal: Any, profile: str) -> Dict[str, Tuple[str, O
             row = db.get_session(tip)
             if not row or row.get("archived") or row.get("source") == "project_chat":
                 continue
-            if scope is not None and row.get("user_id") != scope:
+            if scope is not None and db.session_owner_user_id(tip) != scope:
                 continue
             out[sid] = (tip, row.get("title") or db.get_session_title(sid))
     except Exception:
