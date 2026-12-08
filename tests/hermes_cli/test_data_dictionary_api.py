@@ -279,6 +279,7 @@ def test_admin_queries_link_only_chats_the_viewer_may_open(monkeypatch):
         "mine2": {"user_id": "ann", "title": "Mine, continued"},
         "old": {"user_id": "ann", "title": "Old", "archived": 1},
         "bobs": {"user_id": "bob", "title": "Bob's private chat"},
+        "legacy": {"user_id": None, "parent_session_id": "mine", "title": "Legacy continuation"},
     }
 
     class FakeDB:
@@ -290,6 +291,10 @@ def test_admin_queries_link_only_chats_the_viewer_may_open(monkeypatch):
 
         def get_session_title(self, sid):
             return sessions.get(sid, {}).get("title")
+
+        def session_owner_user_id(self, sid):
+            row = sessions.get(sid) or {}
+            return row.get("user_id") or (self.session_owner_user_id(row["parent_session_id"]) if row.get("parent_session_id") else None)
 
         def close(self):
             pass
@@ -306,3 +311,8 @@ def test_admin_queries_link_only_chats_the_viewer_may_open(monkeypatch):
     assert api._chats(queries[-1:], Who("ann", False), ss.current_profile()) == {"mine": ("mine2", "Mine, continued")}
     assert api._chats([{"session_id": "bobs", "user_id": "ann"}], Who("ann", False), ss.current_profile()) == {}
     assert set(api._chats(queries, Who("owner", True), ss.current_profile())) == {"mine", "bobs"}
+    # A continuation written before owners were inherited belongs to its parent's owner.
+    assert api._chats([{"session_id": "legacy", "user_id": "owner"}], Who("ann", False), ss.current_profile()) == {
+        "legacy": ("legacy", "Legacy continuation")
+    }
+    assert api._chats([{"session_id": "legacy", "user_id": "owner"}], Who("bob", False), ss.current_profile()) == {}
