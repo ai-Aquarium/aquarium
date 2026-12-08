@@ -33,7 +33,7 @@ ACTIONS = ("list_mailboxes", "search", "read", "draft", "send", "reply", "folder
 #: scope are mailboxes too: XOAUTH2 over IMAP/SMTP needs no Gmail API enabled.
 GMAIL_SERVERS = {
     "imap_host": "imap.gmail.com", "imap_port": 993, "imap_security": "ssl",
-    "smtp_host": "smtp.gmail.com", "smtp_port": 465, "smtp_security": "ssl",
+    "smtp_host": "smtp.gmail.com", "smtp_port": 587, "smtp_security": "starttls",
 }
 GMAIL_IMAP_SCOPE = "https://mail.google.com/"
 
