@@ -147,3 +147,11 @@ def test_the_card_terminal_reads_the_inbox_as_the_owner(root):
     out, passed = cli.as_requester(argv, argv, ticket, key, worker=True)
     assert out == ["incomings", "list", "--actor=leo", "--unremembered"]
     assert passed == ticket
+
+
+def test_a_named_profile_card_terminal_passes_its_ticket_to_person_scoped_commands(root, monkeypatch):
+    ticket = pt.issue("leo", ttl_seconds=60)
+    monkeypatch.setenv("HERMES_HOME", str(root / "profiles" / "w"))
+    assert pt.agent_requester({pt.ENV_VAR: ticket, "HERMES_KANBAN_TASK": "t_1"}) == "leo"
+    with pytest.raises(pt.NoTicket):
+        pt.agent_requester({pt.ENV_VAR: ticket})

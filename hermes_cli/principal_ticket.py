@@ -261,6 +261,11 @@ def agent_requester(env: "os._Environ[str] | dict[str, str] | None" = None) -> s
     if not ticket and not env.get("HERMES_TOOLS_CLI"):
         return None
     user_id = verify(ticket)
+    if user_id is None and env.get("HERMES_KANBAN_TASK", "").strip():
+        # A card's worker runs under its profile's home with a root-signed ticket.
+        from hermes_constants import get_default_hermes_root
+
+        user_id = verify(ticket, home=get_default_hermes_root())
     if user_id is None:
         raise NoTicket("no valid principal ticket")
     return user_id
