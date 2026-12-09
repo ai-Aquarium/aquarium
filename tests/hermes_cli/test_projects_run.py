@@ -1889,3 +1889,25 @@ def test_create_task_stamps_toolsets_roundtrip(stores):
             bconn, kanban_db.create_task(bconn, title="Wide worker")
         )
         assert plain.toolsets is None
+
+
+@pytest.mark.parametrize("triggered_by, owner", [("mia", "mia"), (None, "leo")])
+def test_run_cards_run_for_the_trigger_person_else_the_project_owner(
+    stores, triggered_by, owner
+):
+    project, _ = _make_project()
+    _save_playbook(project.id)
+    with projects_db.connect_closing() as conn:
+        projects_db.activate_playbook_rev(conn, project.id, 1)
+        with kanban_db.connect_closing() as bconn:
+            projects_run.start_run(
+                conn, bconn, project=projects_db.get_project(conn, project.id),
+                triggered_by=triggered_by,
+            )
+            owners = {
+                row[0] for row in bconn.execute(
+                    "SELECT owner_user_id FROM tasks WHERE project_id = ?",
+                    (project.id,),
+                )
+            }
+    assert owners == {owner}

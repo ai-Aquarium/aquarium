@@ -697,6 +697,7 @@ def instantiate_run_cards(
     steps: Sequence[dict],
     created_by: str,
     card_toolsets: Optional[Dict[str, List[str]]] = None,
+    owner_user_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Write every step as a card carrying ``project_id`` + parent links,
     then record the run → card mapping (§7.1). Cards are always CREATED in
@@ -706,6 +707,9 @@ def instantiate_run_cards(
     ``card_toolsets`` maps step keys to the tool surface already resolved
     for that card (see :func:`resolve_card_toolsets`); absent or a missing
     key means the worker gets the assignee profile's full CLI surface.
+
+    ``owner_user_id`` is the person each card's worker runs for; it defaults
+    to ``created_by``.
 
     Returns ``{"cards": {step_key: task_id}, "inline": [step, ...]}``.
     """
@@ -732,7 +736,7 @@ def instantiate_run_cards(
             triage=True,
             board=project.board_slug or None,
             project_id=project.id,
-            owner_user_id=created_by,
+            owner_user_id=owner_user_id or created_by,
             visibility="shared",
             toolsets=(card_toolsets or {}).get(step["key"]),
         )
@@ -1380,6 +1384,7 @@ def start_run(
         steps=steps,
         created_by=triggered_by or "projects",
         card_toolsets=card_toolsets,
+        owner_user_id=triggered_by or project.owner_user_id,
     )
     held = held_step_keys(steps)
     autonomy = project.autonomy or "supervised"
@@ -2152,6 +2157,7 @@ def move_run_onto_revision(
         bconn, pconn, project=project, run_id=run["id"], run_no=run["run_no"],
         steps=new_steps, created_by=run.get("triggered_by") or "projects",
         card_toolsets=_card_toolsets(pconn, project, new_steps),
+        owner_user_id=run.get("triggered_by") or project.owner_user_id,
     )
     for step in new_steps:
         child = created["cards"].get(step["key"])
