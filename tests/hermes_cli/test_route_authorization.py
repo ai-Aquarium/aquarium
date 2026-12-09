@@ -69,6 +69,7 @@ PUBLIC = {
 HANDLER_CHECKED = {
     # Project templates: only the agent's owners and admins manage them
     "POST /api/registry/project-templates": ("admin", "_require_template_admin"),
+    "GET /api/data/sources/{source_id}/admin-queries": ("admin", "_is_profile_admin"),
     "PATCH /api/registry/project-templates/{ref}": ("admin", "_require_template_admin"),
     "POST /api/registry/project-templates/{ref}/archive": ("admin", "_require_template_admin"),
     "POST /api/registry/project-templates/{ref}/restore": ("admin", "_require_template_admin"),
