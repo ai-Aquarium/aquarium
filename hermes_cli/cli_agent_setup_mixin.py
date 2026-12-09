@@ -19,6 +19,35 @@ import sys
 from rich.markup import escape as _escape
 
 
+def _kanban_card_person():
+    """The active person a kanban card's worker runs for, or ``None``.
+
+    The dispatcher starts a card's worker with a requester ticket for the
+    card's owner. A ticket that does not verify, or an owner who is not an
+    active person in this profile, leaves the worker with no person and no
+    ticket, so person-scoped tools refuse rather than act as anyone else.
+    """
+    import logging
+    import os
+
+    from hermes_cli import principal_ticket
+
+    if not os.environ.get("HERMES_KANBAN_TASK"):
+        return None
+    user_id = principal_ticket.worker_requester()
+    if user_id is None:
+        os.environ.pop(principal_ticket.ENV_VAR, None)
+        return None
+    from cron.scheduler import resolve_run_principal
+
+    person, refused = resolve_run_principal(user_id)
+    if person is None:
+        if refused:
+            logging.getLogger(__name__).warning("kanban card: %s", refused)
+        os.environ.pop(principal_ticket.ENV_VAR, None)
+    return person
+
+
 class CLIAgentSetupMixin:
     """Agent construction + session-resume display methods for ``HermesCLI``."""
 
@@ -340,6 +369,7 @@ class CLIAgentSetupMixin:
                 "credential_pool": getattr(self, "_credential_pool", None),
             }
             effective_model = model_override or self.model
+            card_person = _kanban_card_person()
             self.agent = AIAgent(
                 model=effective_model,
                 api_key=runtime.get("api_key"),
@@ -371,6 +401,8 @@ class CLIAgentSetupMixin:
                 session_id=self.session_id,
                 platform="cli",
                 trusted_local=True,
+                internal_user_id=card_person.user_id if card_person else None,
+                internal_user_role=card_person.role if card_person else None,
                 session_db=self._session_db,
                 clarify_callback=self._clarify_callback,
                 reasoning_callback=self._current_reasoning_callback(),

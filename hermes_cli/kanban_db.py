@@ -8724,6 +8724,22 @@ def _default_spawn(
         env["HERMES_TENANT"] = task.tenant
     env["HERMES_KANBAN_TASK"] = task.id
     env["HERMES_KANBAN_WORKSPACE"] = workspace
+    # The card runs for its owner: its terminal carries a requester ticket for
+    # them, as a chat turn's does, and the worker binds them as its person.
+    # No owner, no ticket — never one inherited from the dispatcher.
+    from hermes_cli import principal_ticket
+
+    owner_ticket = principal_ticket.issue(
+        task.owner_user_id,
+        ttl_seconds=max(
+            principal_ticket.WORKER_TTL_SECONDS,
+            int(task.max_runtime_seconds or 0) + 10 * 60,
+        ),
+    )
+    if owner_ticket:
+        env[principal_ticket.ENV_VAR] = owner_ticket
+    else:
+        env.pop(principal_ticket.ENV_VAR, None)
     # Pin TERMINAL_CWD to the task's workspace so the worker's file tools and
     # context-file loader anchor on the workspace, not whatever cwd the
     # dispatching gateway happened to export. The worker subprocess is already

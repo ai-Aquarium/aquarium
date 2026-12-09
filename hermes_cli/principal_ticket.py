@@ -39,6 +39,8 @@ VERSION = "v1"
 #: One chat turn; long enough for a slow build step, short enough that a leaked
 #: ticket is soon useless.
 DEFAULT_TTL_SECONDS = 30 * 60
+#: A project card's worker runs far longer than one chat turn.
+WORKER_TTL_SECONDS = 4 * 60 * 60
 
 #: (ticket, session id it was minted under). Unset means "no turn bound here".
 _CURRENT: ContextVar[Optional[tuple[str, str]]] = ContextVar(
@@ -166,6 +168,34 @@ def mint(user_id: Optional[str], *, ttl_seconds: int = DEFAULT_TTL_SECONDS) -> s
     return ticket
 
 
+def issue(user_id: Optional[str], *, ttl_seconds: int) -> str:
+    """A ticket for *user_id* signed with the installation root's key, bound to
+    no turn. For a kanban card's worker, which is started under its assignee
+    profile's home but whose terminal is checked against the gateway's key.
+    Returns "" when there is no person or no key."""
+    if not user_id or not str(user_id).strip():
+        return ""
+    from hermes_constants import get_default_hermes_root
+
+    key = _load_or_create_key(key_file(get_default_hermes_root()))
+    if not key:
+        return ""
+    return sign(str(user_id), key, int(time.time() * 1000) + int(ttl_seconds) * 1000)
+
+
+def worker_requester(env: "os._Environ[str] | dict[str, str] | None" = None) -> str | None:
+    """The person a kanban card's worker was started for, or ``None``.
+
+    Only a dispatcher-spawned worker (``HERMES_KANBAN_TASK``) counts, and its
+    ticket must verify against the installation root's key."""
+    env = os.environ if env is None else env
+    if not env.get("HERMES_KANBAN_TASK", "").strip():
+        return None
+    from hermes_constants import get_default_hermes_root
+
+    return verify(env.get(ENV_VAR, "").strip(), home=get_default_hermes_root())
+
+
 def current() -> str:
     """The ticket bound to this turn, or "" (none, or minted for another session)."""
     bound = _CURRENT.get()
@@ -206,10 +236,12 @@ __all__ = [
     "KEY_RELPATH",
     "current",
     "inject_env",
+    "issue",
     "key_file",
     "mint",
     "sign",
     "verify",
+    "worker_requester",
 ]
 
 
