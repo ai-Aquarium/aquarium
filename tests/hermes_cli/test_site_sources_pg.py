@@ -930,3 +930,58 @@ def test_adding_a_login_to_an_older_site_stores_its_saved_login_as_main(site, mo
     stored = run(ss.get_site(site.id))
     assert stored.login_names == ["main", "second"] and not stored.credential_ref
     assert rows == {(ss.CREDENTIAL_PROVIDER, f"{site.slug}~main"): {"username": "u", "password": "p"}}
+
+
+async def _scheduled_run(site, status=None, *, detail=None):
+    w = await _writer(site)
+    try:
+        rid = (await w.begin_run("incremental", "schedule")).id
+        if status:
+            await w.conn.execute(
+                "UPDATE _runs SET status = $2, finished_at = now() - interval '2 hours', "
+                "started_at = now() - interval '3 hours', detail = $3 WHERE id = $1::uuid",
+                rid, status, detail,
+            )
+        return rid
+    finally:
+        await w.conn.close()
+
+
+def _follow_up(site):
+    return run(ss.start_refresh(site, trigger="schedule", wait=True, due=ss._follow_up_check(site)))
+
+
+def test_partial_scheduled_run_is_rerun_once_for_its_failed_entities(site, monkeypatch):
+    import threading
+
+    started, release = threading.Event(), threading.Event()
+    release.set()
+    _blocking_runner(monkeypatch, started, release)
+    approve(site)
+    site = run(ss.get_site(site.id))
+    failed = run(_scheduled_run(site, "partial", detail={"failed_entities": ["orders"]}))
+
+    view = _follow_up(site)
+    assert view is not None and view["trigger"] == "schedule"
+    latest = run(ss.list_runs(site))[0]
+    assert latest["detail"]["retry_of"] == failed
+    assert set(latest["detail"]["entity_modes"]) == {"orders"}
+    assert _follow_up(site) is None
+
+
+def test_scheduled_run_orphaned_by_a_restart_is_caught_up_at_once(site, monkeypatch):
+    import threading
+
+    started, release = threading.Event(), threading.Event()
+    release.set()
+    _blocking_runner(monkeypatch, started, release)
+    approve(site)
+    site = run(ss.get_site(site.id))
+    orphan = run(_scheduled_run(site))
+
+    assert _follow_up(site) is not None
+    runs = {r["id"]: r for r in run(ss.list_runs(site))}
+    assert runs[orphan]["error"] == ss.ORPHANED_RUN_ERROR
+    retry = next(r for r in runs.values() if r["id"] != orphan)
+    assert retry["status"] == "ok" and retry["detail"]["retry_of"] == orphan
+    assert _follow_up(site) is None

@@ -113,6 +113,10 @@ _ALLOWED_KEYS = ("Enter", "Tab")
 _TIMEOUT_OPS = ("click", "submit", "press", "wait", "extract_datatable", "extract_json")
 DEFAULT_DATE_FORMAT = "%Y-%m-%d"
 DEFAULT_TIMEOUT_MS = 30_000
+# A same-origin request that fails on the way (no answer, or a busy server's
+# 429/5xx) is tried again after each of these pauses before the step fails.
+TRANSIENT_STATUSES = frozenset({429, 500, 502, 503, 504})
+TRANSIENT_RETRY_DELAYS = (10.0, 60.0)
 # Clicks/submits/presses on heavy back-office pages (huge dropdowns, slow
 # searches) get this many times the recipe's ``timeout_ms`` unless the step
 # sets its own.
@@ -2469,12 +2473,23 @@ class _Run:
             body, ctype = "", "application/x-www-form-urlencoded; charset=UTF-8"
         max_bytes = int(step.get("max_bytes") or DEFAULT_MAX_BYTES)
         timeout_ms = int(step.get("timeout_ms") or self.recipe.get("timeout_ms") or DEFAULT_TIMEOUT_MS)
-        for attempt in (1, 2):
+        path = urlparse(url).path
+        retries = list(TRANSIENT_RETRY_DELAYS)
+        relogged = False
+        while True:
             res = self.driver.fetch(url, method=method, params={k: _scalar(v) for k, v in params.items()},
                                     body=body, content_type=ctype, headers=dict(step.get("headers") or {}),
                                     max_bytes=max_bytes, timeout_ms=timeout_ms)
             delay = step.get("delay_ms")
             self.page_loaded(None if delay is None else int(delay) / 1000.0)
+            status = 0 if res.get("redirected") else int(res.get("status") or 0)
+            problem = f"failed: {res['error']}" if res.get("error") else (
+                f"answered HTTP {status}" if status in TRANSIENT_STATUSES else None)
+            if problem and retries:
+                pause = retries.pop(0)
+                self.report.warnings.append(f"{where}: {method} {path} {problem}; tried again after {pause:g} s")
+                self.sleep(pause)
+                continue
             if res.get("too_big") is not None:
                 raise ResponseTooLarge(
                     f"{where}: {method} {urlparse(url).path} answered more than max_bytes={max_bytes} "
@@ -2493,7 +2508,8 @@ class _Run:
                 except ValueError:
                     pass
             expired = res.get("redirected") or _LOGIN_FORM.search(text[:200_000])
-            if attempt == 1 and expired and self.recipe.get("login") and self.logged_in:
+            if not relogged and expired and self.recipe.get("login") and self.logged_in:
+                relogged = True
                 self.report.warnings.append(f"session expired before {urlparse(url).path}; logged in again")
                 self.login()
                 continue
@@ -2502,7 +2518,6 @@ class _Run:
             head = re.sub(r"\s+", " ", text)[:60]
             raise RecipeError(f"{where}: {method} {urlparse(url).path} did not answer JSON "
                               f"({res.get('content_type') or 'no content type'}: {head!r})")
-        raise RecipeError(f"{where}: {method} {urlparse(url).path} failed")
 
     def extract_json(self, where: str, step: Mapping[str, Any], ctx: Dict[str, Any]) -> Iterator[ExtractedItem]:
         url = self.url(str(step["url"]))

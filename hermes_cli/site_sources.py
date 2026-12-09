@@ -2202,6 +2202,8 @@ class SiteRun:
     #: The runner's RunReport (merged over the run's mode groups).
     report: Dict[str, Any] = field(default_factory=dict)
     warnings: List[str] = field(default_factory=list)
+    #: The scheduled run this one re-runs (see :func:`follow_up`).
+    retry_of: Optional[str] = None
 
     def view(self) -> Dict[str, Any]:
         return {
@@ -2474,6 +2476,8 @@ class SiteWriter:
         }
         if run.warnings:
             detail["warnings"] = run.warnings
+        if run.retry_of:
+            detail["retry_of"] = run.retry_of
         if run.report:
             detail["report"] = run.report
         await self.conn.execute(
@@ -3230,7 +3234,9 @@ async def start_refresh(
 
     One refresh per site at a time (Postgres advisory lock, so two processes on
     the box can't double-run). ``due(conn)`` re-checks a schedule under the
-    lock; when it says no, nothing runs and ``None`` comes back. Without
+    lock; when it says no, nothing runs and ``None`` comes back. A mapping it
+    returns may name the ``entities`` to refresh and the run it is a
+    ``retry_of`` (:func:`follow_up`). Without
     ``wait`` the refresh runs on :func:`_background_loop`, so it outlives the
     caller's loop.
     """
@@ -3272,8 +3278,12 @@ async def start_refresh(
             version, design, recipe = current
             if not recipe:
                 raise SiteError("the approved design has no extraction recipe", 409)
-            if due is not None and not await due(lock_conn):
+            verdict = await due(lock_conn) if due is not None else True
+            if not verdict:
                 return None
+            retry_of = verdict.get("retry_of") if isinstance(verdict, Mapping) else None
+            if isinstance(verdict, Mapping) and "entities" in verdict:
+                entities = verdict["entities"]
             modes = plan_modes(
                 design,
                 requested_entities=entities,
@@ -3293,6 +3303,7 @@ async def start_refresh(
             cursors = {login: await _cursors(writer_conn, design, modes, login) for login, _ in targets}
             await writer.close_orphaned_runs()
             run = await writer.begin_run(run_mode, trigger)
+            run.retry_of = retry_of
         except BaseException:
             await writer_conn.close()
             await lock_conn.execute("SELECT pg_advisory_unlock($1, $2)", _LOCK_NS, _lock_key(site))
@@ -3896,6 +3907,60 @@ def _due_check(site: Site) -> Callable[[Any], Any]:
     return _due
 
 
+#: A scheduled run that ended partial or error is re-run once, this long after it finished.
+RETRY_AFTER = timedelta(hours=1)
+
+
+def follow_up(last: Optional[Mapping[str, Any]], now: datetime, *, ok_since: bool = False) -> Optional[Dict[str, Any]]:
+    """Whether the latest scheduled run needs one re-run, and of which entities.
+
+    Called under the site's refresh lock, so a run still ``running`` was
+    orphaned by a killed process; it and a run interrupted by a shutdown are
+    caught up at once, in full. Otherwise a ``partial`` run re-runs only its
+    failed entities and an ``error`` run everything, :data:`RETRY_AFTER`
+    after it finished. A re-run
+    is never re-run itself, nor is a run that a later refresh already
+    finished cleanly after (``ok_since``).
+    """
+    if not last or ok_since:
+        return None
+    detail = last.get("detail") or {}
+    if isinstance(detail, str):
+        detail = json.loads(detail)
+    if detail.get("retry_of"):
+        return None
+    status = last.get("status")
+    interrupted = status == "error" and last.get("error") in (ORPHANED_RUN_ERROR, CANCELLED_RUN_ERROR)
+    if status == "running" or interrupted:
+        return {"entities": None, "retry_of": str(last["id"])}
+    if status not in ("partial", "error") or last.get("finished_at") is None:
+        return None
+    if last["finished_at"] + RETRY_AFTER > now:
+        return None
+    entities: Optional[List[str]] = None
+    if status == "partial":
+        names = {str(n).split("@", 1)[0] for n in detail.get("failed_entities") or []}
+        entities = None if not names or "*" in names else sorted(names)
+    return {"entities": entities, "retry_of": str(last["id"])}
+
+
+def _follow_up_check(site: Site) -> Callable[[Any], Any]:
+    async def _due(conn: Any) -> Optional[Dict[str, Any]]:
+        runs = f"{_ident(site.schema_name)}._runs"
+        last = await conn.fetchrow(
+            f"SELECT id, status, started_at, finished_at, error, detail FROM {runs} "
+            "WHERE trigger = 'schedule' ORDER BY started_at DESC LIMIT 1"
+        )
+        if last is None:
+            return None
+        ok_since = await conn.fetchval(
+            f"SELECT EXISTS (SELECT 1 FROM {runs} WHERE started_at > $1 AND status = 'ok')", last["started_at"]
+        )
+        return follow_up(dict(last), datetime.now(timezone.utc), ok_since=bool(ok_since))
+
+    return _due
+
+
 @contextlib.contextmanager
 def _profile_home(profile: str):
     from hermes_constants import reset_hermes_home_override, set_hermes_home_override
@@ -3922,6 +3987,10 @@ async def scheduler_tick(*, db: Optional[SiteDatabase] = None) -> List[str]:
                 result = await start_refresh(
                     site, trigger="schedule", wait=True, due=_due_check(site), db=db
                 )
+                if result is None:
+                    result = await start_refresh(
+                        site, trigger="schedule", wait=True, due=_follow_up_check(site), db=db
+                    )
         except SiteError as exc:
             logger.info("site %s: scheduled refresh skipped: %s", site.slug, exc)
             continue
