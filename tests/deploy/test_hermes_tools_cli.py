@@ -365,6 +365,13 @@ def test_shim_writes_a_got_file_to_the_agents_out_path(tmp_path):
     # The bytes are binary: no --out, or a directory, stops at the shim.
     assert run("files", "get", asset).returncode == 2
     assert run("files", "get", asset, "--out", str(tmp_path)).returncode == 2
+    # Help goes to the terminal, never into the --out file.
+    keep = tmp_path / "keep.jpg"
+    keep.write_text("original")
+    proc = run("files", "get", asset, "--help", "--out", str(keep))
+    assert proc.returncode == 0 and "--help" in proc.stdout.splitlines()
+    assert keep.read_text() == "original"
+    assert run("files", "get", "--help").returncode == 0
     # A refusal leaves no file behind.
     fake.write_text("#!/bin/bash\necho partial; exit 2\n")
     proc = run("files", "get", asset, "--out", str(tmp_path / "x.jpg"))
