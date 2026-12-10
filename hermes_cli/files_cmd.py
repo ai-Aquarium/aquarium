@@ -1,4 +1,4 @@
-"""``hermes files publish``: put a file on the person's Files page (/files).
+"""``hermes files publish`` / ``get``: the person's Files page (/files).
 
 Uploads the bytes to Storage and registers a ``file_assets`` row through
 :func:`hermes_cli.file_registry.store_and_register` (the gateway keeps the
@@ -6,6 +6,12 @@ Storage key), then re-downloads the object to prove it landed intact. From the
 agent's terminal the file arrives on stdin (``-``, the hermes-tools shim reads
 the path the agent names) and the owner is the chat's requester from the
 principal ticket, never a caller-chosen ``--as``.
+
+``get`` is the way back: the bytes of one file the person can see (an inbox
+attachment, an upload, a file shared with them), checked against the
+registry's sha256. From the terminal the shim writes them to the agent's
+``--out`` path, so a WhatsApp photo can be handed to ``vision_analyze``
+without the agent ever holding a Storage key.
 """
 
 from __future__ import annotations
@@ -97,6 +103,23 @@ async def publish(
     }
 
 
+async def fetch(principal: Any, asset_id: str, *, registry: Any, storage: Any) -> tuple[Any, bytes]:
+    """``(asset, bytes)`` of one file *principal* can see.
+
+    Invisible and absent are the same ``LookupError``, as on /files."""
+    import dataclasses
+
+    asset = await registry.get(principal, asset_id)
+    if asset is None:
+        raise LookupError(f"No file {asset_id} visible to {principal.user_id}.")
+    if asset.storage_bucket and asset.storage_bucket != storage.bucket:
+        storage = dataclasses.replace(storage, bucket=asset.storage_bucket)
+    data = await storage.download(asset.storage_path)
+    if asset.sha256 and sha256(data) != asset.sha256:
+        raise RuntimeError(f"{asset.filename} does not match its registered sha256")
+    return asset, data
+
+
 async def _context(acting_as: str, mode: str | None, *, agent: bool):
     from hermes_cli.access import PrincipalStore
     from hermes_cli.config import load_config
@@ -159,11 +182,47 @@ def cmd_files_publish(args: argparse.Namespace) -> None:
         raise SystemExit(1)
 
 
+def cmd_files_get(args: argparse.Namespace) -> None:
+    user, agent = acting_user(args.acting_as)
+    out = args.out or "-"
+    if out == "-" and sys.stdout.isatty():
+        raise SystemExit("files get writes the file's bytes: give --out PATH")
+
+    async def run():
+        principal, registry, storage = await _context(user, args.mode, agent=agent)
+        return await fetch(principal, args.asset_id, registry=registry, storage=storage)
+
+    try:
+        asset, data = asyncio.run(run())
+    except LookupError as exc:
+        raise SystemExit(str(exc)) from None
+    except (ValueError, RuntimeError) as exc:
+        raise SystemExit(f"files get: {exc}") from None
+    if out == "-":
+        sys.stdout.buffer.write(data)
+        sys.stdout.buffer.flush()
+    else:
+        Path(out).write_bytes(data)
+    print(
+        json.dumps(
+            {
+                "asset_id": asset.id,
+                "filename": asset.filename,
+                "content_type": asset.content_type,
+                "bytes": len(data),
+                "verified": True,
+            },
+            ensure_ascii=False,
+        ),
+        file=sys.stderr,
+    )
+
+
 def register_files_subparser(subparsers: argparse._SubParsersAction) -> None:
     """Register ``hermes files`` and its actions."""
     parser = subparsers.add_parser(
         "files",
-        help="Publish a file to a person's Files page (Storage + file_assets)",
+        help="Publish a file to, or get one from, a person's Files page (Storage + file_assets)",
     )
     parser.add_argument("--mode", choices=["dev", "prod"], default=None)
     parser.add_argument(
@@ -184,3 +243,10 @@ def register_files_subparser(subparsers: argparse._SubParsersAction) -> None:
         "--conversation", help="Label shown on /files (e.g. 'invoices/2026-09 summary')"
     )
     publish_p.set_defaults(func=cmd_files_publish)
+    get_p = sub.add_parser(
+        "get",
+        help="Download one file the person can see (inbox attachment, upload) and verify its sha256",
+    )
+    get_p.add_argument("asset_id", help="File id from `hermes incomings show` or /files")
+    get_p.add_argument("--out", help="Where to write the bytes ('-' or absent: stdout)")
+    get_p.set_defaults(func=cmd_files_get)
