@@ -138,6 +138,102 @@ def test_files_publish_from_stdin_needs_a_name(monkeypatch):
         files_cmd.cmd_files_publish(args)
 
 
+class _Assets:
+    def __init__(self, asset):
+        self.asset = asset
+        self.asked = []
+
+    async def get(self, principal, asset_id):
+        self.asked.append((principal.user_id, asset_id))
+        return self.asset if principal.user_id == self.asset.owner_user_id else None
+
+
+class _Bucket:
+    def __init__(self, objects, bucket="agent-home-media"):
+        self.objects = objects
+        self.bucket = bucket
+        self.read = []
+
+    async def download(self, path):
+        self.read.append((self.bucket, path))
+        return self.objects[path]
+
+
+def _asset(data=b"\xff\xd8jpeg", **kw):
+    base = dict(id="84bb093f-cd3e-4e41-b32c-1ee2706f6125", owner_user_id="mia",
+                filename="img.jpg", content_type="image/jpeg", byte_size=len(data),
+                sha256=files_cmd.sha256(data), storage_bucket="agent-home-media",
+                storage_path="mia/files/b4/img.jpg")
+    return SimpleNamespace(**{**base, **kw})
+
+
+def _fetch(principal, asset, storage):
+    import asyncio
+
+    return asyncio.run(files_cmd.fetch(principal, asset.id, registry=_Assets(asset), storage=storage))
+
+
+def test_files_get_returns_a_visible_files_verified_bytes():
+    asset = _asset()
+    got, data = _fetch(MIA, asset, _Bucket({asset.storage_path: b"\xff\xd8jpeg"}))
+    assert got is asset and data == b"\xff\xd8jpeg"
+
+
+def test_files_get_treats_someone_elses_file_as_absent():
+    leo = Principal(user_id="leo", display="Leo", role="member")
+    storage = _Bucket({})
+    with pytest.raises(LookupError, match="visible to leo"):
+        _fetch(leo, _asset(), storage)
+    assert storage.read == []
+
+
+def test_files_get_refuses_bytes_that_differ_from_the_registry():
+    asset = _asset()
+    with pytest.raises(RuntimeError, match="sha256"):
+        _fetch(MIA, asset, _Bucket({asset.storage_path: b"tampered"}))
+
+
+def test_files_get_reads_the_bucket_the_file_was_stored_in():
+    from hermes_cli.filestore import SupabaseStorage
+
+    asset = _asset(storage_bucket="older-bucket")
+    seen = []
+
+    class _Storage(SupabaseStorage):
+        async def download(self, path):
+            seen.append((self.bucket, path))
+            return b"\xff\xd8jpeg"
+
+    _fetch(MIA, asset, _Storage(url="http://x", service_key="k"))
+    assert seen == [("older-bucket", asset.storage_path)]
+
+
+def test_files_get_writes_to_out_and_reports_on_stderr(monkeypatch, tmp_path, capsys):
+    asset = _asset()
+
+    async def context(user, mode, *, agent):
+        return MIA, _Assets(asset), _Bucket({asset.storage_path: b"\xff\xd8jpeg"})
+
+    monkeypatch.setattr(files_cmd, "_context", context)
+    out = tmp_path / "photo.jpg"
+    files_cmd.cmd_files_get(argparse.Namespace(acting_as="mia", mode=None,
+                                               asset_id=asset.id, out=str(out)))
+    assert out.read_bytes() == b"\xff\xd8jpeg"
+    err = capsys.readouterr().err
+    assert '"content_type": "image/jpeg"' in err and '"verified": true' in err
+
+
+def test_files_get_from_the_agent_needs_the_requesters_ticket(monkeypatch):
+    monkeypatch.setenv("HERMES_TOOLS_CLI", "files get")
+    args = argparse.Namespace(acting_as="mia", mode=None,
+                              asset_id="84bb093f-cd3e-4e41-b32c-1ee2706f6125", out="-")
+    with pytest.raises(SystemExit, match="no valid principal ticket"):
+        files_cmd.cmd_files_get(args)
+    monkeypatch.setenv(pt.ENV_VAR, _ticket("leo"))
+    with pytest.raises(SystemExit, match="does not match"):
+        files_cmd.cmd_files_get(args)
+
+
 @pytest.mark.parametrize("name", ["", ".", "..", "a/b.pdf", "..\\x", "a\nb", "x" * 201])
 def test_files_publish_registers_only_one_path_segment(name):
     with pytest.raises(ValueError):

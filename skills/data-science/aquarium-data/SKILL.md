@@ -1,7 +1,7 @@
 ---
 name: aquarium-data
 description: Reach Aquarium's own data without database keys.
-version: 1.2.0
+version: 1.3.0
 author: Leo Lau (leolau), Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -49,6 +49,7 @@ Pick the row that matches the job:
 | List or delete knowledge-base documents | `terminal`: `hermes memory rag documents --json`, `hermes memory rag delete ID` |
 | Keep an inbox arrival or a /files file in memory | `terminal`: `hermes incomings remember ID`, `hermes memory rag remember-file ASSET_ID` |
 | Put a file on the person's Files page | `terminal`: `hermes files publish PATH --name NAME` |
+| Read an inbox attachment or a /files file (e.g. a WhatsApp photo for `vision_analyze`) | `terminal`: `hermes files get FILE_ID --out /tmp/NAME` |
 | Gmail, Calendar, Drive on their Google accounts | `google_workspace` (see the google-workspace skill) |
 | Email on a connected mailbox (IMAP/SMTP) or a connected Google account: search, read, draft, send, reply (no Gmail API needed) | `email_mailbox` |
 | Owner/admin question none of the above can answer | `site_db` `admin_query` (approval every call) |
@@ -66,6 +67,7 @@ hermes incomings list --surface whatsapp --since 7d
 hermes memory rag documents --json
 hermes memory rag ingest-files ./report.pdf
 hermes files publish ./quote.pdf --name "Quotation.pdf"
+hermes files get 84bb093f-cd3e-4e41-b32c-1ee2706f6125 --out /tmp/photo.jpg
 ```
 
 ## Procedure

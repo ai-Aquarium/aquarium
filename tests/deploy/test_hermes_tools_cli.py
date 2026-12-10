@@ -65,6 +65,9 @@ cli = _load()
      ["files", "publish"]),
     (["files", "publish", "-", "--name=chart.html", "--content-type=text/html"],
      ["files", "publish"]),
+    (["files", "get", "84bb093f-cd3e-4e41-b32c-1ee2706f6125"], ["files", "get"]),
+    (["files", "--mode", "prod", "get", "84bb093f-cd3e-4e41-b32c-1ee2706f6125"],
+     ["files", "get"]),
     (["incomings", "list", "--surface", "whatsapp,email", "--since", "7d", "--limit", "50"],
      ["incomings", "list"]),
     (["incomings", "search", "invoice", "--surface=email", "--json"], ["incomings", "search"]),
@@ -212,6 +215,9 @@ def test_allowed(argv, path):
     ["incomings", "remember", "not-a-uuid"],
     ["incomings", "--actor", "root", "list"],
     ["files", "get", "a1"],
+    ["files", "get", "84bb093f-cd3e-4e41-b32c-1ee2706f6125", "--out", "/opt/data/.env"],
+    ["files", "get", "84bb093f-cd3e-4e41-b32c-1ee2706f6125", "/opt/data/.env"],
+    ["files", "--as", "root", "get", "84bb093f-cd3e-4e41-b32c-1ee2706f6125"],
     ["files", "list"],
 ])
 def test_refused(argv):
@@ -327,6 +333,43 @@ def test_shim_reads_the_file_to_publish_as_the_agent_and_names_it(tmp_path):
     assert cli.check(out[4:-1]) == ["files", "publish"]
     out = _shim(tmp_path, "files", "publish", "--name", "final.pdf", str(report))
     assert out[4:-1] == ["files", "publish", "--name", "final.pdf", "-"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="bash shim")
+def test_shim_writes_a_got_file_to_the_agents_out_path(tmp_path):
+    asset = "84bb093f-cd3e-4e41-b32c-1ee2706f6125"
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake = bin_dir / "sudo"
+    fake.write_text('#!/bin/bash\nprintf "%s\\n" "$@"\n')
+    fake.chmod(0o755)
+
+    def run(*argv):
+        return subprocess.run(
+            ["bash", str(REPO / "deploy/hermes-tools-shim"), *argv],
+            env={"PATH": f"{bin_dir}:/usr/bin:/bin"}, stdin=subprocess.DEVNULL,
+            capture_output=True, text=True,
+        )
+
+    photo = tmp_path / "photo.jpg"
+    for flag in (["--out", str(photo)], [f"--out={photo}"]):
+        proc = run("files", "get", asset, *flag)
+        assert proc.returncode == 0 and f"saved: {photo}" in proc.stderr
+        argv = photo.read_text().splitlines()
+        assert argv == ["-n", "-u", "hermes", "/usr/local/sbin/hermes-tools-cli",
+                        "files", "get", asset]
+        assert cli.check(argv[4:]) == ["files", "get"]
+    proc = run("files", "get", asset, "--out", "-")
+    assert proc.stdout.splitlines()[-1] == asset
+    assert not list(tmp_path.glob("*.part.*"))
+    # The bytes are binary: no --out, or a directory, stops at the shim.
+    assert run("files", "get", asset).returncode == 2
+    assert run("files", "get", asset, "--out", str(tmp_path)).returncode == 2
+    # A refusal leaves no file behind.
+    fake.write_text("#!/bin/bash\necho partial; exit 2\n")
+    proc = run("files", "get", asset, "--out", str(tmp_path / "x.jpg"))
+    assert proc.returncode == 2 and not (tmp_path / "x.jpg").exists()
+    assert not list(tmp_path.glob("*.part.*"))
 
 
 def test_rule_lets_hermes_tools_reach_the_cli_as_hermes_only():

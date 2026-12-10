@@ -274,9 +274,12 @@ COMMANDS = {
     }},
     # Publish one file to the chatting person's /files (Storage + file_assets),
     # as that person (ticket -> --as). The shim reads the file as hermes-tools.
+    # get writes the bytes of one file that person can see to stdout; the shim
+    # sends them to the agent's --out path, so no path reaches the helper.
     "files": {"opts": {"--mode": MODES}, "subs": {
         "publish": {ARGS: _stdin("files publish"), "--name": _FILENAME,
                     "--content-type": _CONTENT_TYPE, "--conversation": _LABEL},
+        "get": {ARGS: _uuid_arg("file id from `incomings show` or /files")},
     }},
     # Start a project from chat and propose its playbook, as the chatting person
     # (ticket -> --actor; an --actor given must be that person). The host is the

@@ -1,7 +1,7 @@
 ---
 name: incomings
 description: Read WhatsApp, email, calendar, Telegram arrivals.
-version: 1.1.0
+version: 1.2.0
 author: core
 license: MIT
 platforms: [linux, macos, windows]
@@ -59,6 +59,7 @@ hermes incomings show <item-id>
 | `list --unremembered` | not yet kept in memory (`--remembered` for the opposite) |
 | `hermes incomings search "text"` | full-text over sender, conversation, subject, body |
 | `hermes incomings show <id>` | full body + attachments of one arrival |
+| `hermes files get <file id> --out /tmp/x.jpg` | save one attachment (id from `show`) to read it |
 | `--cursor <token>` | next page: re-run the `more:` line printed under a page |
 | `--json` | machine-readable output on any verb |
 | `hermes ref M512` | the arrival a user's short ref (`M512`) names: id, title, channel, profile |
@@ -70,6 +71,11 @@ hermes incomings show <item-id>
 3. `hermes incomings show <id>` for the complete body and attachments.
 4. If a `more:` line was printed, copy it (it carries `--cursor`) for older
    pages.
+5. To read an attachment (a WhatsApp photo, an emailed PDF), take its id from
+   `show` (`--json`: `attachments[].id`), then
+   `hermes files get <file id> --out /tmp/<name>` and open the saved file:
+   `vision_analyze` with `image_url=/tmp/<name>` for an image, or the
+   office-documents / ocr-and-documents scripts for a document.
 
 ## Pitfalls
 
@@ -80,6 +86,9 @@ hermes incomings show <item-id>
 - "No arrival … visible to you" means absent *or* not yours — the registry
   deliberately gives the same answer for both. Say so; do not look it up
   another way (`terminal` SQL, `DATABASE_URL`, raw OAuth tokens).
+- Attachments live in private Storage, never on this box's disk. Do not
+  curl Storage URLs or look for a Storage key: `hermes files get` is the
+  path, and it returns only files the person in this chat can see.
 - These verbs never write. To keep an arrival in memory, use the existing
   `hermes incomings remember <id>`.
 - Search covers names and bodies, CJK included; quote multi-word text.

@@ -1,7 +1,7 @@
 ---
 name: office-documents
 description: "Parse, read, update and create PDF and Excel files on the box."
-version: 1.1.0
+version: 1.2.0
 author: Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -24,7 +24,7 @@ Everything runs through the terminal with three scripts under
 |--------|---------|------|
 | `pdf_tool.py` | pypdf + reportlab | info, text, create, merge, select, rotate, stamp, meta, fill (forms) |
 | `xlsx_tool.py` | openpyxl | info, dump, create, set, append, add-sheet |
-| `registry_file.py` | hermes_cli.file_registry | list / get / put files in the Files registry (`/files`) |
+| `registry_file.py` | hermes_cli.file_registry | list / get / put files in the Files registry (`/files`), from an operator's own shell |
 
 ## When to Use
 
@@ -34,7 +34,7 @@ Everything runs through the terminal with three scripts under
 - "Make a PDF summary / cover letter / table report" → `pdf_tool.py create`
 - "Combine these PDFs" / "just pages 2-4" / "watermark DRAFT" → `merge` / `select` / `stamp`
 - The user imported files via Folder Bridge and wants them processed →
-  `registry_file.py list` + `get`, then the tools above, then
+  `site_db` over `files` + `hermes files get`, then the tools above, then
   `hermes files publish` the result.
 
 Not this skill: scanned PDFs needing OCR or table-heavy extraction
@@ -114,16 +114,18 @@ Values are typed automatically (`42` → int, `3.5` → float, `true` → bool,
 ### Files registry (imported / produced files)
 
 ```bash
-$PY $S/registry_file.py --as leo_owner list --query invoice
-$PY $S/registry_file.py --as leo_owner get  <asset_id> --out /tmp/work/
+hermes files get <asset_id> --out /tmp/work/invoice.pdf
 hermes files publish /tmp/work/summary.pdf --conversation "invoices/Q3 summary"
 ```
 
-`get` verifies the download's sha256 against the registry row. `hermes files
+`hermes files get` saves one file the chatting person can see (their uploads,
+inbox attachments, files shared with them) and verifies its sha256 against the
+registry row. `hermes files
 publish` (`--name`, `--content-type`, `--conversation`) uploads, registers the
 file on the chatting person's `/files` (surface `agent_home`) and re-downloads
 to confirm the stored bytes match. From chat it acts only as that person — no
-`--as`. `registry_file.py put` does the same from an operator's own shell.
+`--as`. `registry_file.py list|get|put --as USER` does the same from an
+operator's own shell; it needs the Storage key, so it does not work from chat.
 
 ## Quick Reference
 
@@ -139,12 +141,13 @@ to confirm the stored bytes match. From chat it acts only as that person — no
 | New workbook | `xlsx_tool.py create OUT.xlsx --csv rows.csv` |
 | Change cells | `xlsx_tool.py set X.xlsx --cell A1=v` |
 | Add rows | `xlsx_tool.py append X.xlsx --csv rows.csv` |
-| Fetch / publish via /files | `registry_file.py --as U get ID` / `hermes files publish PATH` |
+| Fetch / publish via /files | `hermes files get ID --out PATH` / `hermes files publish PATH` |
 
 ## Procedure
 
-1. Locate the input: a local path, or `registry_file.py list` → `get` into a
-   scratch dir (e.g. `/tmp/work/`).
+1. Locate the input: a local path, or a /files or inbox attachment id
+   (`site_db` over `files`, or `hermes incomings show`) →
+   `hermes files get ID --out /tmp/work/NAME`.
 2. Inspect before changing: `pdf_tool.py info|text`, `xlsx_tool.py info|dump`.
 3. Do the change into a **new** file (`--out`, or a new output path) so the
    original stays intact; the scripts print a JSON line with bytes / pages /
