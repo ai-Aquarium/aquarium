@@ -330,3 +330,11 @@ export const CollapseRightIcon = (p: IconProps) => (
     <path d="M15 3v18M8 9l3 3-3 3" />
   </Icon>
 );
+
+export const ArrowLeftRightIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M8 7 3 12l5 5" />
+    <path d="M16 7l5 5-5 5" />
+    <path d="M3 12h18" />
+  </Icon>
+);

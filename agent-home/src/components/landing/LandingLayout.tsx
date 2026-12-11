@@ -2,13 +2,21 @@
 
 import type { ReactNode } from "react";
 
-import { ChevronLeftIcon, ChevronRightIcon, PanelLeftIcon, PanelRightIcon } from "@/components/ui/icons";
+import {
+  ArrowLeftRightIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  PanelLeftIcon,
+  PanelRightIcon,
+} from "@/components/ui/icons";
 import { useT } from "@/i18n";
 
-/** Collapse state + setter for one desktop side panel. */
-export interface PanelCollapse {
-  collapsed: boolean;
-  onCollapsedChange: (collapsed: boolean) => void;
+import type { PanelSize } from "./useLandingPanels";
+
+/** Three-state size + setter for one desktop side panel. */
+export interface PanelState {
+  size: PanelSize;
+  onSizeChange: (size: PanelSize) => void;
   /** Shown on the collapsed rail (left: incomings waiting; right: needs-you waits). */
   badge?: number | null;
   /** The badge counts something urgent: danger tone. */
@@ -21,6 +29,9 @@ const RAIL_WIDTH = "48px";
 
 const EDGE_BUTTON =
   "absolute top-4 z-10 hidden h-6 w-6 items-center justify-center rounded-full border border-[var(--color-border)] bg-[var(--color-bg)] text-[var(--color-muted)] shadow-sm hover:bg-[var(--color-surface-2)] hover:text-[var(--color-fg)] lg:inline-flex";
+
+const STEP_BUTTON =
+  "inline-flex h-5 w-5 items-center justify-center rounded-full text-[var(--color-muted)] hover:bg-[var(--color-surface-2)] hover:text-[var(--color-fg)] disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-[var(--color-muted)]";
 
 /**
  * A collapsed desktop panel: a slim rail whose button (and vertical label)
@@ -81,7 +92,165 @@ export function PanelRail({
   );
 }
 
-/** The round edge button that collapses a desktop side panel into its rail. */
+/**
+ * Slim centre rail shown when either side panel is maximized; clicking it
+ * restores the normal three-column layout.
+ */
+export function CenterRail({
+  label,
+  title,
+  controls,
+  onRestore,
+}: {
+  label: string;
+  title: string;
+  controls: string;
+  onRestore: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      data-action="restore-layout"
+      data-appmcp-hint="restore-landing-layout"
+      aria-label={title}
+      aria-expanded={false}
+      aria-controls={controls}
+      title={title}
+      onClick={onRestore}
+      className="hidden h-full w-full flex-col items-center gap-3 pt-4 text-[var(--color-muted)] hover:bg-[var(--color-surface-2)] hover:text-[var(--color-fg)] lg:flex"
+    >
+      <span className="inline-flex h-8 w-8 items-center justify-center rounded-[var(--radius-md)]">
+        <ArrowLeftRightIcon size={16} />
+      </span>
+      <span aria-hidden className="text-[11px] font-semibold uppercase tracking-[0.06em] [writing-mode:vertical-rl]">
+        {label}
+      </span>
+    </button>
+  );
+}
+
+/**
+ * Three-state size pill (`‹ ••• ›`) for a desktop landing side panel.
+ * Arrows point the way the panel's inner edge moves:
+ * - left panel: `‹` smaller, `›` bigger; dots go minimized → normal → maximized
+ * - right panel: `‹` bigger, `›` smaller; dots go maximized → normal → minimized
+ */
+export function PanelSizeControl({
+  side,
+  size,
+  controls,
+  groupLabel,
+  collapseLabel,
+  maximizeLabel,
+  restoreLabel,
+  onSizeChange,
+}: {
+  side: "left" | "right";
+  size: PanelSize;
+  controls: string;
+  groupLabel: string;
+  collapseLabel: string;
+  maximizeLabel: string;
+  restoreLabel: string;
+  onSizeChange: (next: PanelSize) => void;
+}) {
+  const isLeft = side === "left";
+  const stepSmaller = (): PanelSize => (size === "maximized" ? "normal" : "minimized");
+  const stepBigger = (): PanelSize => (size === "minimized" ? "normal" : "maximized");
+
+  const leftDisabled = isLeft ? size === "minimized" : size === "maximized";
+  const rightDisabled = isLeft ? size === "maximized" : size === "minimized";
+
+  const leftLabel = isLeft
+    ? size === "maximized"
+      ? restoreLabel
+      : collapseLabel
+    : size === "minimized"
+      ? restoreLabel
+      : maximizeLabel;
+  const rightLabel = isLeft
+    ? size === "minimized"
+      ? restoreLabel
+      : maximizeLabel
+    : size === "maximized"
+      ? restoreLabel
+      : collapseLabel;
+
+  const leftAction = isLeft
+    ? size === "maximized"
+      ? "restore-chats"
+      : "collapse-chats"
+    : "maximize-tasks";
+  const rightAction = isLeft
+    ? "maximize-chats"
+    : size === "maximized"
+      ? "restore-tasks"
+      : "collapse-tasks";
+
+  const activeDot = isLeft
+    ? size === "minimized"
+      ? 0
+      : size === "normal"
+        ? 1
+        : 2
+    : size === "maximized"
+      ? 0
+      : size === "normal"
+        ? 1
+        : 2;
+
+  return (
+    <div
+      role="group"
+      aria-label={groupLabel}
+      data-slot="panel-size-control"
+      data-size={size}
+      className="inline-flex items-center gap-1 rounded-full border border-[var(--color-border)] bg-[var(--color-bg)] px-1 py-0.5 text-[var(--color-muted)] shadow-sm"
+    >
+      <button
+        type="button"
+        disabled={leftDisabled}
+        data-action={leftAction}
+        data-appmcp-hint={leftAction}
+        aria-label={leftLabel}
+        aria-expanded={size !== "minimized"}
+        aria-controls={controls}
+        title={leftLabel}
+        onClick={() => onSizeChange(isLeft ? stepSmaller() : stepBigger())}
+        className={STEP_BUTTON}
+      >
+        <ChevronLeftIcon size={12} />
+      </button>
+      <span aria-hidden className="inline-flex items-center gap-1 px-0.5">
+        {[0, 1, 2].map((idx) => (
+          <span
+            key={idx}
+            data-active={idx === activeDot || undefined}
+            className={`h-1.5 w-1.5 rounded-full ${
+              idx === activeDot ? "bg-[var(--color-accent)]" : "bg-[var(--color-border)]"
+            }`}
+          />
+        ))}
+      </span>
+      <button
+        type="button"
+        disabled={rightDisabled}
+        data-action={rightAction}
+        data-appmcp-hint={rightAction}
+        aria-label={rightLabel}
+        aria-expanded={size !== "minimized"}
+        aria-controls={controls}
+        title={rightLabel}
+        onClick={() => onSizeChange(isLeft ? stepBigger() : stepSmaller())}
+        className={STEP_BUTTON}
+      >
+        <ChevronRightIcon size={12} />
+      </button>
+    </div>
+  );
+}
+
+/** The round edge button that collapses a desktop side panel into its rail (used by ChatPane). */
 export function PanelCollapseButton({
   side,
   title,
@@ -111,13 +280,15 @@ export function PanelCollapseButton({
 }
 
 /**
- * Landing page frame (Figma `5:2` desktop, `6:90` mobile).
+ * Landing page frame (Figma `5:2` desktop, `6:90` mobile; three-state panels
+ * in Figma `4e1ZBDzynBFSLrwk18hfKp`).
  * Desktop: top bar over a 280px chats sidebar, the centre composer, and a
- * 320px needs-you/work panel; either side panel collapses to a 48px rail
- * (`chats` / `tasks`) and the centre takes the space. Below `lg` the sidebar
- * moves into the Chats drawer, the panel opens as a sheet, and `dock`
- * (composer row + Chats / New chat bar) sits at the bottom above the Coral
- * launchers.
+ * 320px needs-you/work panel. Each side panel steps `minimized | normal | maximized`:
+ * - minimized collapses to a 48px rail and the centre takes the space;
+ * - maximized takes the main track (`minmax(0,1fr)`) while the centre and the
+ *   other side panel become 48px rails (clicking either rail restores normal).
+ * Below `lg` the sidebar moves into the Chats drawer, the panel opens as a
+ * sheet, and `dock` sits at the bottom above the Coral launchers.
  */
 export function LandingLayout({
   topBar,
@@ -127,23 +298,49 @@ export function LandingLayout({
   dock,
   chats,
   tasks,
+  onRestoreLayout,
 }: {
   topBar: ReactNode;
   sidebar?: ReactNode;
   main: ReactNode;
   aside?: ReactNode;
   dock?: ReactNode;
-  chats?: PanelCollapse;
-  tasks?: PanelCollapse;
+  chats?: PanelState;
+  tasks?: PanelState;
+  onRestoreLayout?: () => void;
 }) {
   const t = useT("landing");
-  const chatsCollapsed = Boolean(sidebar && chats?.collapsed);
-  const tasksCollapsed = Boolean(aside && tasks?.collapsed);
-  const columns = [
-    chatsCollapsed ? RAIL_WIDTH : SIDEBAR_WIDTH,
-    "minmax(0,1fr)",
-    aside ? (tasksCollapsed ? RAIL_WIDTH : ASIDE_WIDTH) : ASIDE_WIDTH,
-  ].join(" ");
+  const chatsRawSize: PanelSize = sidebar ? (chats?.size ?? "normal") : "normal";
+  const tasksRawSize: PanelSize = aside ? (tasks?.size ?? "normal") : "normal";
+  const chatsMaximized = Boolean(sidebar && chatsRawSize === "maximized");
+  const tasksMaximized = Boolean(aside && !chatsMaximized && tasksRawSize === "maximized");
+  const anyMaximized = chatsMaximized || tasksMaximized;
+
+  const chatsMinimized = Boolean(sidebar && (chatsRawSize === "minimized" || tasksMaximized));
+  const tasksMinimized = Boolean(aside && (tasksRawSize === "minimized" || chatsMaximized));
+
+  const chatsSize: PanelSize = chatsMaximized ? "maximized" : chatsMinimized ? "minimized" : "normal";
+  const tasksSize: PanelSize = tasksMaximized ? "maximized" : tasksMinimized ? "minimized" : "normal";
+
+  const columns = chatsMaximized
+    ? ["minmax(0,1fr)", RAIL_WIDTH, aside ? RAIL_WIDTH : ASIDE_WIDTH].join(" ")
+    : tasksMaximized
+      ? [sidebar ? RAIL_WIDTH : SIDEBAR_WIDTH, RAIL_WIDTH, "minmax(0,1fr)"].join(" ")
+      : [
+          chatsMinimized ? RAIL_WIDTH : SIDEBAR_WIDTH,
+          "minmax(0,1fr)",
+          aside ? (tasksMinimized ? RAIL_WIDTH : ASIDE_WIDTH) : ASIDE_WIDTH,
+        ].join(" ");
+
+  const restoreLayout = () => {
+    if (onRestoreLayout) {
+      onRestoreLayout();
+    } else {
+      chats?.onSizeChange("normal");
+      tasks?.onSizeChange("normal");
+    }
+  };
+
   return (
     <div data-component="LandingLayout" className="relative flex h-dvh flex-col overflow-hidden">
       {/* Not sticky: a sticky wrapper is a stacking context and would trap the
@@ -152,83 +349,111 @@ export function LandingLayout({
         {topBar}
       </div>
       <div
-        data-chats-collapsed={chatsCollapsed || undefined}
-        data-tasks-collapsed={tasksCollapsed || undefined}
+        data-chats-collapsed={chatsMinimized || undefined}
+        data-tasks-collapsed={tasksMinimized || undefined}
+        data-chats-size={chatsSize}
+        data-tasks-size={tasksSize}
+        data-maximized={chatsMaximized ? "chats" : tasksMaximized ? "tasks" : undefined}
         style={{ gridTemplateColumns: columns }}
         className="flex min-h-0 flex-1 flex-col lg:grid motion-safe:lg:transition-[grid-template-columns] motion-safe:lg:duration-200"
       >
         {sidebar ? (
-          <div className="relative hidden min-h-0 border-r border-[var(--color-border)] bg-[var(--color-surface)] lg:block">
-            {chatsCollapsed ? (
+          <div className="relative hidden min-h-0 border-r border-[var(--color-border)] bg-[var(--color-surface)] lg:flex lg:flex-col">
+            {chatsMinimized ? (
               <PanelRail
                 side="left"
                 label={chats?.badge === undefined ? t("panels.chats") : t("panels.chatsAndIncomings")}
                 title={t("panels.expandChats")}
                 controls="landing-sidebar"
-                onExpand={() => chats?.onCollapsedChange(false)}
+                onExpand={anyMaximized ? restoreLayout : () => chats?.onSizeChange("normal")}
                 badge={chats?.badge}
                 badgeLabel={t("panels.incomingsWaiting", { count: chats?.badge ?? 0 })}
                 badgeUrgent={chats?.badgeUrgent}
               />
             ) : null}
+            {chats && !chatsMinimized ? (
+              <div className="flex shrink-0 items-center justify-end px-3 pt-2.5">
+                <PanelSizeControl
+                  side="left"
+                  size={chatsSize}
+                  controls="landing-sidebar"
+                  groupLabel={t("panels.sizeControl")}
+                  collapseLabel={t("panels.collapseChats")}
+                  maximizeLabel={t("panels.maximizeChats")}
+                  restoreLabel={t("panels.restoreChats")}
+                  onSizeChange={chats.onSizeChange}
+                />
+              </div>
+            ) : null}
             <aside
               id="landing-sidebar"
               data-component="landing-sidebar"
               aria-label="Chats"
-              hidden={chatsCollapsed}
-              className="relative h-full min-h-0 overflow-y-auto"
+              hidden={chatsMinimized}
+              className="relative min-h-0 flex-1 overflow-y-auto"
             >
               {sidebar}
             </aside>
-            {chats && !chatsCollapsed ? (
-              <PanelCollapseButton
-                side="left"
-                title={t("panels.collapseChats")}
-                controls="landing-sidebar"
-                onCollapse={() => chats.onCollapsedChange(true)}
-              />
-            ) : null}
           </div>
         ) : (
           <div className="hidden lg:block" />
         )}
-        <main
-          data-component="landing-main"
-          className="relative flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-4 pt-6 lg:justify-center lg:px-10 lg:py-8"
-        >
-          {main}
-        </main>
+        <div className="relative flex min-h-0 flex-1 flex-col">
+          {anyMaximized ? (
+            <CenterRail
+              label={t("panels.chatRail")}
+              title={t("panels.restoreLayout")}
+              controls="landing-main"
+              onRestore={restoreLayout}
+            />
+          ) : null}
+          <main
+            id="landing-main"
+            data-component="landing-main"
+            className={`relative flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-4 pt-6 lg:justify-center lg:px-10 lg:py-8 ${
+              anyMaximized ? "lg:hidden" : ""
+            }`}
+          >
+            {main}
+          </main>
+        </div>
         {aside ? (
-          <div className="relative hidden min-h-0 border-l border-[var(--color-border)] lg:block">
-            {tasksCollapsed ? (
+          <div className="relative hidden min-h-0 border-l border-[var(--color-border)] lg:flex lg:flex-col">
+            {tasksMinimized ? (
               <PanelRail
                 side="right"
                 label={t("panels.tasks")}
                 title={t("panels.expandTasks")}
                 controls="landing-aside"
-                onExpand={() => tasks?.onCollapsedChange(false)}
+                onExpand={anyMaximized ? restoreLayout : () => tasks?.onSizeChange("normal")}
                 badge={tasks?.badge}
                 badgeLabel={t("panels.needsYouWaiting", { count: tasks?.badge ?? 0 })}
                 badgeUrgent={tasks?.badgeUrgent}
               />
             ) : null}
+            {tasks && !tasksMinimized ? (
+              <div className="flex shrink-0 items-center justify-end px-4 pt-2.5">
+                <PanelSizeControl
+                  side="right"
+                  size={tasksSize}
+                  controls="landing-aside"
+                  groupLabel={t("panels.sizeControl")}
+                  collapseLabel={t("panels.collapseTasks")}
+                  maximizeLabel={t("panels.maximizeTasks")}
+                  restoreLabel={t("panels.restoreTasks")}
+                  onSizeChange={tasks.onSizeChange}
+                />
+              </div>
+            ) : null}
             <aside
               id="landing-aside"
               data-component="landing-aside"
               aria-label="Needs you and background work"
-              hidden={tasksCollapsed}
-              className="relative h-full min-h-0 overflow-y-auto p-4"
+              hidden={tasksMinimized}
+              className="relative min-h-0 flex-1 overflow-y-auto px-4 pb-4 pt-2"
             >
               {aside}
             </aside>
-            {tasks && !tasksCollapsed ? (
-              <PanelCollapseButton
-                side="right"
-                title={t("panels.collapseTasks")}
-                controls="landing-aside"
-                onCollapse={() => tasks.onCollapsedChange(true)}
-              />
-            ) : null}
           </div>
         ) : null}
       </div>
