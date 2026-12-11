@@ -1,6 +1,6 @@
 # Box-wide work queue with priorities
 
-**Status:** requirements agreed with Yan (2026-12-11); design and mockups awaiting approval.
+**Status:** design and mockups approved by Yan (2026-12-11); being built in 3 PRs.
 **Figma:** page "Inner — Work queue" in [Aquarium agent-home](https://www.figma.com/design/34Afz0PSb8yqWX8DIkjF32?node-id=192-6) (desktop 192:6, cancel confirm 192:580, phone 192:980, priority sheet 192:1258, chat waiting 193:123, states 193:174, notes 193:236). Build scripts in `figma/`, renders in `mockups/`.
 
 ## Goal
@@ -122,7 +122,98 @@ Members and viewers never see other people's units; their own chat only shows it
   every 5 s while visible, responsive (1440 / 768 / 390).
 - Chat composer area: "Waiting in queue · position 3" chip with an info hint.
 
+## Contract between the 3 PRs
+
+### Python: `hermes_cli/work_queue.py` (PR 1)
+```python
+@dataclass
+class WorkSpec:
+    kind: str                 # "chat" | "card" | "cron" | "triage" | "system"
+    profile: str
+    title: str
+    ref: dict                 # see "ref" below
+    user_id: str | None = None
+    role: str | None = None   # box role of user_id: owner|admin|member|viewer; None -> system
+    watched: bool = False
+    priority: int | None = None   # None -> role default / system_priority
+
+@dataclass
+class QueuePosition:
+    position: int   # 1-based place among waiting units
+    ahead: int      # waiting units ahead of this one
+    waiting: int
+    running: int
+    capacity: int
+
+class QueueCancelled(Exception): by_user: str | None
+class QueueFull(Exception): ...
+
+def enabled(config: dict | None = None) -> bool
+def priority_for(role: str | None, config: dict | None = None) -> int
+
+class WorkSlot:
+    id: str
+    def release(self) -> None                       # idempotent; marks done, frees slot
+    def suspend(self) -> None                       # waiting on a person: frees slot, keeps unit
+    def resume(self, on_wait=None, cancel_event=None) -> None  # blocks until re-admitted, at head of its level
+    def __enter__/__exit__                          # exit -> release()
+
+def acquire(spec, *, on_wait: Callable[[QueuePosition], None] | None = None,
+            cancel_event: threading.Event | None = None) -> WorkSlot
+    # Blocks until admitted. Calls on_wait when first queued and whenever the position changes.
+    # cancel_event set by the caller (e.g. user pressed Stop) -> unit removed, raises QueueCancelled(by_user=None).
+    # Admin cancel -> raises QueueCancelled(by_user=<admin id>). Queue at 200 waiting -> raises QueueFull.
+    # Disabled queue, or a slot already active in this context -> returns a no-op slot immediately
+    # (nested work reuses the parent's slot).
+async def acquire_async(spec, *, on_wait=None, cancel_event=None) -> WorkSlot   # same, for asyncio callers
+
+def current_slot() -> WorkSlot | None    # contextvar; set by acquire, cleared by release
+@contextmanager
+def slot_context(slot: WorkSlot | None)  # re-enter a slot in another thread (contextvars don't cross threads)
+
+# Admin side (used by the API)
+def snapshot(config=None) -> dict              # exactly the GET /api/work-queue body minus user names
+def set_priority(unit_id: str, priority: int, by_user: str) -> dict   # raises NotWaiting / KeyError
+def cancel(unit_id: str, by_user: str) -> dict                        # raises NotWaiting / KeyError
+def update_settings(*, max_running=None, aging_minutes=None, role_priority=None,
+                    system_priority=None, by_user: str) -> dict       # writes config.yaml at the box root
+```
+`ref` shapes: `{"type":"chat","session_id":...}`, `{"type":"card","project_id":...,"card_id":...}`,
+`{"type":"cron","job_id":...}`, `{"type":"triage","batch_id":...}`, `{"type":"system","name":...}`.
+
+### REST (PR 1; owner/admin only, 403 otherwise; every change audited)
+`GET /api/work-queue` →
+```json
+{"enabled": true, "capacity": 4, "aging_minutes": 5,
+ "role_priority": {"owner": 1, "admin": 2, "member": 3, "viewer": 4}, "system_priority": 5,
+ "counts": {"running": 4, "waiting": 6, "longest_wait_s": 540},
+ "running": [{"id": "...", "kind": "chat", "title": "...", "profile": "default", "ref": {...},
+              "user": {"id": "...", "name": "Leo Lau"} , "role": "owner", "watched": true,
+              "priority": 1, "started_at": "ISO", "running_s": 180}],
+ "waiting": [{"id": "...", "kind": "chat", "title": "...", "profile": "sales", "ref": {...},
+              "user": null, "role": null, "watched": false, "position": 1,
+              "priority": 4, "effective_priority": 3, "aged_levels": 1, "priority_set_by": null,
+              "enqueued_at": "ISO", "waited_s": 420}],
+ "updated_at": "ISO"}
+```
+`user` is null for system work. `POST /api/work-queue/{id}/priority` `{"priority": 1..5}` → `{"unit": {...}}`;
+`POST /api/work-queue/{id}/cancel` → `{"unit": {...}}`. Both: 404 unknown id, 409 `{"error":"not_waiting"}`
+when it already started or ended, 422 bad value.
+`PUT /api/work-queue/settings` `{"max_running": 1..20, "aging_minutes": 1..60, "role_priority": {...1..5},
+"system_priority": 1..5}` (any subset) → the settings part of the GET body.
+
+### Chat stream events (PR 2 emits, PR 3 renders)
+agent-home chat SSE stream: `queued` `{"position", "ahead", "waiting", "capacity"}` when the turn is
+queued and on every position change; `queue_started` `{}` when it gets a slot; `queue_cancelled`
+`{"by": "admin" | "user", "message": "..."}` then the stream ends. Members only ever get their own
+position. A cancelled turn adds no assistant message to the transcript (role alternation stays intact).
+
 ## Delivery
-1. Backend: queue store + ordering + entry points + API + tests (real multi-process test).
-2. agent-home: Work queue page, chat waiting chip, i18n (en, zh-Hant).
-Both reviewed by leolau; deployed together.
+1. **Queue core** — `work_queue.py`, config defaults, REST API, audit, tests including a real
+   multi-process ordering test. Nothing calls it yet.
+2. **Wiring** — every entry point above, suspend/resume on approvals and clarify, chat stream events,
+   one gateway "you're #N" message when the wait passes 10 s, cancel handling per kind.
+3. **agent-home** — Work queue page `/queue`, chat waiting chip, links from Settings and Capacity,
+   i18n (en, zh-Hant).
+Each PR targets `develop`, opens after the previous one is merged, and has leolau as reviewer.
+Deploy after all 3 are merged.
