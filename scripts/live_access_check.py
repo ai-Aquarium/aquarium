@@ -1080,6 +1080,8 @@ def cleanup(
                 )
             except Exception as exc:  # noqa: BLE001
                 errors.append(f"session {sid}: {exc}")
+        # A tagged-looking chat that still has its conversation isn't ours.
+        kept_chats = {c for c in found["chats"] if db.get_session(Path(c).name)}
     finally:
         db.close()
     workspaces = _workspaces().resolve()
@@ -1091,6 +1093,9 @@ def cleanup(
         shutil.rmtree(path, ignore_errors=True)
     for folder in found["chats"]:
         chat = Path(folder)
+        if folder in kept_chats:
+            errors.append(f"chat folder {folder}: its chat still exists, left alone")
+            continue
         if chat.is_symlink() or chat.resolve().parent.parent.parent != workspaces:
             errors.append(f"chat folder {folder}: outside {workspaces}, left alone")
             continue
