@@ -199,6 +199,17 @@ describe("POST /api/files/import", () => {
     expect(uploadChatMediaStream).toHaveBeenCalledTimes(1);
   });
 
+  it("refuses a body shorter than its declared x-file-size", async () => {
+    const res = (await POST(
+      new Request("http://localhost/api/files/import", {
+        method: "POST",
+        body: new Uint8Array(5) as BodyInit,
+        headers: { "x-file-name": "small.txt", "x-file-size": "10" },
+      }),
+    )) as unknown as Response;
+    expect(res.status).toBe(502);
+  });
+
   it("413s over the hard limit even with an approval", async () => {
     const res = await postRaw(new Uint8Array(1), {
       "content-length": String(5 * 1024 ** 3 + 1),
