@@ -1353,26 +1353,38 @@ def claim_new_for_push(user_id: str, items: Iterable[dict]) -> list[dict]:
     ]
 
 
-async def push_new(user_id: str, items: list[dict]) -> int:
-    """Best-effort tagged Web Push for each newly appeared wait.
+async def push_new(
+    user_id: str,
+    items: list[dict],
+    *,
+    web_push: bool = True,
+) -> int:
+    """Best-effort alerts for each newly appeared wait.
 
-    The tag is the item id, so a device that already shows it replaces
-    rather than stacks. Never raises.
+    When ``web_push`` is True (instance owner/admin), sends tagged Web Push
+    notifications. Always attempts personal WeChat delivery to ``user_id``'s
+    own connected bot via ``send_to_owner``. Never raises.
     """
     try:
         fresh = claim_new_for_push(user_id, items)
         if not fresh:
             return 0
-        from plugins.platforms.app.push import send_push
         from hermes_cli.weixin_delivery import send_to_owner_wechat
+
+        send_push = None
+        if web_push:
+            from plugins.platforms.app.push import send_push as _send_push
+
+            send_push = _send_push
 
         sent = 0
         for item in fresh[:5]:
             detail = item.get("detail") or "Waiting on you"
-            sent += await send_push(
-                item["id"], title=item["title"],
-                body=detail, url=item["href"],
-            )
+            if send_push is not None:
+                sent += await send_push(
+                    item["id"], title=item["title"],
+                    body=detail, url=item["href"],
+                )
             wx_text = f"{item['title']}\n{detail}" if item.get("detail") else item["title"]
             if await send_to_owner_wechat(user_id, wx_text):
                 sent += 1
@@ -1380,3 +1392,8 @@ async def push_new(user_id: str, items: list[dict]) -> int:
     except Exception:
         logger.warning("needs-you: push failed", exc_info=True)
         return 0
+
+
+async def push_new_wechat(user_id: str, items: list[dict]) -> int:
+    """Personal WeChat-only alerts for non-admin members (never triggers instance Web Push)."""
+    return await push_new(user_id, items, web_push=False)

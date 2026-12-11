@@ -29,30 +29,41 @@ def weixin_ui_enabled(config: Optional[Mapping[str, Any]] = None) -> bool:
     return bool(isinstance(weixin, Mapping) and weixin.get("enabled_in_ui"))
 
 
-def list_weixin_accounts(user_id: Optional[str] = None) -> List[dict[str, Any]]:
-    """Return known WeChat sources with status dicts (``source_id``, ``owner_user_id``, ``status``).
+_REGISTRY_TIMEOUT = 10.0
 
-    Reads from ``hermes_cli.source_registry`` and overlays runtime health from
-    ``gateway.person_weixin_accounts`` when available. Never raises.
+
+async def list_weixin_accounts_async(
+    user_id: Optional[str] = None,
+) -> List[dict[str, Any]]:
+    """Return known WeChat sources with live status from ``source_registry`` + ``read_health``.
+
+    Follows the same box-registry lookup as ``gateway.person_weixin_accounts._owner_bots``
+    and reads live health with ``person_weixin_accounts.read_health``. Never raises.
     """
     try:
-        from hermes_cli import source_registry
-
-        sources = source_registry.list_sources(channel="weixin")
+        from gateway import person_weixin_accounts as runtime
+        from hermes_cli import source_registry as registry
     except Exception:
         return []
 
-    health_by_source: dict[str, dict[str, Any]] = {}
+    connection = None
     try:
-        from gateway import person_weixin_accounts
-
-        get_health = getattr(person_weixin_accounts, "account_health_map", None)
-        if callable(get_health):
-            raw = get_health()
-            if isinstance(raw, dict):
-                health_by_source = raw
+        with registry.default_profile_scope():
+            connection = await asyncio.wait_for(
+                registry.connect_box(), _REGISTRY_TIMEOUT
+            )
+        sources = await registry.list_sources(
+            connection, owner_user_id=user_id, channel="weixin"
+        )
     except Exception:
-        pass
+        logger.debug("list_weixin_accounts_async: registry lookup failed", exc_info=True)
+        return []
+    finally:
+        if connection is not None:
+            try:
+                await connection.close()
+            except Exception:
+                pass
 
     out: List[dict[str, Any]] = []
     for src in sources:
@@ -60,20 +71,47 @@ def list_weixin_accounts(user_id: Optional[str] = None) -> List[dict[str, Any]]:
         if user_id is not None and owner != user_id:
             continue
         source_id = str(getattr(src, "source_id", "") or "")
+        address = str(getattr(src, "address", "") or "")
         enabled = bool(getattr(src, "enabled", True))
-        health = health_by_source.get(source_id) or {}
-        state = health.get("state")
-        if not state:
-            state = "connected" if enabled else "stopped"
+        if not enabled:
+            state = "stopped"
+        else:
+            cred_ref = getattr(src, "credential_ref", None) or {}
+            profile = str(cred_ref.get("profile") or "default")
+            entry = registry._registry_entry(profile)
+            home = entry.hermes_home if entry is not None else None
+            health = runtime.read_health(address, home)
+            state = str(health.get("state") or "disconnected")
         out.append(
             {
                 "source_id": source_id,
                 "owner_user_id": owner,
                 "enabled": enabled,
-                "status": str(state),
+                "status": state,
             }
         )
     return out
+
+
+def list_weixin_accounts(user_id: Optional[str] = None) -> List[dict[str, Any]]:
+    """Synchronous wrapper around :func:`list_weixin_accounts_async`. Never raises."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        try:
+            return asyncio.run(list_weixin_accounts_async(user_id))
+        except Exception:
+            logger.debug("list_weixin_accounts failed", exc_info=True)
+            return []
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+        try:
+            return pool.submit(asyncio.run, list_weixin_accounts_async(user_id)).result(
+                timeout=_REGISTRY_TIMEOUT + 5.0
+            )
+        except Exception:
+            logger.debug("list_weixin_accounts threaded lookup failed", exc_info=True)
+            return []
 
 
 def has_connected_weixin(user_id: Optional[str] = None) -> bool:

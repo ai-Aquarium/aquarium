@@ -13930,13 +13930,13 @@ async def needs_you(request: Request):
     items = ny.finalize(items)
     if only_profile:
         items = ny.for_profile(items, only_profile)
-    # Enrolled push devices are the instance's, not per-member, so only the
-    # admin's own waits are pushed from here.
-    if admin:
-        own = [i for i in items if not i.get("foreign")]
-        task = asyncio.create_task(ny.push_new(principal.user_id, own))
-        _NEEDS_YOU_PUSH_TASKS.add(task)
-        task.add_done_callback(_NEEDS_YOU_PUSH_TASKS.discard)
+    # Enrolled Web Push devices are instance-wide (admins only), while personal
+    # WeChat bots are per-member, so every caller gets their own WeChat alerts.
+    own = [i for i in items if not i.get("foreign")]
+    coro = ny.push_new(principal.user_id, own) if admin else ny.push_new_wechat(principal.user_id, own)
+    task = asyncio.create_task(coro)
+    _NEEDS_YOU_PUSH_TASKS.add(task)
+    task.add_done_callback(_NEEDS_YOU_PUSH_TASKS.discard)
     return ny.response(items, count_only=count_only, suggested_count=suggested_count)
 
 

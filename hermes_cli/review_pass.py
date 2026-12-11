@@ -192,10 +192,11 @@ async def run_review_pass(
                 dedupe_key=digest_dedupe_key(now),
             )
             result.digest_notification_id = created.notification.id
-            from hermes_cli.weixin_delivery import send_to_owner_wechat
+            if created.created and created.deliver_now:
+                from hermes_cli.weixin_delivery import send_to_owner_wechat
 
-            digest_text = f"{title}\n\n" + "\n".join(lines) if lines else title
-            await send_to_owner_wechat(principal.user_id, digest_text)
+                digest_text = f"{title}\n\n" + "\n".join(lines) if lines else title
+                await send_to_owner_wechat(principal.user_id, digest_text)
     except Exception as exc:  # noqa: BLE001
         result.note_failure("digest", exc)
 
