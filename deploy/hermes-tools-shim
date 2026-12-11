@@ -81,7 +81,7 @@ if [[ ${#args[@]} -ge 2 && ${args[0]} == files ]]; then
     done
     if (( help )); then exec sudo -n -u hermes /usr/local/sbin/hermes-tools-cli "${rest[@]}"; fi
     if [[ -z $out_file ]]; then
-      echo "hermes: files get needs --out PATH (e.g. --out /tmp/photo.jpg)" >&2; exit 2
+      echo "hermes: files get needs --out PATH (e.g. --out ./photo.jpg)" >&2; exit 2
     fi
     if [[ $out_file == - ]]; then exec sudo -n -u hermes /usr/local/sbin/hermes-tools-cli "${rest[@]}"; fi
     if [[ -d $out_file ]]; then echo "hermes: --out names a file, not a directory" >&2; exit 2; fi
@@ -92,7 +92,7 @@ if [[ ${#args[@]} -ge 2 && ${args[0]} == files ]]; then
     set -e
     if (( rc == 0 )); then
       mv -f -- "$part" "$out_file"
-      echo "saved: $out_file" >&2
+      echo "saved: $(realpath -m -- "$out_file")" >&2
     else
       rm -f -- "$part"
     fi

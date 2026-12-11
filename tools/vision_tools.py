@@ -1327,8 +1327,20 @@ VISION_ANALYZE_SCHEMA = {
 }
 
 
+def _local_relative(source: str, task_id: Optional[str]) -> str:
+    """*source* with a relative local path resolved the way file tools do
+    (a chat's own folder), not against the gateway process's cwd."""
+    if not isinstance(source, str) or not source or "://" in source:
+        return source
+    if source.startswith(("/", "~", "data:")):
+        return source
+    from tools.file_tools import _resolve_path_for_task
+
+    return str(_resolve_path_for_task(source, task_id or "default"))
+
+
 async def _handle_vision_analyze(args: Dict[str, Any], **kw: Any) -> str:
-    image_url = args.get("image_url", "")
+    image_url = _local_relative(args.get("image_url", ""), kw.get("task_id"))
     question = args.get("question", "")
 
     # The fan-out cap lives inside the encode/resize step (offloaded to the
@@ -1706,7 +1718,7 @@ VIDEO_ANALYZE_SCHEMA = {
 
 
 def _handle_video_analyze(args: Dict[str, Any], **kw: Any) -> Awaitable[str]:
-    video_url = args.get("video_url", "")
+    video_url = _local_relative(args.get("video_url", ""), kw.get("task_id"))
     question = args.get("question", "")
     full_prompt = (
         "Fully describe and explain everything happening in this video, "

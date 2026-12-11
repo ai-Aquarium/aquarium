@@ -359,6 +359,12 @@ def test_shim_writes_a_got_file_to_the_agents_out_path(tmp_path):
         assert argv == ["-n", "-u", "hermes", "/usr/local/sbin/hermes-tools-cli",
                         "files", "get", asset]
         assert cli.check(argv[4:]) == ["files", "get"]
+    proc = subprocess.run(
+        ["bash", str(REPO / "deploy/hermes-tools-shim"), "files", "get", asset, "--out", "./rel.jpg"],
+        env={"PATH": f"{bin_dir}:/usr/bin:/bin"}, stdin=subprocess.DEVNULL,
+        capture_output=True, text=True, cwd=tmp_path,
+    )
+    assert proc.returncode == 0 and f"saved: {tmp_path / 'rel.jpg'}" in proc.stderr
     proc = run("files", "get", asset, "--out", "-")
     assert proc.stdout.splitlines()[-1] == asset
     assert not list(tmp_path.glob("*.part.*"))
