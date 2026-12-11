@@ -3412,7 +3412,10 @@ def run_one_job(job: dict, *, adapters=None, loop=None, verbose: bool = False) -
             error = "Agent completed but produced empty response (model error, timeout, or misconfiguration)"
 
         _status_override = "skipped" if (success and isinstance(error, str) and error.startswith("skipped:")) else None
-        mark_job_run(job["id"], success, error, delivery_error=delivery_error, status=_status_override)
+        if _status_override is not None:
+            mark_job_run(job["id"], success, error, delivery_error=delivery_error, status=_status_override)
+        else:
+            mark_job_run(job["id"], success, error, delivery_error=delivery_error)
         return True
 
     except Exception as e:
