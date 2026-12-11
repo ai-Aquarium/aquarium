@@ -58,7 +58,8 @@ BOX_SCHEMA = "aquarium_box"
 #: The value of ``box_marker.kind``; a schema whose marker says otherwise is refused.
 BOX_MARKER_KIND = "aquarium_box"
 
-CHANNELS: tuple[str, ...] = ("email", "whatsapp", "telegram")
+CHANNELS: tuple[str, ...] = ("email", "whatsapp", "telegram", "weixin")
+_CHANNELS_SQL = ", ".join(f"'{c}'" for c in CHANNELS)
 
 #: ``credential_ref`` must point at a secret, not carry one.
 _SECRET_KEYS = re.compile(r"pass|secret|token|key|cookie|session", re.IGNORECASE)
@@ -69,6 +70,7 @@ RESOLUTIONS: tuple[str, ...] = ("keep", "transfer")
 MAX_DISPLAY_CHARS = 200
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _PROFILE_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+_WEIXIN_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@-]{0,127}$")
 
 DDL = f"""
 CREATE SCHEMA IF NOT EXISTS {BOX_SCHEMA};
@@ -81,7 +83,7 @@ CREATE TABLE IF NOT EXISTS {BOX_SCHEMA}.box_marker (
 
 CREATE TABLE IF NOT EXISTS {BOX_SCHEMA}.sources (
     source_id UUID PRIMARY KEY,
-    channel TEXT NOT NULL CHECK (channel IN ('email', 'whatsapp', 'telegram')),
+    channel TEXT NOT NULL CHECK (channel IN ({_CHANNELS_SQL})),
     address TEXT NOT NULL CHECK (address <> ''),
     owner_user_id TEXT NOT NULL CHECK (owner_user_id <> ''),
     display TEXT,
@@ -122,6 +124,23 @@ CREATE UNIQUE INDEX IF NOT EXISTS source_claim_conflicts_open_idx
 ALTER TABLE {BOX_SCHEMA}.source_claim_conflicts
     ADD COLUMN IF NOT EXISTS resolution TEXT
         CHECK (resolution IN ('keep', 'transfer'));
+
+-- A CHECK cannot be altered in place: a table made before a channel was added
+-- gets its channel CHECK rebuilt (only when it does not name every channel).
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'sources_channel_check'
+          AND conrelid = '{BOX_SCHEMA}.sources'::regclass
+          AND pg_get_constraintdef(oid) NOT LIKE '%''{CHANNELS[-1]}''%'
+    ) THEN
+        ALTER TABLE {BOX_SCHEMA}.sources DROP CONSTRAINT sources_channel_check;
+        ALTER TABLE {BOX_SCHEMA}.sources ADD CONSTRAINT sources_channel_check
+            CHECK (channel IN ({_CHANNELS_SQL}));
+    END IF;
+END
+$$;
 """
 
 
@@ -347,6 +366,8 @@ def normalize_address(channel: str, raw: str) -> str:
       prefix and is dropped.
     - ``telegram``: the numeric bot id. A bot token ``<id>:<secret>`` is
       accepted and reduced to the id (the secret part is never kept).
+    - ``weixin``: the iLink bot id (``ilink_bot_id``, e.g. ``1a2b…@im.bot``)
+      as iLink issued it; a ``weixin:`` prefix is dropped.
     """
     channel = normalize_channel(channel)
     value = str(raw or "").strip()
@@ -366,6 +387,11 @@ def normalize_address(channel: str, raw: str) -> str:
                 f"Not a WhatsApp number in international format: {raw!r}"
             )
         return digits
+    if channel == "weixin":
+        value = value.removeprefix("weixin:").strip()
+        if not _WEIXIN_ID.fullmatch(value):
+            raise SourceRegistryError(f"Not a WeChat (iLink) bot id: {raw!r}")
+        return value
     value = value.removeprefix("tgbot:").removeprefix("telegram:")
     bot_id = value.split(":", 1)[0].strip()
     if not bot_id.isdigit():
@@ -373,10 +399,23 @@ def normalize_address(channel: str, raw: str) -> str:
     return str(int(bot_id))
 
 
+def mask_weixin_id(account_id: str) -> str:
+    """``1a2b••••7f@im.bot``: enough to tell two bots apart, not the whole id."""
+    local, at, domain = str(account_id or "").partition("@")
+    if len(local) <= 6:
+        masked = local[:1] + "••••"
+    else:
+        masked = f"{local[:4]}••••{local[-2:]}"
+    return f"{masked}{at}{domain}"
+
+
 def public_address(channel: str, address: str) -> str:
     """The address as a browser may see it: a WhatsApp number is masked
-    (``+15••••••01``, see :func:`hermes_cli.wa_bridge_owners.mask_number`);
-    email addresses and Telegram bot ids are shown as they are."""
+    (``+15••••••01``, see :func:`hermes_cli.wa_bridge_owners.mask_number`), a
+    WeChat bot id too (:func:`mask_weixin_id`); email addresses and Telegram
+    bot ids are shown as they are."""
+    if channel == "weixin":
+        return mask_weixin_id(address)
     if channel != "whatsapp":
         return address
     from hermes_cli.wa_bridge_owners import mask_number
@@ -390,6 +429,8 @@ _PHONE_RUN = re.compile(r"\+?\d{7,15}")
 def public_text(channel: str, text: Optional[str], address: Optional[str] = None) -> Optional[str]:
     """``text`` with every WhatsApp number in it masked (``address`` in any
     form it was written), for messages about a ``channel`` source."""
+    if channel == "weixin" and text and address:
+        return text.replace(address, public_address(channel, address))
     if channel != "whatsapp" or not text:
         return text
     if address:

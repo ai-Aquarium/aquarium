@@ -460,6 +460,17 @@ CREDENTIAL_KINDS: Dict[str, KindSpec] = {
         keep_secrets_on_put=True,
         materialize=False,
     ),
+    # A person's own WeChat (iLink ClawBot) bot, bound by QR scan in agent-home
+    # (hermes_cli/weixin_api.py). ``user_id`` is the scanner's iLink user id,
+    # the only sender the gateway's isolated adapter answers.
+    "weixin-bot": KindSpec(
+        name="weixin-bot",
+        required=("token", "account_id"),
+        optional=("base_url", "user_id", "bound_at"),
+        secret_fields=("token",),
+        keep_secrets_on_put=True,
+        materialize=False,
+    ),
     # Saved login of a source site (hermes_cli/site_sources.py, D10): the
     # backend refresh signs in with it; never materialized for terminals.
     # A login may hold a username/password, an API token, or both.
