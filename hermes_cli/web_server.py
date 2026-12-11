@@ -13438,6 +13438,7 @@ def _start_chat_run(run_id, run_entry, loop, principal, profile, sid, user_messa
         turn_outcome: Optional[str] = None
         work_slot = None
         queue_aborted = False
+        queue_abort_reason: Optional[str] = None
         queued_emitted = False
 
         def _on_queue_wait(pos) -> None:
@@ -13474,6 +13475,7 @@ def _start_chat_run(run_id, run_entry, loop, principal, profile, sid, user_messa
                 )
             except _work_queue.QueueFull:
                 queue_aborted = True
+                queue_abort_reason = "queue_full"
                 _enqueue(
                     "error",
                     {
@@ -13484,6 +13486,7 @@ def _start_chat_run(run_id, run_entry, loop, principal, profile, sid, user_messa
                 return
             except _work_queue.QueueCancelled as exc:
                 queue_aborted = True
+                queue_abort_reason = "queue_cancelled"
                 if getattr(exc, "by_user", None):
                     by = "admin"
                     msg = "An admin cancelled this request while it was waiting."
@@ -13557,6 +13560,36 @@ def _start_chat_run(run_id, run_entry, loop, principal, profile, sid, user_messa
                     await _chain_next(result, eff_sid)
                 except Exception:
                     _log.exception("[agent-home] chaining the next turn failed run=%s", run_id)
+            else:
+                try:
+                    chain, deferred, removed = _close_chat_run_inputs(run_entry, None)
+                    for item in removed:
+                        _enqueue(
+                            "input.removed",
+                            {
+                                "item_id": item["item_id"],
+                                "text": item.get("text", ""),
+                                "reason": queue_abort_reason or "queue_cancelled",
+                                "run_id": run_id,
+                            },
+                        )
+                    for owed, _source in chain:
+                        for owed_id in owed.get("item_ids") or [owed["item_id"]]:
+                            text = next(
+                                (i["text"] for i in deferred if i["item_id"] == owed_id),
+                                owed.get("text", ""),
+                            )
+                            _enqueue(
+                                "input.removed",
+                                {
+                                    "item_id": owed_id,
+                                    "text": text,
+                                    "reason": queue_abort_reason or "queue_cancelled",
+                                    "run_id": run_id,
+                                },
+                            )
+                except Exception:
+                    _log.exception("[agent-home] closing aborted run inputs failed run=%s", run_id)
             if turn_outcome is not None and not run_entry.get("next_run_id"):
                 try:
                     from hermes_cli import activity_finished as act_fin
