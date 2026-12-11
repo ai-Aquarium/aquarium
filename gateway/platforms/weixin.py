@@ -72,8 +72,18 @@ from utils import atomic_json_write
 ILINK_BASE_URL = "https://ilinkai.weixin.qq.com"
 WEIXIN_CDN_BASE_URL = "https://novac2c.cdn.weixin.qq.com/c2c"
 ILINK_APP_ID = "bot"
-CHANNEL_VERSION = "2.2.0"
-ILINK_APP_CLIENT_VERSION = (2 << 16) | (2 << 8) | 0
+# Tencent protocol 3.x: the first three numbers are the openclaw-weixin protocol
+# generation, the suffix identifies the host ("3.0.1/hermes-<version>").
+ILINK_PROTOCOL_VERSION = (3, 0, 1)
+try:
+    from hermes_cli import __version__ as _HERMES_VERSION
+except Exception:  # pragma: no cover - packaging edge case
+    _HERMES_VERSION = "0"
+CHANNEL_VERSION = "{}.{}.{}/hermes-{}".format(*ILINK_PROTOCOL_VERSION, _HERMES_VERSION)
+ILINK_APP_CLIENT_VERSION = (
+    (ILINK_PROTOCOL_VERSION[0] << 16) | (ILINK_PROTOCOL_VERSION[1] << 8) | ILINK_PROTOCOL_VERSION[2]
+)
+BOT_AGENT = "Aquarium"
 
 EP_GET_UPDATES = "ilink/bot/getupdates"
 EP_SEND_MESSAGE = "ilink/bot/sendmessage"
@@ -82,6 +92,8 @@ EP_GET_CONFIG = "ilink/bot/getconfig"
 EP_GET_UPLOAD_URL = "ilink/bot/getuploadurl"
 EP_GET_BOT_QR = "ilink/bot/get_bot_qrcode"
 EP_GET_QR_STATUS = "ilink/bot/get_qrcode_status"
+EP_NOTIFY_START = "ilink/bot/msg/notifystart"
+EP_NOTIFY_STOP = "ilink/bot/msg/notifystop"
 
 LONG_POLL_TIMEOUT_MS = 35_000
 API_TIMEOUT_MS = 15_000
@@ -92,6 +104,8 @@ MAX_CONSECUTIVE_FAILURES = 3
 RETRY_DELAY_SECONDS = 2
 BACKOFF_DELAY_SECONDS = 30
 SESSION_EXPIRED_ERRCODE = -14
+SESSION_EXPIRED_PAUSE_SECONDS = 3600  # Tencent pauses the account for 1 h after -14
+NOTIFY_STOP_TIMEOUT_MS = 3_000
 RATE_LIMIT_ERRCODE = -2  # iLink frequency limit — backoff and retry
 MESSAGE_DEDUP_TTL_SECONDS = 300
 
@@ -204,7 +218,7 @@ def _random_wechat_uin() -> str:
 
 
 def _base_info() -> Dict[str, Any]:
-    return {"channel_version": CHANNEL_VERSION}
+    return {"channel_version": CHANNEL_VERSION, "bot_agent": BOT_AGENT}
 
 
 def _headers(token: Optional[str], body: str) -> Dict[str, str]:
@@ -1005,134 +1019,87 @@ async def qr_login(
     *,
     bot_type: str = "3",
     timeout_seconds: int = 480,
+    verify_pin: bool = False,
 ) -> Optional[Dict[str, str]]:
     """
-    Run the interactive iLink QR login flow.
+    Run the interactive iLink QR login flow in a terminal.
 
-    Returns a credential dict on success, or ``None`` if login fails or times out.
+    Wraps :mod:`gateway.platforms.weixin_login`; prompts for the phone PIN when
+    WeChat asks for it. Returns a credential dict on success, or ``None``.
     """
     if not AIOHTTP_AVAILABLE:
         raise RuntimeError("aiohttp is required for Weixin QR login")
+    from gateway.platforms import weixin_login as wl
 
-    async with aiohttp.ClientSession(trust_env=True, connector=_make_ssl_connector()) as session:
-        try:
-            qr_resp = await _api_get(
-                session,
-                base_url=ILINK_BASE_URL,
-                endpoint=f"{EP_GET_BOT_QR}?bot_type={bot_type}",
-                timeout_ms=QR_TIMEOUT_MS,
-            )
-        except Exception as exc:
-            logger.error("weixin: failed to fetch QR code: %s", exc)
-            return None
-
-        qrcode_value = str(qr_resp.get("qrcode") or "")
-        qrcode_url = str(qr_resp.get("qrcode_img_content") or "")
-        if not qrcode_value:
-            logger.error("weixin: QR response missing qrcode")
-            return None
-
-        # qrcode_url is the full scannable liteapp URL; qrcode_value is just the hex token
-        # WeChat needs to scan the full URL, not the raw hex string
-        qr_scan_data = qrcode_url if qrcode_url else qrcode_value
-
-        print("\n请使用微信扫描以下二维码：")
-        if qrcode_url:
-            print(qrcode_url)
+    def _render(payload: Optional[str]) -> None:
+        if not payload:
+            return
+        print(payload)
         try:
             import qrcode
 
             qr = qrcode.QRCode()
-            qr.add_data(qr_scan_data)
+            qr.add_data(payload)
             qr.make(fit=True)
             qr.print_ascii(invert=True)
         except Exception as _qr_exc:
             print(f"（终端二维码渲染失败: {_qr_exc}，请直接打开上面的二维码链接）")
 
-        deadline = time.monotonic() + timeout_seconds
-        current_base_url = ILINK_BASE_URL
-        refresh_count = 0
+    state = await wl.start_login(bot_type=bot_type, local_token_list=wl.local_tokens(hermes_home), verify_pin=verify_pin)
+    if state.status != wl.STATUS_WAIT:
+        logger.error("weixin: failed to fetch QR code (%s)", state.error)
+        return None
+    print("\n请使用微信扫描以下二维码：")
+    _render(state.qr_payload)
 
+    deadline = time.monotonic() + timeout_seconds
+    pin: Optional[str] = None
+    scanned_printed = False
+    try:
         while time.monotonic() < deadline:
-            try:
-                status_resp = await _api_get(
-                    session,
-                    base_url=current_base_url,
-                    endpoint=f"{EP_GET_QR_STATUS}?qrcode={qrcode_value}",
-                    timeout_ms=QR_TIMEOUT_MS,
-                )
-            except asyncio.TimeoutError:
-                await asyncio.sleep(1)
-                continue
-            except Exception as exc:
-                logger.warning("weixin: QR poll error: %s", exc)
-                await asyncio.sleep(1)
-                continue
-
-            status = str(status_resp.get("status") or "wait")
-            if status == "wait":
+            state = await wl.poll_login(state.login_id, pin=pin)
+            pin = None
+            if state.status == wl.STATUS_WAIT:
                 print(".", end="", flush=True)
-            elif status == "scaned":
-                print("\n已扫码，请在微信里确认...")
-            elif status == "scaned_but_redirect":
-                redirect_host = str(status_resp.get("redirect_host") or "")
-                if redirect_host:
-                    current_base_url = f"https://{redirect_host}"
-            elif status == "expired":
-                refresh_count += 1
-                if refresh_count > 3:
-                    print("\n二维码多次过期，请重新执行登录。")
-                    return None
-                print(f"\n二维码已过期，正在刷新... ({refresh_count}/3)")
-                try:
-                    qr_resp = await _api_get(
-                        session,
-                        base_url=ILINK_BASE_URL,
-                        endpoint=f"{EP_GET_BOT_QR}?bot_type={bot_type}",
-                        timeout_ms=QR_TIMEOUT_MS,
-                    )
-                    qrcode_value = str(qr_resp.get("qrcode") or "")
-                    qrcode_url = str(qr_resp.get("qrcode_img_content") or "")
-                    qr_scan_data = qrcode_url if qrcode_url else qrcode_value
-                    if qrcode_url:
-                        print(qrcode_url)
-                    try:
-                        import qrcode as _qrcode
-                        qr = _qrcode.QRCode()
-                        qr.add_data(qr_scan_data)
-                        qr.make(fit=True)
-                        qr.print_ascii(invert=True)
-                    except Exception:
-                        pass
-                except Exception as exc:
-                    logger.error("weixin: QR refresh failed: %s", exc)
-                    return None
-            elif status == "confirmed":
-                account_id = str(status_resp.get("ilink_bot_id") or "")
-                token = str(status_resp.get("bot_token") or "")
-                base_url = str(status_resp.get("baseurl") or ILINK_BASE_URL)
-                user_id = str(status_resp.get("ilink_user_id") or "")
-                if not account_id or not token:
-                    logger.error("weixin: QR confirmed but credential payload was incomplete")
-                    return None
+            elif state.status == wl.STATUS_SCANNED:
+                if not scanned_printed:
+                    print("\n已扫码，请在微信里确认...")
+                    scanned_printed = True
+            elif state.status == wl.STATUS_NEED_PIN:
+                prompt = "你输入的数字不匹配，请重新输入：" if state.error == "pin_mismatch" else "输入手机微信显示的数字，以继续连接："
+                pin = input(prompt).strip()
+                continue
+            elif state.status == wl.STATUS_EXPIRED_REFRESHED:
+                scanned_printed = False
+                print(f"\n二维码已过期，正在刷新... ({state.refresh_count}/{wl.MAX_QR_COUNT - 1})")
+                _render(state.qr_payload)
+            elif state.status == wl.STATUS_CONFIRMED and state.credentials:
+                creds = state.credentials
                 save_weixin_account(
                     hermes_home,
-                    account_id=account_id,
-                    token=token,
-                    base_url=base_url,
-                    user_id=user_id,
+                    account_id=creds["account_id"],
+                    token=creds["token"],
+                    base_url=creds["base_url"],
+                    user_id=creds["user_id"],
                 )
-                print(f"\n微信连接成功，account_id={account_id}")
-                return {
-                    "account_id": account_id,
-                    "token": token,
-                    "base_url": base_url,
-                    "user_id": user_id,
-                }
+                print(f"\n微信连接成功，account_id={creds['account_id']}")
+                return dict(creds)
+            elif state.status in wl.TERMINAL_STATUSES:
+                if state.error == "qr_refresh_limit":
+                    print("\n二维码多次过期，请重新执行登录。")
+                elif state.error == "already_bound":
+                    print("\n此微信已连接过，无需重复连接。")
+                else:
+                    print(f"\n微信登录失败（{state.error or state.status}）。")
+                return None
             await asyncio.sleep(1)
-
-        print("\n微信登录超时。")
+    except (EOFError, KeyboardInterrupt):
+        wl.cancel_login(state.login_id)
+        print("\n微信连接已取消。")
         return None
+    wl.cancel_login(state.login_id)
+    print("\n微信登录超时。")
+    return None
 
 
 class WeixinAdapter(BasePlatformAdapter):
@@ -1158,54 +1125,62 @@ class WeixinAdapter(BasePlatformAdapter):
         self._send_session: Optional[aiohttp.ClientSession] = None
         self._poll_task: Optional[asyncio.Task] = None
         self._dedup = MessageDeduplicator(ttl_seconds=MESSAGE_DEDUP_TTL_SECONDS)
+        self._paused_until: Optional[float] = None
+        self._last_error: Optional[str] = None
+        self._last_inbound_at: Optional[float] = None
 
-        self._account_id = str(extra.get("account_id") or os.getenv("WEIXIN_ACCOUNT_ID", "")).strip()
-        self._token = str(config.token or extra.get("token") or os.getenv("WEIXIN_TOKEN", "")).strip()
-        self._base_url = str(extra.get("base_url") or os.getenv("WEIXIN_BASE_URL", ILINK_BASE_URL)).strip().rstrip("/")
+        # Per-person adapters (Aquarium sources) must never fall back to the
+        # box-level WEIXIN_* bot, so ``isolated`` disables every env lookup.
+        self._isolated = _coerce_bool(extra.get("isolated"), default=False)
+        _env = (lambda _key, default=None: default) if self._isolated else os.getenv
+
+        self._account_id = str(extra.get("account_id") or _env("WEIXIN_ACCOUNT_ID", "")).strip()
+        self._token = str(config.token or extra.get("token") or _env("WEIXIN_TOKEN", "")).strip()
+        self._base_url = str(extra.get("base_url") or _env("WEIXIN_BASE_URL", ILINK_BASE_URL)).strip().rstrip("/")
         self._cdn_base_url = str(
-            extra.get("cdn_base_url") or os.getenv("WEIXIN_CDN_BASE_URL", WEIXIN_CDN_BASE_URL)
+            extra.get("cdn_base_url") or _env("WEIXIN_CDN_BASE_URL", WEIXIN_CDN_BASE_URL)
         ).strip().rstrip("/")
         self._send_chunk_delay_seconds = float(
-            extra.get("send_chunk_delay_seconds") or os.getenv("WEIXIN_SEND_CHUNK_DELAY_SECONDS", "1.5")
+            extra.get("send_chunk_delay_seconds") or _env("WEIXIN_SEND_CHUNK_DELAY_SECONDS", "1.5")
         )
         self._send_chunk_retries = int(
-            extra.get("send_chunk_retries") or os.getenv("WEIXIN_SEND_CHUNK_RETRIES", "4")
+            extra.get("send_chunk_retries") or _env("WEIXIN_SEND_CHUNK_RETRIES", "4")
         )
         self._send_chunk_retry_delay_seconds = float(
             extra.get("send_chunk_retry_delay_seconds")
-            or os.getenv("WEIXIN_SEND_CHUNK_RETRY_DELAY_SECONDS", "1.0")
+            or _env("WEIXIN_SEND_CHUNK_RETRY_DELAY_SECONDS", "1.0")
         )
         self._send_text_gate = asyncio.Lock()
         self._rate_limit_circuit_threshold = max(
             1,
             int(
                 extra.get("rate_limit_circuit_threshold")
-                or os.getenv("WEIXIN_RATE_LIMIT_CIRCUIT_THRESHOLD", "1")
+                or _env("WEIXIN_RATE_LIMIT_CIRCUIT_THRESHOLD", "1")
             ),
         )
         self._rate_limit_circuit_window_seconds = float(
             extra.get("rate_limit_circuit_window_seconds")
-            or os.getenv("WEIXIN_RATE_LIMIT_CIRCUIT_WINDOW_SECONDS", "30.0")
+            or _env("WEIXIN_RATE_LIMIT_CIRCUIT_WINDOW_SECONDS", "30.0")
         )
         self._rate_limit_circuit_open_seconds = float(
             extra.get("rate_limit_circuit_open_seconds")
-            or os.getenv("WEIXIN_RATE_LIMIT_CIRCUIT_OPEN_SECONDS", "30.0")
+            or _env("WEIXIN_RATE_LIMIT_CIRCUIT_OPEN_SECONDS", "30.0")
         )
         self._rate_limit_circuit_until = 0.0
         self._rate_limit_events: List[float] = []
-        self._dm_policy = str(extra.get("dm_policy") or os.getenv("WEIXIN_DM_POLICY", "pairing")).strip().lower()
-        self._group_policy = str(extra.get("group_policy") or os.getenv("WEIXIN_GROUP_POLICY", "disabled")).strip().lower()
+        self._dm_policy = str(extra.get("dm_policy") or _env("WEIXIN_DM_POLICY", "allowlist" if self._isolated else "pairing")).strip().lower()
+        self._group_policy = str(extra.get("group_policy") or _env("WEIXIN_GROUP_POLICY", "disabled")).strip().lower()
         allow_from = extra.get("allow_from")
         if allow_from is None:
-            allow_from = os.getenv("WEIXIN_ALLOWED_USERS", "")
+            allow_from = _env("WEIXIN_ALLOWED_USERS", "")
         group_allow_from = extra.get("group_allow_from")
         if group_allow_from is None:
-            group_allow_from = os.getenv("WEIXIN_GROUP_ALLOWED_USERS", "")
+            group_allow_from = _env("WEIXIN_GROUP_ALLOWED_USERS", "")
         self._allow_from = self._coerce_list(allow_from)
         self._group_allow_from = self._coerce_list(group_allow_from)
         self._split_multiline_messages = _coerce_bool(
             extra.get("split_multiline_messages")
-            or os.getenv("WEIXIN_SPLIT_MULTILINE_MESSAGES"),
+            or _env("WEIXIN_SPLIT_MULTILINE_MESSAGES"),
             default=False,
         )
 
@@ -1292,8 +1267,13 @@ class WeixinAdapter(BasePlatformAdapter):
         _no_aiohttp_timeout = aiohttp.ClientTimeout(total=None, connect=None, sock_connect=None, sock_read=None)
         self._send_session = aiohttp.ClientSession(trust_env=True, connector=_make_ssl_connector(), timeout=_no_aiohttp_timeout)
         self._token_store.restore(self._account_id)
+        self._paused_until = None
+        self._last_error = None
         self._poll_task = asyncio.create_task(self._poll_loop(), name="weixin-poll")
         self._mark_connected()
+        self._notify_start_task = asyncio.create_task(
+            self._notify_lifecycle(EP_NOTIFY_START), name="weixin-notify-start",
+        )
         _LIVE_ADAPTERS[self._token] = self
         logger.info("[%s] Connected account=%s base=%s", self.name, _safe_id(self._account_id), self._base_url)
         if self._group_policy != "disabled":
@@ -1324,6 +1304,11 @@ class WeixinAdapter(BasePlatformAdapter):
             except asyncio.CancelledError:
                 pass
         self._poll_task = None
+        start_task = getattr(self, "_notify_start_task", None)
+        if start_task is not None and not start_task.done():
+            start_task.cancel()
+        self._notify_start_task = None
+        await self._notify_lifecycle(EP_NOTIFY_STOP, timeout_ms=NOTIFY_STOP_TIMEOUT_MS)
         if self._poll_session and not self._poll_session.closed:
             await self._poll_session.close()
         self._poll_session = None
@@ -1333,6 +1318,42 @@ class WeixinAdapter(BasePlatformAdapter):
         self._release_platform_lock()
         self._mark_disconnected()
         logger.info("[%s] Disconnected", self.name)
+
+    async def _notify_lifecycle(self, endpoint: str, *, timeout_ms: int = CONFIG_TIMEOUT_MS) -> None:
+        """Tell iLink the channel client started/stopped. Failures are only logged."""
+        session = self._send_session
+        if session is None or session.closed or not self._token:
+            return
+        try:
+            response = await _api_post(
+                session, base_url=self._base_url, endpoint=endpoint, payload={},
+                token=self._token, timeout_ms=timeout_ms,
+            )
+            if response.get("ret") not in {0, None} or response.get("errcode") not in {0, None}:
+                logger.info("[%s] %s ret=%s errcode=%s", self.name, endpoint.rsplit("/", 1)[-1],
+                            response.get("ret"), response.get("errcode"))
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.info("[%s] %s failed: %s", self.name, endpoint.rsplit("/", 1)[-1], exc)
+
+    def health(self) -> Dict[str, Any]:
+        """Runtime status for UIs: connected / paused (needs re-login) / stopped."""
+        paused_until = self._paused_until
+        if paused_until is not None and paused_until <= time.time():
+            paused_until = None
+        if not getattr(self, "_running", False):
+            state = "stopped"
+        elif paused_until is not None:
+            state = "paused"
+        else:
+            state = "connected"
+        return {
+            "state": state,
+            "paused_until": paused_until,
+            "last_error": self._last_error,
+            "last_inbound_at": self._last_inbound_at,
+        }
 
     async def _poll_loop(self) -> None:
         assert self._poll_session is not None
@@ -1358,11 +1379,18 @@ class WeixinAdapter(BasePlatformAdapter):
                 if ret not in {0, None} or errcode not in {0, None}:
                     if (ret == SESSION_EXPIRED_ERRCODE or errcode == SESSION_EXPIRED_ERRCODE
                             or _is_stale_session_ret(ret, errcode, response.get("errmsg"))):
-                        logger.error("[%s] Session expired; pausing for 10 minutes", self.name)
-                        await asyncio.sleep(600)
+                        logger.error(
+                            "[%s] Session expired (ret=%s errcode=%s); pausing for %d minutes, re-login may be needed",
+                            self.name, ret, errcode, SESSION_EXPIRED_PAUSE_SECONDS // 60,
+                        )
+                        self._last_error = "session_expired"
+                        self._paused_until = time.time() + SESSION_EXPIRED_PAUSE_SECONDS
+                        await asyncio.sleep(SESSION_EXPIRED_PAUSE_SECONDS)
+                        self._paused_until = None
                         consecutive_failures = 0
                         continue
                     consecutive_failures += 1
+                    self._last_error = f"getupdates ret={ret} errcode={errcode}"
                     logger.warning(
                         "[%s] getUpdates failed ret=%s errcode=%s errmsg=%s (%d/%d)",
                         self.name,
@@ -1378,6 +1406,7 @@ class WeixinAdapter(BasePlatformAdapter):
                     continue
 
                 consecutive_failures = 0
+                self._last_error = None
                 new_sync_buf = str(response.get("get_updates_buf") or "")
                 if new_sync_buf:
                     sync_buf = new_sync_buf
@@ -1407,6 +1436,7 @@ class WeixinAdapter(BasePlatformAdapter):
             return
         if sender_id == self._account_id:
             return
+        self._last_inbound_at = time.time()
 
         message_id = str(message.get("message_id") or "").strip()
         if message_id and self._dedup.is_duplicate(message_id):
