@@ -2694,6 +2694,14 @@ DEFAULT_CONFIG = {
         # Supports \n for newlines, e.g. "🤖 *My Bot*\n──────\n"
     },
 
+    # Per-platform UI switches. ``platforms.weixin.enabled_in_ui`` shows the
+    # per-person WeChat (iLink) binding in agent-home and its
+    # /api/weixin-accounts routes; the terminal-configured WEIXIN_* bot is
+    # unaffected either way.
+    "platforms": {
+        "weixin": {"enabled_in_ui": False},
+    },
+
     # Telegram platform settings (gateway mode)
     "telegram": {
         "reactions": False,            # Add 👀/✅/❌ reactions to messages during processing

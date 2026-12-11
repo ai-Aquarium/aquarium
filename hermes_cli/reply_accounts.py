@@ -11,7 +11,7 @@ registry does not know falls back to the config paths
 :mod:`tools.send_message_tool` always used.
 
 Two refusals guard every send (:func:`check_reply`): the acting principal must
-own the source, and the account (and, for Telegram, the chat) must be the one
+own the source, and the account (and, for Telegram and WeChat, the chat) must be the one
 the arrival came in on. Secrets resolved here only ever live in the returned
 in-memory :class:`~gateway.config.PlatformConfig`.
 """
@@ -27,6 +27,9 @@ from typing import Any, Mapping, Optional
 from hermes_cli import source_registry as registry
 from hermes_cli.telegram_triage import ACCOUNT_PREFIX as TELEGRAM_ACCOUNT_PREFIX
 
+#: ``SessionSource.account_id`` of a per-person WeChat bot (gateway/person_weixin_accounts.py).
+WEIXIN_ACCOUNT_PREFIX = "weixin:"
+
 log = logging.getLogger(__name__)
 
 #: Credential kinds a registry source's ``credential_ref`` may point at.
@@ -35,6 +38,7 @@ MAILBOX_KIND = ("email-imap", "imap")
 EMAIL_POLLER_KIND = "email-poller-config"
 WA_BRIDGE_KIND = "wa-bridge"
 WA_POLLER_KIND = "wa-poller-config"
+WEIXIN_BOT_KIND = ("weixin-bot", "weixin")
 
 
 class ReplyRefused(Exception):
@@ -59,6 +63,10 @@ def registry_key(channel: str, account: str) -> Optional[tuple[str, str]]:
     if channel not in registry.CHANNELS or not account:
         return None
     if channel == "telegram" and not account.startswith(TELEGRAM_ACCOUNT_PREFIX):
+        return None
+    if channel == "weixin" and not account.startswith(WEIXIN_ACCOUNT_PREFIX):
+        # Only per-person bots (``weixin:<ilink bot id>``) are sources; the
+        # install's own WEIXIN_* bot keeps its config path.
         return None
     try:
         return channel, registry.normalize_address(channel, account)
@@ -152,12 +160,12 @@ async def check_reply(
                 f"The arrival came in on account {received_on!r}; refusing to "
                 f"reply from {account!r}.",
             )
-        if channel == "telegram" and target is not None:
+        if channel in ("telegram", "weixin") and target is not None:
             chat = str(arrival.get("conversation") or arrival.get("sender_id") or "")
             if chat and str(target).strip() != chat:
                 raise ReplyRefused(
                     "wrong_chat",
-                    f"The arrival came in on Telegram chat {chat}; refusing to "
+                    f"The arrival came in on {channel} chat {chat}; refusing to "
                     f"reply to {target}.",
                 )
         if channel == "email" and target is not None:
@@ -204,7 +212,7 @@ async def _owner_credential(
     from hermes_cli.credential_store import default_credential_store
 
     ref = source.credential_ref or {}
-    profile = str(ref.get("profile") or registry.DEFAULT_PROFILE)
+    profile = str(ref.get("profile") or "default")
     entry = registry._registry_entry(profile)
     if entry is None:
         return None
@@ -237,6 +245,24 @@ async def source_pconfig(source: registry.Source, *, subject: Optional[str] = No
             token=token,
             extra={"account_id": f"{TELEGRAM_ACCOUNT_PREFIX}{source.address}"},
         )
+    if source.channel == "weixin":
+        cred = await _owner_credential(
+            source, *WEIXIN_BOT_KIND,
+            match=lambda c: str((c.payload or {}).get("account_id") or "") == source.address,
+        )
+        payload = (cred.payload if cred else None) or {}
+        token = str(payload.get("token") or "")
+        if not token:
+            return None
+        from gateway.platforms.weixin import ILINK_BASE_URL
+
+        # Every identity field explicit, so no WEIXIN_* env value fills a gap.
+        extra = {
+            "isolated": True,
+            "account_id": source.address,
+            "base_url": str(payload.get("base_url") or ILINK_BASE_URL),
+        }
+        return PlatformConfig(enabled=True, token=token, extra=extra)
     if source.channel == "email":
         if kind in ("", MAILBOX_KIND[0]):
             cred = await _owner_credential(

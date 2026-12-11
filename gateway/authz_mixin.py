@@ -274,6 +274,12 @@ class GatewayAuthorizationMixin:
         if person_wa is not None:
             return person_wa
 
+        # A person's own WeChat bot answers only the WeChat user who bound it.
+        person_wx_check = getattr(self, "_person_wx_authorization", None)
+        person_wx = person_wx_check(source) if person_wx_check else None
+        if person_wx is not None:
+            return person_wx
+
         # Relay (and any adapter whose authorization is enforced by a trusted
         # authenticated upstream): the Team Gateway connector authenticates this
         # gateway's WS with a per-instance secret and resolves owner-only author
