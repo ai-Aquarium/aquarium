@@ -119,3 +119,13 @@ def test_vision_reads_a_relative_path_from_the_chat_folder(home, shell):
         assert _local_relative("./photo.jpg", "chat-a") == str(a / "photo.jpg")
         assert _local_relative("/abs/photo.jpg", "chat-a") == "/abs/photo.jpg"
         assert _local_relative("https://x.test/p.jpg", "chat-a") == "https://x.test/p.jpg"
+
+
+def test_a_planted_symlink_is_not_followed(home, tmp_path):
+    shared = tmp_path / "skills"
+    shared.mkdir(mode=0o755)
+    (home / "workspaces" / "leo").symlink_to(shared)
+    with acting_as("leo", "owner"):
+        assert chat_folder("chat-a") is None
+    assert not (shared / "chats").exists()
+    assert shared.stat().st_mode & 0o7777 == 0o755

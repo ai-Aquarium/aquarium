@@ -27,6 +27,8 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import hashlib
+import logging
+import os
 import re
 from pathlib import Path
 from typing import Any, Dict, FrozenSet, Iterable, Iterator, List, Optional, Tuple
@@ -238,14 +240,33 @@ def chat_folder(session_key: Optional[str]) -> Optional[Path]:
 
     person = Path(get_hermes_home()) / "workspaces" / _folder_name(str(user_id))
     root = person / "chats" / _folder_name(str(session_key))
-    root.mkdir(parents=True, exist_ok=True)
     for folder in (person, person / "chats", root):
-        try:
-            # The terminal user (terminal.run_as) shares the group.
-            folder.chmod(0o2770)
-        except OSError:
-            pass
+        # workspaces/ is writable by the terminal user: never follow a link
+        # it planted, or the chmod below would open up the link's target.
+        if folder.is_symlink():
+            logging.getLogger(__name__).warning("Chat folder path %s is a symlink; not using it", folder)
+            return None
+        folder.mkdir(parents=True, exist_ok=True)
+        _share_with_terminal_group(folder)
     return root.resolve()
+
+
+def _share_with_terminal_group(folder: Path) -> None:
+    """``chmod 2770`` *folder* itself (not a symlink's target): the terminal
+    user (``terminal.run_as``) shares the setgid group of ``workspaces/``."""
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    if not nofollow or not hasattr(os, "fchmod"):
+        return
+    try:
+        fd = os.open(folder, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | nofollow)
+    except OSError:
+        return
+    try:
+        os.fchmod(fd, 0o2770)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
 
 
 def current_files_root() -> Optional[Path]:
