@@ -3473,6 +3473,21 @@ DEFAULT_CONFIG = {
         "region": "global",
     },
 
+    # Box-wide work queue with priority ordering across profiles and processes.
+    # Settings live in config.yaml at the box root (<root>/config.yaml).
+    "work_queue": {
+        "enabled": True,
+        "max_running": 4,
+        "aging_minutes": 5,
+        "role_priority": {
+            "owner": 1,
+            "admin": 2,
+            "member": 3,
+            "viewer": 4,
+        },
+        "system_priority": 5,
+    },
+
     # Config schema version - bump this when adding new required fields
     "_config_version": 32,
 }

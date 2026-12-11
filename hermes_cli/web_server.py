@@ -18009,6 +18009,188 @@ async def profile_skill_suggestions_endpoint(name: str, request: Request):
 
 
 # ---------------------------------------------------------------------------
+# Box-wide work queue (owner/admin only)
+# ---------------------------------------------------------------------------
+
+async def _work_queue_user_names(units: List[Dict[str, Any]]) -> Dict[str, str]:
+    """Resolve ``user_id -> display name`` for units in the work queue.
+
+    Falls back gracefully when the multi-user datastore is unconfigured.
+    """
+    needed: Dict[str, set[str]] = {}
+    for unit in units:
+        u = unit.get("user")
+        if isinstance(u, dict) and u.get("id"):
+            prof = str(unit.get("profile") or "default")
+            needed.setdefault(prof, set()).add(str(u["id"]))
+    if not needed:
+        return {}
+
+    names: Dict[str, str] = {}
+    try:
+        from hermes_cli.access import PrincipalStore
+
+        for person in await PrincipalStore(_comms_app_store()).list_principals():
+            if person.user_id and person.display:
+                names[person.user_id] = person.display
+    except Exception:
+        pass
+
+    missing_profiles = {
+        prof: uids
+        for prof, uids in needed.items()
+        if any(uid not in names for uid in uids)
+    }
+    if missing_profiles:
+        try:
+            from hermes_cli.access import PrincipalStore
+            from hermes_cli.console_scope import _scoped_to
+            from hermes_cli.profiles import get_profile_dir
+
+            for prof in missing_profiles:
+                try:
+                    prof_dir = get_profile_dir(prof)
+                    if not prof_dir.exists():
+                        continue
+                    with _scoped_to(prof_dir):
+                        for person in await PrincipalStore(_comms_app_store()).list_principals():
+                            if person.user_id and person.display and person.user_id not in names:
+                                names[person.user_id] = person.display
+                except Exception:
+                    continue
+        except Exception:
+            pass
+    return names
+
+
+def _apply_work_queue_user_names(units: List[Dict[str, Any]], names: Dict[str, str]) -> None:
+    for unit in units:
+        u = unit.get("user")
+        if isinstance(u, dict) and u.get("id"):
+            uid = str(u["id"])
+            u["name"] = names.get(uid) or uid
+
+
+def _work_queue_actor(request: Request) -> str:
+    return _comms_session_subject(request) or "operator"
+
+
+@app.get("/api/work-queue", dependencies=_ADMIN)
+async def get_work_queue_endpoint():
+    """Current running and waiting units, capacity, and role defaults (owner/admin only)."""
+    from hermes_cli import work_queue
+
+    data = await asyncio.to_thread(work_queue.snapshot)
+    all_units = list(data.get("running", [])) + list(data.get("waiting", []))
+    names = await _work_queue_user_names(all_units)
+    _apply_work_queue_user_names(all_units, names)
+    return data
+
+
+@app.post("/api/work-queue/{unit_id}/priority", dependencies=_ADMIN)
+async def set_work_queue_priority_endpoint(unit_id: str, request: Request):
+    """Change a waiting work unit's base priority (1..5). Owner/admin only."""
+    from hermes_cli import work_queue
+    from hermes_cli.dashboard_auth.audit import AuditEvent, audit_log
+
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(status_code=422, detail="Invalid JSON body")
+    if not isinstance(body, dict) or "priority" not in body:
+        raise HTTPException(status_code=422, detail="priority is required")
+    priority = body["priority"]
+    if not isinstance(priority, int) or isinstance(priority, bool) or not (1 <= priority <= 5):
+        raise HTTPException(status_code=422, detail="priority must be an integer between 1 and 5")
+
+    actor = _work_queue_actor(request)
+    try:
+        unit = await asyncio.to_thread(work_queue.set_priority, unit_id, priority, actor)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Work unit not found")
+    except work_queue.NotWaiting:
+        return JSONResponse(status_code=409, content={"error": "not_waiting"})
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+    audit_log(
+        AuditEvent.WORK_QUEUE_PRIORITY_CHANGED,
+        actor=actor,
+        unit_id=unit_id,
+        priority=priority,
+    )
+    names = await _work_queue_user_names([unit])
+    _apply_work_queue_user_names([unit], names)
+    return {"unit": unit}
+
+
+@app.post("/api/work-queue/{unit_id}/cancel", dependencies=_ADMIN)
+async def cancel_work_queue_unit_endpoint(unit_id: str, request: Request):
+    """Cancel a waiting work unit. Owner/admin only."""
+    from hermes_cli import work_queue
+    from hermes_cli.dashboard_auth.audit import AuditEvent, audit_log
+
+    actor = _work_queue_actor(request)
+    try:
+        unit = await asyncio.to_thread(work_queue.cancel, unit_id, actor)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Work unit not found")
+    except work_queue.NotWaiting:
+        return JSONResponse(status_code=409, content={"error": "not_waiting"})
+
+    audit_log(
+        AuditEvent.WORK_QUEUE_CANCELLED,
+        actor=actor,
+        unit_id=unit_id,
+    )
+    names = await _work_queue_user_names([unit])
+    _apply_work_queue_user_names([unit], names)
+    return {"unit": unit}
+
+
+@app.put("/api/work-queue/settings", dependencies=_ADMIN)
+async def update_work_queue_settings_endpoint(request: Request):
+    """Update box-wide work queue capacity and priority defaults. Owner/admin only."""
+    from hermes_cli import work_queue
+    from hermes_cli.dashboard_auth.audit import AuditEvent, audit_log
+
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(status_code=422, detail="Invalid JSON body")
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=422, detail="JSON object expected")
+
+    allowed = {"max_running", "aging_minutes", "role_priority", "system_priority"}
+    unknown = set(body.keys()) - allowed
+    if unknown:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Unknown setting(s): {', '.join(sorted(unknown))}",
+        )
+
+    actor = _work_queue_actor(request)
+    try:
+        settings = await asyncio.to_thread(
+            work_queue.update_settings,
+            max_running=body.get("max_running"),
+            aging_minutes=body.get("aging_minutes"),
+            role_priority=body.get("role_priority"),
+            system_priority=body.get("system_priority"),
+            by_user=actor,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+    audit_fields: Dict[str, Any] = {"actor": actor}
+    for key in ("max_running", "aging_minutes", "role_priority", "system_priority"):
+        if key in body and body[key] is not None:
+            audit_fields[key] = body[key]
+    audit_log(AuditEvent.WORK_QUEUE_SETTINGS_UPDATED, **audit_fields)
+    return settings
+
+
+# ---------------------------------------------------------------------------
 # Capacity headroom (FG-31)
 # ---------------------------------------------------------------------------
 

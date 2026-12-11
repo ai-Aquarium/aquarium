@@ -60,6 +60,10 @@ class AuditEvent(enum.Enum):
     # Each owner/admin break-glass read of the app database (site_db
     # admin_query), refused, denied or run.
     APP_ADMIN_QUERY = "app_admin_query"
+    # Owner/admin changes to the box-wide work queue (priority, cancel, settings).
+    WORK_QUEUE_PRIORITY_CHANGED = "work_queue_priority_changed"
+    WORK_QUEUE_CANCELLED = "work_queue_cancelled"
+    WORK_QUEUE_SETTINGS_UPDATED = "work_queue_settings_updated"
 
 
 def _resolve_log_path() -> Path:

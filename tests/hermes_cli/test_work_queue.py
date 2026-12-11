@@ -1,0 +1,610 @@
+"""Tests for hermes_cli.work_queue (core, aging, limits, cleanup, multi-process)."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from typing import List
+
+import pytest
+import yaml
+
+from hermes_cli import work_queue as wq
+from hermes_cli.config import DEFAULT_CONFIG
+
+
+@pytest.fixture
+def box_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Isolated box root via HERMES_HOME."""
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    with wq._CONFIG_CACHE_LOCK:
+        wq._CONFIG_CACHE.clear()
+    with wq._INITIALIZED_DBS_LOCK:
+        wq._INITIALIZED_DBS.clear()
+    return tmp_path
+
+
+def _write_box_config(box_home: Path, work_queue_cfg: dict, extra: dict | None = None) -> None:
+    data = dict(extra or {})
+    data["work_queue"] = work_queue_cfg
+    (box_home / "config.yaml").write_text(yaml.safe_dump(data), encoding="utf-8")
+    with wq._CONFIG_CACHE_LOCK:
+        wq._CONFIG_CACHE.clear()
+
+
+def _spec(
+    *,
+    kind: str = "chat",
+    profile: str = "default",
+    title: str = "test unit",
+    user_id: str | None = "u1",
+    role: str | None = "member",
+    watched: bool = False,
+    priority: int | None = None,
+    ref: dict | None = None,
+) -> wq.WorkSpec:
+    return wq.WorkSpec(
+        kind=kind,
+        profile=profile,
+        title=title,
+        ref=ref or {"type": kind, "session_id": "s1"},
+        user_id=user_id,
+        role=role,
+        watched=watched,
+        priority=priority,
+    )
+
+
+def test_default_config_and_priority_helpers(box_home: Path) -> None:
+    assert DEFAULT_CONFIG["work_queue"] == {
+        "enabled": True,
+        "max_running": 4,
+        "aging_minutes": 5,
+        "role_priority": {"owner": 1, "admin": 2, "member": 3, "viewer": 4},
+        "system_priority": 5,
+    }
+    assert wq.enabled() is True
+    assert wq.priority_for("owner") == 1
+    assert wq.priority_for("admin") == 2
+    assert wq.priority_for("member") == 3
+    assert wq.priority_for("viewer") == 4
+    assert wq.priority_for(None) == 5
+    assert wq.priority_for("unknown") == 5
+
+    custom = {"work_queue": {"enabled": False, "role_priority": {"member": 2}, "system_priority": 4}}
+    assert wq.enabled(custom) is False
+    assert wq.priority_for("member", custom) == 2
+    assert wq.priority_for(None, custom) == 4
+
+
+def test_disabled_queue_returns_noop_without_creating_db(box_home: Path) -> None:
+    _write_box_config(box_home, {"enabled": False})
+    with wq.acquire(_spec()) as slot:
+        assert slot._noop is True
+        assert wq.current_slot() is None
+    assert not wq.queue_db_path().exists()
+
+
+def test_acquire_release_and_nested_slot_reuse(box_home: Path) -> None:
+    _write_box_config(box_home, {"enabled": True, "max_running": 1})
+    assert wq.current_slot() is None
+
+    with wq.acquire(_spec(title="outer", role="owner")) as outer:
+        assert wq.current_slot() is outer
+        snap = wq.snapshot()
+        assert snap["counts"]["running"] == 1
+        assert snap["running"][0]["id"] == outer.id
+
+        # Nested acquire must reuse parent's slot without deadlocking (capacity == 1).
+        with wq.acquire(_spec(title="inner", kind="system", user_id=None, role=None)) as inner:
+            assert inner._noop is True
+            assert inner.id == outer.id
+            assert wq.current_slot() is outer
+            assert wq.snapshot()["counts"]["running"] == 1
+
+        # Releasing inner must not release outer.
+        assert wq.current_slot() is outer
+        assert wq.snapshot()["counts"]["running"] == 1
+
+        # slot_context carries the slot into another thread so it also reuses without deadlock.
+        thread_result: list[str] = []
+
+        def _worker() -> None:
+            with wq.slot_context(outer):
+                assert wq.current_slot() is outer
+                with wq.acquire(_spec(title="thread-child")) as child:
+                    assert child._noop is True
+                    thread_result.append(child.id)
+
+        t = threading.Thread(target=_worker)
+        t.start()
+        t.join(timeout=5)
+        assert thread_result == [outer.id]
+
+    assert wq.current_slot() is None
+    # Idempotent release
+    outer.release()
+    assert wq.snapshot()["counts"]["running"] == 0
+
+
+def test_on_wait_and_caller_cancel_event(box_home: Path) -> None:
+    _write_box_config(box_home, {"enabled": True, "max_running": 1})
+    holder = wq.acquire(_spec(title="holder", role="owner"))
+    positions: List[wq.QueuePosition] = []
+    cancel_ev = threading.Event()
+    got_cancel: List[wq.QueueCancelled] = []
+
+    def _waiter() -> None:
+        try:
+            wq.acquire(
+                _spec(title="waiter", role="member"),
+                on_wait=positions.append,
+                cancel_event=cancel_ev,
+            )
+        except wq.QueueCancelled as exc:
+            got_cancel.append(exc)
+
+    try:
+        t = threading.Thread(target=_waiter)
+        t.start()
+        deadline = time.monotonic() + 5.0
+        while not positions and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert positions
+        assert positions[0].position == 1
+        assert positions[0].ahead == 0
+        assert positions[0].running == 1
+        assert positions[0].capacity == 1
+
+        cancel_ev.set()
+        t.join(timeout=5.0)
+        assert not t.is_alive()
+        assert len(got_cancel) == 1
+        assert got_cancel[0].by_user is None
+        assert wq.snapshot()["counts"]["waiting"] == 0
+    finally:
+        holder.release()
+
+
+def test_admin_cancel_and_set_priority_and_errors(box_home: Path) -> None:
+    _write_box_config(box_home, {"enabled": True, "max_running": 1})
+    holder = wq.acquire(_spec(title="holder", role="owner"))
+    got_cancel: List[wq.QueueCancelled] = []
+    started_order: List[str] = []
+
+    def _run_waiter(name: str, role: str) -> None:
+        try:
+            with wq.acquire(_spec(title=name, role=role)):
+                started_order.append(name)
+        except wq.QueueCancelled as exc:
+            got_cancel.append(exc)
+
+    try:
+        t_cancel = threading.Thread(target=_run_waiter, args=("to-cancel", "viewer"))
+        t_boost = threading.Thread(target=_run_waiter, args=("to-boost", "viewer"))
+        t_member = threading.Thread(target=_run_waiter, args=("member-job", "member"))
+        t_cancel.start()
+        t_boost.start()
+        t_member.start()
+
+        deadline = time.monotonic() + 5.0
+        while len(wq.snapshot()["waiting"]) < 3 and time.monotonic() < deadline:
+            time.sleep(0.02)
+        snap = wq.snapshot()
+        assert len(snap["waiting"]) == 3
+        by_title = {u["title"]: u for u in snap["waiting"]}
+
+        # Running unit cannot be cancelled or reprioritized -> NotWaiting
+        with pytest.raises(wq.NotWaiting):
+            wq.set_priority(holder.id, 1, "admin-1")
+        with pytest.raises(wq.NotWaiting):
+            wq.cancel(holder.id, "admin-1")
+        with pytest.raises(KeyError):
+            wq.set_priority("does-not-exist", 1, "admin-1")
+        with pytest.raises(KeyError):
+            wq.cancel("does-not-exist", "admin-1")
+
+        # Cancel one waiting unit
+        cancelled = wq.cancel(by_title["to-cancel"]["id"], "admin-1")
+        assert cancelled["state"] == "cancelled"
+        assert cancelled["cancelled_by"] == "admin-1"
+        t_cancel.join(timeout=5.0)
+        assert len(got_cancel) == 1
+        assert got_cancel[0].by_user == "admin-1"
+
+        # Boost viewer unit to priority 1 so it beats member (priority 3)
+        boosted = wq.set_priority(by_title["to-boost"]["id"], 1, "admin-2")
+        assert boosted["priority"] == 1
+        assert boosted["priority_set_by"] == "admin-2"
+        assert boosted["position"] == 1
+
+        holder.release()
+        t_boost.join(timeout=5.0)
+        t_member.join(timeout=5.0)
+        assert started_order == ["to-boost", "member-job"]
+    finally:
+        holder.release()
+
+
+def test_aging_raises_effective_priority(box_home: Path) -> None:
+    _write_box_config(box_home, {"enabled": True, "max_running": 1, "aging_minutes": 5})
+    holder = wq.acquire(_spec(title="holder", role="owner"))
+    try:
+        db = wq.queue_db_path()
+        now = time.time()
+        pid = os.getpid()
+        pid_start = wq._process_start_time(pid)
+        conn = sqlite3.connect(str(db))
+        # Insert an old viewer unit (priority 4, waited 11 min -> aged 2 -> effective 2)
+        # and a fresh member unit (priority 3, waited 0 min -> effective 3)
+        # and an old owner unit (priority 1, waited 20 min -> effective 1, aged 0).
+        conn.execute(
+            "INSERT INTO work_units "
+            "(id, state, kind, watched, profile, user_id, role, priority, priority_set_by, "
+            " title, ref, enqueued_at, started_at, ended_at, pid, pid_start, heartbeat_at, "
+            " resume_boost, cancelled_by) VALUES "
+            "('u-viewer', 'waiting', 'card', 0, 'default', 'v1', 'viewer', 4, NULL, 'old viewer', '{}', ?, NULL, NULL, ?, ?, ?, 0, NULL), "
+            "('u-member', 'waiting', 'chat', 1, 'default', 'm1', 'member', 3, NULL, 'fresh member', '{}', ?, NULL, NULL, ?, ?, ?, 0, NULL), "
+            "('u-owner', 'waiting', 'chat', 0, 'default', 'o1', 'owner', 1, NULL, 'old owner', '{}', ?, NULL, NULL, ?, ?, ?, 0, NULL)",
+            (now - 660, pid, pid_start, now, now - 5, pid, pid_start, now, now - 1200, pid, pid_start, now),
+        )
+        conn.commit()
+        conn.close()
+
+        snap = wq.snapshot()
+        ids = [u["id"] for u in snap["waiting"]]
+        assert ids == ["u-owner", "u-viewer", "u-member"]
+        by_id = {u["id"]: u for u in snap["waiting"]}
+        assert by_id["u-owner"]["effective_priority"] == 1
+        assert by_id["u-owner"]["aged_levels"] == 0
+        assert by_id["u-viewer"]["priority"] == 4
+        assert by_id["u-viewer"]["effective_priority"] == 2
+        assert by_id["u-viewer"]["aged_levels"] == 2
+        assert by_id["u-member"]["effective_priority"] == 3
+        assert by_id["u-member"]["aged_levels"] == 0
+    finally:
+        holder.release()
+
+
+def test_max_waiting_limit_raises_queue_full(box_home: Path) -> None:
+    _write_box_config(box_home, {"enabled": True, "max_running": 1})
+    holder = wq.acquire(_spec(title="holder", role="owner"))
+    try:
+        db = wq.queue_db_path()
+        now = time.time()
+        pid = os.getpid()
+        pid_start = wq._process_start_time(pid)
+        conn = sqlite3.connect(str(db))
+        conn.executemany(
+            "INSERT INTO work_units "
+            "(id, state, kind, watched, profile, user_id, role, priority, priority_set_by, "
+            " title, ref, enqueued_at, started_at, ended_at, pid, pid_start, heartbeat_at, "
+            " resume_boost, cancelled_by) VALUES "
+            "(?, 'waiting', 'system', 0, 'default', NULL, NULL, 5, NULL, 'fill', '{}', ?, NULL, NULL, ?, ?, ?, 0, NULL)",
+            [(f"w-{i}", now - (200 - i), pid, pid_start, now) for i in range(wq.MAX_WAITING)],
+        )
+        conn.commit()
+        conn.close()
+
+        with wq.slot_context(None):
+            with pytest.raises(wq.QueueFull):
+                wq.acquire(_spec(title="overflow", role="owner"))
+    finally:
+        holder.release()
+
+
+def test_dead_process_and_stale_heartbeat_cleanup(box_home: Path) -> None:
+    _write_box_config(box_home, {"enabled": True, "max_running": 1})
+    # Initialize DB via a quick acquire/release.
+    with wq.acquire(_spec(title="init")):
+        pass
+
+    db = wq.queue_db_path()
+    now = time.time()
+    pid = os.getpid()
+    pid_start = wq._process_start_time(pid)
+
+    # 1. Dead PID frees slot immediately.
+    conn = sqlite3.connect(str(db))
+    conn.execute(
+        "INSERT INTO work_units "
+        "(id, state, kind, watched, profile, user_id, role, priority, priority_set_by, "
+        " title, ref, enqueued_at, started_at, ended_at, pid, pid_start, heartbeat_at, "
+        " resume_boost, cancelled_by) VALUES "
+        "('dead-pid', 'running', 'card', 0, 'default', NULL, NULL, 5, NULL, 'dead', '{}', ?, ?, NULL, 99999999, 1.0, ?, 0, NULL)",
+        (now - 10, now - 10, now),
+    )
+    conn.commit()
+    conn.close()
+
+    with wq.acquire(_spec(title="after-dead")) as slot:
+        snap = wq.snapshot()
+        assert [u["id"] for u in snap["running"]] == [slot.id]
+
+    # 2. Stale heartbeat (> 2 min) on an alive PID also frees slot.
+    conn = sqlite3.connect(str(db))
+    conn.execute(
+        "INSERT INTO work_units "
+        "(id, state, kind, watched, profile, user_id, role, priority, priority_set_by, "
+        " title, ref, enqueued_at, started_at, ended_at, pid, pid_start, heartbeat_at, "
+        " resume_boost, cancelled_by) VALUES "
+        "('stale-hb', 'running', 'card', 0, 'default', NULL, NULL, 5, NULL, 'stale', '{}', ?, ?, NULL, ?, ?, ?, 0, NULL)",
+        (now - 300, now - 300, pid, pid_start, now - 180),
+    )
+    conn.commit()
+    conn.close()
+
+    with wq.acquire(_spec(title="after-stale")) as slot:
+        snap = wq.snapshot()
+        assert [u["id"] for u in snap["running"]] == [slot.id]
+
+    # 3. Recycled PID (mismatched pid_start) frees slot when start time is observable.
+    if pid_start is not None:
+        conn = sqlite3.connect(str(db))
+        conn.execute(
+            "INSERT INTO work_units "
+            "(id, state, kind, watched, profile, user_id, role, priority, priority_set_by, "
+            " title, ref, enqueued_at, started_at, ended_at, pid, pid_start, heartbeat_at, "
+            " resume_boost, cancelled_by) VALUES "
+            "('recycled-pid', 'running', 'card', 0, 'default', NULL, NULL, 5, NULL, 'recycled', '{}', ?, ?, NULL, ?, ?, ?, 0, NULL)",
+            (now - 10, now - 10, pid, pid_start - 99999.0, now),
+        )
+        conn.commit()
+        conn.close()
+
+        with wq.acquire(_spec(title="after-recycled")) as slot:
+            snap = wq.snapshot()
+            assert [u["id"] for u in snap["running"]] == [slot.id]
+
+
+def test_suspend_and_resume_reenters_at_head_of_level(box_home: Path) -> None:
+    _write_box_config(box_home, {"enabled": True, "max_running": 1})
+    slot_a = wq.acquire(_spec(title="turn-A", role="member", watched=True))
+    order: List[str] = []
+    b_acquired = threading.Event()
+    b_release = threading.Event()
+
+    def _run_b() -> None:
+        with wq.acquire(_spec(title="turn-B", role="member", watched=True)):
+            order.append("B")
+            b_acquired.set()
+            b_release.wait(timeout=5.0)
+
+    def _run_c() -> None:
+        with wq.acquire(_spec(title="turn-C", role="member", watched=True)):
+            order.append("C")
+
+    t_b = threading.Thread(target=_run_b)
+    t_b.start()
+    time.sleep(0.1)
+
+    # Suspending A frees the slot so B immediately starts.
+    slot_a.suspend()
+    assert b_acquired.wait(timeout=5.0)
+
+    # Enqueue C at the same priority level while B is running.
+    t_c = threading.Thread(target=_run_c)
+    t_c.start()
+    deadline = time.monotonic() + 5.0
+    while len(wq.snapshot()["waiting"]) < 1 and time.monotonic() < deadline:
+        time.sleep(0.02)
+
+    # Resume A while B is still running -> A should go to the head of member level (ahead of C).
+    def _resume_a() -> None:
+        slot_a.resume()
+        order.append("A-resumed")
+        slot_a.release()
+
+    t_a = threading.Thread(target=_resume_a)
+    t_a.start()
+    deadline = time.monotonic() + 5.0
+    while len(wq.snapshot()["waiting"]) < 2 and time.monotonic() < deadline:
+        time.sleep(0.02)
+
+    waiting_titles = [u["title"] for u in wq.snapshot()["waiting"]]
+    assert waiting_titles == ["turn-A", "turn-C"]
+
+    b_release.set()
+    t_b.join(timeout=5.0)
+    t_a.join(timeout=5.0)
+    t_c.join(timeout=5.0)
+    assert order == ["B", "A-resumed", "C"]
+
+
+def test_acquire_async_and_update_settings_wakes_waiter(box_home: Path) -> None:
+    _write_box_config(
+        box_home,
+        {"enabled": True, "max_running": 1},
+        extra={"model": {"default": "test-model"}},
+    )
+
+    async def _run() -> None:
+        holder = await wq.acquire_async(_spec(title="async-holder", role="owner"))
+        assert wq.current_slot() is holder
+
+        waited: List[wq.QueuePosition] = []
+
+        async def _waiter() -> str:
+            # New task copies context; clear current_slot so it competes for a real slot.
+            with wq.slot_context(None):
+                async_slot = await wq.acquire_async(
+                    _spec(title="async-waiter", role="member"),
+                    on_wait=waited.append,
+                )
+                try:
+                    assert wq.current_slot() is async_slot
+                    return async_slot.id
+                finally:
+                    async_slot.release()
+
+        task = asyncio.create_task(_waiter())
+        deadline = time.monotonic() + 5.0
+        while not waited and time.monotonic() < deadline:
+            await asyncio.sleep(0.02)
+        assert waited and waited[0].position == 1
+
+        # Increasing capacity from 1 -> 2 via update_settings wakes the waiter immediately
+        # even while holder is still running!
+        updated = wq.update_settings(max_running=2, by_user="owner-1")
+        assert updated["capacity"] == 2
+        waiter_id = await asyncio.wait_for(task, timeout=5.0)
+        assert waiter_id
+        holder.release()
+
+        # Other keys in box-root config.yaml are preserved.
+        raw = yaml.safe_load((box_home / "config.yaml").read_text(encoding="utf-8"))
+        assert raw["model"]["default"] == "test-model"
+        assert raw["work_queue"]["max_running"] == 2
+
+    asyncio.run(_run())
+
+
+def test_multiprocess_priority_ordering_and_capacity(box_home: Path) -> None:
+    """Real OS processes compete for slots across processes.
+
+    Asserts:
+    1. Strict priority start order (owner -> admin -> member watched -> member bg -> viewer -> system).
+    2. Running count never exceeds capacity (tested at max_running=1 for deterministic
+       order and max_running=2 for concurrent capacity enforcement).
+    """
+    repo_root = Path(__file__).resolve().parents[2]
+    worker_script = box_home / "_wq_worker.py"
+    worker_script.write_text(
+        """
+import json, os, sys, time
+from pathlib import Path
+from hermes_cli import work_queue as wq
+
+label, role, watched_s, hold_s, log_path = sys.argv[1:6]
+spec = wq.WorkSpec(
+    kind="chat" if watched_s == "1" else "card",
+    profile="default",
+    title=label,
+    ref={"type": "card", "card_id": label},
+    user_id=None if role == "none" else f"user-{label}",
+    role=None if role == "none" else role,
+    watched=(watched_s == "1"),
+)
+with wq.acquire(spec) as slot:
+    t_start = time.time()
+    snap = wq.snapshot()
+    running_now = snap["counts"]["running"]
+    time.sleep(float(hold_s))
+    t_end = time.time()
+with open(log_path, "a", encoding="utf-8") as fh:
+    fh.write(json.dumps({
+        "label": label,
+        "pid": os.getpid(),
+        "start": t_start,
+        "end": t_end,
+        "running_now": running_now,
+    }) + "\\n")
+""",
+        encoding="utf-8",
+    )
+
+    env = dict(os.environ)
+    env["HERMES_HOME"] = str(box_home)
+    env["PYTHONPATH"] = str(repo_root) + (
+        os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else ""
+    )
+
+    # Part 1: max_running=1 -> deterministic strict start order across 6 OS processes.
+    _write_box_config(box_home, {"enabled": True, "max_running": 1, "aging_minutes": 60})
+    log1 = box_home / "run1.jsonl"
+    holder = wq.acquire(_spec(title="parent-holder", role="owner"))
+
+    # Deliberately spawn in reverse priority order!
+    jobs = [
+        ("system-5", "none", "0"),
+        ("viewer-4", "viewer", "0"),
+        ("member-bg-3", "member", "0"),
+        ("member-watched-3", "member", "1"),
+        ("admin-2", "admin", "0"),
+        ("owner-1", "owner", "0"),
+    ]
+    procs: List[subprocess.Popen] = []
+    try:
+        for label, role, watched_s in jobs:
+            procs.append(
+                subprocess.Popen(
+                    [sys.executable, str(worker_script), label, role, watched_s, "0.08", str(log1)],
+                    env=env,
+                )
+            )
+        # Wait until all 6 child processes are queued in SQLite before releasing holder.
+        deadline = time.monotonic() + 15.0
+        while len(wq.snapshot()["waiting"]) < len(jobs) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert len(wq.snapshot()["waiting"]) == len(jobs)
+
+        holder.release()
+        for p in procs:
+            assert p.wait(timeout=20.0) == 0
+    finally:
+        holder.release()
+        for p in procs:
+            if p.poll() is None:
+                p.kill()
+
+    records1 = [json.loads(line) for line in log1.read_text(encoding="utf-8").splitlines() if line.strip()]
+    assert len(records1) == len(jobs)
+    records1.sort(key=lambda r: r["start"])
+    assert [r["label"] for r in records1] == [
+        "owner-1",
+        "admin-2",
+        "member-watched-3",
+        "member-bg-3",
+        "viewer-4",
+        "system-5",
+    ]
+    assert all(r["running_now"] <= 1 for r in records1)
+    # No overlapping intervals when capacity == 1.
+    for prev, nxt in zip(records1, records1[1:]):
+        assert prev["end"] <= nxt["start"] + 0.01
+
+    # Part 2: max_running=2 -> 6 OS processes compete; running never exceeds 2.
+    _write_box_config(box_home, {"enabled": True, "max_running": 2, "aging_minutes": 60})
+    log2 = box_home / "run2.jsonl"
+    procs2: List[subprocess.Popen] = []
+    try:
+        for i, (label, role, watched_s) in enumerate(jobs):
+            procs2.append(
+                subprocess.Popen(
+                    [sys.executable, str(worker_script), f"{label}-{i}", role, watched_s, "0.15", str(log2)],
+                    env=env,
+                )
+            )
+        for p in procs2:
+            assert p.wait(timeout=20.0) == 0
+    finally:
+        for p in procs2:
+            if p.poll() is None:
+                p.kill()
+
+    records2 = [json.loads(line) for line in log2.read_text(encoding="utf-8").splitlines() if line.strip()]
+    assert len(records2) == len(jobs)
+    assert all(r["running_now"] <= 2 for r in records2)
+    # Sweep-line check on recorded intervals: at no point did > 2 processes overlap.
+    events = []
+    for r in records2:
+        events.append((r["start"], 1))
+        events.append((r["end"], -1))
+    events.sort(key=lambda e: (e[0], e[1]))
+    active = 0
+    peak = 0
+    for _, delta in events:
+        active += delta
+        peak = max(peak, active)
+    assert peak <= 2
+
+    final_snap = wq.snapshot()
+    assert final_snap["counts"]["running"] == 0
+    assert final_snap["counts"]["waiting"] == 0
