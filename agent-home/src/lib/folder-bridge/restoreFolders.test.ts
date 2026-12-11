@@ -70,6 +70,17 @@ describe("restoreFolders after in-app navigation", () => {
     expect(await dir.getFileHandle("b.txt")).toBeTruthy();
   });
 
+  it("refuses to replace a snapshot folder when a different folder is picked", async () => {
+    const record = (await addFolder())!;
+    const originalHandle = getFolderHandle(record.id);
+    pickedFiles = ["OtherFolder/secret.txt"];
+
+    await expect(refreshFolder(record.id)).rejects.toThrow(
+      /Selected folder "OtherFolder" does not match "Inv"/,
+    );
+    expect(getFolderHandle(record.id)).toBe(originalHandle);
+  });
+
   it("returns nothing when no folder is live and nothing is persisted", async () => {
     expect(await restoreFolders()).toEqual([]);
   });

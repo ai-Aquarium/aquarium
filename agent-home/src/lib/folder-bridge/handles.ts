@@ -208,6 +208,12 @@ export async function refreshFolder(id: string): Promise<FolderRecord | null> {
   if (!entry) return null;
   const handle = await pickDirectoryViaInput();
   if (!handle) return null;
+  if (entry.handle.name && handle.name !== entry.handle.name) {
+    throw new Error(
+      `Selected folder "${handle.name}" does not match "${entry.handle.name}". ` +
+        `Pick "${entry.handle.name}" to refresh it, or add "${handle.name}" as a new folder.`,
+    );
+  }
   entry.handle = handle;
   entry.permission = "granted";
   entry.snapshot = true;
