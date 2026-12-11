@@ -122,7 +122,9 @@ export function ToolsView({
           const provider = providerOf(tool, rawHealth);
           const name = displayName(tool);
           const url = openUrl(tool);
-          const ready = isReady(tool, appHealth);
+          const ready =
+            isReady(tool, appHealth) ||
+            (appHealth === "unknown" && tool.enabled && tool.build_state === "ready" && url !== null);
           const tileCls =
             "flex w-[4.75rem] shrink-0 snap-start flex-col items-center gap-1.5 rounded-[var(--radius-md)] px-1 py-1 text-center hover:bg-[var(--color-surface-2)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-accent)]";
           const content = (

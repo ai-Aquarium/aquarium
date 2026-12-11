@@ -1,23 +1,15 @@
 import { signedOut } from "@/lib/auth/expired-session";
+import type {
+  ActivityFinished,
+  FinishedItem,
+  FinishedItemKind,
+  FinishedItemOutcome,
+} from "@/types";
 
-export type FinishedKind = "chat" | "project_chat" | "project_run";
-export type FinishedOutcome = "done" | "error" | "failed" | "cancelled";
-
-/** One row of `GET /api/activity/finished` — recently finished, not yet viewed. */
-export interface FinishedItem {
-  kind: FinishedKind | (string & {});
-  id: string;
-  name: string;
-  /** Unix seconds when the work finished. */
-  finished_at: number;
-  href: string | null;
-  profile: string | null;
-  outcome: FinishedOutcome | (string & {});
-}
-
-export interface ActivityFinishedResponse {
-  items: FinishedItem[];
-}
+export type { ActivityFinished, FinishedItem, FinishedItemKind, FinishedItemOutcome };
+export type FinishedKind = FinishedItemKind;
+export type FinishedOutcome = FinishedItemOutcome;
+export type ActivityFinishedResponse = ActivityFinished;
 
 interface FinishedCache {
   items: FinishedItem[];

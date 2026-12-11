@@ -23,26 +23,30 @@ export default async function HomePage() {
   let profiles: ProfileSummary[] = [];
   let roles: ProfileRole[] = [];
   let tools: Tool[] = [];
-  let toolHealth: ToolsPageData["health"] | undefined;
   let initialToolPins: string[] | null = null;
   try {
     const client = await apiClientForRequest();
     const mode = datastoreMode();
-    const [mine, toolsRes, pinsRes] = await Promise.all([
+    const [mine, pinsRes] = await Promise.all([
       client.myProfiles().catch(() => null),
-      client.request<ToolsPageData>(`/api/tools?mode=${mode}&include=health`).catch(() => null),
-      client.request<{ pins?: string[] }>("/api/me/tool-pins").catch(() => null),
+      client.myToolPins().catch(() => null),
     ]);
     if (mine) {
       profiles = activeEnrolments(mine);
       roles = enrolmentRoles(mine);
     }
-    if (toolsRes?.configured && Array.isArray(toolsRes.tools)) {
-      tools = toolsRes.tools;
-      toolHealth = toolsRes.health;
-    }
     if (Array.isArray(pinsRes?.pins)) {
       initialToolPins = pinsRes.pins.filter((p): p is string => typeof p === "string");
+    }
+    // Only fetch the local tools list when the user actually has pins, and
+    // skip `include=health` so hosted-app probes never block Home's first paint.
+    if (initialToolPins && initialToolPins.length > 0) {
+      const toolsRes = await client
+        .request<ToolsPageData>(`/api/tools?mode=${mode}`)
+        .catch(() => null);
+      if (toolsRes?.configured && Array.isArray(toolsRes.tools)) {
+        tools = toolsRes.tools;
+      }
     }
   } catch {
     // The composer still works with only the current profile.
@@ -58,7 +62,6 @@ export default async function HomePage() {
         accountRoles={roles}
         storageEnabled={storageConfigured()}
         tools={tools}
-        toolHealth={toolHealth}
         initialToolPins={initialToolPins}
       />
     </MobileShell>

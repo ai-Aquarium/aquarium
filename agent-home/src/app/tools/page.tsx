@@ -37,7 +37,7 @@ export default async function Page() {
     const [list, quota, pins] = await Promise.all([
       client.request<ToolsPageData>(`/api/tools?mode=${mode}&include=health`),
       client.request<ToolQuotaResponse>("/api/tools/quota").catch(() => null),
-      client.request<{ pins?: string[] }>("/api/me/tool-pins").catch(() => null),
+      client.myToolPins().catch(() => null),
     ]);
     data = { ...list, quota: list.quota ?? quotaSummary(quota) };
     if (Array.isArray(pins?.pins)) {

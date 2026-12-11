@@ -1,8 +1,7 @@
 import { signedOut } from "@/lib/auth/expired-session";
+import type { ToolPinsResponse } from "@/types";
 
-export interface ToolPinsResponse {
-  pins: string[];
-}
+export type { ToolPinsResponse };
 
 export interface ToolPinsCache {
   pins: string[];
