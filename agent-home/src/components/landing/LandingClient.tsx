@@ -113,8 +113,8 @@ export function LandingClient({
     if (window.matchMedia("(min-width: 1024px)").matches) {
       const reveal = () =>
         document.getElementById("needs-you-heading")?.scrollIntoView({ behavior: "smooth", block: "start" });
-      if (panels.tasksCollapsed) {
-        panels.setTasksCollapsed(false);
+      if (panels.tasksSize === "minimized" || panels.chatsSize === "maximized") {
+        panels.setTasksSize("normal");
         requestAnimationFrame(reveal);
       } else {
         reveal();
@@ -142,6 +142,7 @@ export function LandingClient({
       window.history.pushState(null, "", href);
     }
     setOpened({ id, ...meta });
+    if (panels.maximized) panels.restoreNormal();
   };
   const openSession = (s: LandingSession) =>
     openChat(s.id, s.profile ?? currentProfile, { title: displayTitle(s).text });
@@ -192,6 +193,7 @@ export function LandingClient({
       window.history.pushState(null, "", href);
     }
     setOpenedIncoming(item);
+    if (panels.maximized) panels.restoreNormal();
   };
   const markIncomingDone = async (item: IncomingItem) => {
     setIncomingError(null);
@@ -298,17 +300,18 @@ export function LandingClient({
         }
         aside={<LandingWorkPanel needsYou={feed} activity={activity} canStart={accountRole !== "viewer"} suggested={suggested} tally={tally} />}
         chats={{
-          collapsed: panels.chatsCollapsed,
-          onCollapsedChange: panels.setChatsCollapsed,
+          size: panels.chatsSize,
+          onSizeChange: panels.setChatsSize,
           badge: attention.count,
           badgeUrgent: attention.urgent > 0,
         }}
         tasks={{
-          collapsed: panels.tasksCollapsed,
-          onCollapsedChange: panels.setTasksCollapsed,
+          size: panels.tasksSize,
+          onSizeChange: panels.setTasksSize,
           badge: needsYou.loading ? null : needsYouTotal,
           badgeUrgent: needsYou.bySeverity.blocking > 0,
         }}
+        onRestoreLayout={panels.restoreNormal}
         dock={
           <div className="flex gap-2">
             <button
