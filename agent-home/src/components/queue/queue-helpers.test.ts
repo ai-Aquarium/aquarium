@@ -53,7 +53,12 @@ describe("queue-helpers", () => {
     expect(unitHref({ type: "card", project_id: "proj-1", card_id: "c-9" }, "default")).toBe(
       "/projects/proj-1/cards/c-9",
     );
-    expect(unitHref({ type: "cron", job_id: "j-1" }, "default")).toBeNull();
+    expect(unitHref({ type: "cron", job_id: "j-1" }, "default")).toBe(
+      "/projects?schedule=set&job=j-1",
+    );
+    expect(unitHref({ type: "cron", job_id: "j-1" }, "ops")).toBe(
+      "/projects?schedule=set&job=j-1&profile=ops",
+    );
     expect(unitHref({ type: "system", name: "nightly" }, "default")).toBeNull();
   });
 

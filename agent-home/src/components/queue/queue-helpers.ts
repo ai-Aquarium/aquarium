@@ -49,6 +49,11 @@ export function unitHref(ref: WorkQueueRef | undefined, profile: string): string
   ) {
     return `/projects/${encodeURIComponent(r.project_id)}/cards/${encodeURIComponent(r.card_id)}`;
   }
+  if (r.type === "cron" && typeof r.job_id === "string" && r.job_id) {
+    const params = new URLSearchParams({ schedule: "set", job: r.job_id });
+    if (profile && profile !== "default") params.set("profile", profile);
+    return `/projects?${params.toString()}`;
+  }
   return null;
 }
 

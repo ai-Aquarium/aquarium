@@ -375,62 +375,115 @@ export function WorkQueueView({
     return t("cancel.bodyOther", { title: unit.title });
   };
 
-  const renderCapacityStepper = (compact = false) => (
-    <div className="flex flex-col justify-between">
-      <div className="flex items-center justify-between gap-2">
+  const renderCapacityStepper = (compact = false) => {
+    if (compact) {
+      return (
+        <div
+          data-component="WorkQueueCapacityPhone"
+          className="flex items-center justify-between gap-2 pt-3 border-t border-[var(--color-border)]"
+        >
+          <span className="text-[12px] font-medium text-[var(--color-muted)]">
+            {t("summary.runsAtOnce")}
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setCapacityDraft((v) => Math.max(1, v - 1))}
+              disabled={capacityDraft <= 1}
+              aria-label={t("summary.decreaseCapacity")}
+              data-appmcp-hint="Decrease runs at once"
+              title={t("summary.decreaseCapacity")}
+              className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-2)] text-[15px] font-medium text-[var(--color-text)] hover:opacity-90 disabled:opacity-40"
+            >
+              −
+            </button>
+            <span
+              data-testid="capacity-value-phone"
+              className="min-w-[1.5rem] text-center text-[16px] font-semibold tabular-nums text-[var(--color-text)]"
+            >
+              {capacityDraft}
+            </span>
+            <button
+              type="button"
+              onClick={() => setCapacityDraft((v) => Math.min(20, v + 1))}
+              disabled={capacityDraft >= 20}
+              aria-label={t("summary.increaseCapacity")}
+              data-appmcp-hint="Increase runs at once"
+              title={t("summary.increaseCapacity")}
+              className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-2)] text-[15px] font-medium text-[var(--color-text)] hover:opacity-90 disabled:opacity-40"
+            >
+              +
+            </button>
+            <ActionButton
+              type="button"
+              disabled={!capacityDirty}
+              busyLabel={t("summary.saving")}
+              onAction={handleSaveCapacity}
+              data-appmcp-hint="Save queue capacity"
+              title={t("summary.save")}
+              className="rounded-lg bg-[var(--color-accent)] px-3 py-1.5 text-[12px] font-medium text-white hover:opacity-90 disabled:opacity-45"
+            >
+              {t("summary.save")}
+            </ActionButton>
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <div className="flex h-full flex-col justify-between">
         <span className="text-[12px] font-medium text-[var(--color-muted)]">
           {t("summary.runsAtOnce")}
         </span>
-        {capacityDirty && (
+        <div className="mt-2 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setCapacityDraft((v) => Math.max(1, v - 1))}
+              disabled={capacityDraft <= 1}
+              aria-label={t("summary.decreaseCapacity")}
+              data-appmcp-hint="Decrease runs at once"
+              title={t("summary.decreaseCapacity")}
+              className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] text-[15px] font-medium text-[var(--color-text)] hover:bg-[var(--color-surface-2)] disabled:opacity-40"
+            >
+              −
+            </button>
+            <span
+              data-testid="capacity-value"
+              className="min-w-[2rem] text-center text-[22px] font-semibold tabular-nums text-[var(--color-text)]"
+            >
+              {capacityDraft}
+            </span>
+            <button
+              type="button"
+              onClick={() => setCapacityDraft((v) => Math.min(20, v + 1))}
+              disabled={capacityDraft >= 20}
+              aria-label={t("summary.increaseCapacity")}
+              data-appmcp-hint="Increase runs at once"
+              title={t("summary.increaseCapacity")}
+              className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] text-[15px] font-medium text-[var(--color-text)] hover:bg-[var(--color-surface-2)] disabled:opacity-40"
+            >
+              +
+            </button>
+          </div>
           <ActionButton
             type="button"
+            disabled={!capacityDirty}
             busyLabel={t("summary.saving")}
             onAction={handleSaveCapacity}
             data-appmcp-hint="Save queue capacity"
             title={t("summary.save")}
-            className="rounded-lg bg-[var(--color-accent)] px-2.5 py-1 text-[12px] font-medium text-white hover:opacity-90 disabled:opacity-50"
+            className="rounded-lg bg-[var(--color-accent)] px-3 py-1.5 text-[12px] font-medium text-white hover:opacity-90 disabled:opacity-45"
           >
             {t("summary.save")}
           </ActionButton>
-        )}
-      </div>
-      <div className="mt-2 flex items-center gap-2">
-        <button
-          type="button"
-          onClick={() => setCapacityDraft((v) => Math.max(1, v - 1))}
-          disabled={capacityDraft <= 1}
-          aria-label={t("summary.decreaseCapacity")}
-          data-appmcp-hint="Decrease runs at once"
-          title={t("summary.decreaseCapacity")}
-          className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] text-[15px] font-medium text-[var(--color-text)] hover:bg-[var(--color-surface-2)] disabled:opacity-40"
-        >
-          −
-        </button>
-        <span
-          data-testid="capacity-value"
-          className="min-w-[2rem] text-center text-[22px] font-semibold tabular-nums text-[var(--color-text)]"
-        >
-          {capacityDraft}
-        </span>
-        <button
-          type="button"
-          onClick={() => setCapacityDraft((v) => Math.min(20, v + 1))}
-          disabled={capacityDraft >= 20}
-          aria-label={t("summary.increaseCapacity")}
-          data-appmcp-hint="Increase runs at once"
-          title={t("summary.increaseCapacity")}
-          className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] text-[15px] font-medium text-[var(--color-text)] hover:bg-[var(--color-surface-2)] disabled:opacity-40"
-        >
-          +
-        </button>
-      </div>
-      {!compact && (
+        </div>
         <p className="mt-1.5 text-[11px] leading-snug text-[var(--color-muted)]">
           {t("summary.runsAtOnceHint")}
         </p>
-      )}
-    </div>
-  );
+      </div>
+    );
+  };
 
   const renderEmptyWaiting = () => (
     <div
@@ -515,8 +568,19 @@ export function WorkQueueView({
             {t("running.status")}
           </span>
         </td>
-        <td className="py-3 text-right font-mono text-[12px] tabular-nums text-[var(--color-muted)] whitespace-nowrap">
+        <td className="py-3 pr-3 font-mono text-[12px] tabular-nums text-[var(--color-muted)] whitespace-nowrap">
           {formatDuration(unit.running_s)}
+        </td>
+        <td className="py-3 text-right whitespace-nowrap">
+          {href && (
+            <Link
+              href={href}
+              data-appmcp-hint={`Open running work ${unit.title}`}
+              className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 py-1 text-[12px] font-medium text-[var(--color-text)] hover:bg-[var(--color-surface-2)]"
+            >
+              {t("waiting.open")}
+            </Link>
+          )}
         </td>
       </tr>
     );
@@ -789,14 +853,51 @@ export function WorkQueueView({
         </div>
       )}
 
-      {/* Summary strip: 3 compact cards on phone, 4 cards (including Runs at once) on md+ */}
-      <div className="grid grid-cols-3 gap-2.5 md:grid-cols-2 lg:grid-cols-4 lg:gap-3">
-        <div className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-3 md:p-4">
-          <p className="text-[11px] font-medium text-[var(--color-muted)] md:text-[12px]">
-            <span className="md:hidden">{t("summary.runningPhone")}</span>
-            <span className="hidden md:inline">{t("summary.running")}</span>
+      {/* Phone summary card (< md): 3 metrics + Runs at once stepper with Save */}
+      <div className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4 space-y-3 md:hidden">
+        <div className="grid grid-cols-3 gap-2">
+          <div>
+            <p className="text-[11px] font-medium text-[var(--color-muted)]">
+              {t("summary.runningPhone")}
+            </p>
+            <p
+              className={`mt-1 text-[18px] font-semibold tabular-nums ${
+                allBusy ? "text-[var(--color-warn-text)]" : "text-[var(--color-text)]"
+              }`}
+            >
+              {t("summary.runningValue", {
+                running: data.counts.running,
+                capacity: data.capacity,
+              })}
+            </p>
+          </div>
+          <div>
+            <p className="text-[11px] font-medium text-[var(--color-muted)]">
+              {t("summary.waiting")}
+            </p>
+            <p className="mt-1 text-[18px] font-semibold tabular-nums text-[var(--color-text)]">
+              {data.counts.waiting}
+            </p>
+          </div>
+          <div>
+            <p className="text-[11px] font-medium text-[var(--color-muted)]">
+              {t("summary.longestPhone")}
+            </p>
+            <p className="mt-1 text-[18px] font-semibold tabular-nums text-[var(--color-text)]">
+              {data.counts.waiting > 0 ? formatDuration(data.counts.longest_wait_s) : "0s"}
+            </p>
+          </div>
+        </div>
+        {renderCapacityStepper(true)}
+      </div>
+
+      {/* Desktop & Tablet summary strip (md+): 4 cards including Runs at once */}
+      <div className="hidden gap-3 md:grid md:grid-cols-2 lg:grid-cols-4">
+        <div className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4">
+          <p className="text-[12px] font-medium text-[var(--color-muted)]">
+            {t("summary.running")}
           </p>
-          <p className="mt-1 text-[20px] font-semibold tabular-nums text-[var(--color-text)] md:text-[24px]">
+          <p className="mt-1 text-[24px] font-semibold tabular-nums text-[var(--color-text)]">
             {t("summary.runningValue", {
               running: data.counts.running,
               capacity: data.capacity,
@@ -813,11 +914,11 @@ export function WorkQueueView({
           </p>
         </div>
 
-        <div className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-3 md:p-4">
-          <p className="text-[11px] font-medium text-[var(--color-muted)] md:text-[12px]">
+        <div className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4">
+          <p className="text-[12px] font-medium text-[var(--color-muted)]">
             {t("summary.waiting")}
           </p>
-          <p className="mt-1 text-[20px] font-semibold tabular-nums text-[var(--color-text)] md:text-[24px]">
+          <p className="mt-1 text-[24px] font-semibold tabular-nums text-[var(--color-text)]">
             {data.counts.waiting}
           </p>
           <p className="mt-1 truncate text-[11px] text-[var(--color-muted)]">
@@ -830,12 +931,11 @@ export function WorkQueueView({
           </p>
         </div>
 
-        <div className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-3 md:p-4">
-          <p className="text-[11px] font-medium text-[var(--color-muted)] md:text-[12px]">
-            <span className="md:hidden">{t("summary.longestPhone")}</span>
-            <span className="hidden md:inline">{t("summary.longest")}</span>
+        <div className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4">
+          <p className="text-[12px] font-medium text-[var(--color-muted)]">
+            {t("summary.longest")}
           </p>
-          <p className="mt-1 text-[20px] font-semibold tabular-nums text-[var(--color-text)] md:text-[24px]">
+          <p className="mt-1 text-[24px] font-semibold tabular-nums text-[var(--color-text)]">
             {data.counts.waiting > 0 ? formatDuration(data.counts.longest_wait_s) : "0s"}
           </p>
           <p className="mt-1 truncate text-[11px] text-[var(--color-muted)]">
@@ -847,7 +947,7 @@ export function WorkQueueView({
           </p>
         </div>
 
-        <div className="hidden rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4 md:block">
+        <div className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4">
           {renderCapacityStepper(false)}
         </div>
       </div>
@@ -1004,6 +1104,7 @@ export function WorkQueueView({
                 </p>
               ) : (
                 data.running.map((unit) => {
+                  const href = unitHref(unit.ref, unit.profile);
                   const who = unit.user?.name ?? t("who.system");
                   const roleLabel = unit.role ? t(`role.${unit.role}`) : t("role.system");
                   return (
@@ -1026,9 +1127,20 @@ export function WorkQueueView({
                       <p className="mt-2 text-[14px] font-medium text-[var(--color-text)]">
                         {unit.title}
                       </p>
-                      <p className="mt-1 text-[12px] text-[var(--color-muted)]">
-                        {who} ({roleLabel}) · {unit.profile || t("waiting.allProfiles")}
-                      </p>
+                      <div className="mt-1 flex items-center justify-between gap-2">
+                        <p className="text-[12px] text-[var(--color-muted)]">
+                          {who} ({roleLabel}) · {unit.profile || t("waiting.allProfiles")}
+                        </p>
+                        {href && (
+                          <Link
+                            href={href}
+                            data-appmcp-hint={`Open running work ${unit.title}`}
+                            className="shrink-0 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 py-1 text-[12px] font-medium text-[var(--color-text)]"
+                          >
+                            {t("waiting.open")}
+                          </Link>
+                        )}
+                      </div>
                     </article>
                   );
                 })
@@ -1037,12 +1149,7 @@ export function WorkQueueView({
           )}
 
           {phoneTab === "defaults" && (
-            <div className="space-y-3">
-              <div className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4">
-                {renderCapacityStepper(false)}
-              </div>
-              {renderRoleDefaultsCard()}
-            </div>
+            <div className="space-y-3">{renderRoleDefaultsCard()}</div>
           )}
         </div>
       </div>
@@ -1072,7 +1179,8 @@ export function WorkQueueView({
                     <th className="pb-2 pr-3">{t("col.work")}</th>
                     <th className="pb-2 pr-3">{t("col.for")}</th>
                     <th className="pb-2 pr-3">{t("col.status")}</th>
-                    <th className="pb-2 text-right">{t("col.runningFor")}</th>
+                    <th className="pb-2 pr-3">{t("col.runningFor")}</th>
+                    <th className="pb-2 text-right">{t("col.actions")}</th>
                   </tr>
                 </thead>
                 <tbody>{data.running.map(renderRunningRowDesktop)}</tbody>

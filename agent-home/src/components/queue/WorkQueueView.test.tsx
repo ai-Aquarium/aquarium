@@ -110,7 +110,7 @@ describe("WorkQueueView", () => {
 
   it("renders summary cards, running work, waiting work with aging note, and role defaults", () => {
     renderQueue(makeSnapshot());
-    expect(screen.getByText("4 of 4")).toBeTruthy();
+    expect(screen.getAllByText("4 of 4").length).toBeGreaterThanOrEqual(2);
     expect(screen.getAllByText("Q3 board summary").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Draft vendor email").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Nightly memory compaction").length).toBeGreaterThan(0);
@@ -240,10 +240,14 @@ describe("WorkQueueView", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     renderQueue(snap);
+    const saveBtns = screen.getAllByRole("button", { name: "Save" }) as HTMLButtonElement[];
+    expect(saveBtns.length).toBeGreaterThanOrEqual(2);
+    expect(saveBtns[0].disabled).toBe(true);
+
     const incBtn = screen.getAllByRole("button", { name: "Increase runs at once" })[0];
     fireEvent.click(incBtn);
-    const saveBtn = screen.getAllByRole("button", { name: "Save" })[0];
-    fireEvent.click(saveBtn);
+    expect(saveBtns[0].disabled).toBe(false);
+    fireEvent.click(saveBtns[0]);
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
@@ -254,5 +258,77 @@ describe("WorkQueueView", () => {
         }),
       );
     });
+  });
+
+  it("shows an error without applying capacity when Save fails", async () => {
+    const snap = makeSnapshot();
+    const fetchMock = vi.fn().mockResolvedValueOnce({
+      ok: false,
+      status: 500,
+      json: async () => ({ detail: "disk read-only" }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderQueue(snap);
+    fireEvent.click(screen.getAllByRole("button", { name: "Increase runs at once" })[0]);
+    fireEvent.click(screen.getAllByRole("button", { name: "Save" })[0]);
+
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toBeTruthy();
+    });
+    // Applied running summary still reflects original capacity 4.
+    expect(screen.getAllByText("4 of 4").length).toBeGreaterThan(0);
+  });
+
+  it("renders Open links for running chat, card, and cron rows", () => {
+    const snap = makeSnapshot({
+      running: [
+        {
+          id: "r-chat",
+          kind: "chat",
+          title: "Running chat",
+          profile: "default",
+          ref: { type: "chat", session_id: "sess-r1" },
+          user: { id: "u-1", name: "Yan" },
+          role: "owner",
+          watched: true,
+          priority: 1,
+          started_at: "2026-12-11T08:00:00Z",
+          running_s: 20,
+        },
+        {
+          id: "r-card",
+          kind: "card",
+          title: "Running card",
+          profile: "finance",
+          ref: { type: "card", project_id: "p-1", card_id: "c-2" },
+          user: { id: "u-2", name: "Alex" },
+          role: "admin",
+          watched: false,
+          priority: 2,
+          started_at: "2026-12-11T08:00:00Z",
+          running_s: 35,
+        },
+        {
+          id: "r-cron",
+          kind: "cron",
+          title: "Running cron",
+          profile: "ops",
+          ref: { type: "cron", job_id: "job-7" },
+          user: null,
+          role: null,
+          watched: false,
+          priority: 5,
+          started_at: "2026-12-11T08:00:00Z",
+          running_s: 50,
+        },
+      ],
+    });
+    renderQueue(snap);
+    const openLinks = screen.getAllByRole("link", { name: "Open" });
+    const hrefs = openLinks.map((el) => el.getAttribute("href"));
+    expect(hrefs).toContain("/chat?session=sess-r1");
+    expect(hrefs).toContain("/projects/p-1/cards/c-2");
+    expect(hrefs).toContain("/projects?schedule=set&job=job-7&profile=ops");
   });
 });
