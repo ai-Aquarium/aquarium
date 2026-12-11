@@ -228,4 +228,35 @@ describe("LandingLayout three-state panels", () => {
     expect(sidebar().hidden).toBe(true);
     expect(aside().hidden).toBe(false);
   });
+
+  it("unmaximize preserves a previously minimized preference on the other panel", () => {
+    window.localStorage.setItem(TASKS_SIZE_KEY, "minimized");
+    function UnmaxHarness() {
+      const panels = useLandingPanels();
+      return (
+        <>
+          <button type="button" onClick={() => panels.unmaximize()}>
+            Unmaximize
+          </button>
+          <LandingLayout
+            topBar={<div />}
+            sidebar={<p>chat list</p>}
+            main={<p>composer</p>}
+            aside={<p>needs you list</p>}
+            chats={{ size: panels.chatsSize, onSizeChange: panels.setChatsSize }}
+            tasks={{ size: panels.tasksSize, onSizeChange: panels.setTasksSize }}
+            onRestoreLayout={panels.restoreNormal}
+          />
+        </>
+      );
+    }
+    render(<UnmaxHarness />);
+    expect(grid().style.gridTemplateColumns).toBe("280px minmax(0,1fr) 48px");
+    fireEvent.click(screen.getByRole("button", { name: "Maximize chats panel" }));
+    expect(grid().style.gridTemplateColumns).toBe("minmax(0,1fr) 48px 48px");
+
+    fireEvent.click(screen.getByRole("button", { name: "Unmaximize" }));
+    expect(grid().style.gridTemplateColumns).toBe("280px minmax(0,1fr) 48px");
+    expect(window.localStorage.getItem(TASKS_SIZE_KEY)).toBe("minimized");
+  });
 });

@@ -32,6 +32,7 @@ export function LandingChatView({
   renamedTitle,
   highlight,
   storageEnabled,
+  visible = true,
   onBusyChange,
   onClose,
 }: {
@@ -44,6 +45,8 @@ export function LandingChatView({
   /** Message-search words to highlight. */
   highlight?: string;
   storageEnabled: boolean;
+  /** False while the centre column is hidden behind a maximized side panel. */
+  visible?: boolean;
   /** A turn is streaming in this chat (`true`) or has finished (`false`). */
   onBusyChange?: (busy: boolean) => void;
   onClose: () => void;
@@ -75,7 +78,7 @@ export function LandingChatView({
     onSessionsStale: () => void refresh(),
   });
   const busy = conv.selBusy;
-  useMarkFinishedSeen("chat", sessionId, true, busy);
+  useMarkFinishedSeen("chat", sessionId, visible, busy);
   useEffect(() => {
     onBusyChange?.(busy);
   }, [busy, onBusyChange]);

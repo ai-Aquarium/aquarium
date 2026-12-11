@@ -114,6 +114,10 @@ export function useLandingPanels() {
     [setTasksBase],
   );
 
+  const unmaximize = useCallback(() => {
+    setMaximized(null);
+  }, []);
+
   const restoreNormal = useCallback(() => {
     setMaximized(null);
     setChatsBase("normal");
@@ -138,6 +142,7 @@ export function useLandingPanels() {
     tasksSize,
     setTasksSize,
     maximized,
+    unmaximize,
     restoreNormal,
     chatsCollapsed,
     setChatsCollapsed,

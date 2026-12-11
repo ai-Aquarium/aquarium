@@ -142,7 +142,7 @@ export function LandingClient({
       window.history.pushState(null, "", href);
     }
     setOpened({ id, ...meta });
-    if (panels.maximized) panels.restoreNormal();
+    if (panels.maximized) panels.unmaximize();
   };
   const openSession = (s: LandingSession) =>
     openChat(s.id, s.profile ?? currentProfile, { title: displayTitle(s).text });
@@ -193,7 +193,7 @@ export function LandingClient({
       window.history.pushState(null, "", href);
     }
     setOpenedIncoming(item);
-    if (panels.maximized) panels.restoreNormal();
+    if (panels.maximized) panels.unmaximize();
   };
   const markIncomingDone = async (item: IncomingItem) => {
     setIncomingError(null);
@@ -276,6 +276,7 @@ export function LandingClient({
               renamedTitle={renamed?.id === chatId ? renamed.title : undefined}
               highlight={openedChat?.highlight}
               storageEnabled={storageEnabled}
+              visible={!panels.maximized}
               onBusyChange={setChatBusy}
               onClose={closeChat}
             />
