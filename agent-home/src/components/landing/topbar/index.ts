@@ -3,6 +3,8 @@ export { HealthPill, HealthReadings } from "./HealthPill";
 export { NeedsYouBadge } from "./NeedsYouBadge";
 export { MobileActivityStrip } from "./MobileActivityStrip";
 export { RunningStripView } from "./RunningStrip";
+export { FinishedView } from "./FinishedView";
+export { ToolsView } from "./ToolsView";
 export { ScheduledButton, SCHEDULED_HREF, scheduledTooltip } from "./ScheduledButton";
 export { AttentionBanner } from "./AttentionBanner";
 export { AccountMenu } from "./AccountMenu";

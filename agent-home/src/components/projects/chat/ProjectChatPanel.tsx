@@ -24,6 +24,7 @@ import {
 import { useProjectAction } from "@/components/projects/useProjectAction";
 import { planDiff } from "@/components/projects/changes/planDiff";
 import { stripInjectedContext } from "@/lib/chat/transcript";
+import { useMarkFinishedSeen } from "@/lib/activity/useMarkFinishedSeen";
 import { useT } from "@/i18n";
 import type {
   ChatAttachment,
@@ -365,6 +366,7 @@ function ProjectChatPane({
     followInitialMessages: true,
   });
   const busy = conv.selBusy;
+  useMarkFinishedSeen("project_chat", conv.sessionId ?? sessionFor(timeline, profile), !hidden, busy);
   const me = timeline.me;
   const canPost = timeline.can_post !== false;
   const prefill = useComposerPrefill();

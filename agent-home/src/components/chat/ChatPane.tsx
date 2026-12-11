@@ -40,6 +40,7 @@ import {
 import { withProfileBody, withProfileQuery } from "@/lib/chat/profile";
 import { useSearchShortcut } from "@/lib/chat/search-shortcut";
 import { useT } from "@/i18n";
+import { useMarkFinishedSeen } from "@/lib/activity/useMarkFinishedSeen";
 import { fetchSessionList } from "@/lib/chat/session-list-fetch";
 import { usePersistentState } from "@/lib/use-persistent-state";
 import type {
@@ -147,6 +148,7 @@ export function ChatPane({
     openConversation,
     startNewConversation,
   } = conv;
+  useMarkFinishedSeen("chat", sessionId, !hidden, conv.selBusy);
   const [detailsSession, setDetailsSession] = useState<SessionSummary | null>(null);
   const [archivedOpen, setArchivedOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);

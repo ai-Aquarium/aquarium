@@ -255,8 +255,12 @@ function fakeServer(reads?: (url: string, writes: Write[]) => unknown) {
   const answers: Array<(res: Response) => void> = [];
   const fetchMock = vi.fn((input: RequestInfo | URL, init: RequestInit = {}) => {
     const method = (init.method ?? "GET").toUpperCase();
+    const url = String(input);
     if (method === "GET") {
-      return Promise.resolve(json(200, reads?.(String(input), writes) ?? {}));
+      return Promise.resolve(json(200, reads?.(url, writes) ?? {}));
+    }
+    if (url === "/api/activity/finished/seen") {
+      return Promise.resolve(json(200, { ok: true }));
     }
     const headers = (init.headers ?? {}) as Record<string, string>;
     writes.push({

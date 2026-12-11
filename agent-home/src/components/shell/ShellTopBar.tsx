@@ -5,6 +5,7 @@ import { NeedsYouPanel, type NeedsYouFeed } from "@/components/landing/work";
 import { needsYouCount, tallyOf } from "@/components/landing/work/NeedsYouPanel";
 import { useSuggestedTasks } from "@/components/suggested-tasks/useSuggestedTasks";
 import { Sheet } from "@/components/ui/Sheet";
+import { useActivityFinished } from "@/components/ui/useActivityFinished";
 import { useActivityRunning } from "@/components/ui/useActivityRunning";
 import { useStatusSummary } from "@/components/ui/useStatusSummary";
 import { useT } from "@/i18n";
@@ -34,6 +35,7 @@ export function ShellTopBar({
 }) {
   const status = useStatusSummary();
   const activity = useActivityRunning();
+  const finished = useActivityFinished(activity.items);
   const needsYou = useNeedsYou();
   const suggested = useSuggestedTasks();
   const tally = tallyOf(needsYou);
@@ -58,6 +60,7 @@ export function ShellTopBar({
         compact={compact}
         status={status}
         activity={activity}
+        finished={finished}
         needsYou={{
           count: needsYou.loading ? null : needsYouCount(needsYou.count, needsYou.items, suggested, tally),
           blocking: needsYou.bySeverity.blocking,

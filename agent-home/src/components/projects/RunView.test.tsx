@@ -380,7 +380,8 @@ describe("RunView resume — continue, never restart from scratch", () => {
     expect(dialog.textContent).toMatch(/redoes every step/);
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(fetchMock).not.toHaveBeenCalled();
+    const runCalls = fetchMock.mock.calls.filter(([url]) => url !== "/api/activity/finished/seen");
+    expect(runCalls).toHaveLength(0);
   });
 
   it("does not offer Resume on an archived project", () => {

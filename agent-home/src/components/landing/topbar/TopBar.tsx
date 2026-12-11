@@ -8,6 +8,7 @@ import { AquariumMark } from "@/components/brand/AquariumMark";
 import { BoxLogo } from "@/components/brand/BoxLogo";
 import { useBranding } from "@/components/brand/BrandingProvider";
 import { buildInfo, useStatusSummary, type StatusSummaryState } from "@/components/ui/useStatusSummary";
+import { useActivityFinished, type ActivityFinishedState } from "@/components/ui/useActivityFinished";
 import { useActivityRunning, type ActivityRunningState } from "@/components/ui/useActivityRunning";
 import type { ProfileRole } from "@/lib/api/my-profiles";
 import { brandName } from "@/lib/branding/branding";
@@ -19,6 +20,7 @@ import { ActivityPill } from "./ActivityPill";
 import { AttentionBanner } from "./AttentionBanner";
 import { AttentionStrip } from "./AttentionStrip";
 import { CoralMenuButton } from "./CoralMenuButton";
+import { FinishedView } from "./FinishedView";
 import { HealthPill } from "./HealthPill";
 import { MobileActivityStrip } from "./MobileActivityStrip";
 import { RunningStripView } from "./RunningStrip";
@@ -46,6 +48,7 @@ export interface TopBarProps {
 export interface TopBarData {
   status: StatusSummaryState;
   activity: ActivityRunningState;
+  finished?: ActivityFinishedState;
   needsYou: {
     count: number | null;
     blocking: number;
@@ -61,6 +64,7 @@ export interface TopBarData {
 export function TopBarView({
   status,
   activity,
+  finished,
   needsYou,
   onOpenNeedsYou,
   account,
@@ -129,6 +133,18 @@ export function TopBarView({
         scheduled={activity.scheduled}
         className="hidden lg:flex"
       />
+      {!compact ? (
+        <MobileActivityStrip
+          items={activity.items}
+          now={activity.now}
+          stale={activity.stale}
+          scheduled={activity.scheduled}
+          className="lg:hidden"
+        />
+      ) : null}
+      {finished ? (
+        <FinishedView items={finished.items} now={finished.now} stale={finished.stale} />
+      ) : null}
       {compact ? (
         <AttentionStrip
           items={needsYou.items}
@@ -137,23 +153,14 @@ export function TopBarView({
           className="lg:hidden"
         />
       ) : (
-        <>
-          <MobileActivityStrip
-            items={activity.items}
-            now={activity.now}
-            stale={activity.stale}
-            scheduled={activity.scheduled}
-            className="lg:hidden"
-          />
-          <AttentionBanner
-            items={needsYou.items}
-            count={needsYou.count}
-            blocking={needsYou.blocking}
-            onSeeAll={onOpenNeedsYou}
-            now={activity.now}
-            className="lg:hidden"
-          />
-        </>
+        <AttentionBanner
+          items={needsYou.items}
+          count={needsYou.count}
+          blocking={needsYou.blocking}
+          onSeeAll={onOpenNeedsYou}
+          now={activity.now}
+          className="lg:hidden"
+        />
       )}
     </div>
   );
@@ -169,6 +176,7 @@ export function TopBarView({
 export function TopBar(props: TopBarProps) {
   const status = useStatusSummary();
   const activity = useActivityRunning();
+  const finished = useActivityFinished(activity.items);
   const needsYou = useNeedsYou();
-  return <TopBarView {...props} status={status} activity={activity} needsYou={needsYou} />;
+  return <TopBarView {...props} status={status} activity={activity} finished={finished} needsYou={needsYou} />;
 }

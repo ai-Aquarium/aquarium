@@ -38,12 +38,18 @@ export function ToolActionsSheet({
   kind,
   health,
   viewer,
+  pinned,
+  pinBusy = false,
+  onTogglePin,
   onClose,
 }: {
   tool: Tool;
   kind: AppKind;
   health: HealthState;
   viewer: Viewer | null;
+  pinned?: boolean;
+  pinBusy?: boolean;
+  onTogglePin?: (toolId: string) => void;
   onClose: () => void;
 }) {
   const t = useT("tools");
@@ -106,6 +112,18 @@ export function ToolActionsSheet({
                 {t("actions.open")}
                 {kind === "external" ? " ↗" : ""}
               </a>
+            </li>
+          ) : null}
+          {kind === "local" && onTogglePin ? (
+            <li>
+              <ActionButton
+                busy={pinBusy || action.busy}
+                className={BTN}
+                data-appmcp-hint={pinned ? "Unpin internal app from Home" : "Pin internal app to Home"}
+                onClick={() => onTogglePin(tool.id)}
+              >
+                {pinned ? t("actions.unpin") : t("actions.pin")}
+              </ActionButton>
             </li>
           ) : null}
           <li>

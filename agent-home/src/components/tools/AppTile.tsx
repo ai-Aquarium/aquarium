@@ -28,11 +28,17 @@ export function AppTile({
   kind,
   health: raw,
   viewer,
+  pinned,
+  pinBusy = false,
+  onTogglePin,
 }: {
   tool: Tool;
   kind: AppKind;
   health?: AppHealth | null;
   viewer: Viewer | null;
+  pinned?: boolean;
+  pinBusy?: boolean;
+  onTogglePin?: (toolId: string) => void;
 }) {
   const t = useT("tools");
   const [open, setOpen] = useState(false);
@@ -85,12 +91,43 @@ export function AppTile({
         type="button"
         aria-label={t("tile.actions", { name })}
         onClick={() => setOpen(true)}
-        className="absolute left-0 top-0 h-6 w-6 rounded-full text-xs text-[var(--color-muted)] opacity-70 hover:opacity-100"
+        className="absolute left-0 top-0 h-6 w-6 rounded-full text-xs text-[var(--color-muted)] opacity-70 hover:opacity-100 lg:!min-h-0"
       >
         …
       </button>
+      {kind === "local" && onTogglePin ? (
+        <button
+          type="button"
+          data-action="toggle-pin"
+          data-pinned={pinned ? "true" : "false"}
+          aria-pressed={Boolean(pinned)}
+          aria-label={pinned ? t("tile.unpin", { name }) : t("tile.pin", { name })}
+          title={pinned ? t("tile.unpin", { name }) : t("tile.pin", { name })}
+          data-appmcp-hint={pinned ? "Unpin internal app from Home" : "Pin internal app to Home"}
+          disabled={pinBusy}
+          onClick={() => onTogglePin(tool.id)}
+          className={`absolute right-0 top-0 inline-flex h-6 w-6 items-center justify-center rounded-full text-xs transition-opacity disabled:opacity-50 lg:!min-h-0 ${
+            pinned
+              ? "bg-[var(--color-accent)] text-[var(--color-accent-fg)] opacity-100"
+              : "text-[var(--color-muted)] opacity-70 hover:bg-[var(--color-surface-2)] hover:text-[var(--color-fg)] hover:opacity-100"
+          }`}
+        >
+          <svg width="12" height="12" viewBox="0 0 16 16" fill={pinned ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+            <path d="M5.5 2.5h5l-.75 4 2 2v1.25h-3.25V14l-.5.75-.5-.75V9.75H4.25V8.5l2-2-.75-4Z" strokeLinejoin="round" />
+          </svg>
+        </button>
+      ) : null}
       {open ? (
-        <ToolActionsSheet tool={tool} kind={kind} health={health} viewer={viewer} onClose={() => setOpen(false)} />
+        <ToolActionsSheet
+          tool={tool}
+          kind={kind}
+          health={health}
+          viewer={viewer}
+          pinned={pinned}
+          pinBusy={pinBusy}
+          onTogglePin={kind === "local" ? onTogglePin : undefined}
+          onClose={() => setOpen(false)}
+        />
       ) : null}
     </li>
   );
