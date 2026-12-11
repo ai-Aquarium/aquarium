@@ -212,7 +212,11 @@ def request_secret_tool(
         if _wq_slot is not None:
             try:
                 _wq_slot.resume()
-            except Exception:
+            except Exception as _resume_exc:
+                from hermes_cli import work_queue as _wq
+
+                if isinstance(_resume_exc, _wq.QueueCancelled):
+                    raise
                 logger.debug("request_secret work queue resume failed", exc_info=True)
     if surface.resolved is not None:
         try:

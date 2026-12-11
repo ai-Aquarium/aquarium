@@ -2504,6 +2504,7 @@ def _await_gateway_decision(session_key: str, notify_cb, approval_data: dict,
     except Exception:
         _wq_slot = None
 
+    _resume_cancelled = None
     try:
         while True:
             # Respect interrupt signals (e.g. /stop, /new, or an inactivity
@@ -2539,12 +2540,16 @@ def _await_gateway_decision(session_key: str, notify_cb, approval_data: dict,
                 from hermes_cli import work_queue as _wq
 
                 if isinstance(_resume_exc, _wq.QueueCancelled):
+                    _resume_cancelled = _resume_exc
                     entry.result = "deny"
                     resolved = True
                 else:
                     logger.debug("Approval work queue resume failed: %s", _resume_exc, exc_info=True)
 
     _drop_entry()
+
+    if _resume_cancelled is not None:
+        raise _resume_cancelled
 
     choice = entry.result
     # Normalize outcome for the post hook. Unresolved (timeout) and None both
