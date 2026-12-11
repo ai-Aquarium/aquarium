@@ -34,23 +34,25 @@ type Page = SuggestedTasksResponse & { detail?: string };
  * and whenever another surface acts on one. A re-read starts from the first
  * page again; `loadMore` appends the next one.
  */
-export function useSuggestedTasks(query = ""): UseSuggestedTasks {
+export function useSuggestedTasks(query = "", enabled = true): UseSuggestedTasks {
   const [items, setItems] = useState<SuggestedTask[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [profile, setProfile] = useState<string | null>(null);
   const mounted = useRef(true);
+  const queryRef = useRef(query);
 
   const read = useCallback(
     async (cursor: string | null): Promise<Page | null> => {
-      const params = new URLSearchParams(query);
+      const forQuery = query;
+      const params = new URLSearchParams(forQuery);
       if (cursor) params.set("cursor", cursor);
       const qs = params.toString();
       try {
         const res = await fetch(`/api/suggested-tasks${qs ? `?${qs}` : ""}`, { cache: "no-store" });
         const body = (await res.json().catch(() => null)) as Page | null;
-        if (!mounted.current) return null;
+        if (!mounted.current || queryRef.current !== forQuery) return null;
         if (!res.ok || !body || !Array.isArray(body.items)) {
           setError(body?.detail ?? "Couldn't load suggested tasks.");
           return null;
@@ -60,7 +62,7 @@ export function useSuggestedTasks(query = ""): UseSuggestedTasks {
         setProfile(body.profile ?? null);
         return body;
       } catch {
-        if (mounted.current) setError("Couldn't load suggested tasks.");
+        if (mounted.current && queryRef.current === forQuery) setError("Couldn't load suggested tasks.");
         return null;
       }
     },
@@ -93,7 +95,15 @@ export function useSuggestedTasks(query = ""): UseSuggestedTasks {
   );
 
   useEffect(() => {
+    if (!enabled) return;
     mounted.current = true;
+    if (queryRef.current !== query) {
+      queryRef.current = query;
+      setItems([]);
+      setLoaded(false);
+      setNextCursor(null);
+      setError(null);
+    }
     void refresh();
     const onChange = () => void refresh();
     window.addEventListener(SUGGESTED_TASKS_CHANGED, onChange);
@@ -103,7 +113,7 @@ export function useSuggestedTasks(query = ""): UseSuggestedTasks {
       window.removeEventListener(SUGGESTED_TASKS_CHANGED, onChange);
       window.removeEventListener("focus", onChange);
     };
-  }, [refresh]);
+  }, [enabled, query, refresh]);
 
   const remove = useCallback((todoId: string) => {
     setItems((prev) => prev.filter((t) => t.todo.id !== todoId));

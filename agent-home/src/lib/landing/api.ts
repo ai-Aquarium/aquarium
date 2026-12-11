@@ -1,3 +1,4 @@
+import { withTargetProfileQuery } from "@/lib/chat/profile";
 import { withOwners } from "@/lib/viewing";
 import { signedOut } from "@/lib/auth/expired-session";
 import type {
@@ -26,15 +27,17 @@ async function getJson<T>(url: string): Promise<T | null> {
 
 export const landingApi = {
   bar: () => getJson<LandingBarResponse>("/api/landing/bar"),
-  needsYou: (opts?: { countOnly?: boolean; owners?: string[] }) =>
-    getJson<NeedsYouResponse>(
-      opts?.countOnly
-        ? "/api/needs-you?include=count"
-        : withOwners("/api/needs-you", opts?.owners ?? []),
-    ),
+  needsYou: (opts?: { countOnly?: boolean; owners?: string[]; profile?: string }) => {
+    const base = opts?.countOnly
+      ? "/api/needs-you?include=count"
+      : withOwners("/api/needs-you", opts?.owners ?? []);
+    return getJson<NeedsYouResponse>(
+      opts?.profile ? withTargetProfileQuery(base, opts.profile) : base,
+    );
+  },
   pinSuggestions: (profile?: string) =>
     getJson<PinSuggestionsResponse>(
-      `/api/chat/pin-suggestions${profile ? `?profile=${encodeURIComponent(profile)}` : ""}`,
+      profile ? withTargetProfileQuery("/api/chat/pin-suggestions", profile) : "/api/chat/pin-suggestions",
     ),
 };
 

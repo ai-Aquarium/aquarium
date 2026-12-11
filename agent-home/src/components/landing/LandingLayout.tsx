@@ -293,8 +293,10 @@ export function PanelCollapseButton({
 export function LandingLayout({
   topBar,
   sidebar,
+  sidebarHeader,
   main,
   aside,
+  asideHeader,
   dock,
   chats,
   tasks,
@@ -302,8 +304,12 @@ export function LandingLayout({
 }: {
   topBar: ReactNode;
   sidebar?: ReactNode;
+  /** Optional micro-heading placed on the left of the left panel's size control row. */
+  sidebarHeader?: ReactNode;
   main: ReactNode;
   aside?: ReactNode;
+  /** Optional micro-heading placed on the left of the right panel's size control row. */
+  asideHeader?: ReactNode;
   dock?: ReactNode;
   chats?: PanelState;
   tasks?: PanelState;
@@ -372,7 +378,12 @@ export function LandingLayout({
               />
             ) : null}
             {chats && !chatsMinimized ? (
-              <div className="flex shrink-0 items-center justify-end px-3 pt-2.5">
+              <div
+                className={`flex shrink-0 items-center gap-2 px-3 pt-2.5 ${
+                  sidebarHeader ? "justify-between" : "justify-end"
+                }`}
+              >
+                {sidebarHeader}
                 <PanelSizeControl
                   side="left"
                   size={chatsSize}
@@ -432,7 +443,12 @@ export function LandingLayout({
               />
             ) : null}
             {tasks && !tasksMinimized ? (
-              <div className="flex shrink-0 items-center justify-end px-4 pt-2.5">
+              <div
+                className={`flex shrink-0 items-center gap-2 px-4 pt-2.5 ${
+                  asideHeader ? "justify-between" : "justify-end"
+                }`}
+              >
+                {asideHeader}
                 <PanelSizeControl
                   side="right"
                   size={tasksSize}

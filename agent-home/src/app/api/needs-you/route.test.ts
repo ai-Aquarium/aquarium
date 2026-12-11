@@ -16,6 +16,9 @@ import type { NeedsYouEntry, NeedsYouResponse } from "@/types/landing";
 
 const getPrincipal = vi.fn<() => Promise<Principal | null>>();
 const request = vi.fn<(path: string) => Promise<NeedsYouResponse>>();
+const apiClientForRequest = vi.fn<
+  (opts?: { profile?: string }) => Promise<{ request: typeof request }>
+>(async () => ({ request }));
 const readSession = vi.fn<() => Promise<{ hermesToken?: string } | null>>();
 const unstableCache = vi.fn<
   (fn: () => Promise<unknown>, keyParts?: string[], opts?: unknown) => () => Promise<unknown>
@@ -23,7 +26,7 @@ const unstableCache = vi.fn<
 
 vi.mock("@/lib/auth/principal", () => ({
   getPrincipal: () => getPrincipal(),
-  apiClientForRequest: async () => ({ request }),
+  apiClientForRequest: (opts?: { profile?: string }) => apiClientForRequest(opts),
 }));
 
 vi.mock("@/lib/auth/session", () => ({
@@ -106,16 +109,19 @@ describe("GET /api/needs-you", () => {
     expect((await get()).status).toBe(502);
   });
 
-  it("caches per session under a hashed token, role and mode", async () => {
+  it("caches per session under a hashed token, role, mode, owners, and profile", async () => {
     await get();
     await get("?include=count");
+    await get("?profile=maintenance");
     const keys = unstableCache.mock.calls.map((c) => c[1]);
     const hash = createHash("sha256").update("secret-token").digest("hex");
     expect(keys).toEqual([
-      ["needs-you", hash, "admin", "items", ""],
-      ["needs-you", hash, "admin", "count", ""],
+      ["needs-you", hash, "admin", "items", "", ""],
+      ["needs-you", hash, "admin", "count", "", ""],
+      ["needs-you", hash, "admin", "items", "", "maintenance"],
     ]);
     expect(JSON.stringify(keys)).not.toContain("secret-token");
+    expect(apiClientForRequest).toHaveBeenLastCalledWith({ profile: "maintenance" });
   });
 
   it("keys members apart from admins", async () => {

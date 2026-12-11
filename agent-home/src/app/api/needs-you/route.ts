@@ -20,6 +20,7 @@ import { isUpstreamUnauthenticated } from "@/lib/api/client";
 import { apiClientForRequest, getPrincipal } from "@/lib/auth/principal";
 import { canAdminister } from "@/lib/auth/roles";
 import { readSession } from "@/lib/auth/session";
+import { targetProfileFromUrl } from "@/lib/chat/profile";
 import { ownersParam } from "@/lib/whose-data";
 import type { NeedsYouResponse, NeedsYouSeverity } from "@/types/landing";
 
@@ -36,6 +37,7 @@ function normalize(raw: Partial<NeedsYouResponse> | null | undefined): NeedsYouR
       SEVERITIES.map((s) => [s, typeof by[s] === "number" ? by[s] : 0]),
     ) as Record<NeedsYouSeverity, number>,
     collected_at: typeof raw?.collected_at === "number" ? raw.collected_at : Date.now() / 1000,
+    ...(typeof raw?.suggested_count === "number" ? { suggested_count: raw.suggested_count } : {}),
   };
 }
 
@@ -46,17 +48,19 @@ export async function GET(req: Request): Promise<NextResponse> {
   }
   const params = new URL(req.url).searchParams;
   const countOnly = params.get("include") === "count";
+  const profile = targetProfileFromUrl(req.url);
   // The bell counts only the caller's own; the list may show others' (view-only).
   const owners = countOnly ? undefined : ownersParam(params);
-  const client = await apiClientForRequest();
+  const client = await apiClientForRequest({ profile });
+  const upstream = new URLSearchParams();
+  if (countOnly) upstream.set("include", "count");
+  else if (owners) upstream.set("owners", owners);
+  // Named profiles get `?profile=<name>` from `HermesApiClient.scopedPath`;
+  // `default` is omitted there, so pass it explicitly when asked to narrow.
+  if (profile === "default") upstream.set("profile", "default");
+  const query = upstream.toString();
   const read = () =>
-    client.request<NeedsYouResponse>(
-      countOnly
-        ? "/api/needs-you?include=count"
-        : owners
-          ? `/api/needs-you?owners=${encodeURIComponent(owners)}`
-          : "/api/needs-you",
-    );
+    client.request<NeedsYouResponse>(query ? `/api/needs-you?${query}` : "/api/needs-you");
   const token = (await readSession())?.hermesToken;
   try {
     const raw = token
@@ -68,6 +72,7 @@ export async function GET(req: Request): Promise<NextResponse> {
             canAdminister(principal) ? "admin" : "member",
             countOnly ? "count" : "items",
             owners ?? "",
+            profile ?? "",
           ],
           { revalidate: CACHE_SECONDS },
         )()

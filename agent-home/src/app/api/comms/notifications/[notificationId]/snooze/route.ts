@@ -8,6 +8,7 @@ import { NextResponse } from "next/server";
 
 import { HermesApiError } from "@/lib/api/client";
 import { apiClientForRequest, getPrincipal } from "@/lib/auth/principal";
+import { targetProfileFromUrl } from "@/lib/chat/profile";
 
 interface SnoozeBody {
   until?: unknown;
@@ -36,7 +37,7 @@ export async function POST(
     );
   }
   try {
-    const client = await apiClientForRequest();
+    const client = await apiClientForRequest({ profile: targetProfileFromUrl(request.url) });
     return NextResponse.json(await client.snoozeNotification(notificationId, until));
   } catch (err) {
     if (err instanceof HermesApiError) {

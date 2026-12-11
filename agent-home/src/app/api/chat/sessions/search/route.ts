@@ -7,7 +7,7 @@ import { NextResponse } from "next/server";
 
 import { HermesApiError } from "@/lib/api/client";
 import { apiClientForRequest, getPrincipal } from "@/lib/auth/principal";
-import { profileFromUrl } from "@/lib/chat/profile";
+import { targetProfileFromUrl } from "@/lib/chat/profile";
 import { ownersParam } from "@/lib/whose-data";
 
 export async function GET(request: Request): Promise<NextResponse> {
@@ -21,7 +21,7 @@ export async function GET(request: Request): Promise<NextResponse> {
     return NextResponse.json({ results: [] });
   }
   try {
-    const client = await apiClientForRequest({ profile: profileFromUrl(request.url) });
+    const client = await apiClientForRequest({ profile: targetProfileFromUrl(request.url) });
     const data = await client.searchSessions(q, limit, ownersParam(new URL(request.url).searchParams));
     return NextResponse.json(data);
   } catch (err) {

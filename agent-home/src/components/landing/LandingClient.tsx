@@ -12,18 +12,22 @@ import { useToolPins } from "@/components/tools/useToolPins";
 import type { ToolsHealthResponse } from "@/components/tools/toolsModel";
 import { useIdleRedirect } from "@/lib/aquarium/useIdleRedirect";
 import { useNeedsYou } from "@/lib/landing/needsYou";
+import { useNeedsYouCountsByProfile } from "@/lib/landing/needsYouCounts";
 import {
   attentionErrorKey,
   incomingSender,
   incomingTitle,
   useIncomings,
   useIncomingsAttention,
+  useIncomingsAttentionByProfile,
 } from "@/lib/landing/incomings";
+import { switchSessionProfile } from "@/components/ProfileSwitcher";
 import { UNDO_MS, useUndoToast } from "@/components/ui/UndoToast";
 import { useT } from "@/i18n";
 import type { ProfileRole } from "@/lib/api/my-profiles";
 import type { IncomingItem, ProfileSummary, Role, Tool } from "@/types";
 
+import { AgentPicker } from "./AgentPicker";
 import { ChatsDrawer, ChatsSidebar, useLeftPanelTab, type LeftTabsSlot } from "./chats";
 import { chatsApi, landingChatHref } from "./chats/chatsApi";
 import { highlightTermOf, type MessageSearchHit } from "./chats/MessageSearch";
@@ -33,6 +37,7 @@ import { LandingComposer } from "./LandingComposer";
 import { IncomingsPanel, LandingIncomingView } from "./incomings";
 import { LandingLayout } from "./LandingLayout";
 import { ToolsView, TopBarView } from "./topbar";
+import { targetProfileParam, useLandingAgents } from "./useLandingAgents";
 import { useLandingPanels } from "./useLandingPanels";
 import { LandingWorkPanel, type NeedsYouFeed } from "./work";
 import { needsYouCount, tallyOf } from "./work/NeedsYouPanel";
@@ -87,24 +92,80 @@ export function LandingClient({
   const activity = useActivityRunning();
   const finished = useActivityFinished(activity.items);
   const toolPins = useToolPins(initialToolPins);
+  const [sessionProfile, setSessionProfile] = useState(currentProfile);
+  const { agents, leftProfile, setLeftProfile, rightProfile, setRightProfile } =
+    useLandingAgents(profiles, sessionProfile);
+  const multiAgent = agents.length > 1;
+  const agentNames = useMemo(() => agents.map((p) => p.name), [agents]);
+  const leftTarget = targetProfileParam(leftProfile, sessionProfile);
+  const rightTarget = targetProfileParam(rightProfile, sessionProfile);
+
+  // Box-wide Needs you drives the top-bar badge, tab title, app badge, and greeting.
   const needsYou = useNeedsYou();
   const suggested = useSuggestedTasks();
   const tally = tallyOf(needsYou);
   const needsYouTotal = needsYouCount(needsYou.count, needsYou.items, suggested, tally);
+
+  // When multiple agents are enrolled, the right panel reads the selected agent's
+  // Needs you + suggested tasks independently of the signed-in session.
+  const panelNeedsYou = useNeedsYou({
+    profile: rightProfile,
+    mirrorDocument: false,
+    enabled: multiAgent,
+  });
+  const panelSuggested = useSuggestedTasks(
+    multiAgent ? `profile=${encodeURIComponent(rightProfile)}` : "",
+    multiAgent,
+  );
+  const activeNeedsYou = multiAgent ? panelNeedsYou : needsYou;
+  const activeSuggested = multiAgent ? panelSuggested : suggested;
+  const panelTally = tallyOf(activeNeedsYou);
+  const panelNeedsYouCount = needsYouCount(
+    activeNeedsYou.count,
+    activeNeedsYou.items,
+    activeSuggested,
+    panelTally,
+  );
+  const rightCountsRaw = useNeedsYouCountsByProfile(multiAgent ? agentNames : []);
+  const rightAgentCounts = useMemo(
+    () => ({
+      ...rightCountsRaw,
+      [rightProfile]: activeNeedsYou.loading ? rightCountsRaw[rightProfile] ?? null : panelNeedsYouCount,
+    }),
+    [rightCountsRaw, rightProfile, activeNeedsYou.loading, panelNeedsYouCount],
+  );
+
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [needsYouOpen, setNeedsYouOpen] = useState(false);
   const panels = useLandingPanels();
 
+  const { refresh: refreshAllNeedsYou } = needsYou;
+  const { refresh: refreshPanelNeedsYou } = panelNeedsYou;
   const feed: NeedsYouFeed = useMemo(
     () => ({
-      items: needsYou.items,
-      count: needsYou.count,
-      newIds: new Set(needsYou.newIds),
-      loaded: !needsYou.loading,
-      stale: needsYou.stale,
-      refresh: needsYou.refresh,
+      items: activeNeedsYou.items,
+      count: activeNeedsYou.count,
+      newIds: new Set(activeNeedsYou.newIds),
+      loaded: !activeNeedsYou.loading,
+      stale: activeNeedsYou.stale,
+      refresh: async () => {
+        await Promise.all(
+          multiAgent
+            ? [refreshPanelNeedsYou(), refreshAllNeedsYou()]
+            : [refreshAllNeedsYou()],
+        );
+      },
     }),
-    [needsYou.items, needsYou.count, needsYou.newIds, needsYou.loading, needsYou.stale, needsYou.refresh],
+    [
+      activeNeedsYou.items,
+      activeNeedsYou.count,
+      activeNeedsYou.newIds,
+      activeNeedsYou.loading,
+      activeNeedsYou.stale,
+      multiAgent,
+      refreshPanelNeedsYou,
+      refreshAllNeedsYou,
+    ],
   );
 
   const openNeedsYou = () => {
@@ -128,7 +189,7 @@ export function LandingClient({
   const chatId = params?.get("chat") || null;
   const incomingId = chatId ? null : params?.get("incoming") || null;
   const panelParam = params?.get("panel");
-  const chatProfile = params?.get("profile") || currentProfile;
+  const chatProfile = params?.get("profile") || sessionProfile;
   const [opened, setOpened] = useState<OpenedChat | null>(null);
   const openedChat = opened?.id === chatId ? opened : null;
   const [renamed, setRenamed] = useState<{ id: string; title: string } | null>(null);
@@ -136,7 +197,17 @@ export function LandingClient({
   useIdleRedirect({ blocked: Boolean(chatId) && chatBusy });
 
   const openChat = (id: string, profile: string, meta: Omit<OpenedChat, "id">) => {
-    const href = landingChatHref(id, profile);
+    const href =
+      profile === "default" && sessionProfile !== "default"
+        ? `/?chat=${encodeURIComponent(id)}&profile=default`
+        : landingChatHref(id, profile);
+    // Opening a chat belonging to another profile switches the signed-in session
+    // profile just as before, while selecting an agent tile does not.
+    if (profile && profile !== sessionProfile) {
+      void switchSessionProfile(profile).then((res) => {
+        if (res.ok) setSessionProfile(profile);
+      });
+    }
     // A second press (or Enter) on the open chat adds no history entry.
     if (window.location.pathname + window.location.search !== href) {
       window.history.pushState(null, "", href);
@@ -145,9 +216,9 @@ export function LandingClient({
     if (panels.maximized) panels.unmaximize();
   };
   const openSession = (s: LandingSession) =>
-    openChat(s.id, s.profile ?? currentProfile, { title: displayTitle(s).text });
+    openChat(s.id, s.profile ?? leftProfile, { title: displayTitle(s).text });
   const openMessageHit = (hit: MessageSearchHit) =>
-    openChat(hit.session_id, currentProfile, {
+    openChat(hit.session_id, leftProfile, {
       title: hit.title,
       highlight: highlightTermOf(hit.snippet),
     });
@@ -155,6 +226,7 @@ export function LandingClient({
   const closeChat = () => window.history.pushState(null, "", "/");
 
   const ti = useT("incomings");
+  const tl = useT("landing");
   const tn = useT("needsYou");
   const [storedTab, storeTab] = useLeftPanelTab();
   // `/?panel=incomings` shows the tab until the user picks one themselves.
@@ -173,9 +245,20 @@ export function LandingClient({
     });
     return () => window.cancelAnimationFrame(frame);
   }, [panelParam]);
-  const attention = useIncomingsAttention(currentProfile);
+  const attention = useIncomingsAttention(leftProfile, leftTarget);
+  const leftCountsRaw = useIncomingsAttentionByProfile(
+    multiAgent ? agentNames : [],
+    sessionProfile,
+  );
+  const leftAgentCounts = useMemo(() => {
+    const out: Record<string, number | null> = {};
+    for (const [k, v] of Object.entries(leftCountsRaw)) out[k] = v.count;
+    out[leftProfile] = attention.count ?? out[leftProfile] ?? null;
+    return out;
+  }, [leftCountsRaw, leftProfile, attention.count]);
   const incomings = useIncomings({
-    profile: currentProfile,
+    profile: leftProfile,
+    queryProfile: leftTarget,
     enabled: leftTab === "incomings" || Boolean(incomingId),
   });
   const [openedIncoming, setOpenedIncoming] = useState<IncomingItem | null>(null);
@@ -219,7 +302,16 @@ export function LandingClient({
       <IncomingsPanel
         incomings={incomings}
         activeId={inDrawer ? null : incomingId}
-        onOpen={inDrawer ? undefined : openIncoming}
+        onOpen={
+          inDrawer
+            ? leftProfile !== sessionProfile
+              ? (item) => {
+                  openIncoming(item);
+                  onNavigate?.();
+                }
+              : undefined
+            : openIncoming
+        }
         onDone={(item) => void markIncomingDone(item)}
         onNavigate={onNavigate}
       />
@@ -227,17 +319,82 @@ export function LandingClient({
   };
 
   const chats = {
-    profile: currentProfile,
-    profiles,
+    profile: leftTarget,
+    selectedProfile: leftProfile,
+    sessionProfile,
+    hideNewChatPicker: true,
+    profiles: agents,
     activeSessionId: chatId,
     userChatsOnly: true,
     highlightLatest: true,
     messageSearch: (q: string, signal: AbortSignal) =>
-      chatsApi.searchMessages(q, signal, currentProfile, readViewing()),
+      chatsApi.searchMessages(q, signal, leftTarget, readViewing()),
     onOpenMessageHit: openMessageHit,
     onOpenChat: openSession,
     onRenamed: (s: LandingSession, title: string) => setRenamed({ id: s.id, title }),
   };
+
+  const agentHeader = (
+    <div className="flex min-w-0 items-baseline gap-2">
+      <span className="text-[10px] font-semibold uppercase leading-[14px] tracking-[0.06em] text-[var(--color-muted)]">
+        {tl("agentPicker.heading")}
+      </span>
+      <span className="truncate text-[11px] leading-[14px] text-[var(--color-muted)]">
+        {multiAgent ? tl("agentPicker.tapToSwitch") : tl("agentPicker.onlyAgent")}
+      </span>
+    </div>
+  );
+
+  const leftAgentPickerDesktop = (
+    <AgentPicker
+      profiles={agents}
+      value={leftProfile}
+      onChange={setLeftProfile}
+      counts={leftAgentCounts}
+      label={tl("agentPicker.leftGroup")}
+      panel="left"
+      hideHeader
+    />
+  );
+
+  const leftAgentPickerDrawer = (
+    <AgentPicker
+      profiles={agents}
+      value={leftProfile}
+      onChange={setLeftProfile}
+      counts={leftAgentCounts}
+      label={tl("agentPicker.leftGroup")}
+      panel="left"
+    />
+  );
+
+  const rightAgentPickerDesktop = (
+    <AgentPicker
+      profiles={agents}
+      value={rightProfile}
+      onChange={setRightProfile}
+      counts={rightAgentCounts}
+      label={tl("agentPicker.rightGroup")}
+      panel="right"
+      hideHeader
+    />
+  );
+
+  const rightAgentPickerSheet = (
+    <AgentPicker
+      profiles={agents}
+      value={rightProfile}
+      onChange={setRightProfile}
+      counts={rightAgentCounts}
+      label={tl("agentPicker.rightGroup")}
+      panel="right"
+    />
+  );
+
+  const rightCountSuffix =
+    multiAgent && !needsYou.loading
+      ? tl("agentPicker.ofTotal", { total: needsYouTotal })
+      : undefined;
 
   return (
     <>
@@ -258,14 +415,15 @@ export function LandingClient({
               accountName={accountName}
               accountRole={accountRole}
               accountRoles={accountRoles}
-              currentProfile={currentProfile}
+              currentProfile={sessionProfile}
             />
             {toolPins.available && tools && tools.length > 0 ? (
               <ToolsView tools={tools} health={toolHealth} pins={toolPins.pins} />
             ) : null}
           </>
         }
-        sidebar={<ChatsSidebar {...chats} leftTabs={leftTabs} />}
+        sidebarHeader={agentHeader}
+        sidebar={<ChatsSidebar {...chats} leftTabs={leftTabs} agentPicker={leftAgentPickerDesktop} />}
         main={
           chatId ? (
             <LandingChatView
@@ -282,16 +440,17 @@ export function LandingClient({
             />
           ) : incomingId ? (
             <LandingIncomingView
-              key={incomingId}
+              key={`${leftProfile}:${incomingId}`}
               id={incomingId}
+              profile={leftTarget}
               item={openedIncoming?.id === incomingId ? openedIncoming : incomings.items.find((i) => i.id === incomingId)}
               onClose={closeChat}
               onDone={(item) => void markIncomingDone(item)}
             />
           ) : (
             <LandingComposer
-              profiles={profiles}
-              currentProfile={currentProfile}
+              profiles={agents}
+              currentProfile={sessionProfile}
               needsYouCount={needsYouTotal}
               name={accountName}
               onOpenChat={openSession}
@@ -299,7 +458,19 @@ export function LandingClient({
             />
           )
         }
-        aside={<LandingWorkPanel needsYou={feed} activity={activity} canStart={accountRole !== "viewer"} suggested={suggested} tally={tally} />}
+        asideHeader={agentHeader}
+        aside={
+          <LandingWorkPanel
+            agentPicker={rightAgentPickerDesktop}
+            profile={rightTarget}
+            countSuffix={rightCountSuffix}
+            needsYou={feed}
+            activity={activity}
+            canStart={accountRole !== "viewer"}
+            suggested={activeSuggested}
+            tally={panelTally}
+          />
+        }
         chats={{
           size: panels.chatsSize,
           onSizeChange: panels.setChatsSize,
@@ -309,8 +480,8 @@ export function LandingClient({
         tasks={{
           size: panels.tasksSize,
           onSizeChange: panels.setTasksSize,
-          badge: needsYou.loading ? null : needsYouTotal,
-          badgeUrgent: needsYou.bySeverity.blocking > 0,
+          badge: activeNeedsYou.loading ? null : panelNeedsYouCount,
+          badgeUrgent: activeNeedsYou.bySeverity.blocking > 0,
         }}
         onRestoreLayout={panels.restoreNormal}
         dock={
@@ -348,12 +519,22 @@ export function LandingClient({
       />
       {needsYouOpen ? (
         <Sheet title={tn("heading")} component="NeedsYouSheet" onClose={() => setNeedsYouOpen(false)}>
-          <LandingWorkPanel needsYou={feed} activity={activity} canStart={accountRole !== "viewer"} suggested={suggested} tally={tally} />
+          <LandingWorkPanel
+            agentPicker={rightAgentPickerSheet}
+            profile={rightTarget}
+            countSuffix={rightCountSuffix}
+            needsYou={feed}
+            activity={activity}
+            canStart={accountRole !== "viewer"}
+            suggested={activeSuggested}
+            tally={panelTally}
+          />
         </Sheet>
       ) : null}
       <ChatsDrawer
         {...chats}
         leftTabs={leftTabs}
+        agentPicker={leftAgentPickerDrawer}
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
       />

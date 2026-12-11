@@ -11,10 +11,12 @@ import type { UseSuggestedTasks } from "./useSuggestedTasks";
 export function SuggestedTasksNeedsYou({
   feed,
   canStart = true,
+  profile,
   onDetails,
 }: {
   feed: UseSuggestedTasks;
   canStart?: boolean;
+  profile?: string;
   onDetails?: (task: SuggestedTask) => void;
 }) {
   if (feed.items.length === 0) return null;
@@ -28,7 +30,7 @@ export function SuggestedTasksNeedsYou({
           See all in Inbox
         </Link>
       </div>
-      <SuggestedTaskList tasks={feed.items} compact canStart={canStart} onRemoved={feed.remove} onDetails={onDetails} />
+      <SuggestedTaskList tasks={feed.items} compact canStart={canStart} profile={profile} onRemoved={feed.remove} onDetails={onDetails} />
     </section>
   );
 }

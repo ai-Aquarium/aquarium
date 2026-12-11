@@ -6,7 +6,7 @@ import { NextResponse } from "next/server";
 
 import { readJson, withPinClient, unauthenticated } from "@/app/api/chat/pin-bff";
 import { getPrincipal } from "@/lib/auth/principal";
-import { profileFromBody } from "@/lib/chat/profile";
+import { targetProfileFromBody } from "@/lib/chat/profile";
 
 export async function POST(req: Request): Promise<NextResponse> {
   if (!(await getPrincipal())) return unauthenticated();
@@ -18,7 +18,7 @@ export async function POST(req: Request): Promise<NextResponse> {
   if (ids.length === 0) {
     return NextResponse.json({ error: "missing_sessions" }, { status: 400 });
   }
-  return withPinClient(profileFromBody(body), (client) =>
+  return withPinClient(targetProfileFromBody(body), (client) =>
     client.dismissPinSuggestions(ids.slice(0, 100)),
   );
 }

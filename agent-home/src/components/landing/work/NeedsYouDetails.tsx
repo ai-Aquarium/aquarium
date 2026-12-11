@@ -8,6 +8,7 @@ import { RefBadge } from "@/components/refs/RefBadge";
 import { WhyThisProfile } from "@/components/sources/WhyThisProfile";
 import { ChannelTag, SuggestedTag } from "@/components/suggested-tasks/ChannelTag";
 import { StartTaskSheet } from "@/components/suggested-tasks/StartTaskSheet";
+import { withTargetProfileQuery } from "@/lib/chat/profile";
 import { post } from "@/lib/post";
 import { announceSuggestedTasksChanged } from "@/components/suggested-tasks/useSuggestedTasks";
 import { InlineAlert } from "@/components/ui/InlineAlert";
@@ -84,7 +85,15 @@ export function isReplyToSend(entry: NeedsYouEntry): boolean {
   return entry.source === "todo" && entry.severity === "approval" && (entry.actions ?? []).some((a) => a.id === "send");
 }
 
-function SourceSection({ source, inboxId }: { source: SuggestedTaskSource | null; inboxId?: string | null }) {
+function SourceSection({
+  source,
+  inboxId,
+  profile,
+}: {
+  source: SuggestedTaskSource | null;
+  inboxId?: string | null;
+  profile?: string;
+}) {
   const { t } = useNeedsYouText();
   if (!source) return null;
   const body = (source.body ?? "").trim();
@@ -105,7 +114,14 @@ function SourceSection({ source, inboxId }: { source: SuggestedTaskSource | null
         </blockquote>
       ) : null}
       {inboxId ? (
-        <Link href={`/inbox/${encodeURIComponent(inboxId)}`} className={LINK}>
+        <Link
+          href={
+            profile
+              ? withTargetProfileQuery(`/inbox/${encodeURIComponent(inboxId)}`, profile)
+              : `/inbox/${encodeURIComponent(inboxId)}`
+          }
+          className={LINK}
+        >
           {t("detailsView.links.inbox")}
         </Link>
       ) : null}
@@ -217,6 +233,7 @@ function ConfirmButton({
   note,
   yes,
   tone,
+  profile,
   onDone,
 }: {
   action: NeedsYouAction & { endpoint: string };
@@ -224,6 +241,7 @@ function ConfirmButton({
   note?: string;
   yes: string;
   tone: string;
+  profile?: string;
   onDone: (data: Record<string, unknown> | null) => void;
 }) {
   const text = useNeedsYouText();
@@ -247,7 +265,8 @@ function ConfirmButton({
           data-action={`details-${action.id}-confirm`}
           disabled={act.busy}
           onClick={async () => {
-            const result = await act.run(action.endpoint, { method: "POST", body: action.body, skipRefresh: true });
+            const endpoint = profile ? withTargetProfileQuery(action.endpoint, profile) : action.endpoint;
+            const result = await act.run(endpoint, { method: "POST", body: action.body, skipRefresh: true });
             if (result?.ok) onDone(result.data);
           }}
           className={`${BUTTON} ${tone}`}
@@ -266,10 +285,12 @@ function ConfirmButton({
 /** "Ask for changes": the note goes back as the answer, and the agent rewrites. */
 function FeedbackBox({
   action,
+  profile,
   onSent,
   onCancel,
 }: {
   action: NeedsYouAction & { endpoint: string };
+  profile?: string;
   onSent: (note: string) => void;
   onCancel: () => void;
 }) {
@@ -286,7 +307,8 @@ function FeedbackBox({
         const text = note.trim();
         if (!text) return setProblem(t("detailsView.noteRequired"));
         setProblem(null);
-        const result = await act.run(action.endpoint, { method: "POST", body: { answer: text, feedback: true }, skipRefresh: true });
+        const endpoint = profile ? withTargetProfileQuery(action.endpoint, profile) : action.endpoint;
+        const result = await act.run(endpoint, { method: "POST", body: { answer: text, feedback: true }, skipRefresh: true });
         if (!result?.ok) return;
         const outcome = result.data?.action;
         if (outcome && outcome.type !== "revision") {
@@ -324,15 +346,22 @@ function FeedbackBox({
 function EntryBody({
   item,
   revision,
+  profile,
 }: {
   item: Extract<NeedsYouDetailItem, { kind: "entry" }>;
   revision: DraftRevision | null;
+  profile?: string;
 }) {
   const text = useNeedsYouText();
   const { t } = text;
   const entry = item.entry;
   const todoId = entry.context.todo_id ?? null;
-  const detail = useJson<TodoDetail>(todoId ? `/api/todos/${encodeURIComponent(todoId)}` : null);
+  const todoUrl = todoId
+    ? profile
+      ? withTargetProfileQuery(`/api/todos/${encodeURIComponent(todoId)}`, profile)
+      : `/api/todos/${encodeURIComponent(todoId)}`
+    : null;
+  const detail = useJson<TodoDetail>(todoUrl);
   const arrival = arrivalOf(detail);
   const reply = isReplyToSend(entry);
   const c = entry.context;
@@ -371,7 +400,7 @@ function EntryBody({
           {description}
         </p>
       ) : null}
-      <SourceSection source={arrival.source} inboxId={arrival.id} />
+      <SourceSection source={arrival.source} inboxId={arrival.id} profile={profile} />
       <WhySection why={why} detail={detail} entry={entry} />
       <DoesSection ids={[...(entry.actions ?? []).map((a) => a.id), ...(entry.notification_id && !entry.foreign ? ["snooze"] : [])]} labelOf={(id) => text.action(entry.actions.find((a) => a.id === id)?.label ?? (id === "snooze" ? "Snooze" : id))} />
       <LinkedSection entry={entry} todo={todoId ? { id: todoId, ref: detail?.ref } : null} />
@@ -382,11 +411,13 @@ function EntryBody({
 function EntryActions({
   item,
   rewriting,
+  profile,
   onActed,
   onRevise,
 }: {
   item: Extract<NeedsYouDetailItem, { kind: "entry" }>;
   rewriting: boolean;
+  profile?: string;
   onActed: (entry: NeedsYouEntry) => void;
   onRevise: (note: string) => void;
 }) {
@@ -400,7 +431,7 @@ function EntryActions({
   const links = (entry.actions ?? []).filter((a) => a.href);
   const revise = posts.find((a) => a.id === "revise");
   if (asking && revise) {
-    return <FeedbackBox action={revise} onCancel={() => setAsking(false)} onSent={(note) => { setAsking(false); onRevise(note); }} />;
+    return <FeedbackBox action={revise} profile={profile} onCancel={() => setAsking(false)} onSent={(note) => { setAsking(false); onRevise(note); }} />;
   }
   const c = entry.context;
   const sendQuestion = c.reply_to
@@ -420,12 +451,13 @@ function EntryActions({
           );
         }
         if (entry.reversible === true || a.id === "reject") {
-          return <OneTapButton key={a.id} entry={{ ...entry, actions: [a] }} action={a} className={`${BUTTON} ${style}`} onActed={onActed} />;
+          return <OneTapButton key={a.id} entry={{ ...entry, actions: [a] }} action={a} profile={profile} className={`${BUTTON} ${style}`} onActed={onActed} />;
         }
         return (
           <ConfirmButton
             key={a.id}
             action={a}
+            profile={profile}
             question={a.id === "send" && sendQuestion ? sendQuestion : t("detailsView.confirmAct", { action: text.action(a.label) })}
             note={a.id === "send" ? t("detailsView.cantUnsend") : undefined}
             yes={a.id === "send" ? t("detailsView.yesSend") : t("detailsView.yes")}
@@ -440,15 +472,16 @@ function EntryActions({
         </Link>
       ))}
       {entry.notification_id && !entry.foreign ? (
-        <SnoozeButton entry={entry} onSnoozed={() => onActed(entry)} />
+        <SnoozeButton entry={entry} profile={profile} onSnoozed={() => onActed(entry)} />
       ) : null}
     </div>
   );
 }
 
-function SuggestedBody({ task }: { task: SuggestedTask }) {
+function SuggestedBody({ task, profile }: { task: SuggestedTask; profile?: string }) {
   const { t } = useNeedsYouText();
-  const detail = useJson<TodoDetail>(`/api/todos/${encodeURIComponent(task.todo.id)}`);
+  const baseUrl = `/api/todos/${encodeURIComponent(task.todo.id)}`;
+  const detail = useJson<TodoDetail>(profile ? withTargetProfileQuery(baseUrl, profile) : baseUrl);
   const description = task.todo.description?.trim();
   return (
     <>
@@ -457,7 +490,7 @@ function SuggestedBody({ task }: { task: SuggestedTask }) {
           {description}
         </p>
       ) : null}
-      <SourceSection source={task.source} inboxId={task.todo.source_ref ?? detail?.source?.id ?? null} />
+      <SourceSection source={task.source} inboxId={task.todo.source_ref ?? detail?.source?.id ?? null} profile={profile} />
       <WhySection why={t("detailsView.why.suggested")} detail={detail ?? null} />
       <DoesSection ids={["work", "snooze", "dismiss"]} labelOf={(id) => ({ work: "Work on this", snooze: "Snooze", dismiss: "Dismiss" })[id] ?? id} />
       <LinkedSection todo={{ id: task.todo.id, ref: task.todo.ref }} />
@@ -468,10 +501,12 @@ function SuggestedBody({ task }: { task: SuggestedTask }) {
 function SuggestedActions({
   task,
   canStart,
+  profile,
   onRemoved,
 }: {
   task: SuggestedTask;
   canStart: boolean;
+  profile?: string;
   onRemoved: (id: string) => void;
 }) {
   const [starting, setStarting] = useState(false);
@@ -479,10 +514,16 @@ function SuggestedActions({
   const { open: snoozeOpen, setOpen: setSnoozeOpen, ref: snoozeRef } = usePopover<HTMLDivElement>();
   const { run, pending } = useAction(async (verb: "snooze" | "dismiss", option?: SnoozeOption) => {
     const id = encodeURIComponent(task.todo.id);
+    const snoozeUrl = profile
+      ? withTargetProfileQuery(`/api/suggested-tasks/${id}/snooze`, profile)
+      : `/api/suggested-tasks/${id}/snooze`;
+    const dismissUrl = profile
+      ? withTargetProfileQuery(`/api/suggested-tasks/${id}/dismiss`, profile)
+      : `/api/suggested-tasks/${id}/dismiss`;
     const problem =
       verb === "snooze"
-        ? await post(`/api/suggested-tasks/${id}/snooze`, { until: snoozeUntil(option?.ms ?? 0).toISOString() })
-        : await post(`/api/suggested-tasks/${id}/dismiss`);
+        ? await post(snoozeUrl, { until: snoozeUntil(option?.ms ?? 0).toISOString() })
+        : await post(dismissUrl);
     if (problem) return setError(problem);
     announceSuggestedTasksChanged();
     onRemoved(task.todo.id);
@@ -543,7 +584,7 @@ function SuggestedActions({
       >
         Dismiss
       </button>
-      {starting ? <StartTaskSheet task={task} onClose={() => setStarting(false)} /> : null}
+      {starting ? <StartTaskSheet task={task} profile={profile} onClose={() => setStarting(false)} /> : null}
     </div>
   );
 }
@@ -577,6 +618,7 @@ export function NeedsYouDetails({
   onClose,
   now,
   canStart,
+  profile,
   revision,
   onActed,
   onRevise,
@@ -590,6 +632,8 @@ export function NeedsYouDetails({
   onClose: () => void;
   now: number;
   canStart: boolean;
+  /** Target profile when viewing another agent in the Needs you panel. */
+  profile?: string;
   revision: DraftRevision | null;
   onActed: (entry: NeedsYouEntry) => void;
   onRevise: (entry: NeedsYouEntry, note: string) => void;
@@ -639,11 +683,12 @@ export function NeedsYouDetails({
             key={item.key}
             item={item}
             rewriting={rewriting}
+            profile={profile}
             onActed={onActed}
             onRevise={(note) => onRevise(item.entry, note)}
           />
         ) : (
-          <SuggestedActions key={item.key} task={item.task} canStart={canStart} onRemoved={onSuggestedRemoved} />
+          <SuggestedActions key={item.key} task={item.task} canStart={canStart} profile={profile} onRemoved={onSuggestedRemoved} />
         )
       }
     >
@@ -666,9 +711,9 @@ export function NeedsYouDetails({
           {title}
         </h3>
         {item.kind === "entry" ? (
-          <EntryBody key={item.key} item={item} revision={revision} />
+          <EntryBody key={item.key} item={item} revision={revision} profile={profile} />
         ) : (
-          <SuggestedBody key={item.key} task={item.task} />
+          <SuggestedBody key={item.key} task={item.task} profile={profile} />
         )}
       </div>
     </Sheet>

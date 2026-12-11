@@ -11,6 +11,7 @@ import { NextResponse } from "next/server";
 
 import { HermesApiError } from "@/lib/api/client";
 import { apiClientForRequest, getPrincipal } from "@/lib/auth/principal";
+import { targetProfileFromUrl } from "@/lib/chat/profile";
 
 interface AnswerBody {
   answer?: unknown;
@@ -40,7 +41,7 @@ export async function POST(
     );
   }
   try {
-    const client = await apiClientForRequest();
+    const client = await apiClientForRequest({ profile: targetProfileFromUrl(request.url) });
     const resp = await client.answerNotification(notificationId, answer, {
       feedback: body.feedback === true,
     });

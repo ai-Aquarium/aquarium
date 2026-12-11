@@ -32,6 +32,15 @@
     "needsYouWaiting": "{count} need you",
     "sidebarTabs": "Left panel"
   },
+  "agentPicker": {
+    "heading": "Agent",
+    "tapToSwitch": "tap to switch",
+    "onlyAgent": "active agent",
+    "leftGroup": "Agent for chats and incomings",
+    "rightGroup": "Agent for Needs you",
+    "countLabel": "{count} waiting",
+    "ofTotal": "of {total}"
+  },
   "running": {
     "label": "Running",
     "waiting": "{count} waiting",

@@ -5,12 +5,15 @@ export function SectionHeader({
   id,
   label,
   count,
+  countSuffix,
   attention = false,
   trailing,
 }: {
   id: string;
   label: string;
   count: number | null;
+  /** Optional muted context beside the count (e.g. "of 584"). */
+  countSuffix?: string;
   attention?: boolean;
   trailing?: ReactNode;
 }) {
@@ -30,6 +33,11 @@ export function SectionHeader({
           className={`text-[11px] font-semibold leading-[14px] ${colour}`}
         >
           {count}
+        </span>
+      ) : null}
+      {count !== null && countSuffix ? (
+        <span className="text-[11px] font-medium leading-[14px] text-[var(--color-muted)]">
+          {countSuffix}
         </span>
       ) : null}
       {trailing ? <div className="ml-auto">{trailing}</div> : null}

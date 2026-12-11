@@ -93,25 +93,40 @@ const EMPTY_SEVERITY: Record<NeedsYouSeverity, number> = {
   fyi: 0,
 };
 
-export function useNeedsYou(): UseNeedsYou {
-  const [data, setData] = useState<NeedsYouResponse | null>(null);
+export function useNeedsYou(opts?: {
+  /** Narrow to one profile (`?profile=<name>`). Omit for the box-wide total. */
+  profile?: string;
+  /** Mirror count into `document.title` and the app badge. Defaults to true when unfiltered. */
+  mirrorDocument?: boolean;
+  /** Skip polling while false (default true). */
+  enabled?: boolean;
+}): UseNeedsYou {
+  const profile = opts?.profile;
+  const mirrorDocument = opts?.mirrorDocument ?? !profile;
+  const enabled = opts?.enabled ?? true;
+  const [state, setState] = useState<{ profile: string | undefined; data: NeedsYouResponse | null }>({
+    profile,
+    data: null,
+  });
   const [stale, setStale] = useState(false);
   const [seen, setSeen] = useState<Set<string> | null>(null);
   const inFlight = useRef<Promise<void> | null>(null);
   const mounted = useRef(true);
+  const profileRef = useRef(profile);
 
   const refresh = useCallback((): Promise<void> => {
     if (inFlight.current) return inFlight.current;
+    const forProfile = profileRef.current;
     const run = (async () => {
       // Follows "Viewing"; the counts stay the caller's own (server-side).
-      const next = await landingApi.needsYou({ owners: readViewing() });
-      if (!mounted.current) return;
+      const next = await landingApi.needsYou({ owners: readViewing(), profile: forProfile });
+      if (!mounted.current || profileRef.current !== forProfile) return;
       if (!next || !Array.isArray(next.items)) {
         setStale(true);
         return;
       }
       setStale(false);
-      setData(next);
+      setState({ profile: forProfile, data: next });
       setSeen((prev) => {
         const current = prev ?? loadSeen();
         if (current === null) {
@@ -128,10 +143,15 @@ export function useNeedsYou(): UseNeedsYou {
     return run;
   }, []);
 
-  useOnViewingChange(() => void refresh());
+  useOnViewingChange(() => {
+    if (enabled) void refresh();
+  });
 
   useEffect(() => {
+    if (!enabled) return;
     mounted.current = true;
+    profileRef.current = profile;
+    inFlight.current = null;
     const visible = () => document.visibilityState === "visible";
     void refresh();
     const timer = window.setInterval(() => {
@@ -158,21 +178,22 @@ export function useNeedsYou(): UseNeedsYou {
       document.removeEventListener("visibilitychange", onVisibility);
       sw?.removeEventListener("message", onMessage);
     };
-  }, [refresh]);
+  }, [enabled, profile, refresh]);
 
+  const data = state.profile === profile ? state.data : null;
   const count = data?.count ?? 0;
 
   useEffect(() => {
-    if (data === null) return;
+    if (!mirrorDocument || data === null) return;
     document.title = titleWithCount(document.title, count);
     setBadge(count);
-  }, [data, count]);
+  }, [mirrorDocument, data, count]);
 
   useEffect(
     () => () => {
-      document.title = titleWithCount(document.title, 0);
+      if (mirrorDocument) document.title = titleWithCount(document.title, 0);
     },
-    [],
+    [mirrorDocument],
   );
 
   const items = useMemo(() => data?.items ?? [], [data]);

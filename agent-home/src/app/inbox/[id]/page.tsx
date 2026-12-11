@@ -21,22 +21,25 @@ export default async function Page({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams?: Promise<{ from?: string | string[] }>;
+  searchParams?: Promise<{ from?: string | string[]; profile?: string | string[] }>;
 }) {
   const principal = await requirePrincipal();
   const { id } = await params;
+  const sp = await searchParams;
+  const rawProfile = Array.isArray(sp?.profile) ? sp.profile[0] : sp?.profile;
+  const profile = rawProfile?.trim() || undefined;
 
   // The fetch is kept outside the JSX so a render error cannot be mistaken
   // for a missing item and turned into a 404.
   let item: IncomingDetail;
   try {
-    const client = await apiClientForRequest();
+    const client = await apiClientForRequest({ profile });
     item = await client.incoming(id);
   } catch {
     notFound();
   }
 
-  const backHref = inboxBackHref((await searchParams)?.from);
+  const backHref = inboxBackHref(sp?.from);
   return (
     <MobileShell
       title={

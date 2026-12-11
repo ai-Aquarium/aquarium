@@ -11,6 +11,8 @@
  */
 import { NextResponse } from "next/server";
 
+import { targetProfileFromUrl } from "@/lib/chat/profile";
+
 import { readBody, withPrincipal } from "../hermes-bridge";
 import type { ProjectAutonomy } from "@/types";
 
@@ -33,17 +35,19 @@ export async function POST(req: Request): Promise<NextResponse> {
         { status: 400 },
       );
     }
-    return withPrincipal((client) =>
-      client.createQuickTask({
-        from_todo: { id: todoId },
-        ...(request ? { request } : {}),
-        ...(hostProfile ? { host_profile: hostProfile } : {}),
-        // A suggested task checks in at every step unless the person says otherwise.
-        autonomy: (AUTONOMY as readonly string[]).includes(String(body.autonomy))
-          ? (body.autonomy as ProjectAutonomy)
-          : "manual",
-        check_plan_first: body.check_plan_first === true,
-      }),
+    return withPrincipal(
+      (client) =>
+        client.createQuickTask({
+          from_todo: { id: todoId },
+          ...(request ? { request } : {}),
+          ...(hostProfile ? { host_profile: hostProfile } : {}),
+          // A suggested task checks in at every step unless the person says otherwise.
+          autonomy: (AUTONOMY as readonly string[]).includes(String(body.autonomy))
+            ? (body.autonomy as ProjectAutonomy)
+            : "manual",
+          check_plan_first: body.check_plan_first === true,
+        }),
+      { profile: targetProfileFromUrl(req.url) },
     );
   }
   if (!request || !hostProfile) {

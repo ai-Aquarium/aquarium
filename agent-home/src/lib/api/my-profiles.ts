@@ -12,6 +12,7 @@ export function activeEnrolments(res: MyProfilesResponse): ProfileSummary[] {
       is_default: Boolean(p.is_default),
       description: "",
       display_name: p.display_name ?? "",
+      ...(p.creature ? { creature: p.creature } : {}),
     }));
 }
 
@@ -40,6 +41,7 @@ export function administeredProfiles(res: MyProfilesResponse): ProfileSummary[] 
       is_default: Boolean(p.is_default),
       description: "",
       display_name: p.display_name ?? "",
+      ...(p.creature ? { creature: p.creature } : {}),
     }));
 }
 

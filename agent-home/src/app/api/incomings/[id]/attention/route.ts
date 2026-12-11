@@ -8,6 +8,7 @@ import { NextResponse } from "next/server";
 
 import { HermesApiError } from "@/lib/api/client";
 import { apiClientForRequest, getPrincipal } from "@/lib/auth/principal";
+import { targetProfileFromUrl } from "@/lib/chat/profile";
 import type { IncomingAttentionAction } from "@/types";
 
 function parseAction(body: unknown): IncomingAttentionAction | null {
@@ -40,7 +41,7 @@ export async function POST(
   }
   const { id } = await params;
   try {
-    const client = await apiClientForRequest();
+    const client = await apiClientForRequest({ profile: targetProfileFromUrl(req.url) });
     return NextResponse.json(await client.setIncomingAttention(id, action));
   } catch (err) {
     if (err instanceof HermesApiError) {

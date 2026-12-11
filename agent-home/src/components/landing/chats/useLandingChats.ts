@@ -103,6 +103,7 @@ export function useLandingChats({
 
   /** Chats started on this page that the list may not include yet. */
   const pendingChats = useRef(new Map<string, { session: LandingSession; until: number }>());
+  const prevProfile = useRef(profile);
 
   const apply = useCallback((all: LandingSession[] | null) => {
     if (!alive.current) return;
@@ -138,6 +139,14 @@ export function useLandingChats({
 
   useEffect(() => {
     let cancelled = false;
+    if (prevProfile.current !== profile) {
+      prevProfile.current = profile;
+      pendingChats.current.clear();
+      setSessions(null);
+      setHiddenIds(new Set());
+      setSuggestions([]);
+      setFailed(false);
+    }
     void chatsApi.sessions(profile, { source, complete, owners: readViewing() }).then((next) => {
       if (!cancelled) apply(next);
     });

@@ -32,6 +32,15 @@
     "needsYouWaiting": "{count} 項需要你處理",
     "sidebarTabs": "左側面板"
   },
+  "agentPicker": {
+    "heading": "代理人",
+    "tapToSwitch": "點選切換",
+    "onlyAgent": "目前代理人",
+    "leftGroup": "對話及來件的代理人",
+    "rightGroup": "「需要你」的代理人",
+    "countLabel": "{count} 項待處理",
+    "ofTotal": "共 {total}"
+  },
   "running": {
     "label": "執行中",
     "waiting": "{count} 項等待中",

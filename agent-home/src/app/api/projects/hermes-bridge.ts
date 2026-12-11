@@ -18,13 +18,14 @@ import { apiClientForRequest, getPrincipal } from "@/lib/auth/principal";
  */
 export async function withPrincipal<T>(
   handler: (client: HermesApiClient) => Promise<T>,
+  opts: { profile?: string } = {},
 ): Promise<NextResponse> {
   const principal = await getPrincipal();
   if (!principal) {
     return NextResponse.json({ error: "unauthenticated" }, { status: 401 });
   }
   try {
-    const client = await apiClientForRequest();
+    const client = await apiClientForRequest(opts);
     const key = await incomingIdempotencyKey();
     if (key) client.forwardIdempotencyKey(key);
     return NextResponse.json(await handler(client));

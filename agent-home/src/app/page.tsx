@@ -2,6 +2,7 @@ import { MobileShell } from "@/components/MobileShell";
 import { LandingClient } from "@/components/landing/LandingClient";
 import type { ToolsPageData } from "@/components/tools/ToolsRegistry";
 import { activeEnrolments, enrolmentRoles, type ProfileRole } from "@/lib/api/my-profiles";
+import { landingAgents } from "@/lib/aquarium/profile-creature";
 import { accountName } from "@/lib/auth/account-name";
 import { apiClientForRequest, requirePrincipal } from "@/lib/auth/principal";
 import { readSession } from "@/lib/auth/session";
@@ -55,7 +56,7 @@ export default async function HomePage() {
   return (
     <MobileShell title="Aquarium" bare>
       <LandingClient
-        profiles={profiles}
+        profiles={landingAgents(profiles, currentProfile)}
         currentProfile={currentProfile}
         accountName={accountName(principal)}
         accountRole={principal.role ?? null}

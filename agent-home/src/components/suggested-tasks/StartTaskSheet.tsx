@@ -6,6 +6,7 @@ import { useState } from "react";
 import { projectHref, CHECK_IN_CHOICES } from "@/components/projects/task/viewMode";
 import { useProjectAction } from "@/components/projects/useProjectAction";
 import { Sheet } from "@/components/ui/Sheet";
+import { withTargetProfileQuery } from "@/lib/chat/profile";
 import { startRequestText } from "@/lib/suggested-tasks/channels";
 import type { ProjectAutonomy, QuickTaskResponse, SuggestedTask } from "@/types";
 
@@ -24,9 +25,11 @@ export const SUGGESTED_TASK_AUTONOMY: ProjectAutonomy = "manual";
  */
 export function StartTaskSheet({
   task,
+  profile,
   onClose,
 }: {
   task: SuggestedTask;
+  profile?: string;
   onClose: () => void;
 }) {
   const router = useRouter();
@@ -40,9 +43,13 @@ export function StartTaskSheet({
 
   const submit = () => {
     if (!request || start.busy) return;
-    void start.run("/api/projects/quick-task", {
+    const endpoint = profile
+      ? withTargetProfileQuery("/api/projects/quick-task", profile)
+      : "/api/projects/quick-task";
+    void start.run(endpoint, {
       body: {
         from_todo: { id: todo.id },
+        ...(profile ? { host_profile: profile } : {}),
         // Only the person's own wording: the server writes the brief from
         // the to-do and appends the source message either way.
         ...(edited ? { request } : {}),

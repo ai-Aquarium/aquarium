@@ -3811,7 +3811,8 @@ def _enrolment_store(_profile_home):
 async def auth_my_profiles(request: Request):
     """The profiles the signed-in account is enrolled in, with its role in each.
 
-    ``{"profiles": [{name, role, active, is_default}]}`` in registry order,
+    ``{"profiles": [{name, role, active, is_default, display_name, creature}]}``
+    in registry order,
     suspended enrolments included (``active: false``). Accounts are box-wide
     but authority is profile-local, so each row is read from that profile's
     own ``principals``. A verified subject is required (401 without one) —
@@ -3831,6 +3832,7 @@ async def auth_my_profiles(request: Request):
                 "active": bool(e.principal.active),
                 "is_default": bool(e.profile.is_default),
                 "display_name": _profile_display_name(e.profile.hermes_home),
+                "creature": _profile_creature(e.profile.name, e.profile.hermes_home),
             }
             for e in rows
         ]
@@ -3844,6 +3846,17 @@ def _profile_display_name(profile_home: Path) -> str:
         return profiles_mod.read_profile_meta(profile_home).get("display_name", "")
     except Exception:
         return ""
+
+
+def _profile_creature(name: str, profile_home: Path) -> str:
+    """The profile's Aquarium creature: saved in ``profile.yaml``, else its stable default."""
+    from hermes_cli import profiles as profiles_mod
+
+    try:
+        meta = profiles_mod.read_profile_meta(profile_home)
+    except Exception:
+        meta = {}
+    return profiles_mod.profile_creature_for(name, meta)
 
 
 @app.get("/api/comms/people/{user_id}/profiles")
@@ -14073,11 +14086,18 @@ async def needs_you(request: Request):
         from hermes_cli.profiles import get_active_profile_name
 
         here = get_active_profile_name()
-        items = [
-            *ny.tag_profile([i for i in items if i["context"].get("arrival_key")], here),
-            *[i for i in items if not i["context"].get("arrival_key")],
-        ]
-        items.extend(await ny.arrival_entries_elsewhere(principal.user_id))
+        if only_profile:
+            # Already scoped to `only_profile` by require_profile_scope: tag all
+            # notifications from this profile's store so for_profile() keeps
+            # ordinary notifications too, and skip arrival_entries_elsewhere()
+            # so shared arrivals keep this profile's own notification_id.
+            items = ny.tag_profile(items, here)
+        else:
+            items = [
+                *ny.tag_profile([i for i in items if i["context"].get("arrival_key")], here),
+                *[i for i in items if not i["context"].get("arrival_key")],
+            ]
+            items.extend(await ny.arrival_entries_elsewhere(principal.user_id))
     except Exception:
         _log.warning("needs-you: other profiles' arrivals failed", exc_info=True)
 

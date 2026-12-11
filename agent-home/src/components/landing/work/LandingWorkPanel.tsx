@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import type { ReactNode } from "react";
 
 import { NeedsYouPanel, type SuggestedTally } from "./NeedsYouPanel";
 import { WorkPanel } from "./WorkPanel";
@@ -11,9 +12,9 @@ import type { UseSuggestedTasks } from "@/components/suggested-tasks/useSuggeste
 
 /**
  * The landing page's right panel (Figma `work-panel`, desktop `5:2`):
- * Needs you on top, Working in the background below, Open Projects at the
- * foot. Drop it into `LandingLayout`'s `aside`. `activity` is the page's
- * own `useActivityRunning()` read, shared with the top bar.
+ * optional agent picker at top, Needs you below, Working in the background,
+ * Open Projects at the foot. Drop it into `LandingLayout`'s `aside`. `activity`
+ * is the page's own `useActivityRunning()` read, shared with the top bar.
  */
 export function LandingWorkPanel({
   needsYou,
@@ -21,6 +22,9 @@ export function LandingWorkPanel({
   canStart = true,
   suggested,
   tally,
+  agentPicker,
+  profile,
+  countSuffix,
 }: {
   /** The page's server-side suggested-task count, shared with the badge. */
   tally?: SuggestedTally | null;
@@ -30,10 +34,24 @@ export function LandingWorkPanel({
   /** Viewers see suggested tasks but cannot start one. */
   canStart?: boolean;
   activity?: Pick<ActivityRunningState, "items" | "loaded" | "stale">;
+  /** Compact one-agent selector shown above the NEEDS YOU heading. */
+  agentPicker?: ReactNode;
+  /** Target profile for Needs you / suggested-task actions. */
+  profile?: string;
+  /** Optional muted context beside the Needs you count (e.g. "of 584"). */
+  countSuffix?: string;
 }) {
   return (
     <div data-component="LandingWorkPanel" className="flex h-full min-h-0 flex-col gap-2">
-      <NeedsYouPanel feed={needsYou} canStart={canStart} suggested={suggested} tally={tally} />
+      {agentPicker}
+      <NeedsYouPanel
+        feed={needsYou}
+        canStart={canStart}
+        profile={profile}
+        countSuffix={countSuffix}
+        suggested={suggested}
+        tally={tally}
+      />
       <div aria-hidden className="h-3 shrink-0" />
       <WorkPanel activity={activity} />
       <div className="mt-auto pt-4">
