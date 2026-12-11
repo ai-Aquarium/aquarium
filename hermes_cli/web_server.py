@@ -12571,7 +12571,7 @@ async def session_chat(session_id: str, request: Request):
         _spec = _work_queue.WorkSpec(
             kind="chat",
             profile=profile or "default",
-            title=(user_message or "").strip().splitlines()[0][:80] if (user_message or "").strip() else "Chat turn",
+            title="Agent-home chat",
             ref={"type": "chat", "session_id": sid},
             user_id=getattr(principal, "user_id", None),
             role=getattr(principal, "role", None),
@@ -13454,15 +13454,10 @@ def _start_chat_run(run_id, run_entry, loop, principal, profile, sid, user_messa
                 },
             )
         try:
-            _title = (
-                (user_message or "").strip().splitlines()[0][:80]
-                if (user_message or "").strip()
-                else "Chat turn"
-            )
             _spec = _work_queue.WorkSpec(
                 kind="chat",
                 profile=profile or "default",
-                title=_title,
+                title="Agent-home chat",
                 ref={"type": "chat", "session_id": sid},
                 user_id=getattr(principal, "user_id", None),
                 role=getattr(principal, "role", None),

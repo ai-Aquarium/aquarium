@@ -10121,10 +10121,8 @@ class GatewayRunner(
         except Exception:
             profile = "default"
 
-        raw_text = (getattr(event, "text", None) or "").strip()
-        first_line = raw_text.splitlines()[0].strip() if raw_text else ""
         plat_label = source.platform.value if getattr(source, "platform", None) else "chat"
-        title = (first_line[:80] if first_line else f"{plat_label} chat")
+        title = f"{plat_label} chat"
 
         spec = work_queue.WorkSpec(
             kind="chat",
