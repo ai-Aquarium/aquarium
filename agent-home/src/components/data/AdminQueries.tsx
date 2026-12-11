@@ -106,7 +106,7 @@ export function AdminQueries({ sourceId, people, me }: { sourceId: string; peopl
       {error ? (
         <InlineAlert tone="danger">
           <span>{t("adminQueries.error", { error })}</span>{" "}
-          <button type="button" className="underline" onClick={() => void load(page ? shown : 0)}>
+          <button type="button" data-appmcp-hint="Retries loading the admin queries list" className="underline" onClick={() => void load(page ? shown : 0)}>
             {t("adminQueries.retry")}
           </button>
         </InlineAlert>
@@ -128,7 +128,7 @@ export function AdminQueries({ sourceId, people, me }: { sourceId: string; peopl
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-xs text-[var(--color-muted)]">{t("adminQueries.showing", { n: shown, total: page.total })}</span>
           {shown < page.total ? (
-            <ActionButton className={`${secondaryButtonClass} w-full sm:ml-auto sm:w-auto`} busyLabel={t("adminQueries.moreBusy")} onAction={() => load(shown)}>
+            <ActionButton data-appmcp-hint="Loads more admin queries" className={`${secondaryButtonClass} w-full sm:ml-auto sm:w-auto`} busyLabel={t("adminQueries.moreBusy")} onAction={() => load(shown)}>
               {t("adminQueries.more")}
             </ActionButton>
           ) : null}
@@ -173,7 +173,7 @@ function AdminQueryRow({ q, people, me, locale }: { q: AdminQuery; people: Recor
             {facts.length ? <span className="sm:hidden">{` · ${facts.join(" · ")}`}</span> : null}
           </p>
           {q.chat_id ? (
-            <Link href={`/chat?session=${encodeURIComponent(q.chat_id)}`} className="text-xs text-[var(--color-accent)] underline-offset-2 hover:underline">
+            <Link data-appmcp-hint="Opens the chat this query was asked in" href={`/chat?session=${encodeURIComponent(q.chat_id)}`} className="text-xs text-[var(--color-accent)] underline-offset-2 hover:underline">
               {t("adminQueries.openChat")}
             </Link>
           ) : null}
