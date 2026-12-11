@@ -14,6 +14,7 @@ import { TelegramLinks } from "@/components/settings/TelegramLinks";
 import { ToolsSettings } from "@/components/settings/ToolsSettings";
 import { VpnConnections } from "@/components/settings/VpnConnections";
 import { WhatsAppBridges } from "@/components/settings/WhatsAppBridges";
+import { WeChatAccounts } from "@/components/settings/WeChatAccounts";
 import { TelegramBotSetup } from "@/components/settings/TelegramBotSetup";
 import { PersonalMcpServers } from "@/components/settings/PersonalMcpServers";
 import { EmailMailboxes } from "@/components/settings/EmailMailboxes";
@@ -399,6 +400,8 @@ function Panel({
       return <GooglePanel item={item} t={t} isOwner={isOwner} />;
     case "whatsapp":
       return <WhatsAppBridges />;
+    case "wechat":
+      return <WeChatAccounts />;
     case "telegram":
       return (
         <div className="space-y-4">

@@ -29,6 +29,7 @@
   "item.people": "用戶及角色",
   "item.google": "Google（Gmail、日曆、雲端硬碟）",
   "item.whatsapp": "WhatsApp",
+  "item.wechat": "WeChat",
   "item.telegram": "Telegram",
   "item.email": "電郵（IMAP / SMTP）",
   "item.tools": "額外工具（MCP 伺服器）",
@@ -55,6 +56,10 @@
   "d.whatsapp.done": "{count} 個 WhatsApp 連接已連結手機。",
   "d.whatsapp.waiting_qr": "已加入「{name}」連接，正等待手機掃描二維碼。",
   "d.whatsapp.stopped": "有已連結的連接沒有運行。",
+  "d.wechat.none": "尚未連結 WeChat 帳戶。",
+  "d.wechat.done": "已連結 {count} 個 WeChat 帳戶。",
+  "d.wechat.paused": "你的 WeChat 工作階段已暫停 — 請重新登入。",
+  "d.wechat.stopped": "你的 WeChat 帳戶已停止。",
   "d.telegram.none": "尚未有 Telegram 機械人。",
   "d.telegram.done": "這個 Aquarium 的 Telegram 機械人已設定。",
   "d.email.none": "尚未加入郵箱。Gmail 亦可經 Google（第 4 項）讀取。",
@@ -108,6 +113,7 @@
   "invite.otherProfile": "要邀請到你管理的另一個設定檔?請在用戶頁面選擇。",
   "conn.google": "Google",
   "conn.whatsapp": "WhatsApp",
+  "conn.wechat": "WeChat",
   "conn.telegram": "Telegram",
   "conn.email": "電郵",
   "conn.tools": "額外工具",
@@ -142,5 +148,6 @@
   "cell.waiting.email_test": "已儲存，未測試",
   "cell.waiting.email_error": "需要修正",
   "d.telegram.not_linked": "你的機械人已儲存。連結你的 Telegram 帳戶即可完成。",
-  "cell.waiting.telegram_link": "尚未連結"
+  "cell.waiting.telegram_link": "尚未連結",
+  "cell.waiting.wechat_paused": "請重新登入"
 }

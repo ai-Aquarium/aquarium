@@ -30,6 +30,7 @@ import { EmailMailboxes } from "@/components/settings/EmailMailboxes";
 import { WindowsServerConnections } from "@/components/settings/WindowsServerConnections";
 import { VpnConnections } from "@/components/settings/VpnConnections";
 import { WhatsAppBridges } from "@/components/settings/WhatsAppBridges";
+import { WeChatAccounts } from "@/components/settings/WeChatAccounts";
 import { BusyRegion } from "@/components/ui/BusyRegion";
 import { InlineAlert } from "@/components/ui/InlineAlert";
 import {
@@ -461,6 +462,7 @@ function InOutSection({
         </Link>
         <WindowsServerConnections />
         <WhatsAppBridges />
+        <WeChatAccounts />
         <TelegramBotSetup />
         <TelegramLinks canManage={canManageMembers} />
       </div>

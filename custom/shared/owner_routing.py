@@ -140,6 +140,11 @@ def deliver(
     chat = telegram_chat(person, getattr(owner, "user_id", None))
     if chat:
         return bool(send(text, parse_mode="HTML", chat_id=chat))
+    from hermes_cli.weixin_delivery import send_to_owner_wechat_sync
+
+    plain = _plain(text)
+    if send_to_owner_wechat_sync(getattr(person, "user_id", ""), plain):
+        return True
     return notify_in_app(person, title=title, text=text, dedupe_key=dedupe_key)
 
 

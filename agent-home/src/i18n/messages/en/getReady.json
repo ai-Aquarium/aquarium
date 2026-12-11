@@ -29,6 +29,7 @@
   "item.people": "People and roles",
   "item.google": "Google (Gmail, Calendar, Drive)",
   "item.whatsapp": "WhatsApp",
+  "item.wechat": "WeChat",
   "item.telegram": "Telegram",
   "item.email": "Email (IMAP / SMTP)",
   "item.tools": "Extra tools (MCP servers)",
@@ -55,6 +56,10 @@
   "d.whatsapp.done": "{count} WhatsApp bridge(s) linked to a phone.",
   "d.whatsapp.waiting_qr": "Bridge “{name}” is added, waiting for the phone to scan the QR code.",
   "d.whatsapp.stopped": "A linked bridge is not running.",
+  "d.wechat.none": "No WeChat account connected yet.",
+  "d.wechat.done": "{count} WeChat account(s) connected.",
+  "d.wechat.paused": "Your WeChat session paused — sign in again.",
+  "d.wechat.stopped": "Your WeChat account is stopped.",
   "d.telegram.none": "No Telegram bot yet.",
   "d.telegram.done": "This Aquarium's Telegram bot is set up.",
   "d.email.none": "No mailbox yet. Gmail can also be read through Google (item 4).",
@@ -108,6 +113,7 @@
   "invite.otherProfile": "Inviting into another profile you administer? Choose it on the Users screen.",
   "conn.google": "Google",
   "conn.whatsapp": "WhatsApp",
+  "conn.wechat": "WeChat",
   "conn.telegram": "Telegram",
   "conn.email": "Email",
   "conn.tools": "Extra tools",
@@ -142,5 +148,6 @@
   "cell.waiting.email_test": "saved, not tested",
   "cell.waiting.email_error": "needs a fix",
   "d.telegram.not_linked": "Your bot is saved. Link your Telegram account to finish.",
-  "cell.waiting.telegram_link": "not linked yet"
+  "cell.waiting.telegram_link": "not linked yet",
+  "cell.waiting.wechat_paused": "sign in again"
 }

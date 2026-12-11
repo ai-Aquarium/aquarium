@@ -201,6 +201,9 @@ import type {
   VpnView,
   WaBridge,
   WaBridgesResponse,
+  WeChatAccountsResponse,
+  WeChatLoginResponse,
+  WeChatTestResponse,
   SessionTag,
   SessionsResponse,
   CronJob,
@@ -364,6 +367,7 @@ const BOX_WIDE_PATHS = [
   "/api/gateway/drain",
   "/api/audio",
   "/api/wa-bridges",
+  "/api/weixin-accounts",
   "/api/email-accounts",
   "/api/comms/people",
   "/api/aquarium",
@@ -4595,6 +4599,58 @@ export class HermesApiClient {
       method: "POST",
       json: { name },
     });
+  }
+
+  /** WeChat (iLink ClawBot) accounts for this user (and others status-only for owner/admin). */
+  async weixinAccounts(): Promise<WeChatAccountsResponse> {
+    return this.request("/api/weixin-accounts");
+  }
+
+  /** Start a new WeChat QR login session. */
+  async weixinLoginStart(): Promise<WeChatLoginResponse> {
+    return this.request("/api/weixin-accounts/login", { method: "POST" });
+  }
+
+  /** Poll an in-progress WeChat login session. */
+  async weixinLoginPoll(loginId: string): Promise<WeChatLoginResponse> {
+    return this.request(
+      `/api/weixin-accounts/login/${encodeURIComponent(loginId)}`,
+    );
+  }
+
+  /** Submit a verification PIN for an in-progress WeChat login session. */
+  async weixinLoginPin(
+    loginId: string,
+    pin: string,
+  ): Promise<WeChatLoginResponse> {
+    return this.request(
+      `/api/weixin-accounts/login/${encodeURIComponent(loginId)}/pin`,
+      { method: "POST", json: { pin } },
+    );
+  }
+
+  /** Cancel an in-progress WeChat login session. */
+  async weixinLoginCancel(loginId: string): Promise<{ ok: boolean }> {
+    return this.request(
+      `/api/weixin-accounts/login/${encodeURIComponent(loginId)}`,
+      { method: "DELETE" },
+    );
+  }
+
+  /** Send a short test message through a connected WeChat account to its owner. */
+  async weixinAccountTest(sourceId: string): Promise<WeChatTestResponse> {
+    return this.request(
+      `/api/weixin-accounts/${encodeURIComponent(sourceId)}/test`,
+      { method: "POST" },
+    );
+  }
+
+  /** Disconnect and remove a WeChat account (owner only). */
+  async weixinAccountDelete(sourceId: string): Promise<{ ok: boolean }> {
+    return this.request(
+      `/api/weixin-accounts/${encodeURIComponent(sourceId)}`,
+      { method: "DELETE" },
+    );
   }
 
   /** Google step A status: is an install-wide OAuth client saved (owner only). */
