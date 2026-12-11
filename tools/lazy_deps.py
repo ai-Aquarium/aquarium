@@ -198,6 +198,8 @@ LAZY_DEPS: dict[str, tuple[str, ...]] = {
         "alibabacloud-dingtalk==2.2.42",
         "qrcode==7.4.2",
     ),
+    # WeChat (iLink) web login renders its QR code as SVG server-side.
+    "platform.weixin": ("qrcode==7.4.2",),
     "platform.feishu": (
         "lark-oapi==1.5.3",
         "qrcode==7.4.2",
