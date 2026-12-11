@@ -98,6 +98,9 @@ def _is_admin(principal: Any) -> bool:
 def _qr_svg(payload: Optional[str]) -> Optional[str]:
     if not payload:
         return None
+    from tools.lazy_deps import ensure
+
+    ensure("platform.weixin", prompt=False)
     import qrcode
     import qrcode.image.svg
 

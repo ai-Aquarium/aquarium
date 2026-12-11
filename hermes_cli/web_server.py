@@ -1054,6 +1054,9 @@ _CATEGORY_MERGE: Dict[str, str] = {
     "email_poller": "general",
     # `source_registry.pollers` is the only source_registry field.
     "source_registry": "general",
+    # `platforms.weixin.enabled_in_ui` is the only schema-surfaced platforms
+    # field; it is messaging-platform config, so it joins discord.
+    "platforms": "discord",
 }
 
 # Display order for tabs — unlisted categories sort alphabetically after these.

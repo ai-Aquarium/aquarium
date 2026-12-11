@@ -141,6 +141,13 @@ HANDLER_CHECKED = {
     "POST /api/wa-bridges/{name}/stop": ("bridge person", "_require_bridge_person"),
     "POST /api/wa-bridges/{name}/rebind": ("bridge person", "_require_bridge_person"),
     "POST /api/wa-bridges/{name}/test": ("bridge person", "_require_bridge_person"),
+    # weixin_api: only the person who started a WeChat login can poll, answer
+    # or cancel it, and only a bot's owner can test or disconnect it
+    "GET /api/weixin-accounts/login/{login_id}": ("login person", "_own_login"),
+    "POST /api/weixin-accounts/login/{login_id}/pin": ("login person", "_own_login"),
+    "DELETE /api/weixin-accounts/login/{login_id}": ("login person", "_own_login"),
+    "POST /api/weixin-accounts/{source_id}/test": ("bot owner", "_own_source"),
+    "DELETE /api/weixin-accounts/{source_id}": ("bot owner", "_own_source"),
     "PATCH /api/registry/goals/entity": ("owner", "principal.is_owner"),
     "GET /api/internal/vpn/folders": ("internal", "_require_app_mcp"),
     "POST /api/internal/vpn/folders/ensure": ("internal", "_require_app_mcp"),
@@ -350,6 +357,10 @@ SIGNED_IN = {
     # owner/admin); adding one makes it the caller's
     "GET /api/wa-bridges",
     "POST /api/wa-bridges",
+    # weixin_api: the caller's own WeChat bots (others' only as a status for
+    # owner/admin); a login binds the scanned bot to the caller
+    "GET /api/weixin-accounts",
+    "POST /api/weixin-accounts/login",
     # triage status: the caller's own mailboxes / numbers / calendars only
     "GET /api/triage/status",
     "GET /api/triage/skill-file",
