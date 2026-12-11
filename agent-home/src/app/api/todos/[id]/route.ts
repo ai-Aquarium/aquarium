@@ -9,9 +9,10 @@ import { NextResponse } from "next/server";
 
 import { HermesApiError } from "@/lib/api/client";
 import { apiClientForRequest, getPrincipal } from "@/lib/auth/principal";
+import { targetProfileFromUrl } from "@/lib/chat/profile";
 
 export async function GET(
-  _req: Request,
+  req: Request,
   { params }: { params: Promise<{ id: string }> },
 ): Promise<NextResponse> {
   const principal = await getPrincipal();
@@ -19,8 +20,9 @@ export async function GET(
     return NextResponse.json({ error: "unauthenticated" }, { status: 401 });
   }
   const { id } = await params;
+  const profile = targetProfileFromUrl(req.url);
   try {
-    const client = await apiClientForRequest();
+    const client = await apiClientForRequest({ profile });
     return NextResponse.json(await client.todo(id));
   } catch (err) {
     if (err instanceof HermesApiError) {

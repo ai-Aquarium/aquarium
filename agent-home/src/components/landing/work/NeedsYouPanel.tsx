@@ -303,6 +303,7 @@ export function NeedsYouPanelView({
           onClose={details.close}
           now={now}
           canStart={canStart}
+          profile={profile}
           revision={details.revisionOf(details.current)}
           onActed={details.acted}
           onRevise={details.revise}
