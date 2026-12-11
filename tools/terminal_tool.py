@@ -2027,6 +2027,14 @@ def chat_working_dir(task_id: Optional[str]) -> Optional[str]:
     return _chat_cwds.get(folder) or folder
 
 
+def _cwd_file_stamp(env: Any) -> Optional[int]:
+    """When the env last recorded its cwd (``pwd -P`` after each command)."""
+    try:
+        return os.stat(env._cwd_file).st_mtime_ns
+    except (AttributeError, OSError, TypeError):
+        return None
+
+
 def _in_chat_folder(command: str, folder: str) -> str:
     """*command* with temp files (mktemp, Python's tempfile) in the chat folder."""
     return f"export TMPDIR={shlex.quote(folder)}\n{command}"
@@ -2739,9 +2747,12 @@ def terminal_tool(
                     if _secret_values:
                         execute_kwargs["secret_env"] = _secret_values
                     if chat_cwd:
+                        before = _cwd_file_stamp(env)
                         result = env.execute(_in_chat_folder(command, chat_cwd), **execute_kwargs)
                         live = getattr(env, "cwd", None)
-                        if isinstance(live, str) and live.strip():
+                        # A command that exits early never records its cwd, and
+                        # env.cwd is still the last chat's: keep this chat's.
+                        if isinstance(live, str) and live.strip() and _cwd_file_stamp(env) != before:
                             _chat_cwds[chat_cwd] = live
                     else:
                         result = env.execute(command, **execute_kwargs)
