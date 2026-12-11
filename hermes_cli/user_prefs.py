@@ -162,6 +162,55 @@ def set_project_view_mode(user_id: str, device: str, mode: str) -> Dict[str, str
     return modes
 
 
+#: Maximum pinned internal tools kept per person.
+MAX_TOOL_PINS = 50
+
+
+def _clean_tool_pins(pins: Any) -> list[str]:
+    if not isinstance(pins, list):
+        raise ValueError("pins must be a list of tool ids")
+    out: list[str] = []
+    seen: set[str] = set()
+    for raw in pins:
+        if not isinstance(raw, str):
+            raise ValueError("each pin must be a string tool id")
+        tid = raw.strip()
+        if not tid or tid in seen:
+            continue
+        seen.add(tid)
+        out.append(tid)
+        if len(out) >= MAX_TOOL_PINS:
+            break
+    return out
+
+
+def get_tool_pins(user_id: str) -> list[str]:
+    """The saved ordered list of pinned tool ids for this person."""
+    raw = read_prefs(user_id).get("tool_pins")
+    if not isinstance(raw, list):
+        return []
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in raw:
+        if not isinstance(item, str):
+            continue
+        tid = item.strip()
+        if not tid or tid in seen:
+            continue
+        seen.add(tid)
+        out.append(tid)
+        if len(out) >= MAX_TOOL_PINS:
+            break
+    return out
+
+
+def set_tool_pins(user_id: str, pins: Any) -> list[str]:
+    """Save the ordered, de-duplicated list of pinned tool ids (max 50)."""
+    cleaned = _clean_tool_pins(pins)
+    _write(user_id, {"tool_pins": cleaned})
+    return cleaned
+
+
 def _write(user_id: str, fields: Dict[str, Any]) -> None:
     path = _prefs_path(user_id)
     doc = read_prefs(user_id)

@@ -79,10 +79,30 @@ describe("GET /api/activity/running", () => {
     expect(activityScheduled).not.toHaveBeenCalled();
   });
 
-  it("relays the caller's running rows with the scheduled summary", async () => {
+  it("relays the caller's running rows with the scheduled summary and drops waiting rows", async () => {
+    const projectRow: ActivityItem = {
+      kind: "project",
+      id: "p1",
+      name: "Market research",
+      started_at: 1700000100,
+      href: "/projects/market-research",
+      profile: "default",
+      status: "running",
+      count: 3,
+    };
+    const waitingRow: ActivityItem = {
+      kind: "card",
+      id: "c-wait",
+      name: "Blocked card",
+      started_at: 1700000050,
+      href: null,
+      profile: null,
+      status: "waiting",
+    };
+    activityRunning.mockResolvedValue([ROW, projectRow, waitingRow]);
     const res = await get();
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ items: [ROW], scheduled: SCHEDULED });
+    expect(await res.json()).toEqual({ items: [ROW, projectRow], scheduled: SCHEDULED });
   });
 
   it("reads both upstreams in parallel", async () => {

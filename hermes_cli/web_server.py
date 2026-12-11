@@ -13395,6 +13395,7 @@ def _start_chat_run(run_id, run_entry, loop, principal, profile, sid, user_messa
     async def _driver():
         result = None
         eff_sid = sid
+        turn_outcome: Optional[str] = None
         try:
             result, usage = await loop.run_in_executor(None, _run)
             # An interrupted turn reports ``final_response: None``.
@@ -13405,6 +13406,8 @@ def _start_chat_run(run_id, run_entry, loop, principal, profile, sid, user_messa
             )
             if run_entry["cancel_requested"]:
                 _enqueue("run.cancelled", {"run_id": run_id, "session_id": eff_sid})
+            else:
+                turn_outcome = "done"
             _enqueue("assistant.completed", {"content": final_response, "run_id": run_id})
             _enqueue("run.completed", {"session_id": eff_sid, "usage": usage, "run_id": run_id})
             now = time.monotonic()
@@ -13436,6 +13439,7 @@ def _start_chat_run(run_id, run_entry, loop, principal, profile, sid, user_messa
                 f"agent-home streamed response ({len(final_response)} chars)",
             )
         except Exception as exc:
+            turn_outcome = "error"
             _log.exception("[agent-home] session chat stream failed")
             _enqueue("error", {"message": "The turn could not be completed.", "run_id": run_id})
             _trace_emit(
@@ -13447,6 +13451,20 @@ def _start_chat_run(run_id, run_entry, loop, principal, profile, sid, user_messa
                 await _chain_next(result, eff_sid)
             except Exception:
                 _log.exception("[agent-home] chaining the next turn failed run=%s", run_id)
+            if turn_outcome is not None and not run_entry.get("next_run_id"):
+                try:
+                    from hermes_cli import activity_finished as act_fin
+
+                    await asyncio.to_thread(
+                        act_fin.record_chat_finished,
+                        eff_sid,
+                        profile=profile,
+                        outcome=turn_outcome,
+                        fallback_user_id=getattr(principal, "user_id", None),
+                        open_db=_open_session_db_for_profile,
+                    )
+                except Exception:
+                    _log.debug("activity_finished: failed recording chat %s", eff_sid, exc_info=True)
             _enqueue("done", {"run_id": run_id})
             loop.call_soon_threadsafe(_publish, None)
 
@@ -13688,7 +13706,13 @@ async def activity_running(request: Request):
         if not interactive:
             return act.project_items(principal, enrolled)
         rows = act.project_items(reader, own_enrolled)
-        return rows + (_theirs(act.project_items(principal, enrolled)) if others else [])
+        if not others:
+            return rows
+        theirs = _theirs(act.project_items(principal, enrolled))
+        by_key = {(r["kind"], r["id"]): r for r in rows}
+        for row in theirs:
+            by_key[(row["kind"], row["id"])] = row
+        return list(by_key.values())
 
     def _cron() -> list:
         if not interactive:
@@ -13716,10 +13740,20 @@ async def activity_running(request: Request):
                 items.extend(read())
             except Exception:
                 _log.exception("activity: %s source failed", label)
-        unique = {(i["kind"], i["id"]): i for i in reversed(items)}
-        return act.finalize([i for i in items if unique.get((i["kind"], i["id"])) is i])
+        return items
 
-    return await asyncio.to_thread(_collect)
+    items = await asyncio.to_thread(_collect)
+    try:
+        items.extend(
+            await act.site_sync_items(
+                principal,
+                reader=reader if interactive else None,
+                others=others if interactive else None,
+            )
+        )
+    except Exception:
+        _log.exception("activity: site_sync source failed")
+    return act.finalize(act.merge_items(items))
 
 
 @app.get("/api/activity/scheduled")
@@ -13760,6 +13794,82 @@ async def activity_scheduled(request: Request):
         else await _enrolled_profiles(principal.user_id)
     )
     return await asyncio.to_thread(act.scheduled_summary, principal, enrolled)
+
+
+async def _parse_finished_key(request: Request) -> tuple[str, str]:
+    from hermes_cli.activity_finished import VALID_KINDS
+
+    try:
+        body = await request.json()
+    except Exception:
+        body = None
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="body must be a JSON object")
+    kind = body.get("kind")
+    item_id = body.get("id")
+    if not isinstance(kind, str) or kind not in VALID_KINDS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"kind must be one of: {', '.join(VALID_KINDS)}",
+        )
+    if not isinstance(item_id, str) or not item_id.strip():
+        raise HTTPException(status_code=400, detail="id is required")
+    return kind, item_id.strip()
+
+
+@app.get("/api/activity/finished")
+async def activity_finished_list(request: Request):
+    """Recently finished chats, project chats and project runs for the signed-in
+    caller alone (ignores ``owners=``)."""
+    from hermes_cli import activity_finished as act_fin
+
+    try:
+        principal = await _comms_resolve_principal(request)
+    except _CommsNotConfigured:
+        return {"items": []}
+    items = await asyncio.to_thread(act_fin.list_items, principal.user_id)
+    return {"items": items}
+
+
+@app.post("/api/activity/finished/seen")
+async def activity_finished_seen(request: Request):
+    """Mark one finished item viewed (idempotent removal for the caller)."""
+    from hermes_cli import activity_finished as act_fin
+
+    try:
+        principal = await _comms_resolve_principal(request)
+    except _CommsNotConfigured:
+        return {"ok": True, "removed": False}
+    kind, item_id = await _parse_finished_key(request)
+    removed = await asyncio.to_thread(act_fin.remove, principal.user_id, kind, item_id)
+    return {"ok": True, "removed": removed}
+
+
+@app.post("/api/activity/finished/dismiss")
+async def activity_finished_dismiss(request: Request):
+    """Dismiss one finished item (the chip's × button; idempotent)."""
+    from hermes_cli import activity_finished as act_fin
+
+    try:
+        principal = await _comms_resolve_principal(request)
+    except _CommsNotConfigured:
+        return {"ok": True, "removed": False}
+    kind, item_id = await _parse_finished_key(request)
+    removed = await asyncio.to_thread(act_fin.remove, principal.user_id, kind, item_id)
+    return {"ok": True, "removed": removed}
+
+
+@app.post("/api/activity/finished/clear")
+async def activity_finished_clear(request: Request):
+    """Remove all finished items for the signed-in caller."""
+    from hermes_cli import activity_finished as act_fin
+
+    try:
+        principal = await _comms_resolve_principal(request)
+    except _CommsNotConfigured:
+        return {"ok": True, "removed": 0}
+    removed = await asyncio.to_thread(act_fin.clear, principal.user_id)
+    return {"ok": True, "removed": removed}
 
 
 _NEEDS_YOU_PUSH_TASKS: "set[asyncio.Task]" = set()

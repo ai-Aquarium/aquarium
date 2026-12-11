@@ -4152,7 +4152,7 @@ export interface StatusSummary {
 
 /** One row of `GET /api/activity/running` — something running right now. */
 export interface ActivityItem {
-  kind: "chat" | "project_run" | "card" | "cron" | "triage" | "sync";
+  kind: "chat" | "project" | "project_run" | "card" | "cron" | "triage" | "sync" | "site_sync";
   id: string;
   name: string;
   /** Unix seconds; the bar ticks the elapsed time locally from this. */
@@ -4160,10 +4160,36 @@ export interface ActivityItem {
   /** In-app page for the item, or null when there is none to open. */
   href: string | null;
   profile: string | null;
-  /** `running` (at work now), or `waiting` (unfinished project work that continues later). */
+  /** `running` (at work now). */
   status: string;
+  /** Number of running items grouped into this chip (int >= 1; absent = 1). */
+  count?: number;
   /** Whose it is, when known (labels other people's in a wider "Viewing"). */
   owner_user_id?: string | null;
+}
+
+export type FinishedItemKind = "chat" | "project_chat" | "project_run";
+export type FinishedItemOutcome = "done" | "error" | "failed" | "cancelled";
+
+/** One row of `GET /api/activity/finished` — recently finished work not yet viewed. */
+export interface FinishedItem {
+  kind: FinishedItemKind;
+  id: string;
+  name: string;
+  /** Unix seconds when the work finished. */
+  finished_at: number;
+  /** In-app page for the item, or null when there is none to open. */
+  href: string | null;
+  profile: string | null;
+  outcome: FinishedItemOutcome;
+}
+
+export interface ActivityFinished {
+  items: FinishedItem[];
+}
+
+export interface ToolPinsResponse {
+  pins: string[];
 }
 
 /** `GET /api/activity/running` (BFF) — the activity bar's payload. */

@@ -13,20 +13,24 @@ export const LONG_RUN_MS = 30 * 60_000;
 
 export const ACTIVITY_GLYPH: Record<ActivityItem["kind"], string> = {
   chat: "❝",
+  project: "▶",
   project_run: "▶",
   card: "▣",
   cron: "◷",
   triage: "✦",
   sync: "↻",
+  site_sync: "↻",
 };
 
 export const ACTIVITY_KIND_LABEL: Record<ActivityItem["kind"], string> = {
   chat: "Chat",
+  project: "Project",
   project_run: "Project run",
   card: "Card",
   cron: "Scheduled job",
   triage: "Triage",
   sync: "Folder sync",
+  site_sync: "Site sync",
 };
 
 /** Compact elapsed time: "42s", "12m", "1h 05m", "2d 3h". */

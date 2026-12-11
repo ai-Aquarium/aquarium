@@ -9,20 +9,24 @@ export type WorkStatus = "running" | "waiting" | "long";
 
 export const KIND_LABEL: Record<ActivityItem["kind"], string> = {
   chat: "Chat",
+  project: "Project",
   project_run: "Project",
   card: "Card",
   cron: "Scheduled",
   triage: "Triage",
   sync: "Sync",
+  site_sync: "Site sync",
 };
 
 export const KIND_ICON: Record<ActivityItem["kind"], typeof FolderIcon> = {
   chat: MessageIcon,
+  project: FolderIcon,
   project_run: FolderIcon,
   card: PlayIcon,
   cron: ClockIcon,
   triage: SparklesIcon,
   sync: RefreshIcon,
+  site_sync: RefreshIcon,
 };
 
 export const WORK_STATUS_TONE: Record<WorkStatus, { label: string; colour: string; dot: string }> = {
