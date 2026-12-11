@@ -158,6 +158,8 @@ export async function addFolder(label?: string): Promise<FolderRecord | null> {
       label: label || handle.name,
       permission: "granted",
       trusted: false,
+      snapshot: true,
+      snapshotAt: new Date().toISOString(),
     };
     registry.set(id, { ...record, handle });
     return record;
@@ -195,9 +197,32 @@ export async function reapproveFolder(id: string): Promise<FolderPermission> {
   }
 }
 
+/**
+ * Re-pick a snapshot folder (`webkitdirectory`) in-place so newly created
+ * files and folders become visible without changing the folder's id or trust
+ * flag. Must be called from a real user gesture. Returns null if cancelled
+ * or unknown.
+ */
+export async function refreshFolder(id: string): Promise<FolderRecord | null> {
+  const entry = registry.get(id);
+  if (!entry) return null;
+  const handle = await pickDirectoryViaInput();
+  if (!handle) return null;
+  entry.handle = handle;
+  entry.permission = "granted";
+  entry.snapshot = true;
+  entry.snapshotAt = new Date().toISOString();
+  return toRecord(entry);
+}
+
 export async function removeFolder(id: string): Promise<void> {
   registry.delete(id);
   await removePersisted(id);
+}
+
+function toRecord(entry: FolderEntry): FolderRecord {
+  const { id, label, permission, trusted, snapshot, snapshotAt } = entry;
+  return snapshot ? { id, label, permission, trusted, snapshot, snapshotAt } : { id, label, permission, trusted };
 }
 
 /**
@@ -209,12 +234,16 @@ export function setFolderTrusted(id: string, trusted: boolean): FolderRecord | n
   const entry = registry.get(id);
   if (!entry) return null;
   entry.trusted = trusted;
-  const { label, permission } = entry;
-  return { id, label, permission, trusted };
+  return toRecord(entry);
 }
 
 export function isFolderTrusted(id: string): boolean {
   return registry.get(id)?.trusted ?? false;
+}
+
+export function getFolderSnapshotAt(id: string): string | null {
+  const entry = registry.get(id);
+  return entry?.snapshot ? (entry.snapshotAt ?? null) : null;
 }
 
 export function getFolderPermission(id: string): FolderPermission | null {
@@ -226,12 +255,7 @@ export function getFolderLabel(id: string): string | null {
 }
 
 export function listFolders(): FolderRecord[] {
-  return Array.from(registry.values(), ({ id, label, permission, trusted }) => ({
-    id,
-    label,
-    permission,
-    trusted,
-  }));
+  return Array.from(registry.values(), toRecord);
 }
 
 export function getFolderHandle(id: string): DirectoryHandleLike | null {

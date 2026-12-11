@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FolderBridgeView } from "@/components/files/FolderBridgeView";
 
 const pickerSupported = vi.fn(() => true);
+const restoredFolders = vi.fn(async () => [] as Array<Record<string, unknown>>);
 
 vi.mock("@/lib/folder-bridge/handles", () => ({
   addFolder: vi.fn(),
@@ -12,8 +13,9 @@ vi.mock("@/lib/folder-bridge/handles", () => ({
   folderPickerSupported: () => pickerSupported(),
   getFolderHandle: vi.fn(),
   reapproveFolder: vi.fn(),
+  refreshFolder: vi.fn(),
   removeFolder: vi.fn(),
-  restoreFolders: async () => [],
+  restoreFolders: () => restoredFolders(),
   setFolderTrusted: vi.fn(),
 }));
 
@@ -55,6 +57,7 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   pickerSupported.mockReturnValue(true);
+  restoredFolders.mockResolvedValue([]);
 });
 
 describe("FolderBridgeView network folders", () => {
@@ -81,5 +84,21 @@ describe("FolderBridgeView network folders", () => {
     expect(screen.getByText(/network folders below still work/)).toBeTruthy();
     expect(await screen.findByText("Tender documents")).toBeTruthy();
     expect(screen.queryByText("Folders on this Mac")).toBeNull();
+  });
+
+  it("shows a user-only Refresh button for snapshot folders", async () => {
+    restoredFolders.mockResolvedValue([
+      {
+        id: "f1",
+        label: "Downloads",
+        permission: "granted",
+        trusted: true,
+        snapshot: true,
+        snapshotAt: "2026-12-11T00:40:58.000Z",
+      },
+    ]);
+    render(<FolderBridgeView />);
+    const refreshBtn = await screen.findByRole("button", { name: "Refresh" });
+    expect(refreshBtn.closest("[data-appmcp-deny]")).not.toBeNull();
   });
 });

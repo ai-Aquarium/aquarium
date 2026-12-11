@@ -1,11 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { searchFolder } from "@/lib/folder-bridge/fsOps";
-import type { SearchMatch } from "@/lib/folder-bridge/types";
+import {
+  listDirectoryEntries,
+  searchFolderDetailed,
+  type SearchFolderResult,
+} from "@/lib/folder-bridge/fsOps";
+import { getFolderSnapshotAt } from "@/lib/folder-bridge/handles";
 import {
   __resetTransportForTest,
   connectFolderBridge,
   disconnectFolderBridge,
+  runCommand,
 } from "@/lib/folder-bridge/transport";
 
 // transport.ts dials `window.location` + `WebSocket` directly; the node test
@@ -16,12 +21,13 @@ vi.mock("@/lib/folder-bridge/fsOps", () => ({
   importFile: vi.fn(),
   listDirectoryEntries: vi.fn(),
   readFileContent: vi.fn(),
-  searchFolder: vi.fn(),
+  searchFolderDetailed: vi.fn(),
 }));
 vi.mock("@/lib/folder-bridge/handles", () => ({
   getFolderHandle: vi.fn(() => ({})),
   getFolderLabel: vi.fn(() => "f"),
   getFolderPermission: vi.fn(() => "granted"),
+  getFolderSnapshotAt: vi.fn(() => null),
   isFolderTrusted: vi.fn(() => true),
   listFolders: vi.fn(() => [
     { id: "f1", label: "f", permission: "granted", trusted: true },
@@ -79,10 +85,10 @@ describe("folder-bridge transport keepalive", () => {
   });
 
   it("pings progress while a command is in flight, then stops", async () => {
-    const gate: { resolve?: (v: SearchMatch[]) => void } = {};
-    vi.mocked(searchFolder).mockImplementation(
+    const gate: { resolve?: (v: SearchFolderResult) => void } = {};
+    vi.mocked(searchFolderDetailed).mockImplementation(
       () =>
-        new Promise<SearchMatch[]>((resolve) => {
+        new Promise<SearchFolderResult>((resolve) => {
           gate.resolve = resolve;
         }),
     );
@@ -107,7 +113,7 @@ describe("folder-bridge transport keepalive", () => {
     expect(pings[0].id).toBe("c1");
     expect(frames(sock).some((m) => m.type === "result")).toBe(false);
 
-    gate.resolve?.([]);
+    gate.resolve?.({ matches: [], truncated: false });
     await vi.advanceTimersByTimeAsync(0);
     const results = frames(sock).filter((m) => m.type === "result");
     expect(results).toHaveLength(1);
@@ -116,6 +122,35 @@ describe("folder-bridge transport keepalive", () => {
     const pingsAfter = pings.length;
     await vi.advanceTimersByTimeAsync(30_000);
     expect(frames(sock).filter((m) => m.type === "progress")).toHaveLength(pingsAfter);
+  });
+
+  it("propagates truncated=true on searchFiles and annotates NotFoundError on snapshot folders", async () => {
+    vi.mocked(searchFolderDetailed).mockResolvedValueOnce({ matches: [], truncated: true });
+    const searchRes = await runCommand({
+      type: "searchFiles",
+      folderIds: ["f1"],
+      query: "Raymond",
+      extensions: [],
+      limit: 50,
+    });
+    expect(searchRes).toEqual({ ok: true, matches: [], truncated: true });
+
+    vi.mocked(getFolderSnapshotAt).mockReturnValueOnce("2026-12-11T00:40:58.000Z");
+    vi.mocked(listDirectoryEntries).mockRejectedValueOnce(
+      new DOMException("No directory named 'WhatsApp Chat - Raymond Yip'.", "NotFoundError"),
+    );
+    const listRes = await runCommand({
+      type: "listDirectory",
+      folderId: "f1",
+      path: "WhatsApp Chat - Raymond Yip",
+    });
+    expect(listRes).toMatchObject({
+      ok: false,
+      snapshot: true,
+      snapshotAt: "2026-12-11T00:40:58.000Z",
+    });
+    expect(String(listRes.detail)).toContain("browser snapshot taken at 2026-12-11T00:40:58.000Z");
+    expect(String(listRes.detail)).toContain("Refresh on /files/bridge");
   });
 
   it("fast commands send a result with no progress pings", async () => {

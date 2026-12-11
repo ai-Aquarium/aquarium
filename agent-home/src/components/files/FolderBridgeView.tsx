@@ -8,13 +8,14 @@ import { NetworkFolders } from "@/components/files/NetworkFolders";
 import { PageSkeleton } from "@/components/ui/PageSkeleton";
 import { PanelLoading } from "@/components/ui/PanelLoading";
 import { useT } from "@/i18n/client";
-import { searchFolder } from "@/lib/folder-bridge/fsOps";
+import { searchFolderDetailed } from "@/lib/folder-bridge/fsOps";
 import {
   addFolder,
   fileSystemAccessSupported,
   folderPickerSupported,
   getFolderHandle,
   reapproveFolder,
+  refreshFolder,
   removeFolder,
   restoreFolders,
   setFolderTrusted,
@@ -118,6 +119,7 @@ export function FolderBridgeView() {
   const [busy, setBusy] = useState(false);
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchMatch[] | null>(null);
+  const [searchTruncated, setSearchTruncated] = useState(false);
   const [preview, setPreview] = useState<SearchMatch | null>(null);
 
   // Until the saved folders are back, "No folders yet" would be a false empty state.
@@ -196,6 +198,16 @@ export function FolderBridgeView() {
     setFolders((prev) => prev.map((f) => (f.id === id ? { ...f, permission } : f)));
   };
 
+  const handleRefreshFolder = async (id: string) => {
+    setError(null);
+    try {
+      const updated = await refreshFolder(id);
+      if (updated) setFolders((prev) => prev.map((f) => (f.id === id ? updated : f)));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not refresh that folder.");
+    }
+  };
+
   const handleToggleTrusted = (id: string, trusted: boolean) => {
     const updated = setFolderTrusted(id, trusted);
     if (updated) setFolders((prev) => prev.map((f) => (f.id === id ? updated : f)));
@@ -210,20 +222,22 @@ export function FolderBridgeView() {
     setError(null);
     try {
       const matches: SearchMatch[] = [];
+      let truncated = false;
       for (const folder of folders) {
         if (folder.permission !== "granted") continue;
         const handle = getFolderHandle(folder.id);
         if (!handle) continue;
-        matches.push(
-          ...(await searchFolder(handle, folder.id, folder.label, {
-            query,
-            extensions: [],
-            limit: 50 - matches.length,
-          })),
-        );
+        const res = await searchFolderDetailed(handle, folder.id, folder.label, {
+          query,
+          extensions: [],
+          limit: 50 - matches.length,
+        });
+        matches.push(...res.matches);
+        if (res.truncated) truncated = true;
         if (matches.length >= 50) break;
       }
       setResults(matches);
+      setSearchTruncated(truncated);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Search failed.");
     } finally {
@@ -399,6 +413,17 @@ export function FolderBridgeView() {
                   />
                   Local copy
                 </label>
+                {folder.snapshot ? (
+                  <ActionButton
+                    data-appmcp-deny="consent"
+                    data-appmcp-hint="Re-pick this folder to include newly created files"
+                    title="Re-pick this folder to refresh its snapshot with newly created files"
+                    onAction={() => handleRefreshFolder(folder.id)}
+                    className="rounded-lg border border-[var(--color-border)] px-2 py-1 text-xs text-[var(--color-text)]"
+                  >
+                    Refresh
+                  </ActionButton>
+                ) : null}
                 {folder.permission !== "granted" ? (
                   <ActionButton
                     data-appmcp-deny="consent"
@@ -514,7 +539,14 @@ export function FolderBridgeView() {
         ) : null}
 
         {results ? (
-          <ul className="mt-3 flex flex-col gap-2" data-component="FolderBridgeResults">
+          <>
+            {searchTruncated ? (
+              <p className="mt-2 text-xs text-[var(--color-muted)]">
+                Partial search — stopped after scanning 5,000 entries. Try a more
+                specific folder or path.
+              </p>
+            ) : null}
+            <ul className="mt-3 flex flex-col gap-2" data-component="FolderBridgeResults">
             {results.length === 0 ? (
               <li className="text-sm text-[var(--color-muted)]">No matches.</li>
             ) : (
@@ -541,7 +573,8 @@ export function FolderBridgeView() {
                 </li>
               ))
             )}
-          </ul>
+            </ul>
+          </>
         ) : null}
       </section>
 

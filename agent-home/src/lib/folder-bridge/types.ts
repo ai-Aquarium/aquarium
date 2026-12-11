@@ -22,6 +22,15 @@ export interface FolderRecord {
    * cannot mark a folder trusted.
    */
   trusted: boolean;
+  /**
+   * True when the folder was picked via the `webkitdirectory` fallback
+   * (Safari, Firefox) rather than the File System Access API. Its directory
+   * tree is frozen at `snapshotAt`; files/folders created later are invisible
+   * until the user refreshes (re-picks) the folder.
+   */
+  snapshot?: boolean;
+  /** ISO-8601 timestamp when a `webkitdirectory` snapshot was captured. */
+  snapshotAt?: string;
 }
 
 /**
@@ -122,7 +131,7 @@ export type FolderCommand =
 export type FolderCommandResult =
   | { ok: true; folders: FolderRecord[] }
   | { ok: true; entries: DirectoryEntryInfo[] }
-  | { ok: true; matches: SearchMatch[] }
+  | { ok: true; matches: SearchMatch[]; truncated?: boolean }
   | ({ ok: true } & FileContentResult)
   | ({ ok: true } & FileMetadata)
   | ({ ok: true } & ImportResult)
