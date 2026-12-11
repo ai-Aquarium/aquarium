@@ -331,4 +331,46 @@ describe("WorkQueueView", () => {
     expect(hrefs).toContain("/projects/p-1/cards/c-2");
     expect(hrefs).toContain("/projects?schedule=set&job=job-7&profile=ops");
   });
+
+  it("sends only changed default fields on Save defaults so unrelated edits are not overwritten", async () => {
+    const snap = makeSnapshot();
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          enabled: true,
+          capacity: 4,
+          aging_minutes: 10,
+          role_priority: { owner: 1, admin: 2, member: 4, viewer: 4 },
+          system_priority: 5,
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () =>
+          makeSnapshot({
+            aging_minutes: 10,
+            role_priority: { owner: 1, admin: 2, member: 4, viewer: 4 },
+          }),
+      });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderQueue(snap);
+    const memberSelect = screen.getByLabelText("Member") as HTMLSelectElement;
+    fireEvent.change(memberSelect, { target: { value: "4" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save defaults" }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/work-queue/settings",
+        expect.objectContaining({
+          method: "PUT",
+          body: JSON.stringify({ role_priority: { member: 4 } }),
+        }),
+      );
+    });
+  });
 });

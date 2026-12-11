@@ -65,6 +65,7 @@ export function WorkQueueView({
 }) {
   const t = useT("queue");
   const [snapshot, setSnapshot] = useState<WorkQueueSnapshot | null>(initialSnapshot);
+  const snapshotRef = useRef<WorkQueueSnapshot | null>(initialSnapshot);
   const [error, setError] = useState<string | null>(initialError);
   const [showErrorDetails, setShowErrorDetails] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -90,15 +91,14 @@ export function WorkQueueView({
     (!sameRolePriority(roleDraft, snapshot.role_priority) ||
       systemDraft !== snapshot.system_priority ||
       agingDraft !== snapshot.aging_minutes);
-  const defaultsDirtyRef = useRef(defaultsDirty);
+
+  useEffect(() => {
+    snapshotRef.current = snapshot;
+  }, [snapshot]);
 
   useEffect(() => {
     capacityDirtyRef.current = capacityDirty;
   }, [capacityDirty]);
-
-  useEffect(() => {
-    defaultsDirtyRef.current = defaultsDirty;
-  }, [defaultsDirty]);
 
   // Modals & per-row busy tracking
   const [priorityTarget, setPriorityTarget] = useState<WorkQueueWaitingUnit | null>(null);
@@ -106,14 +106,32 @@ export function WorkQueueView({
   const [busyUnits, setBusyUnits] = useState<ReadonlySet<string>>(() => new Set());
 
   const applySnapshot = useCallback((next: WorkQueueSnapshot) => {
+    const prevSnap = snapshotRef.current;
+    snapshotRef.current = next;
     setSnapshot(next);
     setError(null);
     setLastUpdatedAt(Date.now());
     if (!capacityDirtyRef.current) setCapacityDraft(next.capacity);
-    if (!defaultsDirtyRef.current) {
+    if (!prevSnap) {
       setRoleDraft(next.role_priority);
       setSystemDraft(next.system_priority);
       setAgingDraft(next.aging_minutes);
+    } else {
+      setRoleDraft((cur) => {
+        const merged = { ...cur };
+        for (const role of WORK_QUEUE_ROLES) {
+          if (cur[role] === prevSnap.role_priority[role]) {
+            merged[role] = next.role_priority[role];
+          }
+        }
+        return merged;
+      });
+      setSystemDraft((cur) =>
+        cur === prevSnap.system_priority ? next.system_priority : cur,
+      );
+      setAgingDraft((cur) =>
+        cur === prevSnap.aging_minutes ? next.aging_minutes : cur,
+      );
     }
   }, []);
 
@@ -211,15 +229,24 @@ export function WorkQueueView({
   };
 
   const handleSaveDefaults = async () => {
+    if (!snapshot) return;
+    const changedRoles: Partial<Record<WorkQueueRole, number>> = {};
+    for (const role of WORK_QUEUE_ROLES) {
+      if (roleDraft[role] !== snapshot.role_priority[role]) {
+        changedRoles[role] = roleDraft[role];
+      }
+    }
+    const patch: Record<string, unknown> = {};
+    if (Object.keys(changedRoles).length > 0) patch.role_priority = changedRoles;
+    if (systemDraft !== snapshot.system_priority) patch.system_priority = systemDraft;
+    if (agingDraft !== snapshot.aging_minutes) patch.aging_minutes = agingDraft;
+    if (Object.keys(patch).length === 0) return;
+
     setNotice(null);
     const res = await fetch("/api/work-queue/settings", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        role_priority: roleDraft,
-        system_priority: systemDraft,
-        aging_minutes: agingDraft,
-      }),
+      body: JSON.stringify(patch),
     });
     if (!res.ok) {
       const body = await res.json().catch(() => null);
