@@ -56,6 +56,12 @@ describe("snapshotFromFileList", () => {
     await expect(root.queryPermission()).resolves.toBe("granted");
   });
 
+  it("returns an empty handle when only .DS_Store remains in the folder", async () => {
+    const root = snapshotFromFileList([fakeFile("Notes/.DS_Store", "junk")]);
+    expect(root?.name).toBe("Notes");
+    expect(await listDirectoryEntries(root!, "")).toEqual([]);
+  });
+
   it("returns null for an empty selection", () => {
     expect(snapshotFromFileList([])).toBeNull();
   });

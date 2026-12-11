@@ -90,10 +90,11 @@ export function snapshotFromFileList(files: Iterable<File>): SnapshotDirectoryHa
     const rel = file.webkitRelativePath || file.name;
     const segments = rel.split("/").filter(Boolean);
     if (segments.length === 0) continue;
+    const rootName = segments.length > 1 ? segments[0] : "";
+    if (!root && rootName) root = new SnapshotDirectoryHandle(rootName);
     // Finder writes .DS_Store into every folder; nobody wants it in results.
     if (segments[segments.length - 1] === ".DS_Store") continue;
-    const rootName = segments.length > 1 ? segments[0] : "";
-    if (!root) root = new SnapshotDirectoryHandle(rootName || "Folder");
+    if (!root) root = new SnapshotDirectoryHandle("Folder");
     root.insert(segments.length > 1 ? segments.slice(1) : segments, file);
   }
   return root;

@@ -126,10 +126,18 @@ async function readSnippet(handle: FileHandleLike, name: string): Promise<string
   }
 }
 
-interface SearchOptions {
+export interface SearchOptions {
   query: string;
   extensions: string[];
   limit: number;
+  /** Optional override for the per-search entry cap (defaults to MAX_VISITED). */
+  maxVisited?: number;
+}
+
+export interface SearchFolderResult {
+  matches: SearchMatch[];
+  /** True when the traversal hit `maxVisited` or `MAX_DEPTH` before exhausting the folder. */
+  truncated: boolean;
 }
 
 /**
@@ -171,30 +179,51 @@ export function pathMatcher(
 }
 
 /**
- * Recursively search one folder for files whose name, or any folder on
+ * Breadth-first search of one folder for files whose name, or any folder on
  * their path, matches `query` (substring or `*`/`?` glob, case-insensitive;
- * see `pathMatcher`), optionally narrowed by extension. Stops at
- * `opts.limit` matches or the safety caps above, whichever comes first.
+ * see `pathMatcher`), optionally narrowed by extension. Breadth-first order
+ * ensures top-level files and shallow directories are checked before deep,
+ * media-heavy subdirectories can exhaust `MAX_VISITED`. Stops at `opts.limit`
+ * matches or the safety caps, and sets `truncated: true` when the cap cuts
+ * traversal short.
  */
-export async function searchFolder(
+export async function searchFolderDetailed(
   root: DirectoryHandleLike,
   folderId: string,
   folderLabel: string,
   opts: SearchOptions,
-): Promise<SearchMatch[]> {
+): Promise<SearchFolderResult> {
   const matchesPath = pathMatcher(opts.query, folderLabel);
   const wantExt = new Set(opts.extensions.map((e) => e.toLowerCase()));
+  const maxVisited = opts.maxVisited ?? MAX_VISITED;
   const matches: SearchMatch[] = [];
   let visited = 0;
+  let truncated = false;
 
-  async function walk(dir: DirectoryHandleLike, path: string, depth: number): Promise<void> {
-    if (depth > MAX_DEPTH) return;
+  const queue: Array<{ dir: DirectoryHandleLike; path: string; depth: number }> = [
+    { dir: root, path: "", depth: 0 },
+  ];
+
+  while (queue.length > 0 && matches.length < opts.limit) {
+    const { dir, path, depth } = queue.shift()!;
+    if (depth > MAX_DEPTH) {
+      truncated = true;
+      continue;
+    }
     for await (const [name, handle] of dir.entries()) {
-      if (matches.length >= opts.limit || visited >= MAX_VISITED) return;
+      if (matches.length >= opts.limit) break;
+      if (visited >= maxVisited) {
+        truncated = true;
+        break;
+      }
       visited += 1;
       const entryPath = joinPath(path, name);
       if (handle.kind === "directory") {
-        await walk(handle, entryPath, depth + 1);
+        if (depth + 1 > MAX_DEPTH) {
+          truncated = true;
+        } else {
+          queue.push({ dir: handle, path: entryPath, depth: depth + 1 });
+        }
         continue;
       }
       if (wantExt.size > 0 && !wantExt.has(extensionOf(name))) continue;
@@ -209,9 +238,23 @@ export async function searchFolder(
         snippet: await readSnippet(handle, name),
       });
     }
+    if (visited >= maxVisited && matches.length < opts.limit) {
+      if (queue.length > 0) truncated = true;
+      break;
+    }
   }
 
-  await walk(root, "", 0);
+  return { matches, truncated };
+}
+
+/** Convenience wrapper returning just the matched files from `searchFolderDetailed`. */
+export async function searchFolder(
+  root: DirectoryHandleLike,
+  folderId: string,
+  folderLabel: string,
+  opts: SearchOptions,
+): Promise<SearchMatch[]> {
+  const { matches } = await searchFolderDetailed(root, folderId, folderLabel, opts);
   return matches;
 }
 

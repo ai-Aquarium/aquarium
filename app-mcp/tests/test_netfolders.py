@@ -210,6 +210,61 @@ def test_mixed_search_with_browser(world, monkeypatch):
     out = run(scenario())
     assert [(m["folderId"], m["path"]) for m in out["matches"]] == [
         ("local-1", "readme.md"), ("net-tenders", "readme.txt")]
+    assert "truncated" not in out
+
+
+def test_mixed_search_propagates_browser_truncated(world, monkeypatch):
+    monkeypatch.setattr(server, "_caller", lambda: "alice")
+
+    class Conn:
+        async def send(self, message: str) -> None:
+            msg = json.loads(message)
+            server.folder_hub.resolve_result(self, msg["id"], {
+                "ok": True, "matches": [], "truncated": True})
+
+    async def scenario():
+        conn = Conn()
+        server.folder_hub.attach(conn, "alice")
+        try:
+            return await server.folder_bridge_search_files(["local-1", "net-tenders"], "readme")
+        finally:
+            server.folder_hub.detach(conn)
+
+    out = run(scenario())
+    assert out["ok"] is True
+    assert out["truncated"] is True
+
+
+def test_mixed_search_preserves_truncated_when_no_matches_and_cached_share(
+    world, tmp_path, monkeypatch
+):
+    copies = tmp_path / "vpn-copies"
+    (copies / "net-tenders").mkdir(parents=True)
+    (copies / "net-tenders" / "other.txt").write_text("unrelated")
+    monkeypatch.setenv("APP_MCP_NET_COPY_ROOT", str(copies))
+    world.folders[0]["local_copy"] = True
+    world.folders[0]["copy"] = {"path": "/ignored", "synced_at": "2026-11-30T03:00:00Z"}
+    monkeypatch.setattr(server, "_caller", lambda: "alice")
+
+    class Conn:
+        async def send(self, message: str) -> None:
+            msg = json.loads(message)
+            server.folder_hub.resolve_result(self, msg["id"], {
+                "ok": True, "matches": [], "truncated": True})
+
+    async def scenario():
+        conn = Conn()
+        server.folder_hub.attach(conn, "alice")
+        try:
+            return await server.folder_bridge_search_files(
+                ["local-1", "net-tenders"], "nonexistent-needle"
+            )
+        finally:
+            server.folder_hub.detach(conn)
+
+    out = run(scenario())
+    assert out["truncated"] is True
+    assert "local copy" in out["detail"]
 
 
 def test_browser_only_search_is_unchanged(world):

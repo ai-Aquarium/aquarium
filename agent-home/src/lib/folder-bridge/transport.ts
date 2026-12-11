@@ -19,12 +19,13 @@ import {
   importFile,
   listDirectoryEntries,
   readFileContent,
-  searchFolder,
+  searchFolderDetailed,
 } from "@/lib/folder-bridge/fsOps";
 import {
   getFolderHandle,
   getFolderLabel,
   getFolderPermission,
+  getFolderSnapshotAt,
   isFolderTrusted,
   listFolders,
 } from "@/lib/folder-bridge/handles";
@@ -134,20 +135,21 @@ export async function runCommand(
       case "searchFiles": {
         const folders = listFolders().filter((f) => command.folderIds.includes(f.id));
         const matches: SearchMatch[] = [];
+        let truncated = false;
         for (const folder of folders) {
           const handle = getFolderHandle(folder.id);
           if (!handle) continue;
           const remaining = command.limit - matches.length;
           if (remaining <= 0) break;
-          matches.push(
-            ...(await searchFolder(handle, folder.id, folder.label, {
-              query: command.query,
-              extensions: command.extensions,
-              limit: remaining,
-            })),
-          );
+          const res = await searchFolderDetailed(handle, folder.id, folder.label, {
+            query: command.query,
+            extensions: command.extensions,
+            limit: remaining,
+          });
+          matches.push(...res.matches);
+          if (res.truncated) truncated = true;
         }
-        return { ok: true, matches };
+        return truncated ? { ok: true, matches, truncated: true } : { ok: true, matches };
       }
       case "readFile": {
         const handle = getFolderHandle(command.folderId);
@@ -217,7 +219,25 @@ export async function runCommand(
         return { ok: false, detail: `Unknown command '${(command as { type?: string }).type}'.` };
     }
   } catch (err) {
-    return { ok: false, detail: err instanceof Error ? err.message : "Operation failed." };
+    const baseDetail = err instanceof Error ? err.message : "Operation failed.";
+    const isNotFound =
+      typeof err === "object" &&
+      err !== null &&
+      (err as { name?: unknown }).name === "NotFoundError";
+    const snapshotAt =
+      isNotFound && "folderId" in command ? getFolderSnapshotAt(command.folderId) : null;
+    if (snapshotAt) {
+      return {
+        ok: false,
+        snapshot: true,
+        snapshotAt,
+        detail:
+          `${baseDetail} This folder is a browser snapshot taken at ${snapshotAt}; ` +
+          "files or folders created after that are invisible until the user clicks " +
+          "Refresh on /files/bridge (or switches to Chrome, Edge, or Brave).",
+      };
+    }
+    return { ok: false, detail: baseDetail };
   }
 }
 

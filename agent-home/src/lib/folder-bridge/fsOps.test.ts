@@ -9,6 +9,7 @@ import {
   resolveDirectory,
   resolveFile,
   searchFolder,
+  searchFolderDetailed,
 } from "@/lib/folder-bridge/fsOps";
 
 /**
@@ -225,6 +226,40 @@ describe("searchFolder by folder name", () => {
       limit: 50,
     });
     expect(matches.map((m) => m.path).sort()).toEqual(["Reports/Q1.txt", "Reports/Q2.txt"]);
+  });
+});
+
+describe("searchFolderDetailed breadth-first order and truncation", () => {
+  it("finds top-level files before a huge earlier subdirectory exhausts maxVisited", async () => {
+    const bigSubdir: FakeTree = {};
+    for (let i = 0; i < 50; i += 1) {
+      bigSubdir[`photo-${i}.jpg`] = "x";
+    }
+    const tree: FakeTree = {
+      "AAA-MediaDump": bigSubdir,
+      "WhatsApp Chat - Raymond Yip.zip": "zipdata",
+    };
+
+    const result = await searchFolderDetailed(fakeRoot(tree), "f1", "Downloads", {
+      query: "Raymond",
+      extensions: [],
+      limit: 50,
+      maxVisited: 10,
+    });
+
+    expect(result.matches.map((m) => m.path)).toEqual(["WhatsApp Chat - Raymond Yip.zip"]);
+    expect(result.truncated).toBe(true);
+  });
+
+  it("reports truncated=false when the entire folder fits within maxVisited", async () => {
+    const result = await searchFolderDetailed(fakeRoot(TREE), "f1", "Work Docs", {
+      query: "nonexistent",
+      extensions: [],
+      limit: 50,
+      maxVisited: 100,
+    });
+    expect(result.matches).toEqual([]);
+    expect(result.truncated).toBe(false);
   });
 });
 

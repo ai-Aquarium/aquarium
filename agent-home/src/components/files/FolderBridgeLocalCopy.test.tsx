@@ -18,6 +18,7 @@ vi.mock("@/lib/folder-bridge/handles", () => ({
   folderPickerSupported: () => true,
   getFolderHandle: vi.fn(),
   reapproveFolder: vi.fn(),
+  refreshFolder: vi.fn(),
   removeFolder: vi.fn(),
   restoreFolders: async () => [
     { id: "fq1", label: "Quotations 2026", permission: "granted", trusted: false },

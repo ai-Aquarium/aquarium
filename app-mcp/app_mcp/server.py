@@ -561,7 +561,10 @@ async def folder_bridge_list_folders() -> dict[str, Any]:
     with a local copy on this server (`source: "local-copy"`, `copyAsOf`) is
     still listed while the tab is closed; the folder_bridge_* tools then read
     the copy, and their results say `copyAsOf` (tell the user the files are
-    as of that time)."""
+    as of that time). A browser folder with `snapshot: true` (Safari/Firefox
+    fallback) is frozen as of `snapshotAt`: files or folders created after
+    `snapshotAt` are invisible until the user clicks Refresh on /files/bridge
+    or switches to Chrome, Edge, or Brave."""
     network, net_error = await _network_folders()
     browser: dict[str, Any] = {"ok": False, "detail": NOT_CONNECTED_HINT}
     if folder_hub.is_connected(_caller()):
@@ -615,11 +618,15 @@ async def folder_bridge_search_files(
     folder ids may be mixed.
     `live` (network folders only): read the share itself even when the
     folder keeps a local copy; by default a finished local copy is read
-    first. Use live=true only when the latest version is needed."""
+    first. Use live=true only when the latest version is needed.
+    When a browser folder has more than 5,000 entries, the breadth-first
+    walk stops early and sets `truncated: true` — list the specific subfolder
+    directly or use an exact path instead of assuming a missing file is absent."""
     net_ids = [f for f in folder_ids if nf.is_net_id(f)]
     browser_ids = [f for f in folder_ids if not nf.is_net_id(f)]
     matches: list[dict[str, Any]] = []
     problems: list[str] = []
+    truncated = False
     copy_ids: list[lc.Copy] = []
     with_copy = [c for c in (copies.get(_caller(), f) for f in browser_ids) if c is not None]
     if with_copy:
@@ -652,6 +659,8 @@ async def folder_bridge_search_files(
             return result
         if result.get("ok"):
             matches.extend(result.get("matches") or [])
+            if result.get("truncated"):
+                truncated = True
         else:
             problems.append(str(result.get("detail")))
     labels: dict[str, str] = {}
@@ -681,8 +690,13 @@ async def folder_bridge_search_files(
             continue
         matches.extend(found)
     if not matches and problems:
-        return {"ok": False, "detail": "; ".join(problems)}
+        err_out: dict[str, Any] = {"ok": False, "detail": "; ".join(problems)}
+        if truncated:
+            err_out["truncated"] = True
+        return err_out
     out: dict[str, Any] = {"ok": True, "matches": matches[:limit]}
+    if truncated:
+        out["truncated"] = True
     if problems:
         out["warnings"] = problems
     return out
