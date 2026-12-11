@@ -52,22 +52,42 @@ describe("TopBarView", () => {
     expect(onOpen).toHaveBeenCalledTimes(3);
   });
 
-  it("renders the mobile activity strip and attention banner below the bar", () => {
+  it("renders RunningView and attention banner below the bar", () => {
     render(<TopBarView status={mockStatus()} activity={mockActivity()} needsYou={needsYou} />);
-    expect(screen.getByTestId("activity-count").textContent).toContain("3 working · 1 waiting");
+    expect(screen.getByTestId("running-count").textContent).toBe(String(MOCK_ACTIVITY.length));
     expect(document.querySelector('[data-component="AttentionBanner"][data-blocking]')).toBeTruthy();
   });
 
-  it("renders the desktop running strip under the header with the Scheduled button", () => {
+  it("places ScheduledButton in the top bar between HealthPill and Aquarium dashboard, and renders RunningView below", () => {
     render(
       <TopBarView status={mockStatus()} activity={mockActivity({ scheduled: MOCK_SCHEDULED })} needsYou={needsYou} />,
     );
-    const strip = document.querySelector('[data-component="RunningStrip"]')!;
-    expect(strip.className).toContain("hidden lg:flex");
-    expect(screen.getByRole("banner").contains(strip)).toBe(false);
+    const header = screen.getByRole("banner");
+    const strip = document.querySelector('[data-component="RunningView"]')!;
+    expect(strip.className).toContain("flex");
+    expect(header.contains(strip)).toBe(false);
     expect(strip.querySelectorAll('[role="listitem"]')).toHaveLength(MOCK_ACTIVITY.length);
-    const buttons = document.querySelectorAll('[data-component="ScheduledButton"]');
+    expect(strip.querySelector('[data-component="ScheduledButton"]')).toBeNull();
+
+    const buttons = header.querySelectorAll('[data-component="ScheduledButton"]');
     expect([...buttons].map((b) => b.getAttribute("data-variant"))).toEqual(["full", "compact"]);
+
+    const health = header.querySelector('[data-fit-hide="health"]')!;
+    const fullScheduled = buttons[0];
+    const aquarium = within(header).getByRole("link", { name: "Open the Aquarium dashboard" });
+    expect(health.compareDocumentPosition(fullScheduled) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(fullScheduled.compareDocumentPosition(aquarium) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("hides ScheduledButton when scheduled total is zero", () => {
+    render(
+      <TopBarView
+        status={mockStatus()}
+        activity={mockActivity({ scheduled: { ...MOCK_SCHEDULED, total: 0, projects: 0, cards: 0, cron_jobs: 0 } })}
+        needsYou={needsYou}
+      />,
+    );
+    expect(document.querySelector('[data-component="ScheduledButton"]')).toBeNull();
   });
 
   it("uses a supplied account slot", () => {
@@ -81,8 +101,7 @@ describe("TopBarView", () => {
     );
     expect(screen.getByText("custom account")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /^Account/ })).toBeNull();
-    expect(document.querySelector('[data-component="MobileActivityStrip"]')).toBeNull();
-    expect(document.querySelector('[data-component="RunningStrip"]')).toBeNull();
+    expect(document.querySelector('[data-component="RunningView"]')).toBeNull();
     expect(document.querySelector('[data-component="AttentionBanner"]')).toBeNull();
   });
 
@@ -121,8 +140,7 @@ describe("TopBar", () => {
       "3 need you",
     );
     expect(await screen.findByText("23%")).toBeTruthy();
-    expect((await screen.findByTestId("activity-count")).textContent).toContain("3 working · 1 waiting");
-    expect((await screen.findByTestId("running-count")).textContent).toBe("3");
+    expect((await screen.findByTestId("running-count")).textContent).toBe(String(MOCK_ACTIVITY.length));
     expect(screen.getAllByTestId("scheduled-count").map((n) => n.textContent)).toEqual(["6", "6"]);
     const urls = fetchSpy.mock.calls.map((c) => String(c[0]));
     expect(urls.filter((u) => u.startsWith("/api/status/summary"))).toHaveLength(1);
@@ -140,16 +158,23 @@ describe("TopBar", () => {
 });
 
 describe("TopBarView compact (phone chat page)", () => {
-  it("folds the activity strip and attention card into the bar, keeping one blocking line", () => {
+  it("folds the running bar and attention card into the compact top bar, keeping one blocking line", () => {
     const onOpen = vi.fn();
     render(
-      <TopBarView compact status={mockStatus()} activity={mockActivity()} needsYou={needsYou} onOpenNeedsYou={onOpen} />,
+      <TopBarView
+        compact
+        status={mockStatus()}
+        activity={mockActivity({ scheduled: MOCK_SCHEDULED })}
+        needsYou={needsYou}
+        onOpenNeedsYou={onOpen}
+      />,
     );
-    expect(document.querySelector('[data-component="MobileActivityStrip"]')).toBeNull();
+    expect(document.querySelector('[data-component="RunningView"]')!.className).toContain("hidden lg:flex");
     expect(document.querySelector('[data-component="AttentionBanner"]')).toBeNull();
     const pill = screen.getByRole("button", { name: "4 working — show what's running" });
     expect(pill.textContent).toContain("4");
     expect(screen.getByRole("button", { name: "Open Aquarium menu" })).toBeTruthy();
+    expect(document.querySelector('header [data-component="ScheduledButton"][data-variant="compact"]')).toBeTruthy();
     const strip = document.querySelector<HTMLButtonElement>('[data-component="AttentionStrip"]')!;
     expect(strip.textContent).toContain("1 blocking");
     expect(strip.className).toContain("h-11");

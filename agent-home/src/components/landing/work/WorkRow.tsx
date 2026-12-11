@@ -14,7 +14,7 @@ export const KIND_LABEL: Record<ActivityItem["kind"], string> = {
   card: "Card",
   cron: "Scheduled",
   triage: "Triage",
-  sync: "Sync",
+  sync: "Folder sync",
   site_sync: "Site sync",
 };
 

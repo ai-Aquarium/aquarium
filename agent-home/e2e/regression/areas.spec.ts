@@ -21,8 +21,8 @@ test.describe("areas", { tag: "@regression" }, () => {
 
   test("landing Scheduled button lands on Projects › Scheduled", async ({ page }) => {
     await page.goto("/");
-    // Desktop strip only; hidden when nothing runs and nothing is scheduled.
-    const button = page.locator('[data-component="RunningStrip"] [data-component="ScheduledButton"]');
+    // In the top bar; hidden when nothing is scheduled.
+    const button = page.locator('[data-component="TopBar"] header [data-component="ScheduledButton"]:visible').first();
     if (await button.isVisible()) {
       await expect(button).toHaveAttribute("href", "/projects?schedule=set");
     }

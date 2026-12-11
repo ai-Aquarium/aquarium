@@ -32,7 +32,19 @@
     "listLabel": "正在執行",
     "scrollLeft": "向左捲動執行中的工作",
     "scrollRight": "向右捲動執行中的工作",
-    "needsYou": "需要你"
+    "needsYou": "需要你",
+    "countBadge": "{count} 項執行中",
+    "kind": {
+      "chat": "對話",
+      "project": "項目",
+      "project_run": "項目",
+      "card": "卡片",
+      "cron": "排程",
+      "triage": "分類",
+      "sync": "資料夾同步",
+      "site_sync": "網站同步",
+      "unknown": "活動"
+    }
   },
   "scheduled": {
     "button": "已排程",

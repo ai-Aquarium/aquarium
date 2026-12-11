@@ -25,9 +25,9 @@ export const ACTIVITY_GLYPH: Record<ActivityItem["kind"], string> = {
 export const ACTIVITY_KIND_LABEL: Record<ActivityItem["kind"], string> = {
   chat: "Chat",
   project: "Project",
-  project_run: "Project run",
+  project_run: "Project",
   card: "Card",
-  cron: "Scheduled job",
+  cron: "Cron",
   triage: "Triage",
   sync: "Folder sync",
   site_sync: "Site sync",
