@@ -16,7 +16,9 @@ import type { NeedsYouEntry, NeedsYouResponse } from "@/types/landing";
 
 const getPrincipal = vi.fn<() => Promise<Principal | null>>();
 const request = vi.fn<(path: string) => Promise<NeedsYouResponse>>();
-const apiClientForRequest = vi.fn(async (_opts?: { profile?: string }) => ({ request }));
+const apiClientForRequest = vi.fn<
+  (opts?: { profile?: string }) => Promise<{ request: typeof request }>
+>(async () => ({ request }));
 const readSession = vi.fn<() => Promise<{ hermesToken?: string } | null>>();
 const unstableCache = vi.fn<
   (fn: () => Promise<unknown>, keyParts?: string[], opts?: unknown) => () => Promise<unknown>
