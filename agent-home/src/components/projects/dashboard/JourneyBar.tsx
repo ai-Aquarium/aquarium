@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import { DashActionButton } from "@/components/projects/dashboard/DashActionButton";
 import {
@@ -53,6 +53,8 @@ export function JourneyBar({
   onChangeRequest,
   flat = false,
   showRuns = false,
+  compact = false,
+  trailing,
 }: {
   project: ProjectDetail;
   action: NextAction;
@@ -69,6 +71,10 @@ export function JourneyBar({
   flat?: boolean;
   /** The project page: runs strip, run-named steps, and the run cards. */
   showRuns?: boolean;
+  /** Single-band header layout: steps and next step share a row on desktop. */
+  compact?: boolean;
+  /** Optional control placed at the right end of the action buttons (e.g. Details toggle). */
+  trailing?: ReactNode;
 }) {
   const phase = journeyPhase(project, readiness, action);
   const current = JOURNEY_STEPS.findIndex((step) => step.phase === phase);
@@ -131,7 +137,15 @@ export function JourneyBar({
           : "rounded-2xl border-2 border-[var(--color-accent)] bg-[var(--color-surface)] px-3 py-2.5 shadow-lg"
       }
     >
-      <ol data-component="JourneySteps" className="flex items-center gap-0.5 text-[11px] sm:gap-1 sm:text-xs">
+      <div className={compact ? "flex flex-col gap-2 lg:flex-row lg:items-center lg:gap-3" : ""}>
+      <ol
+        data-component="JourneySteps"
+        className={
+          compact
+            ? "flex flex-wrap items-center gap-0.5 text-[11px] sm:gap-1 sm:text-xs lg:shrink-0"
+            : "flex items-center gap-0.5 text-[11px] sm:gap-1 sm:text-xs"
+        }
+      >
         {JOURNEY_STEPS.map((step, i) => {
           const state = i < current ? "done" : i === current ? "current" : "todo";
           return (
@@ -140,10 +154,10 @@ export function JourneyBar({
               data-step={step.phase}
               data-step-state={state}
               aria-current={state === "current" ? "step" : undefined}
-              className={`flex items-center gap-1 ${state === "current" ? "shrink-0" : "min-w-0 flex-1"}`}
+              className={`flex items-center ${compact ? "gap-0.5 sm:gap-1 shrink-0" : `gap-1 ${state === "current" ? "shrink-0" : "min-w-0 flex-1"}`}`}
             >
               <span
-                className={`min-w-0 truncate rounded-full px-1.5 py-0.5 sm:px-2 ${
+                className={`min-w-0 truncate rounded-full ${compact && state !== "current" ? "px-1 py-0.5 sm:px-2" : "px-1.5 py-0.5 sm:px-2"} ${
                   state === "current"
                     ? "bg-[var(--color-accent)] font-semibold text-[var(--color-accent-fg)]"
                     : state === "done"
@@ -156,7 +170,14 @@ export function JourneyBar({
                 {state === "current" && stepRun != null ? ` · Run ${stepRun}` : ""}
               </span>
               {i < JOURNEY_STEPS.length - 1 ? (
-                <span aria-hidden className="hidden text-[var(--color-muted)] opacity-50 sm:inline">
+                <span
+                  aria-hidden
+                  className={
+                    compact
+                      ? "text-[var(--color-muted)] opacity-50"
+                      : "hidden text-[var(--color-muted)] opacity-50 sm:inline"
+                  }
+                >
                   →
                 </span>
               ) : null}
@@ -165,18 +186,30 @@ export function JourneyBar({
         })}
       </ol>
 
+      {compact && !hideHeadline ? (
+        <span aria-hidden className="hidden h-4 w-px shrink-0 bg-[var(--color-border)] lg:inline-block" />
+      ) : null}
+
       {showRuns ? <RunsStrip project={project} onNavigate={onNavigate} /> : null}
 
-      {hideHeadline ? null : (
+      {hideHeadline ? (
+        trailing ? <div className="flex justify-end lg:ml-auto">{trailing}</div> : null
+      ) : (
       <div
         data-component={deliveredRun != null ? "DeliveredRunCard" : undefined}
         data-run={deliveredRun ?? undefined}
-        className={`mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 ${
+        className={`${compact ? "flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-1.5" : "mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5"} ${
           deliveredRun != null ? "rounded-xl border-2 border-amber-500/60 bg-amber-500/10 p-2.5" : ""
         }`}
       >
         {deliveredRun != null ? <RunBadge runNo={deliveredRun} tone="attention" /> : null}
-        <div className="min-w-0 flex-1 basis-48">
+        <div
+          className={
+            compact && deliveredRun == null
+              ? "flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-0.5"
+              : "min-w-0 flex-1 basis-48"
+          }
+        >
           {deliveredRun != null ? (
             <>
               <p className="text-base font-bold leading-tight">Delivered — waiting for your acceptance</p>
@@ -184,6 +217,14 @@ export function JourneyBar({
                 {action.headline}
               </p>
               <p className="text-xs text-[var(--color-muted)]">{action.why}</p>
+            </>
+          ) : compact ? (
+            <>
+              <p className="flex items-center gap-1.5 text-xs font-semibold leading-snug sm:text-sm">
+                <span aria-hidden className={`inline-block h-2 w-2 shrink-0 rounded-full ${TONE_DOT[action.tone]}`} />
+                <span data-component="JourneyHeadline">{action.headline}</span>
+              </p>
+              <p className="hidden min-w-0 truncate text-xs text-[var(--color-muted)] sm:block">{action.why}</p>
             </>
           ) : (
             <>
@@ -198,7 +239,7 @@ export function JourneyBar({
             </>
           )}
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5 sm:gap-2">
           <span id="journey-primary" data-component="JourneyPrimary" className="inline-flex rounded-xl">
             <DashActionButton
               key={action.key}
@@ -212,7 +253,15 @@ export function JourneyBar({
             />
           </span>
           {action.secondary ? (
-            <span className={action.secondary.intent.kind === "start_run" ? "inline-flex" : "hidden sm:inline-flex"}>
+            <span
+              className={
+                compact
+                  ? "hidden sm:inline-flex"
+                  : action.secondary.intent.kind === "start_run"
+                    ? "inline-flex"
+                    : "hidden sm:inline-flex"
+              }
+            >
               <DashActionButton
                 slug={project.slug}
                 action={action.secondary}
@@ -223,9 +272,11 @@ export function JourneyBar({
               />
             </span>
           ) : null}
+          {trailing}
         </div>
       </div>
       )}
+      </div>
 
       {blocked ? (
         <p data-component="JourneyBlockedReason" className="mt-1 text-xs text-[var(--color-warn-text)]">
