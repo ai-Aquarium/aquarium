@@ -81,6 +81,16 @@ describe("restoreFolders after in-app navigation", () => {
     expect(getFolderHandle(record.id)).toBe(originalHandle);
   });
 
+  it("refreshes an emptied folder (only .DS_Store remaining) instead of keeping stale files", async () => {
+    const record = (await addFolder())!;
+    pickedFiles = ["Inv/.DS_Store"];
+
+    const updated = await refreshFolder(record.id);
+
+    expect(updated?.id).toBe(record.id);
+    await expect(getFolderHandle(record.id)!.getFileHandle("a.txt")).rejects.toThrow();
+  });
+
   it("returns nothing when no folder is live and nothing is persisted", async () => {
     expect(await restoreFolders()).toEqual([]);
   });
