@@ -8,7 +8,7 @@ import { NextResponse } from "next/server";
 
 import { readJson, withPinClient, unauthenticated } from "@/app/api/chat/pin-bff";
 import { getPrincipal } from "@/lib/auth/principal";
-import { profileFromBody } from "@/lib/chat/profile";
+import { targetProfileFromBody } from "@/lib/chat/profile";
 import type { PinResponse } from "@/types/landing";
 
 export async function POST(req: Request): Promise<NextResponse> {
@@ -22,7 +22,7 @@ export async function POST(req: Request): Promise<NextResponse> {
   }
   const pinned = body.pinned;
   return withPinClient(
-    profileFromBody(body),
+    targetProfileFromBody(body),
     (client): Promise<PinResponse> => client.setSessionPinned(sessionId, pinned),
   );
 }

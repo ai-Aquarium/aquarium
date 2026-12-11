@@ -1,7 +1,7 @@
 "use client";
 
 import { sendProjectAction, newIdempotencyKey } from "@/components/projects/useProjectAction";
-import { withProfileQuery } from "@/lib/chat/profile";
+import { withTargetProfileQuery } from "@/lib/chat/profile";
 import { fetchSessionList } from "@/lib/chat/session-list-fetch";
 import { LANDING_ROUTES, landingApi } from "@/lib/landing/api";
 import { withOwners } from "@/lib/viewing";
@@ -40,7 +40,7 @@ async function write<T>(
 }
 
 function profileBody(profile: string | undefined): { profile?: string } {
-  return profile && profile !== "default" ? { profile } : {};
+  return profile ? { profile } : {};
 }
 
 export const chatsApi = {
@@ -53,10 +53,8 @@ export const chatsApi = {
     const scope = opts.complete
       ? "limit=all&exclude_sources=project_chat"
       : `limit=${SIDEBAR_SESSION_LIMIT}`;
-    const url = withProfileQuery(
-      withOwners(`/api/chat/sessions?${scope}${source}`, opts.owners ?? []),
-      profile,
-    );
+    const base = withOwners(`/api/chat/sessions?${scope}${source}`, opts.owners ?? []);
+    const url = profile ? withTargetProfileQuery(base, profile) : base;
     const body = await fetchSessionList(url, opts);
     return body?.sessions ? (body.sessions as LandingSession[]) : null;
   },
@@ -68,11 +66,9 @@ export const chatsApi = {
     profile: string | undefined,
     owners: string[] = [],
   ): Promise<MessageSearchHit[]> {
+    const base = withOwners(`/api/chat/sessions/search?q=${encodeURIComponent(q)}`, owners);
     const res = await fetch(
-      withProfileQuery(
-        withOwners(`/api/chat/sessions/search?q=${encodeURIComponent(q)}`, owners),
-        profile,
-      ),
+      profile ? withTargetProfileQuery(base, profile) : base,
       { cache: "no-store", signal },
     );
     if (!res.ok) throw new Error("Message search failed.");
@@ -92,7 +88,7 @@ export const chatsApi = {
   },
 
   pinSuggestions(profile: string | undefined): Promise<PinSuggestionsResponse | null> {
-    return landingApi.pinSuggestions(profile && profile !== "default" ? profile : undefined);
+    return landingApi.pinSuggestions(profile);
   },
 
   setPinned(

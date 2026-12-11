@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 
 import { ChatsPanel, type ChatsPanelProps } from "./ChatsPanel";
 import { LeftPanelTabs, type LeftTabsSlot } from "./LeftPanelTabs";
@@ -21,12 +21,14 @@ export function ChatsDrawer({
   onClose,
   focusSearch = false,
   leftTabs,
+  agentPicker,
   ...panel
 }: ChatsPanelProps & {
   open: boolean;
   onClose: () => void;
   focusSearch?: boolean;
   leftTabs?: LeftTabsSlot;
+  agentPicker?: ReactNode;
 }) {
   const t = useT("incomings");
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -84,6 +86,7 @@ export function ChatsDrawer({
             <XIcon size={20} />
           </button>
         </div>
+        {agentPicker}
         {leftTabs ? (
           <LeftPanelTabs
             value={leftTabs.tab}

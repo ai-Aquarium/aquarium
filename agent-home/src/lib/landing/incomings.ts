@@ -4,12 +4,14 @@
  * Browser side of the landing Incomings tab (plan A.1): the flagged-arrivals
  * list, its badge count, and the Done / Dismiss / Reopen write.
  *
- * Every BFF route is profile-scoped by the session (`apiClientForRequest()`),
- * so the hooks only need the profile as a key: switching profile drops the
- * old profile's data instead of showing it under the new one.
+ * Every BFF route honours an optional `?profile=` target (re-resolving the
+ * caller's enrolment in that profile) and otherwise uses the session profile.
+ * Switching profile drops the old profile's data instead of showing it under
+ * the new one.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { withTargetProfileQuery } from "@/lib/chat/profile";
 import type {
   IncomingAttentionAction,
   IncomingDetail,
@@ -72,17 +74,27 @@ function itemPath(id: string): string {
   return `/api/incomings/${encodeURIComponent(id)}`;
 }
 
+function scoped(path: string, profile?: string): string {
+  return profile ? withTargetProfileQuery(path, profile) : path;
+}
+
 export const incomingsApi = {
-  list: () =>
-    getJson<IncomingsResponse>(`/api/incomings?attention=open&limit=${INCOMINGS_LIST_LIMIT}`),
-  count: () => getJson<IncomingsAttentionCount>("/api/incomings/attention-count"),
-  facets: () => getJson<IncomingsFacets>("/api/incomings/facets"),
-  detail: (id: string) => getJson<IncomingDetail>(itemPath(id)),
-  setAttention: (id: string, body: IncomingAttentionAction) =>
-    postJson<IncomingItem>(`${itemPath(id)}/attention`, body),
-  remember: (id: string) => postJson<IncomingItem>(`${itemPath(id)}/remember`, {}),
-  createTodo: (item: IncomingItem, title: string) =>
-    postJson<{ id: string; ref?: string | null }>("/api/todos", {
+  list: (profile?: string) =>
+    getJson<IncomingsResponse>(
+      scoped(`/api/incomings?attention=open&limit=${INCOMINGS_LIST_LIMIT}`, profile),
+    ),
+  count: (profile?: string) =>
+    getJson<IncomingsAttentionCount>(scoped("/api/incomings/attention-count", profile)),
+  facets: (profile?: string) =>
+    getJson<IncomingsFacets>(scoped("/api/incomings/facets", profile)),
+  detail: (id: string, profile?: string) =>
+    getJson<IncomingDetail>(scoped(itemPath(id), profile)),
+  setAttention: (id: string, body: IncomingAttentionAction, profile?: string) =>
+    postJson<IncomingItem>(scoped(`${itemPath(id)}/attention`, profile), body),
+  remember: (id: string, profile?: string) =>
+    postJson<IncomingItem>(scoped(`${itemPath(id)}/remember`, profile), {}),
+  createTodo: (item: IncomingItem, title: string, profile?: string) =>
+    postJson<{ id: string; ref?: string | null }>(scoped("/api/todos", profile), {
       title,
       description: incomingSummary(item),
       source_kind: "inbound",
@@ -162,7 +174,11 @@ export interface UseIncomingsAttention {
  * visible, refetches on focus and after any attention write, keeps the last
  * good value when a read fails, and starts over when `profile` changes.
  */
-export function useIncomingsAttention(profile: string): UseIncomingsAttention {
+export function useIncomingsAttention(
+  profile: string,
+  /** Explicit `?profile=` query value (undefined lets the session decide). */
+  queryProfile?: string,
+): UseIncomingsAttention {
   const [state, setState] = useState<{ profile: string; data: IncomingsAttentionCount | null }>({
     profile,
     data: null,
@@ -170,12 +186,14 @@ export function useIncomingsAttention(profile: string): UseIncomingsAttention {
   const [stale, setStale] = useState(false);
   const inFlight = useRef<Promise<void> | null>(null);
   const profileRef = useRef(profile);
+  const queryProfileRef = useRef(queryProfile);
 
   const refresh = useCallback((): Promise<void> => {
     if (inFlight.current) return inFlight.current;
     const forProfile = profileRef.current;
+    const target = queryProfileRef.current;
     const run = (async () => {
-      const next = await incomingsApi.count();
+      const next = await incomingsApi.count(target);
       if (profileRef.current !== forProfile) return;
       if (!next || typeof next.count !== "number") {
         setStale(true);
@@ -194,6 +212,7 @@ export function useIncomingsAttention(profile: string): UseIncomingsAttention {
     let alive = true;
     const visible = () => document.visibilityState === "visible";
     profileRef.current = profile;
+    queryProfileRef.current = queryProfile;
     inFlight.current = null;
     void refresh();
     const timer = window.setInterval(() => {
@@ -213,7 +232,7 @@ export function useIncomingsAttention(profile: string): UseIncomingsAttention {
       window.removeEventListener(INCOMINGS_CHANGED_EVENT, onFocus);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [profile, refresh]);
+  }, [profile, queryProfile, refresh]);
 
   const data = state.profile === profile ? state.data : null;
   return {
@@ -223,6 +242,69 @@ export function useIncomingsAttention(profile: string): UseIncomingsAttention {
     stale,
     refresh,
   };
+}
+
+/**
+ * Per-agent incoming attention counts for the landing left-panel picker tiles.
+ * Only polls when the user has two or more enrolled profiles; a single-profile
+ * user reuses `useIncomingsAttention` with zero extra requests.
+ */
+export function useIncomingsAttentionByProfile(
+  profileNames: readonly string[],
+  sessionProfile: string,
+): Record<string, { count: number; urgent: number }> {
+  const [counts, setCounts] = useState<Record<string, { count: number; urgent: number }>>({});
+  const key = `${sessionProfile}\0${profileNames.join("\0")}`;
+
+  useEffect(() => {
+    if (profileNames.length < 2) return;
+    let alive = true;
+    const names = [...profileNames];
+
+    const read = async () => {
+      const entries = await Promise.all(
+        names.map(async (name) => {
+          const target =
+            name !== "default" ? name : sessionProfile !== "default" ? "default" : undefined;
+          const res = await incomingsApi.count(target);
+          if (!res || typeof res.count !== "number") return null;
+          return [name, { count: Math.max(0, res.count), urgent: res.urgent ?? 0 }] as const;
+        }),
+      );
+      if (!alive) return;
+      setCounts((prev) => {
+        const next = { ...prev };
+        for (const entry of entries) {
+          if (entry) next[entry[0]] = entry[1];
+        }
+        return next;
+      });
+    };
+
+    const visible = () => document.visibilityState === "visible";
+    void read();
+    const timer = window.setInterval(() => {
+      if (alive && visible()) void read();
+    }, INCOMINGS_POLL_MS);
+    const onFocus = () => void read();
+    const onVisibility = () => {
+      if (visible()) void read();
+    };
+    window.addEventListener("focus", onFocus);
+    window.addEventListener(INCOMINGS_CHANGED_EVENT, onFocus);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", onFocus);
+      window.removeEventListener(INCOMINGS_CHANGED_EVENT, onFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+    // `key` captures `sessionProfile` and the ordered profile list.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+
+  return counts;
 }
 
 // ── List hook ──────────────────────────────────────────────────────────────
@@ -269,13 +351,24 @@ const withItem = (item: IncomingItem) => (s: ListState): ListState => ({
  * `enabled` (the tab or a detail is showing), refetches after any attention
  * write elsewhere on the page, and resets when `profile` changes.
  */
-export function useIncomings({ profile, enabled }: { profile: string; enabled: boolean }): UseIncomings {
+export function useIncomings({
+  profile,
+  queryProfile,
+  enabled,
+}: {
+  profile: string;
+  /** Explicit `?profile=` query value (undefined lets the session decide). */
+  queryProfile?: string;
+  enabled: boolean;
+}): UseIncomings {
   const [state, setState] = useState<ListState>({ profile, items: null, failed: false, noSources: false });
   const profileRef = useRef(profile);
+  const queryProfileRef = useRef(queryProfile);
 
   const refresh = useCallback(async () => {
     const forProfile = profileRef.current;
-    const page = await incomingsApi.list();
+    const target = queryProfileRef.current;
+    const page = await incomingsApi.list(target);
     if (profileRef.current !== forProfile) return;
     if (!page || !Array.isArray(page.items)) {
       setState((s) =>
@@ -290,7 +383,7 @@ export function useIncomings({ profile, enabled }: { profile: string; enabled: b
     const items = page.items.filter(isOpenAttention);
     let noSources = false;
     if (items.length === 0) {
-      const facets = await incomingsApi.facets();
+      const facets = await incomingsApi.facets(target);
       if (profileRef.current !== forProfile) return;
       noSources = Boolean(facets) && (facets?.surfaces ?? []).length === 0;
     }
@@ -299,12 +392,13 @@ export function useIncomings({ profile, enabled }: { profile: string; enabled: b
 
   useEffect(() => {
     profileRef.current = profile;
+    queryProfileRef.current = queryProfile;
     if (!enabled) return;
     void refresh();
     const onChanged = () => void refresh();
     window.addEventListener(INCOMINGS_CHANGED_EVENT, onChanged);
     return () => window.removeEventListener(INCOMINGS_CHANGED_EVENT, onChanged);
-  }, [enabled, profile, refresh]);
+  }, [enabled, profile, queryProfile, refresh]);
 
   const current = state.profile === profile ? state : null;
   const items = current?.items ?? null;
@@ -312,7 +406,11 @@ export function useIncomings({ profile, enabled }: { profile: string; enabled: b
   const clear = useCallback(
     async (item: IncomingItem, outcome: "done" | "dismissed" = "done") => {
       setState(withoutItem(item.id));
-      const res = await incomingsApi.setAttention(item.id, { action: "clear", outcome });
+      const res = await incomingsApi.setAttention(
+        item.id,
+        { action: "clear", outcome },
+        queryProfileRef.current,
+      );
       if (!res.ok) {
         setState(withItem(item));
         return res;
@@ -324,7 +422,11 @@ export function useIncomings({ profile, enabled }: { profile: string; enabled: b
   );
 
   const reopen = useCallback(async (item: IncomingItem) => {
-    const res = await incomingsApi.setAttention(item.id, { action: "reopen" });
+    const res = await incomingsApi.setAttention(
+      item.id,
+      { action: "reopen" },
+      queryProfileRef.current,
+    );
     if (res.ok) {
       setState(withItem({ ...item, ...res.data, attention_cleared_at: null }));
       announceChange();

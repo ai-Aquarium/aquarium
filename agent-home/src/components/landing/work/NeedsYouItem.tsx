@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 
 import { useProjectAction } from "@/components/projects/useProjectAction";
+import { withTargetProfileQuery } from "@/lib/chat/profile";
 import { post } from "@/lib/post";
 import { usePopover } from "@/components/landing/topbar/usePopover";
 import { useNeedsYouText } from "@/lib/landing/needsYouText";
@@ -57,12 +58,15 @@ export function NeedsYouItem({
   entry,
   now,
   isNew = false,
+  profile,
   onActed,
   onOpen,
 }: {
   entry: NeedsYouEntry;
   now: number;
   isNew?: boolean;
+  /** Target profile for notification/one-tap actions when viewing a specific agent. */
+  profile?: string;
   /** Opens the item's Details view (the pill, the title and a "…" action). */
   onOpen?: (entry: NeedsYouEntry) => void;
   /** Called after a one-tap action succeeds, e.g. to re-read the list. */
@@ -168,6 +172,7 @@ export function NeedsYouItem({
             <OneTapButton
               entry={entry}
               action={primary.action}
+              profile={profile}
               className={`${BUTTON} ${tone.button}`}
               onActed={onActed}
             />
@@ -181,7 +186,7 @@ export function NeedsYouItem({
             </Link>
           )}
           {entry.notification_id && !entry.foreign ? (
-            <NotificationActions entry={entry} onActed={onActed} />
+            <NotificationActions entry={entry} profile={profile} onActed={onActed} />
           ) : null}
         </div>
       </div>
@@ -199,10 +204,12 @@ const SECONDARY =
  */
 export function SnoozeButton({
   entry,
+  profile,
   pending = false,
   onSnoozed,
 }: {
   entry: NeedsYouEntry;
+  profile?: string;
   pending?: boolean;
   onSnoozed: () => void;
 }) {
@@ -210,8 +217,9 @@ export function SnoozeButton({
   const [error, setError] = useState<string | null>(null);
   const { open, setOpen, ref } = usePopover<HTMLDivElement>();
   const { run, pending: snoozing } = useAction(async (option: SnoozeOption) => {
+    const base = `/api/comms/notifications/${encodeURIComponent(entry.notification_id!)}/snooze`;
     const problem = await post(
-      `/api/comms/notifications/${encodeURIComponent(entry.notification_id!)}/snooze`,
+      profile ? withTargetProfileQuery(base, profile) : base,
       { until: snoozeUntil(option.ms).toISOString() },
     );
     if (problem) return setError(problem);
@@ -272,9 +280,11 @@ export function SnoozeButton({
  */
 export function NotificationActions({
   entry,
+  profile,
   onActed,
 }: {
   entry: NeedsYouEntry;
+  profile?: string;
   onActed?: (entry: NeedsYouEntry) => void;
 }) {
   const text = useNeedsYouText();
@@ -284,8 +294,9 @@ export function NotificationActions({
       a.id === "dismiss" && isBffPath(a.endpoint),
   );
   const { run, pending } = useAction(async () => {
+    const endpoint = profile ? withTargetProfileQuery(dismiss!.endpoint, profile) : dismiss!.endpoint;
     const problem = await post(
-      dismiss!.endpoint,
+      endpoint,
       dismiss!.body ?? { answer: "dismissed" },
     );
     if (problem) return setError(problem);
@@ -300,6 +311,7 @@ export function NotificationActions({
       ) : null}
       <SnoozeButton
         entry={entry}
+        profile={profile}
         pending={pending}
         onSnoozed={() => onActed?.(entry)}
       />
@@ -336,11 +348,13 @@ export function DetailsPill({ label, onClick }: { label: string; onClick: () => 
 export function OneTapButton({
   entry,
   action,
+  profile,
   className,
   onActed,
 }: {
   entry: NeedsYouEntry;
   action: NeedsYouAction & { endpoint: string };
+  profile?: string;
   className: string;
   onActed?: (entry: NeedsYouEntry) => void;
 }) {
@@ -351,7 +365,8 @@ export function OneTapButton({
   const [done, setDone] = useState(false);
 
   const fire = async () => {
-    const result = await act.run(action.endpoint, {
+    const endpoint = profile ? withTargetProfileQuery(action.endpoint, profile) : action.endpoint;
+    const result = await act.run(endpoint, {
       method: action.method ?? "POST",
       body: action.body,
       skipRefresh: true,

@@ -473,6 +473,8 @@ export interface ProfileSummary {
   description: string;
   /** Optional label shown instead of `name`; the name stays the profile's identity. */
   display_name?: string;
+  /** Aquarium dashboard creature id (saved or stable fallback from the server). */
+  creature?: string;
 }
 
 export interface ProfilesResponse {
@@ -490,6 +492,7 @@ export interface MyProfile {
   active: boolean;
   is_default: boolean;
   display_name?: string;
+  creature?: string;
 }
 
 export interface MyProfilesResponse {

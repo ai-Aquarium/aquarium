@@ -4,6 +4,8 @@
  */
 import { NextResponse } from "next/server";
 
+import { targetProfileFromUrl } from "@/lib/chat/profile";
+
 import { readBody, withPrincipal } from "../../../projects/hermes-bridge";
 
 export async function POST(
@@ -18,5 +20,7 @@ export async function POST(
       { status: 400 },
     );
   }
-  return withPrincipal((client) => client.snoozeTodo(id, until));
+  return withPrincipal((client) => client.snoozeTodo(id, until), {
+    profile: targetProfileFromUrl(req.url),
+  });
 }

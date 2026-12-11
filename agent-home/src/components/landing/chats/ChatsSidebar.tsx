@@ -1,5 +1,7 @@
 "use client";
 
+import type { ReactNode } from "react";
+
 import { ChatsPanel, type ChatsPanelProps } from "./ChatsPanel";
 import { LeftPanelTabs, type LeftTabsSlot } from "./LeftPanelTabs";
 
@@ -13,14 +15,20 @@ import { LeftPanelTabs, type LeftTabsSlot } from "./LeftPanelTabs";
 export function ChatsSidebar({
   searchShortcut = true,
   leftTabs,
+  agentPicker,
   ...props
-}: ChatsPanelProps & { searchShortcut?: boolean | "hint"; leftTabs?: LeftTabsSlot }) {
+}: ChatsPanelProps & {
+  searchShortcut?: boolean | "hint";
+  leftTabs?: LeftTabsSlot;
+  agentPicker?: ReactNode;
+}) {
   const chats = (
     <ChatsPanel {...props} searchShortcut={searchShortcut} searchId="landing-sidebar-chat-search" />
   );
   if (!leftTabs) {
     return (
-      <div data-component="ChatsSidebar" className="flex h-full min-h-0 flex-col px-3 py-4">
+      <div data-component="ChatsSidebar" className="flex h-full min-h-0 flex-col gap-3 px-3 py-4">
+        {agentPicker}
         {chats}
       </div>
     );
@@ -32,6 +40,7 @@ export function ChatsSidebar({
       data-tab={leftTabs.tab}
       className="flex h-full min-h-0 flex-col gap-3 px-3 py-4"
     >
+      {agentPicker}
       <LeftPanelTabs
         value={leftTabs.tab}
         onChange={leftTabs.onTabChange}

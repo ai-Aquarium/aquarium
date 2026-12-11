@@ -55,6 +55,10 @@ export type NeedsYouPanelViewProps = Pick<
   "items" | "count" | "newIds" | "loaded" | "stale"
 > & {
   onActed?: (entry: NeedsYouEntry) => void;
+  /** Target profile for actions when viewing one agent's Needs you list. */
+  profile?: string;
+  /** Optional muted context beside the count (e.g. "of 584"). */
+  countSuffix?: string;
   /** Suggested tasks (open/staged system to-dos), shown above the rest. */
   suggested?: UseSuggestedTasks;
   /** Viewers see suggested tasks but cannot start one. */
@@ -104,6 +108,8 @@ export function NeedsYouPanelView({
   loaded,
   stale,
   onActed,
+  profile,
+  countSuffix,
   suggested,
   canStart = true,
   tally,
@@ -177,6 +183,7 @@ export function NeedsYouPanelView({
         id="needs-you-heading"
         label={t("heading")}
         count={shownCount}
+        countSuffix={countSuffix}
         attention={sorted.length + suggestions > 0}
         trailing={
           loaded && total > 0 ? (
@@ -223,6 +230,7 @@ export function NeedsYouPanelView({
         <SuggestedTasksNeedsYou
           feed={filteredSuggested}
           canStart={canStart}
+          profile={profile}
           onDetails={details.openTask}
         />
       ) : null}
@@ -279,6 +287,7 @@ export function NeedsYouPanelView({
               entry={entry}
               now={now}
               isNew={newIds.has(entry.id)}
+              profile={profile}
               onActed={onActed}
               onOpen={details.openEntry}
             />
@@ -601,11 +610,15 @@ export function needsYouCount(
 export function NeedsYouPanel({
   feed,
   canStart = true,
+  profile,
+  countSuffix,
   suggested,
   tally,
 }: {
   feed?: NeedsYouFeed;
   canStart?: boolean;
+  profile?: string;
+  countSuffix?: string;
   suggested?: UseSuggestedTasks;
   /** The page's server-side suggested-task count, shared with the badge. */
   tally?: SuggestedTally | null;
@@ -614,25 +627,38 @@ export function NeedsYouPanel({
     <PanelWith
       feed={feed}
       canStart={canStart}
+      profile={profile}
+      countSuffix={countSuffix}
       suggested={suggested}
       tally={tally}
     />
   ) : (
-    <PanelReadingSuggestions feed={feed} canStart={canStart} />
+    <PanelReadingSuggestions
+      feed={feed}
+      canStart={canStart}
+      profile={profile}
+      countSuffix={countSuffix}
+    />
   );
 }
 
 function PanelReadingSuggestions({
   feed,
   canStart,
+  profile,
+  countSuffix,
 }: {
   feed?: NeedsYouFeed;
   canStart: boolean;
+  profile?: string;
+  countSuffix?: string;
 }) {
   return (
     <PanelWith
       feed={feed}
       canStart={canStart}
+      profile={profile}
+      countSuffix={countSuffix}
       suggested={useSuggestedTasks()}
     />
   );
@@ -641,38 +667,55 @@ function PanelReadingSuggestions({
 function PanelWith({
   feed,
   canStart,
+  profile,
+  countSuffix,
   suggested,
   tally,
 }: {
   feed?: NeedsYouFeed;
   canStart: boolean;
+  profile?: string;
+  countSuffix?: string;
   suggested: UseSuggestedTasks;
   tally?: SuggestedTally | null;
 }) {
   return feed ? (
     <NeedsYouPanelView
       {...feed}
+      profile={profile}
+      countSuffix={countSuffix}
       suggested={suggested}
       tally={tally}
       canStart={canStart}
       onActed={() => void feed.refresh()}
     />
   ) : (
-    <OwnFeed suggested={suggested} canStart={canStart} />
+    <OwnFeed
+      suggested={suggested}
+      canStart={canStart}
+      profile={profile}
+      countSuffix={countSuffix}
+    />
   );
 }
 
 function OwnFeed({
   suggested,
   canStart,
+  profile,
+  countSuffix,
 }: {
   suggested: UseSuggestedTasks;
   canStart: boolean;
+  profile?: string;
+  countSuffix?: string;
 }) {
   const feed = useNeedsYouFeed();
   return (
     <NeedsYouPanelView
       {...feed}
+      profile={profile}
+      countSuffix={countSuffix}
       suggested={suggested}
       canStart={canStart}
       onActed={() => void feed.refresh()}

@@ -37,11 +37,14 @@ const BUTTON =
  */
 export function LandingIncomingView({
   id,
+  profile,
   item: seed,
   onClose,
   onDone,
 }: {
   id: string;
+  /** Target profile for detail/todo/remember requests (undefined uses the session). */
+  profile?: string;
   item?: IncomingItem | null;
   onClose: () => void;
   onDone: (item: IncomingItem) => void;
@@ -57,7 +60,7 @@ export function LandingIncomingView({
 
   useEffect(() => {
     let alive = true;
-    void incomingsApi.detail(id).then((d) => {
+    void incomingsApi.detail(id, profile).then((d) => {
       if (!alive) return;
       if (d) setDetail(d);
       else setFailed(true);
@@ -65,7 +68,7 @@ export function LandingIncomingView({
     return () => {
       alive = false;
     };
-  }, [id]);
+  }, [id, profile]);
 
   const item: IncomingItem | null = (detail?.id === id ? detail : null) ?? (seed?.id === id ? seed : null);
 
@@ -93,7 +96,7 @@ export function LandingIncomingView({
     if (!item) return;
     setBusy("todo");
     setError(null);
-    const res = await incomingsApi.createTodo(item, title);
+    const res = await incomingsApi.createTodo(item, title, profile);
     setBusy(null);
     if (res.ok) setNote(t("toast.todo", { ref: res.data.ref || item.ref || item.id }));
     else setError(res.error || t("errors.write"));
@@ -103,7 +106,7 @@ export function LandingIncomingView({
     if (!item) return;
     setBusy("remember");
     setError(null);
-    const res = await incomingsApi.remember(item.id);
+    const res = await incomingsApi.remember(item.id, profile);
     setBusy(null);
     if (res.ok) {
       setDetail((d) => (d ? { ...d, ...res.data } : d));

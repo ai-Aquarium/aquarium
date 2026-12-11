@@ -12,7 +12,7 @@ import { NextResponse } from "next/server";
 
 import { HermesApiError } from "@/lib/api/client";
 import { apiClientForRequest, getPrincipal } from "@/lib/auth/principal";
-import { profileFromBody, profileFromUrl } from "@/lib/chat/profile";
+import { targetProfileFromBody, targetProfileFromUrl } from "@/lib/chat/profile";
 import type { SessionTitleResponse } from "@/types/landing";
 
 function upstreamError(err: unknown): NextResponse {
@@ -38,7 +38,7 @@ export async function GET(req: Request): Promise<NextResponse> {
     return NextResponse.json({ error: "missing_session" }, { status: 400 });
   }
   try {
-    const client = await apiClientForRequest({ profile: profileFromUrl(req.url) });
+    const client = await apiClientForRequest({ profile: targetProfileFromUrl(req.url) });
     const row = await client.request<{ id?: string; title?: string | null }>(
       `/api/sessions/${encodeURIComponent(sessionId)}`,
     );
@@ -69,7 +69,7 @@ export async function PATCH(req: Request): Promise<NextResponse> {
     return NextResponse.json({ error: "missing_session" }, { status: 400 });
   }
   try {
-    const client = await apiClientForRequest({ profile: profileFromBody(body) });
+    const client = await apiClientForRequest({ profile: targetProfileFromBody(body) });
     const data = await client.renameSession(sessionId, title);
     return NextResponse.json(data);
   } catch (err) {

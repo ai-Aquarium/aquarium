@@ -9,14 +9,17 @@ import { NextResponse } from "next/server";
 
 import { HermesApiError } from "@/lib/api/client";
 import { apiClientForRequest, getPrincipal } from "@/lib/auth/principal";
+import { targetProfileFromUrl } from "@/lib/chat/profile";
 
-export async function GET(): Promise<NextResponse> {
+export async function GET(req?: Request): Promise<NextResponse> {
   const principal = await getPrincipal();
   if (!principal) {
     return NextResponse.json({ error: "unauthenticated" }, { status: 401 });
   }
   try {
-    const client = await apiClientForRequest();
+    const client = await apiClientForRequest({
+      profile: req ? targetProfileFromUrl(req.url) : undefined,
+    });
     return NextResponse.json(await client.incomingsAttentionCount());
   } catch (err) {
     if (err instanceof HermesApiError) {

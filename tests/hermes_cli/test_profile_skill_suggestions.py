@@ -259,6 +259,18 @@ def test_for_profile_filters_by_context_profile():
     assert [i["id"] for i in got] == ["b", "c"]
 
 
+def test_for_profile_matches_merged_multi_profile_arrivals():
+    from hermes_cli import needs_you
+
+    items = [
+        {"id": "arr-1", "context": {"profiles": ["default", "maintenance"]}},
+        {"id": "arr-2", "context": {"profiles": ["storyteller-author"]}},
+    ]
+    assert [i["id"] for i in needs_you.for_profile(items, "maintenance")] == ["arr-1"]
+    assert [i["id"] for i in needs_you.for_profile(items, "default")] == ["arr-1"]
+    assert [i["id"] for i in needs_you.for_profile(items, "storyteller-author")] == ["arr-2"]
+
+
 def test_for_profile_none_returns_everything():
     from hermes_cli import needs_you
 

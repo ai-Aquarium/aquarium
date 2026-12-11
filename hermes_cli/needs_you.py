@@ -1168,19 +1168,25 @@ def with_project_names(items: Iterable[dict]) -> list[dict]:
 
 
 def for_profile(items: Iterable[dict], profile: Optional[str]) -> list[dict]:
-    """Waits raised in one ``profile`` (``context.profile``); untagged → default.
+    """Waits raised in one ``profile`` (``context.profile`` or ``context.profiles``); untagged → default.
 
-    The profile detail page's "waiting for you" list needs just this agent's
-    waits. Most sources are profile-agnostic (source claims, data duties) and
-    carry no ``context.profile`` — they belong to ``default``, the profile the
-    dashboard itself runs in.
+    The profile detail page and the landing page's per-agent picker need just
+    one agent's waits. Merged multi-profile arrivals store their profiles in
+    ``context.profiles`` and drop ``context.profile``; most other sources are
+    profile-agnostic and carry neither — they belong to ``default``.
     """
     if not profile:
         return list(items)
-    return [
-        i for i in items
-        if (i.get("context") or {}).get("profile", "default") == profile
-    ]
+    out: list[dict] = []
+    for i in items:
+        ctx = i.get("context") or {}
+        profiles = ctx.get("profiles")
+        if isinstance(profiles, list) and profiles:
+            if profile in profiles:
+                out.append(i)
+        elif ctx.get("profile", "default") == profile:
+            out.append(i)
+    return out
 
 
 def finalize(items: Iterable[dict]) -> list[dict]:

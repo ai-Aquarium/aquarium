@@ -20,7 +20,7 @@ import { NextResponse } from "next/server";
 
 import { HermesApiError } from "@/lib/api/client";
 import { apiClientForRequest, getPrincipal } from "@/lib/auth/principal";
-import { profileFromUrl } from "@/lib/chat/profile";
+import { targetProfileFromUrl } from "@/lib/chat/profile";
 import { ownersParam } from "@/lib/whose-data";
 
 export async function GET(request: Request): Promise<NextResponse> {
@@ -56,7 +56,7 @@ export async function GET(request: Request): Promise<NextResponse> {
     owners: ownersParam(url.searchParams),
   };
   try {
-    const client = await apiClientForRequest({ profile: profileFromUrl(request.url) });
+    const client = await apiClientForRequest({ profile: targetProfileFromUrl(request.url) });
     const data =
       rawLimit === "all"
         ? await client.allSessions(filters)

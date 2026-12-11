@@ -8,9 +8,9 @@ import { NextResponse } from "next/server";
 
 import { withPinClient, unauthenticated } from "@/app/api/chat/pin-bff";
 import { getPrincipal } from "@/lib/auth/principal";
-import { profileFromUrl } from "@/lib/chat/profile";
+import { targetProfileFromUrl } from "@/lib/chat/profile";
 
 export async function GET(req: Request): Promise<NextResponse> {
   if (!(await getPrincipal())) return unauthenticated();
-  return withPinClient(profileFromUrl(req.url), (client) => client.pinSuggestions());
+  return withPinClient(targetProfileFromUrl(req.url), (client) => client.pinSuggestions());
 }

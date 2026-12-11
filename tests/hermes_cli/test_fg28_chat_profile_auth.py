@@ -235,18 +235,38 @@ def test_acting_profile_behaviour_is_unchanged(client, turns, box):
 
 
 def test_my_profiles_lists_every_enrolment_with_its_role(client):
+    from hermes_cli.aquarium_creatures import profile_creature
+
     res = client.get("/api/auth/my-profiles", headers=_as("leo"))
     assert res.status_code == 200
     assert res.json() == {
         "profiles": [
-            {"name": "default", "role": "owner", "active": True, "is_default": True, "display_name": ""},
-            {"name": "hr", "role": "member", "active": True, "is_default": False, "display_name": ""},
+            {
+                "name": "default", "role": "owner", "active": True, "is_default": True,
+                "display_name": "", "creature": profile_creature("default"),
+            },
+            {
+                "name": "hr", "role": "member", "active": True, "is_default": False,
+                "display_name": "", "creature": profile_creature("hr"),
+            },
         ]
     }
     res = client.get("/api/auth/my-profiles", headers=_as("sam"))
     assert res.json()["profiles"] == [
-        {"name": "hr", "role": "member", "active": False, "is_default": False, "display_name": ""}
+        {
+            "name": "hr", "role": "member", "active": False, "is_default": False,
+            "display_name": "", "creature": profile_creature("hr"),
+        }
     ]
+
+
+def test_my_profiles_carries_each_profiles_saved_creature(client, box):
+    from hermes_cli.profiles import write_profile_meta
+
+    write_profile_meta(box["hr"], creature="octopus", display_name="HR desk")
+    rows = client.get("/api/auth/my-profiles", headers=_as("leo")).json()["profiles"]
+    hr = next(r for r in rows if r["name"] == "hr")
+    assert (hr["creature"], hr["display_name"]) == ("octopus", "HR desk")
 
 
 def test_my_profiles_needs_a_signed_in_subject(client):

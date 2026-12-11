@@ -36,8 +36,14 @@ const allChatsLabel = (
 );
 
 export interface ChatsPanelProps {
-  /** The session's profile; the list, pins and suggestions are scoped to it. */
+  /** Target profile for API reads/writes (undefined lets the session decide). */
   profile?: string;
+  /** Display/selected profile name when `profile` is omitted for default-session parity. */
+  selectedProfile?: string;
+  /** Signed-in session profile (for NewChatButton session switching). */
+  sessionProfile?: string;
+  /** Hide NewChatButton's inline profile dropdown when an outer AgentPicker is shown. */
+  hideNewChatPicker?: boolean;
   /** Enrolled profiles (skip to have the panel read `/api/chat/profiles`). */
   profiles?: ProfileSummary[];
   /** Highlights the conversation that is open, if any. */
@@ -118,7 +124,10 @@ function EmptyState() {
  * (Figma `sessions-sidebar` in 5:2, `chats-drawer` in 6:195).
  */
 export function ChatsPanel({
-  profile = DEFAULT_PROFILE,
+  profile,
+  selectedProfile,
+  sessionProfile,
+  hideNewChatPicker = false,
   profiles: givenProfiles,
   activeSessionId = null,
   initialSessions,
@@ -175,7 +184,8 @@ export function ChatsPanel({
     };
   }, [givenProfiles, fetchImpl]);
 
-  const label = profileLabel(profile, profiles);
+  const effectiveProfile = selectedProfile ?? profile ?? DEFAULT_PROFILE;
+  const label = profileLabel(effectiveProfile, profiles);
   const searching = query.trim().length > 0;
   const results = useMemo(
     () => (searching ? [...chats.pinned, ...chats.recent].filter((s) => matchesQuery(s, query)) : []),
@@ -255,7 +265,14 @@ export function ChatsPanel({
     <div data-component="ChatsPanel" data-layout={layout} className={`flex min-h-0 flex-1 flex-col ${page ? "gap-3" : "gap-2"}`}>
       <div className={page ? "grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,16rem)]" : "contents"}>
         <div className={page ? "sm:order-2" : "contents"}>
-          <NewChatButton currentProfile={profile} profiles={profiles} onStarted={onNavigate} fetchImpl={fetchImpl} />
+          <NewChatButton
+            currentProfile={selectedProfile ?? profile ?? DEFAULT_PROFILE}
+            sessionProfile={sessionProfile}
+            profiles={profiles}
+            hidePicker={hideNewChatPicker}
+            onStarted={onNavigate}
+            fetchImpl={fetchImpl}
+          />
         </div>
         <SessionSearch value={query} onChange={setQuery} shortcut={searchShortcut} id={searchId} />
       </div>

@@ -26,31 +26,41 @@ export function profileLabel(name: string, profiles: ProfileSummary[] = []): str
  */
 export function NewChatButton({
   currentProfile = DEFAULT_PROFILE,
+  sessionProfile,
   profiles,
+  hidePicker = false,
   onStarted,
   fetchImpl = fetch,
   id = "landing-new-chat-profile",
 }: {
+  /** Target profile the button defaults to (the panel's selected agent). */
   currentProfile?: string;
+  /** Signed-in session profile; defaults to `currentProfile`. */
+  sessionProfile?: string;
   profiles: ProfileSummary[];
+  /** Hide the inline profile dropdown when an outer AgentPicker already picks the agent. */
+  hidePicker?: boolean;
   onStarted?: () => void;
   fetchImpl?: typeof fetch;
   id?: string;
 }) {
   const router = useRouter();
-  const [profile, setProfile] = useState(currentProfile);
+  const [picked, setPicked] = useState<{ base: string; value: string } | null>(null);
+  const profile = picked && picked.base === currentProfile ? picked.value : currentProfile;
   const [error, setError] = useState<string | null>(null);
+  const activeSession = sessionProfile ?? currentProfile;
 
   const start = useAction(async () => {
     setError(null);
-    if (profile !== currentProfile) {
+    if (profile !== activeSession) {
       const switched = await switchSessionProfile(profile);
       if (!switched.ok) {
         setError(switched.error);
         return;
       }
     }
-    const res = await chatsApi.newChat(profile, fetchImpl);
+    const target = profile !== "default" ? profile : activeSession !== "default" ? "default" : undefined;
+    const res = await chatsApi.newChat(target, fetchImpl);
     onStarted?.();
     if (res.ok && res.data?.session_id) {
       router.push(chatHref(res.data.session_id, undefined));
@@ -61,8 +71,8 @@ export function NewChatButton({
     }
   });
 
-  const showPicker = profiles.length > 1;
-  const differs = profile !== currentProfile;
+  const showPicker = !hidePicker && profiles.length > 1;
+  const differs = !hidePicker && profile !== activeSession;
 
   return (
     <div data-component="NewChatButton" className="flex flex-col gap-1">
@@ -94,7 +104,7 @@ export function NewChatButton({
               id={id}
               value={profile}
               disabled={start.pending}
-              onChange={(e) => setProfile(e.target.value)}
+              onChange={(e) => setPicked({ base: currentProfile, value: e.target.value })}
               className="absolute inset-0 !min-h-0 cursor-pointer opacity-0"
             >
               {profiles.map((p) => (

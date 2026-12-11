@@ -3,6 +3,7 @@
 import { useState } from "react";
 
 import { InlineAlert } from "@/components/ui/InlineAlert";
+import { withTargetProfileQuery } from "@/lib/chat/profile";
 import { post } from "@/lib/post";
 import { useAction } from "@/lib/use-action";
 import { snoozeUntil, type SnoozeOption } from "@/lib/suggested-tasks/channels";
@@ -21,6 +22,7 @@ export function SuggestedTaskList({
   tasks,
   compact = false,
   canStart = true,
+  profile,
   onRemoved,
   layout = "list",
   onDetails,
@@ -28,6 +30,8 @@ export function SuggestedTaskList({
   tasks: SuggestedTask[];
   compact?: boolean;
   canStart?: boolean;
+  /** Profile the tasks belong to; scopes Snooze / Dismiss / Start task when set. */
+  profile?: string;
   onRemoved?: (todoId: string) => void;
   /** `grid`: up to three across on wide screens (Projects strip). */
   layout?: "list" | "grid";
@@ -38,10 +42,11 @@ export function SuggestedTaskList({
   const { run } = useAction(async (task: SuggestedTask, verb: "snooze" | "dismiss", option?: SnoozeOption) => {
     const id = encodeURIComponent(task.todo.id);
     const label = task.todo.ref ?? task.todo.title;
+    const scope = (path: string) => (profile ? withTargetProfileQuery(path, profile) : path);
     const error =
       verb === "snooze"
-        ? await post(`/api/suggested-tasks/${id}/snooze`, { until: snoozeUntil(option?.ms ?? 0).toISOString() })
-        : await post(`/api/suggested-tasks/${id}/dismiss`);
+        ? await post(scope(`/api/suggested-tasks/${id}/snooze`), { until: snoozeUntil(option?.ms ?? 0).toISOString() })
+        : await post(scope(`/api/suggested-tasks/${id}/dismiss`));
     if (error) {
       setNotice({ tone: "danger", text: error });
       return;
@@ -77,7 +82,7 @@ export function SuggestedTaskList({
           />
         ))}
       </div>
-      {starting ? <StartTaskSheet task={starting} onClose={() => setStarting(null)} /> : null}
+      {starting ? <StartTaskSheet task={starting} profile={profile} onClose={() => setStarting(null)} /> : null}
     </div>
   );
 }

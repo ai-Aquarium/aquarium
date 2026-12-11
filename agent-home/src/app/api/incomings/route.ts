@@ -10,6 +10,7 @@ import { NextResponse } from "next/server";
 
 import { HermesApiError, ownersParam } from "@/lib/api/client";
 import { apiClientForRequest, getPrincipal } from "@/lib/auth/principal";
+import { targetProfileFromUrl } from "@/lib/chat/profile";
 
 /** Only the three values the upstream knows; anything else means "any". */
 function attentionParam(value: string | null): "open" | "cleared" | "any" | undefined {
@@ -25,7 +26,7 @@ export async function GET(req: Request): Promise<NextResponse> {
   const remembered = params.get("remembered");
   const hasAttachments = params.get("has_attachments");
   try {
-    const client = await apiClientForRequest();
+    const client = await apiClientForRequest({ profile: targetProfileFromUrl(req.url) });
     return NextResponse.json(
       await client.incomings({
         q: params.get("q") ?? undefined,
