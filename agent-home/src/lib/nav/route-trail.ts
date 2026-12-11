@@ -66,6 +66,7 @@ const ROUTES: RouteNode[] = [
   { pattern: "/users", label: "People and roles", parent: "/settings" },
   { pattern: "/members", label: "Members", parent: "/settings" },
   { pattern: "/capacity", label: "Capacity", parent: "/settings" },
+  { pattern: "/queue", label: "Work queue", parent: "/settings" },
   { pattern: "/activity", label: "Activity", parent: "/" },
   { pattern: "/sites", label: "Sites", parent: "/" },
   { pattern: "/sites/new", label: "Add site", parent: "/sites" },

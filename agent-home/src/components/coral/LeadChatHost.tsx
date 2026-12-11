@@ -11,6 +11,7 @@ import Link from "next/link";
 import { ApprovalModal } from "@/components/chat/ApprovalModal";
 import { SecretRequestPrompt } from "@/components/chat/SecretRequestPrompt";
 import { Composer } from "@/components/chat/Composer";
+import { QueueWaitingChip } from "@/components/chat/QueueWaitingChip";
 import { PromptNavigator } from "@/components/chat/PromptNavigator";
 import { ChatTranscript } from "@/components/chat/ChatTranscript";
 import {
@@ -299,6 +300,14 @@ export function LeadChatHost({
           </ChatTranscript>
           {/* Above the corner resize grip, so the grip never takes the Send arrow's taps. */}
           <div data-component="LeadChatComposer" className="leadchat-composer relative z-[1]">
+            {selTurn?.queued ? (
+              <QueueWaitingChip
+                queued={selTurn.queued}
+                stopping={selTurn.stopping}
+                onCancel={() => conv.stopTurn()}
+                compact
+              />
+            ) : null}
             <Composer
               narrow
               onMenuOpenChange={setComposerMenuOpen}

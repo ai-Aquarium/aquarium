@@ -6,7 +6,7 @@
  */
 import type { ToolChip } from "@/components/chat/LiveActivity";
 import type { ChatActivity } from "@/components/chat/StatusIndicator";
-import type { ChatApprovalRequest } from "@/types";
+import type { ChatApprovalRequest, ChatQueuePosition } from "@/types";
 
 export interface TurnActivity {
   reasoning: string;
@@ -23,6 +23,8 @@ export interface TurnActivity {
   sessionId: string | null;
   /** The user asked to stop; the server is winding the turn down. */
   stopping: boolean;
+  /** Present while the turn is waiting for a box-wide work-queue slot. */
+  queued: ChatQueuePosition | null;
 }
 
 /**
@@ -56,6 +58,7 @@ export function emptyActivity(runId: string | null = null): TurnActivity {
     runId,
     sessionId: null,
     stopping: false,
+    queued: null,
   };
 }
 

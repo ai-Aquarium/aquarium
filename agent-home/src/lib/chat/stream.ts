@@ -15,6 +15,8 @@ import type {
   ChatApprovalRequest,
   ChatAttachment,
   ChatInputMode,
+  ChatQueueCancelled,
+  ChatQueuePosition,
   ChatSecretRequest,
 } from "@/types";
 
@@ -39,6 +41,12 @@ export interface ChatStreamHandlers {
   onSecretRequest?(req: ChatSecretRequest): void;
   /** The turn was stopped at the user's request; completion frames follow. */
   onCancelled?(): void;
+  /** The turn is waiting for a box-wide work-queue slot (`queued`). */
+  onQueued?(pos: ChatQueuePosition): void;
+  /** The turn acquired a box-wide work-queue slot and started (`queue_started`). */
+  onQueueStarted?(): void;
+  /** The turn was cancelled while waiting in the box-wide queue (`queue_cancelled`). */
+  onQueueCancelled?(info: ChatQueueCancelled): void;
   /** The turn finished; `content` is the full assistant message. */
   onCompleted?(content: string, sessionId: string): void;
   /** A terminal, user-safe error message from the stream. */
@@ -306,6 +314,10 @@ function str(value: unknown): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
+function num(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
 /**
  * Read a `secret.request` frame (FG-37). Null when it lacks a request id or a
  * name, so a malformed frame never opens a popup that cannot be answered.
@@ -562,6 +574,25 @@ async function consumeStream(
       if (req) handlers.onSecretRequest?.(req);
     } else if (event === "run.cancelled") {
       handlers.onCancelled?.();
+    } else if (event === "queued") {
+      const position = num(data.position);
+      if (position !== null && position >= 1) {
+        const ahead = num(data.ahead) ?? Math.max(0, position - 1);
+        const waiting = num(data.waiting) ?? position;
+        const capacity = num(data.capacity) ?? 4;
+        handlers.onQueued?.({ position, ahead, waiting, capacity });
+      }
+    } else if (event === "queue_started") {
+      handlers.onQueueStarted?.();
+    } else if (event === "queue_cancelled") {
+      const rawBy = str(data.by);
+      const by: "admin" | "user" = rawBy === "user" ? "user" : "admin";
+      const message =
+        str(data.message) ??
+        (by === "admin"
+          ? "An admin cancelled this request while it was waiting."
+          : "Cancelled while waiting in the queue.");
+      handlers.onQueueCancelled?.({ by, message });
     } else if (event === "assistant.completed") {
       completedContent = str(data.content) ?? completedContent;
     } else if (event === "run.completed") {

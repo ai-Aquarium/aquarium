@@ -539,21 +539,30 @@ export function useChatConversation({
     return {
       onAccepted: (runId, sid) =>
         touch(() => ({ accepted: true, runId, sessionId: sid })),
+      onQueued: (pos) =>
+        touch(() => ({ accepted: true, queued: pos })),
+      onQueueStarted: () =>
+        touch(() => ({ accepted: true, queued: null })),
+      onQueueCancelled: (info) => {
+        touch(() => ({ queued: null, stopping: true }));
+        setDecisions((prev) => ({ ...prev, [turnKey]: info.message }));
+      },
       onCancelled: () => {
-        touch(() => ({ stopping: true }));
+        touch(() => ({ queued: null, stopping: true }));
         setDecisions((prev) => ({ ...prev, [turnKey]: STOPPED_NOTE }));
       },
       onDelta: (delta) => {
         const buf = liveRef.current.get(turnKey);
         setLive((buf?.assistant ?? "") + delta);
-        touch(() => ({ accepted: true }));
+        touch(() => ({ accepted: true, queued: null }));
       },
       onReasoning: (text) =>
-        touch((cur) => ({ reasoning: cur.reasoning + text, accepted: true })),
+        touch((cur) => ({ reasoning: cur.reasoning + text, accepted: true, queued: null })),
       onToolStart: (tool) =>
         touch((cur) => ({
           tools: [...cur.tools, { ...tool, done: false }],
           accepted: true,
+          queued: null,
         })),
       onToolComplete: (tool) =>
         touch((cur) => ({
