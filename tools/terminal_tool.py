@@ -1965,8 +1965,8 @@ def _resolve_notification_flag_conflict(
     return watch_patterns, ""
 
 
-# Where each chat's terminal is (its last `cd`), keyed by chat. All chats
-# share one local env, whose own ``cwd`` follows whichever chat ran last.
+# Where each chat's terminal is (its last `cd`), keyed by chat folder. All
+# chats share one local env, whose own ``cwd`` follows whichever chat ran last.
 _chat_cwds: Dict[str, str] = {}
 
 
@@ -1983,11 +1983,36 @@ def _chat_folder(task_id: Optional[str], overrides: Dict[str, Any], env_type: st
     try:
         from tools.access_policy import chat_folder
 
-        folder = chat_folder(task_id)
+        folder = chat_folder(_chat_root(task_id))
     except OSError as exc:
         logger.warning("No chat folder for %s: %s", task_id[:16], exc)
         return None
     return str(folder) if folder else None
+
+
+def _chat_root(task_id: str) -> str:
+    """The chat's first session id: compression continues a chat under a new
+    session id, and the chat keeps its folder."""
+    from hermes_constants import get_hermes_home
+
+    db_path = Path(get_hermes_home()) / "state.db"
+    if not db_path.is_file():
+        return task_id
+    try:
+        from hermes_state import SessionDB
+
+        db = SessionDB(db_path=db_path, read_only=True)
+    except Exception:
+        return task_id
+    try:
+        return db.get_compression_root(task_id) or task_id
+    except Exception:
+        return task_id
+    finally:
+        try:
+            db.close()
+        except Exception:
+            pass
 
 
 def chat_working_dir(task_id: Optional[str]) -> Optional[str]:
@@ -1999,7 +2024,7 @@ def chat_working_dir(task_id: Optional[str]) -> Optional[str]:
     folder = _chat_folder(task_id, resolve_task_overrides(task_id), env_type)
     if not folder:
         return None
-    return _chat_cwds.get(task_id) or folder
+    return _chat_cwds.get(folder) or folder
 
 
 def _in_chat_folder(command: str, folder: str) -> str:
@@ -2450,7 +2475,7 @@ def terminal_tool(
             from tools.process_registry import process_registry
 
             if chat_cwd:
-                effective_cwd = workdir or _chat_cwds.get(task_id) or chat_cwd
+                effective_cwd = workdir or _chat_cwds.get(chat_cwd) or chat_cwd
             else:
                 effective_cwd = _resolve_command_cwd(
                     workdir=workdir,
@@ -2700,7 +2725,7 @@ def terminal_tool(
             while retry_count <= max_retries:
                 try:
                     if chat_cwd:
-                        command_cwd = workdir or _chat_cwds.get(task_id) or chat_cwd
+                        command_cwd = workdir or _chat_cwds.get(chat_cwd) or chat_cwd
                     else:
                         command_cwd = _resolve_command_cwd(
                             workdir=workdir,
@@ -2717,7 +2742,7 @@ def terminal_tool(
                         result = env.execute(_in_chat_folder(command, chat_cwd), **execute_kwargs)
                         live = getattr(env, "cwd", None)
                         if isinstance(live, str) and live.strip():
-                            _chat_cwds[task_id] = live
+                            _chat_cwds[chat_cwd] = live
                     else:
                         result = env.execute(command, **execute_kwargs)
                 except Exception as e:

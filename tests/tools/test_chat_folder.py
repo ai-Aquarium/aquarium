@@ -129,3 +129,22 @@ def test_a_planted_symlink_is_not_followed(home, tmp_path):
         assert chat_folder("chat-a") is None
     assert not (shared / "chats").exists()
     assert shared.stat().st_mode & 0o7777 == 0o755
+
+
+def test_compression_keeps_the_chat_folder(home, shell):
+    from hermes_state import SessionDB
+
+    db = SessionDB(db_path=home / "state.db")
+    db.create_session("chat-a", source="app")
+    db.end_session("chat-a", "compression")
+    db.create_session("chat-a-2", source="app", parent_session_id="chat-a")
+    db.close()
+    a = home / "workspaces" / "leo" / "chats" / "chat-a"
+    run("mkdir -p sub && cd sub", "chat-a")
+    assert run("pwd", "chat-a-2") == str(a / "sub")
+    assert not (a.parent / "chat-a-2").exists()
+
+
+def test_cron_job_keeps_its_workdir(home, shell, monkeypatch):
+    monkeypatch.setenv("HERMES_CRON_SESSION", "1")
+    assert run("pwd", "cron_job1_20261211_090000") == str(home / "workspaces")
