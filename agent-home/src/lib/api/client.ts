@@ -56,6 +56,10 @@ import type {
   GoogleClientStatus,
   AgentAttachmentPayload,
   CapacityResponse,
+  WorkQueueSettings,
+  WorkQueueSettingsPatch,
+  WorkQueueSnapshot,
+  WorkQueueWaitingUnit,
   UploadStorageStatus,
   ChangeOpResponse,
   ChangesResponse,
@@ -364,6 +368,7 @@ const BOX_WIDE_PATHS = [
   "/api/dashboard",
   "/api/system/stats",
   "/api/capacity",
+  "/api/work-queue",
   "/api/quotas/box",
   "/api/ops",
   "/api/logs",
@@ -755,6 +760,38 @@ export class HermesApiClient {
   /** Free space on the disk holding uploads (the Supabase storage volume). */
   async uploadStorage(): Promise<UploadStorageStatus> {
     return this.request("/api/capacity/upload-storage");
+  }
+
+  /** Box-wide work queue snapshot (owner/admin only). */
+  async workQueue(): Promise<WorkQueueSnapshot> {
+    return this.request("/api/work-queue");
+  }
+
+  /** Change a waiting unit's base priority (1..5; owner/admin only). */
+  async setWorkQueuePriority(
+    unitId: string,
+    priority: number,
+  ): Promise<{ unit: WorkQueueWaitingUnit }> {
+    return this.request(`/api/work-queue/${encodeURIComponent(unitId)}/priority`, {
+      method: "POST",
+      json: { priority },
+    });
+  }
+
+  /** Cancel a waiting unit (owner/admin only). */
+  async cancelWorkQueueUnit(unitId: string): Promise<{ unit: WorkQueueWaitingUnit }> {
+    return this.request(`/api/work-queue/${encodeURIComponent(unitId)}/cancel`, {
+      method: "POST",
+      json: {},
+    });
+  }
+
+  /** Update box-wide queue capacity, aging interval, or default priorities (owner/admin only). */
+  async updateWorkQueueSettings(patch: WorkQueueSettingsPatch): Promise<WorkQueueSettings> {
+    return this.request("/api/work-queue/settings", {
+      method: "PUT",
+      json: patch,
+    });
   }
 
   // --- Status strip + Tools & Integrations -------------------------------

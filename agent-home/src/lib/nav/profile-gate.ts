@@ -19,7 +19,7 @@ export const ACTING_PROFILE = "default";
 export const DEFAULT_PROFILE_ONLY_PATH = "/default-profile-only";
 
 /** Page prefixes whose content is the whole box, not one profile. */
-export const BOX_WIDE_PAGES: readonly string[] = ["/files", "/capacity", "/settings/upgrade"];
+export const BOX_WIDE_PAGES: readonly string[] = ["/files", "/capacity", "/queue", "/settings/upgrade"];
 
 function under(pathname: string, prefix: string): boolean {
   return pathname === prefix || pathname.startsWith(`${prefix}/`);

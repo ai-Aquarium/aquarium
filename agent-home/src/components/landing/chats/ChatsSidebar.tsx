@@ -38,7 +38,7 @@ export function ChatsSidebar({
     <div
       data-component="ChatsSidebar"
       data-tab={leftTabs.tab}
-      className="flex h-full min-h-0 flex-col gap-3 px-3 py-4"
+      className={`flex h-full min-h-0 flex-col gap-3 px-3 ${agentPicker ? "pb-4 pt-2" : "py-4"}`}
     >
       {agentPicker}
       <LeftPanelTabs

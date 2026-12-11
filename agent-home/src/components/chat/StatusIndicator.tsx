@@ -23,6 +23,7 @@ import { useNow } from "@/lib/use-now";
 export type ChatActivity =
   | "idle"
   | "sending"
+  | "queued"
   | "thinking"
   | "tool"
   | "streaming"
@@ -41,6 +42,7 @@ const LABEL_KEYS: Record<
   { named: string; unnamed: string }
 > = {
   sending: { named: "sending", unnamed: "sending" },
+  queued: { named: "queued", unnamed: "queued" },
   thinking: { named: "thinking", unnamed: "thinkingUnnamed" },
   streaming: { named: "writing", unnamed: "writingUnnamed" },
   waiting_approval: { named: "waitingApproval", unnamed: "waitingApproval" },
@@ -112,6 +114,7 @@ export function StatusIndicator({
     quietProp ??
     (lastEventAt !== undefined ? Math.max(0, now - lastEventAt) : undefined);
   if (activity === "idle") return null;
+  const queued = activity === "queued";
   const waiting = activity === "waiting_approval" || activity === "waiting_secret";
   const name = profileName?.trim();
   const label =
@@ -125,9 +128,10 @@ export function StatusIndicator({
   const clock =
     elapsedMs !== undefined && elapsedMs >= 1000 ? formatElapsed(elapsedMs) : null;
   const stopping = activity === "stopping";
-  const stalled = !waiting && !stopping && (quietMs ?? 0) >= STALL_WARNING_MS;
+  const stalled = !waiting && !queued && !stopping && (quietMs ?? 0) >= STALL_WARNING_MS;
   const longTask =
     !waiting &&
+    !queued &&
     !stopping &&
     !stalled &&
     !hasOutput &&
@@ -136,9 +140,11 @@ export function StatusIndicator({
     ? `inline-flex items-center gap-1.5 text-xs text-[var(--color-muted)] ${
         waiting ? "animate-pulse text-[var(--color-accent)]" : ""
       }`
-    : `inline-flex items-center gap-2 rounded-2xl border border-[var(--color-accent)] bg-[var(--color-surface-2)] px-3 py-2 text-sm font-medium text-[var(--color-accent)] ${
-        waiting ? "animate-pulse" : ""
-      }`;
+    : queued
+      ? "inline-flex items-center gap-2 rounded-2xl border border-[var(--color-border)] bg-[var(--color-attention-bg)] px-3 py-2 text-sm font-medium text-[var(--color-warn-text)]"
+      : `inline-flex items-center gap-2 rounded-2xl border border-[var(--color-accent)] bg-[var(--color-surface-2)] px-3 py-2 text-sm font-medium text-[var(--color-accent)] ${
+          waiting ? "animate-pulse" : ""
+        }`;
   return (
     <div
       data-component="StatusIndicator"
@@ -151,6 +157,10 @@ export function StatusIndicator({
       <span className={pill}>
         {waiting ? (
           <Dots />
+        ) : queued ? (
+          <span aria-hidden="true" className="text-sm leading-none">
+            ◷
+          </span>
         ) : (
           <Spinner className={compact ? "text-[var(--color-accent)]" : ""} />
         )}

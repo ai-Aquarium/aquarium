@@ -158,6 +158,7 @@ function SendArrowIcon() {
 
 export function Composer({
   sending,
+  queued = false,
   storageEnabled,
   textOnly = false,
   sessionId,
@@ -184,6 +185,8 @@ export function Composer({
   locked = false,
 }: {
   sending: boolean;
+  /** True while the turn is waiting in the box-wide work queue (not yet running). */
+  queued?: boolean;
   /** A Stop was requested and the server is winding the turn down. */
   stopping?: boolean;
   /** File storage is set up on this box (else the attach button is greyed out and says why). */
@@ -503,7 +506,11 @@ export function Composer({
   const hint: { text: string; tone: "muted" | "danger"; phone: boolean } = locked
     ? { text: busySendLabel, tone: "muted", phone: true }
     : sending
-      ? { text: `Agent is working · ${modeInfo(mode).enter}`, tone: "muted", phone: false }
+      ? {
+          text: `${queued ? "Waiting in queue" : "Agent is working"} · ${modeInfo(mode).enter}`,
+          tone: "muted",
+          phone: false,
+        }
       : uploads.busy
         ? { text: "Send unlocks when uploads finish", tone: "muted", phone: true }
         : uploads.failed > 0
@@ -653,7 +660,12 @@ export function Composer({
           className={`${narrow ? PANEL_CARD : CARD} flex items-center gap-2 !rounded-full !py-1 pl-3`}
         >
           {sending ? (
-            <span aria-hidden="true" className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-[var(--color-accent)]" />
+            <span
+              aria-hidden="true"
+              className={`h-2 w-2 shrink-0 animate-pulse rounded-full ${
+                queued ? "bg-[var(--color-warn-text)]" : "bg-[var(--color-accent)]"
+              }`}
+            />
           ) : null}
           <button
             type="button"
@@ -671,9 +683,13 @@ export function Composer({
             {text.trim()
               ? text
               : sending
-                ? narrow
-                  ? "Replying… tap to steer"
-                  : "Agent is replying… · tap to steer or queue a follow-up"
+                ? queued
+                  ? narrow
+                    ? "Waiting in queue… tap to steer"
+                    : "Waiting in queue… · tap to steer or queue a follow-up"
+                  : narrow
+                    ? "Replying… tap to steer"
+                    : "Agent is replying… · tap to steer or queue a follow-up"
                 : "Message your agent…"}
           </button>
           {sending ? stopButton : null}
@@ -710,7 +726,9 @@ export function Composer({
           rows={3}
           placeholder={
             sending
-              ? "Steer the agent, or queue a follow-up…"
+              ? queued
+                ? "Waiting in queue… steer or queue a follow-up"
+                : "Steer the agent, or queue a follow-up…"
               : (placeholder ?? "Message your agent… (Shift+Enter for a new line)")
           }
           data-tall={tall || undefined}

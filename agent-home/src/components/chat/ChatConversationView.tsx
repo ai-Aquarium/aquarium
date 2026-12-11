@@ -11,6 +11,7 @@ import {
 import { SecretRequestPrompt } from "@/components/chat/SecretRequestPrompt";
 import { ApprovalCard } from "@/components/chat/ApprovalCard";
 import { Composer, type ComposerDraft } from "@/components/chat/Composer";
+import { QueueWaitingChip } from "@/components/chat/QueueWaitingChip";
 import { ChatTranscript, type OlderHistory } from "@/components/chat/ChatTranscript";
 import { RefBadge } from "@/components/refs/RefBadge";
 import type { ChatMessage } from "@/types";
@@ -190,9 +191,18 @@ export function ChatConversationView({
       ) : null}
 
       {aboveComposer}
+      {selTurn?.queued && !readOnly ? (
+        <QueueWaitingChip
+          queued={selTurn.queued}
+          stopping={selTurn.stopping}
+          onCancel={() => conv.stopTurn()}
+          compact={compactOnPhone}
+        />
+      ) : null}
       {readOnly ?? (
       <Composer
         sending={selBusy}
+        queued={Boolean(selTurn?.queued)}
         storageEnabled={storageEnabled}
         sessionId={sessionId}
         initialText={composerInitialText}

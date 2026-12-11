@@ -5483,3 +5483,94 @@ export interface ProjectTemplateDetail extends ProjectTemplate {
   }[];
   can_manage: boolean;
 }
+
+// ── Box-wide work queue with priorities ──
+
+export type WorkQueueKind = "chat" | "card" | "cron" | "triage" | "system";
+export type WorkQueueRole = "owner" | "admin" | "member" | "viewer";
+
+export type WorkQueueRef =
+  | { type: "chat"; session_id: string }
+  | { type: "card"; project_id: string; card_id: string }
+  | { type: "cron"; job_id: string }
+  | { type: "triage"; batch_id: string }
+  | { type: "system"; name: string }
+  | Record<string, unknown>;
+
+export interface WorkQueueUser {
+  id: string;
+  name: string;
+}
+
+export interface WorkQueueRunningUnit {
+  id: string;
+  kind: WorkQueueKind;
+  title: string;
+  profile: string;
+  ref: WorkQueueRef;
+  user: WorkQueueUser | null;
+  role: WorkQueueRole | null;
+  watched: boolean;
+  priority: number;
+  started_at: string;
+  running_s: number;
+}
+
+export interface WorkQueueWaitingUnit {
+  id: string;
+  kind: WorkQueueKind;
+  title: string;
+  profile: string;
+  ref: WorkQueueRef;
+  user: WorkQueueUser | null;
+  role: WorkQueueRole | null;
+  watched: boolean;
+  position: number;
+  priority: number;
+  effective_priority: number;
+  aged_levels: number;
+  priority_set_by: string | null;
+  enqueued_at: string;
+  waited_s: number;
+}
+
+export interface WorkQueueSettings {
+  enabled: boolean;
+  capacity: number;
+  aging_minutes: number;
+  role_priority: Record<WorkQueueRole, number>;
+  system_priority: number;
+}
+
+export interface WorkQueueSnapshot extends WorkQueueSettings {
+  counts: {
+    running: number;
+    waiting: number;
+    longest_wait_s: number;
+  };
+  running: WorkQueueRunningUnit[];
+  waiting: WorkQueueWaitingUnit[];
+  updated_at: string;
+}
+
+export interface WorkQueueSettingsPatch {
+  max_running?: number;
+  aging_minutes?: number;
+  role_priority?: Partial<Record<WorkQueueRole, number>>;
+  system_priority?: number;
+}
+
+/** Chat SSE `queued` frame payload: the turn is waiting for a box-wide slot. */
+export interface ChatQueuePosition {
+  position: number;
+  ahead: number;
+  waiting: number;
+  capacity: number;
+}
+
+/** Chat SSE `queue_cancelled` frame payload. */
+export interface ChatQueueCancelled {
+  by: "admin" | "user";
+  message: string;
+}
+

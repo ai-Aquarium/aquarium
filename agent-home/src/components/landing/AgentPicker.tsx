@@ -38,6 +38,8 @@ export interface AgentPickerProps {
   label: string;
   /** Stable slot identifier for tests (`left` | `right`). */
   panel: "left" | "right";
+  /** Omit the internal micro-heading when the outer layout renders it beside the size control. */
+  hideHeader?: boolean;
 }
 
 /**
@@ -53,6 +55,7 @@ export function AgentPicker({
   counts,
   label,
   panel,
+  hideHeader = false,
 }: AgentPickerProps) {
   const t = useT("landing");
   if (profiles.length === 0) return null;
@@ -64,14 +67,16 @@ export function AgentPicker({
       data-panel={panel}
       className="flex shrink-0 flex-col gap-1.5"
     >
-      <div className="flex items-center justify-between gap-2 px-0.5">
-        <span className="text-[10px] font-semibold uppercase leading-[14px] tracking-[0.06em] text-[var(--color-muted)]">
-          {t("agentPicker.heading")}
-        </span>
-        <span className="text-[11px] leading-[14px] text-[var(--color-muted)]">
-          {multi ? t("agentPicker.tapToSwitch") : t("agentPicker.onlyAgent")}
-        </span>
-      </div>
+      {hideHeader ? null : (
+        <div className="flex items-center justify-between gap-2 px-0.5">
+          <span className="text-[10px] font-semibold uppercase leading-[14px] tracking-[0.06em] text-[var(--color-muted)]">
+            {t("agentPicker.heading")}
+          </span>
+          <span className="text-[11px] leading-[14px] text-[var(--color-muted)]">
+            {multi ? t("agentPicker.tapToSwitch") : t("agentPicker.onlyAgent")}
+          </span>
+        </div>
+      )}
       <div
         role="radiogroup"
         aria-label={label}
@@ -101,7 +106,7 @@ export function AgentPicker({
               onClick={() => {
                 if (multi && !selected) onChange(p.name);
               }}
-              className={`relative flex min-w-[74px] flex-1 flex-col items-center gap-1 rounded-[var(--radius-lg)] border px-2 py-2 text-center transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent)] lg:!min-h-0 ${
+              className={`relative flex min-w-[74px] max-w-[148px] flex-1 flex-col items-center gap-1 rounded-[var(--radius-lg)] border px-2 py-2 text-center transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent)] lg:!min-h-0 ${
                 selected
                   ? "border-[var(--color-accent)] bg-[var(--color-accent)]/15 text-[var(--color-fg)]"
                   : "border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-muted)] hover:bg-[var(--color-surface-2)] hover:text-[var(--color-fg)]"

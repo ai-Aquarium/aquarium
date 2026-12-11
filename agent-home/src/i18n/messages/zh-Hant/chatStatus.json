@@ -1,5 +1,6 @@
 {
   "sending": "已收到 · 連線中…",
+  "queued": "正在等待空位…",
   "thinking": "代理 {name} 正在思考…",
   "thinkingUnnamed": "代理正在思考…",
   "writing": "代理 {name} 正在撰寫…",

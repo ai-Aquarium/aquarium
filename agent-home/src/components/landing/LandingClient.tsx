@@ -173,8 +173,8 @@ export function LandingClient({
     if (window.matchMedia("(min-width: 1024px)").matches) {
       const reveal = () =>
         document.getElementById("needs-you-heading")?.scrollIntoView({ behavior: "smooth", block: "start" });
-      if (panels.tasksCollapsed) {
-        panels.setTasksCollapsed(false);
+      if (panels.tasksSize === "minimized" || panels.chatsSize === "maximized") {
+        panels.setTasksSize("normal");
         requestAnimationFrame(reveal);
       } else {
         reveal();
@@ -210,6 +210,7 @@ export function LandingClient({
       window.history.pushState(null, "", href);
     }
     setOpened({ id, ...meta });
+    if (panels.maximized) panels.unmaximize();
   };
   const openSession = (s: LandingSession) =>
     openChat(s.id, s.profile ?? leftProfile, { title: displayTitle(s).text });
@@ -272,6 +273,7 @@ export function LandingClient({
       window.history.pushState(null, "", href);
     }
     setOpenedIncoming(item);
+    if (panels.maximized) panels.unmaximize();
   };
   const markIncomingDone = async (item: IncomingItem) => {
     setIncomingError(null);
@@ -320,7 +322,30 @@ export function LandingClient({
     onRenamed: (s: LandingSession, title: string) => setRenamed({ id: s.id, title }),
   };
 
-  const leftAgentPicker = (
+  const agentHeader = (
+    <div className="flex min-w-0 items-baseline gap-2">
+      <span className="text-[10px] font-semibold uppercase leading-[14px] tracking-[0.06em] text-[var(--color-muted)]">
+        {tl("agentPicker.heading")}
+      </span>
+      <span className="truncate text-[11px] leading-[14px] text-[var(--color-muted)]">
+        {multiAgent ? tl("agentPicker.tapToSwitch") : tl("agentPicker.onlyAgent")}
+      </span>
+    </div>
+  );
+
+  const leftAgentPickerDesktop = (
+    <AgentPicker
+      profiles={agents}
+      value={leftProfile}
+      onChange={setLeftProfile}
+      counts={leftAgentCounts}
+      label={tl("agentPicker.leftGroup")}
+      panel="left"
+      hideHeader
+    />
+  );
+
+  const leftAgentPickerDrawer = (
     <AgentPicker
       profiles={agents}
       value={leftProfile}
@@ -331,7 +356,19 @@ export function LandingClient({
     />
   );
 
-  const rightAgentPicker = (
+  const rightAgentPickerDesktop = (
+    <AgentPicker
+      profiles={agents}
+      value={rightProfile}
+      onChange={setRightProfile}
+      counts={rightAgentCounts}
+      label={tl("agentPicker.rightGroup")}
+      panel="right"
+      hideHeader
+    />
+  );
+
+  const rightAgentPickerSheet = (
     <AgentPicker
       profiles={agents}
       value={rightProfile}
@@ -373,7 +410,8 @@ export function LandingClient({
             ) : null}
           </>
         }
-        sidebar={<ChatsSidebar {...chats} leftTabs={leftTabs} agentPicker={leftAgentPicker} />}
+        sidebarHeader={agentHeader}
+        sidebar={<ChatsSidebar {...chats} leftTabs={leftTabs} agentPicker={leftAgentPickerDesktop} />}
         main={
           chatId ? (
             <LandingChatView
@@ -384,6 +422,7 @@ export function LandingClient({
               renamedTitle={renamed?.id === chatId ? renamed.title : undefined}
               highlight={openedChat?.highlight}
               storageEnabled={storageEnabled}
+              visible={!panels.maximized}
               onBusyChange={setChatBusy}
               onClose={closeChat}
             />
@@ -407,9 +446,10 @@ export function LandingClient({
             />
           )
         }
+        asideHeader={agentHeader}
         aside={
           <LandingWorkPanel
-            agentPicker={rightAgentPicker}
+            agentPicker={rightAgentPickerDesktop}
             profile={rightTarget}
             countSuffix={rightCountSuffix}
             needsYou={feed}
@@ -420,17 +460,18 @@ export function LandingClient({
           />
         }
         chats={{
-          collapsed: panels.chatsCollapsed,
-          onCollapsedChange: panels.setChatsCollapsed,
+          size: panels.chatsSize,
+          onSizeChange: panels.setChatsSize,
           badge: attention.count,
           badgeUrgent: attention.urgent > 0,
         }}
         tasks={{
-          collapsed: panels.tasksCollapsed,
-          onCollapsedChange: panels.setTasksCollapsed,
+          size: panels.tasksSize,
+          onSizeChange: panels.setTasksSize,
           badge: activeNeedsYou.loading ? null : panelNeedsYouCount,
           badgeUrgent: activeNeedsYou.bySeverity.blocking > 0,
         }}
+        onRestoreLayout={panels.restoreNormal}
         dock={
           <div className="flex gap-2">
             <button
@@ -467,7 +508,7 @@ export function LandingClient({
       {needsYouOpen ? (
         <Sheet title={tn("heading")} component="NeedsYouSheet" onClose={() => setNeedsYouOpen(false)}>
           <LandingWorkPanel
-            agentPicker={rightAgentPicker}
+            agentPicker={rightAgentPickerSheet}
             profile={rightTarget}
             countSuffix={rightCountSuffix}
             needsYou={feed}
@@ -481,7 +522,7 @@ export function LandingClient({
       <ChatsDrawer
         {...chats}
         leftTabs={leftTabs}
-        agentPicker={leftAgentPicker}
+        agentPicker={leftAgentPickerDrawer}
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
       />
