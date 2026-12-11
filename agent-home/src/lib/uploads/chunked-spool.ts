@@ -305,6 +305,11 @@ export async function handleChunk(
           "chunk_write_failed",
         );
       }
+      if (await exists(cancelPath)) {
+        // Cancelled while this chunk was being written: don't keep it.
+        await rm(spool, { force: true });
+        return chunkError("This upload was cancelled.", 410, "cancelled");
+      }
       const now = await spoolSize(spool);
       if (now > total) {
         await rm(spool, { force: true });
