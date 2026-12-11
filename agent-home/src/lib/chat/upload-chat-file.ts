@@ -6,7 +6,7 @@
  */
 import { parseJsonObject, uploadFailureReason } from "@/lib/chat/upload-error";
 import { withApproval } from "@/lib/uploads/approval-client";
-import { ChunkedUploadError, uploadInChunks } from "@/lib/uploads/chunked-client";
+import { ChunkedUploadError, newUploadId, uploadInChunks } from "@/lib/uploads/chunked-client";
 import type { ChatAttachment } from "@/types";
 
 export type ChatUploadResult =
@@ -71,6 +71,7 @@ function uploadChatFileChunked(
   uploadId: string | undefined,
 ): ChatUpload {
   const controller = new AbortController();
+  const id = uploadId ?? newUploadId();
   let cancelled = false;
   const cancelledResult: ChatUploadResult = { ok: false, cancelled: true, error: "" };
   const headers: Record<string, string> = {
@@ -84,7 +85,7 @@ function uploadChatFileChunked(
     headers: withApproval(headers, approvalId),
     onProgress,
     signal: controller.signal,
-    uploadId,
+    uploadId: id,
   }).then(
     (data): ChatUploadResult => {
       const result = outcome(file, 200, JSON.stringify(data));
@@ -103,6 +104,14 @@ function uploadChatFileChunked(
       if (cancelled) return;
       cancelled = true;
       controller.abort();
+      // The server drops the staged bytes (and the stored copy, if any).
+      try {
+        void fetch("/api/chat/upload", { method: "DELETE", headers: { "x-import-id": id }, keepalive: true }).catch(
+          () => undefined,
+        );
+      } catch {
+        // No fetch (tests) — the spool sweep removes it later.
+      }
     },
   };
 }

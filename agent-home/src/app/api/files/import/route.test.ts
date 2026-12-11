@@ -158,7 +158,7 @@ describe("POST /api/files/import", () => {
     expect(res.status).toBe(200);
     expect(consume).toHaveBeenCalledWith("/api/upload-approvals/ua_abc123/consume", {
       method: "POST",
-      json: { name: "big.bin", size: 65, key: null },
+      json: { name: "big.bin", size: 65, surface: "import", target: "Invoices", key: null },
     });
   });
 
@@ -172,6 +172,19 @@ describe("POST /api/files/import", () => {
     expect(res.status).toBe(403);
     expect(((await res.json()) as { error: string }).error).toBe("approval_invalid");
     expect(uploadChatMediaStream).not.toHaveBeenCalled();
+  });
+
+  it("refuses a raw import without Content-Length (411), so approval can't be skipped", async () => {
+    const res = (await POST(
+      new Request("http://localhost/api/files/import", {
+        method: "POST",
+        body: new Uint8Array(65) as BodyInit,
+        headers: { "x-file-name": "big.bin" },
+      }),
+    )) as unknown as Response;
+    expect(res.status).toBe(411);
+    expect(uploadChatMediaStream).not.toHaveBeenCalled();
+    expect(consume).not.toHaveBeenCalled();
   });
 
   it("413s over the hard limit even with an approval", async () => {

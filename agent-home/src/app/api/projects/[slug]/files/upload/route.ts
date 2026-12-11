@@ -161,7 +161,8 @@ async function handleUpload(
   const policy = await uploadPolicy();
   const length = Number(request.headers.get("content-length") ?? "0");
   if (Number.isFinite(length) && length > MULTIPART_SLACK_BYTES) {
-    const early = multipartRefusal(request, length - MULTIPART_SLACK_BYTES, policy);
+    const estimate = length - MULTIPART_SLACK_BYTES;
+    const early = multipartRefusal(request, estimate, policy) ?? uploadRefusal(estimate, policy);
     if (early) return early;
   }
 
@@ -231,7 +232,12 @@ async function handleChunkedUpload(
   return handleChunk(request, principal, chunk, {
     label: "project-upload",
     admit: ({ uploadId, offset, total }) =>
-      admitUpload(request, policy, { name, size: total, key: uploadId }, { space: offset === 0 }),
+      admitUpload(
+        request,
+        policy,
+        { name, size: total, key: uploadId, surface: "project", target: slug },
+        { space: offset === 0 },
+      ),
     finalize: (body, total) =>
       withUploadSlot(() =>
         storeAndLink(principal, slug, { name, contentType, size: total, body, kind, label }),

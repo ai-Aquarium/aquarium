@@ -1,14 +1,18 @@
 """Upload approvals (``hermes_cli.upload_approvals``) over HTTP.
 
-* ``POST /api/upload-approvals`` ``{surface, target, files: [{name, size}]}``
-  — ask before uploading files over the no-approval limit (any signed-in
-  person; an owner's or admin's own request is approved at once).
+* ``POST /api/upload-approvals`` ``{surface, target, files: [{name, size}],
+  no_approval_max_bytes?}`` — ask before uploading files over the
+  no-approval limit (any signed-in person; an owner's or admin's own request
+  is approved at once). ``no_approval_max_bytes`` is the BFF's effective
+  limit (a legacy ``AGENT_HOME_UPLOAD_MAX_BYTES`` override); it can only lower
+  the saved one.
 * ``GET /api/upload-approvals/{id}`` — its status, for its requester or an
   owner/admin.
 * ``POST /api/upload-approvals/{id}/decision`` ``{approve: bool}`` — owner or
   admin answers.
-* ``POST /api/upload-approvals/{id}/consume`` ``{name, size, key}`` — an
-  upload route spends the approval for one file, as the requester.
+* ``POST /api/upload-approvals/{id}/consume`` ``{name, size, surface, target,
+  key}`` — an upload route spends the approval for one file going to the
+  approved destination, as the requester.
 """
 
 from __future__ import annotations
@@ -59,6 +63,9 @@ async def create_upload_approval(request: Request):
     if body is None:
         return JSONResponse({"detail": "body must be a JSON object"}, status_code=400)
     no_approval_max, hard_max = _limits()
+    lower = body.get("no_approval_max_bytes")
+    if isinstance(lower, int) and not isinstance(lower, bool) and 0 < lower < no_approval_max:
+        no_approval_max = lower
     try:
         row = ua.create(
             principal,
@@ -106,10 +113,19 @@ async def consume_upload_approval(approval_id: str, request: Request):
     body = await _body(request)
     name = body.get("name") if body else None
     size = body.get("size") if body else None
-    if not isinstance(name, str) or not isinstance(size, int) or isinstance(size, bool):
-        return JSONResponse({"detail": "send {\"name\", \"size\"}"}, status_code=400)
+    surface = body.get("surface") if body else None
+    if (
+        not isinstance(name, str)
+        or not isinstance(size, int)
+        or isinstance(size, bool)
+        or not isinstance(surface, str)
+    ):
+        return JSONResponse({"detail": "send {\"name\", \"size\", \"surface\", \"target\"}"}, status_code=400)
+    target = body.get("target") if isinstance(body.get("target"), str) else None
     key = body.get("key") if isinstance(body.get("key"), str) else None
     try:
-        return ua.consume(approval_id, principal, name=name, size=size, key=key).public()
+        return ua.consume(
+            approval_id, principal, name=name, size=size, surface=surface, target=target, key=key,
+        ).public()
     except ua.UploadApprovalError as exc:
         return _error(exc)

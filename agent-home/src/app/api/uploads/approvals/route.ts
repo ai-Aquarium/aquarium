@@ -8,6 +8,7 @@
 import { NextResponse } from "next/server";
 
 import { getPrincipal } from "@/lib/auth/principal";
+import { uploadPolicy } from "@/lib/chat/upload-space";
 
 import { NO_STORE, proxy } from "./proxy";
 
@@ -39,6 +40,8 @@ export async function POST(request: Request): Promise<NextResponse> {
         name: (f as { name?: unknown })?.name,
         size: (f as { size?: unknown })?.size,
       })),
+      // This box's effective limit (may be a lower legacy env override).
+      no_approval_max_bytes: (await uploadPolicy()).maxBytes,
     },
   });
 }

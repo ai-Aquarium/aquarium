@@ -14,7 +14,10 @@ const request = vi.fn<(path: string, init: unknown) => Promise<unknown>>();
 
 vi.mock("@/lib/auth/principal", () => ({
   getPrincipal: () => getPrincipal(),
-  apiClientForRequest: async () => ({ request }),
+  apiClientForRequest: async () => ({
+    request,
+    uploadStorage: async () => ({ free_bytes: null, max_bytes: 250 * 1024 * 1024 }),
+  }),
 }));
 
 const member: Principal = { user_id: "mia", display: "Mia", role: "member", channels: [], is_owner: false };
@@ -40,7 +43,13 @@ describe("/api/uploads/approvals", () => {
     expect(res.status).toBe(200);
     expect(request).toHaveBeenCalledWith("/api/upload-approvals", {
       method: "POST",
-      json: { surface: "chat", target: "s1", files: [{ name: "a.mov", size: 2 }] },
+      // The box's effective no-approval limit goes along (it may be a lower legacy override).
+      json: {
+        surface: "chat",
+        target: "s1",
+        files: [{ name: "a.mov", size: 2 }],
+        no_approval_max_bytes: 250 * 1024 * 1024,
+      },
     });
   });
 

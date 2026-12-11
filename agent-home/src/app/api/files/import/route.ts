@@ -25,7 +25,7 @@ import { mediaBucket } from "@/lib/env";
 import { guardBodyRoute } from "@/lib/http/body-route-guard";
 import { storageAvailable, uploadChatMediaStream } from "@/lib/supabase/storage";
 import { admitUpload } from "@/lib/uploads/approval";
-import { chunkError, handleChunk, readChunkInfo } from "@/lib/uploads/chunked-spool";
+import { chunkError, handleChunk, limitStream, readChunkInfo } from "@/lib/uploads/chunked-spool";
 import type { Principal } from "@/types";
 
 /** Storage "session" segment for bridge imports (`<user>/folder-bridge/<uuid>-<name>`). */
@@ -116,7 +116,12 @@ async function handleChunkedImport(
   const policy = await uploadPolicy();
   return handleChunk(request, principal, chunk, {
     admit: ({ uploadId, offset, total }) =>
-      admitUpload(request, policy, { name: meta.fileName, size: total, key: uploadId }, { space: offset === 0 }),
+      admitUpload(
+        request,
+        policy,
+        { name: meta.fileName, size: total, key: uploadId, surface: "import", target: meta.folderLabel || null },
+        { space: offset === 0 },
+      ),
     finalize: (body) => storeAndRegister(principal, meta, body),
   });
 }
@@ -151,14 +156,27 @@ export async function POST(request: Request): Promise<NextResponse> {
       { status: 400 },
     );
   }
+  // Limits and approval are checked against the declared size, so it must be
+  // declared, and the body may not run past it.
+  if (!Number.isSafeInteger(contentLength) || contentLength <= 0) {
+    return NextResponse.json(
+      { error: "length_required", detail: "Send Content-Length, or upload in chunks." },
+      { status: 411 },
+    );
+  }
 
   const policy = await uploadPolicy();
-  const refused = await admitUpload(request, policy, { name: meta.fileName, size: contentLength });
+  const refused = await admitUpload(request, policy, {
+    name: meta.fileName,
+    size: contentLength,
+    surface: "import",
+    target: meta.folderLabel || null,
+  });
   if (refused) return refused;
 
   const t0 = Date.now();
   try {
-    return await storeAndRegister(principal, meta, request.body);
+    return await storeAndRegister(principal, meta, limitStream(request.body, contentLength));
   } catch (err) {
     return importError(
       err instanceof Error ? err.message : "Import failed.",

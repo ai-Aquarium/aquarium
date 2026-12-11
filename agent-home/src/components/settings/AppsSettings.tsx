@@ -277,9 +277,11 @@ function UploadsForm({ view, saved, onSaved, onEdit }: FormProps<UploadsView>) {
   const bytes = mb * MB;
   const hardBytes = hardMb * MB;
   const valid = mb >= min && mb <= max && hardMb >= mb && hardMb <= max;
-  const change: { max_bytes?: number; approved_max_bytes?: number } = {};
-  if (bytes !== view.max_bytes) change.max_bytes = bytes;
-  if (hardBytes !== hardNow) change.approved_max_bytes = hardBytes;
+  // Always saved together: the stored hard limit can sit below the shown one
+  // (it is never shown below the no-approval limit), so saving only one
+  // field could silently move the other.
+  const dirty = bytes !== view.max_bytes || hardBytes !== hardNow;
+  const change = { max_bytes: bytes, approved_max_bytes: hardBytes };
   return (
     <>
       <label htmlFor="uploads-max-mb" className="text-xs">
@@ -310,7 +312,7 @@ function UploadsForm({ view, saved, onSaved, onEdit }: FormProps<UploadsView>) {
       <ActionButton
         className={`mt-2 ${buttonClass}`}
         data-action="save-uploads"
-        disabled={!valid || Object.keys(change).length === 0}
+        disabled={!valid || !dirty}
         busy={action.busy}
         busyLabel={t("saving")}
         onAction={() =>

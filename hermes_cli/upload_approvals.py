@@ -212,6 +212,10 @@ def _clean_files(files: Any, *, no_approval_max: int, hard_max: int) -> List[Dic
     return out
 
 
+def _target(target: Any) -> Optional[str]:
+    return str(target)[:MAX_TARGET_CHARS] if target else None
+
+
 def create(
     principal: Any,
     *,
@@ -246,7 +250,7 @@ def create(
                     user_id,
                     (str(getattr(principal, "display", "") or "") or None),
                     surface,
-                    (str(target)[:MAX_TARGET_CHARS] if target else None),
+                    _target(target),
                     json.dumps(clean),
                     sum(f["size"] for f in clean),
                     APPROVED if admin else PENDING,
@@ -313,11 +317,14 @@ def consume(
     *,
     name: str,
     size: int,
+    surface: str,
+    target: Optional[str],
     key: Optional[str] = None,
 ) -> UploadApproval:
     """Spend the approval for one listed file (same name and size).
 
-    Only the requester may spend it, while it is approved and unexpired. A
+    Only the requester may spend it, while it is approved and unexpired, and
+    only for the destination that was approved (same surface and target). A
     file is spent once; ``key`` (the upload's own id) makes a retry of the
     same upload succeed again instead of being refused as already used.
     """
@@ -331,6 +338,8 @@ def consume(
             status = row.live_status
             if status != APPROVED:
                 raise UploadApprovalForbidden(f"this upload is {status}, not approved")
+            if row.surface != surface or row.target != _target(target):
+                raise UploadApprovalForbidden("this approval is for a different upload destination")
             files = [dict(f) for f in row.files]
             match = None
             for f in files:
