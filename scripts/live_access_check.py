@@ -44,10 +44,11 @@ What it creates, all tagged ``zz-accesscheck-<unix ts>``:
   ``zz-accesscheck-<ts>-<role>``) and the one-time invitation used to set the
   password;
 - one chat session per user (plus the messages of the one chat turn);
-- ``$HERMES_HOME/workspaces/<user id>/`` with a probe file.
+- ``$HERMES_HOME/workspaces/<user id>/`` with a probe file, and each test
+  chat's own folder ``workspaces/<user id>/chats/<chat>/`` (the owner's too).
 
 What it deletes (in ``finally``, and with ``--cleanup``): those sessions, those
-folders, the enrolments (``MemberService.delete_member(strategy="purge")``) and
+folders (an emptied owner ``chats/`` or person folder goes too), the enrolments (``MemberService.delete_member(strategy="purge")``) and
 the GoTrue accounts (``GoTrueAdminClient.delete_user``), then re-lists accounts,
 members, sessions and folders and reports anything left. Only accounts whose
 email starts with the tag and ends ``@example.invalid`` and members whose
@@ -1027,12 +1028,18 @@ def _inventory(members, prefix: str, extra_ids=()) -> Dict[str, Any]:
     folders = [
         str(_folder_for(uid)) for uid in sorted(ids) if _folder_for(uid).exists()
     ]
+    # The test chats' own folders, workspaces/<person>/chats/<chat>/: the
+    # owner's too, whose person folder is otherwise left alone.
+    chats = sorted(
+        str(p) for p in _workspaces().glob(f"*/chats/{prefix}*") if p.is_dir()
+    )
     markers = [str(p) for p in Path(tempfile.gettempdir()).glob(f"{prefix}*.marker")]
     return {
         "accounts": accounts,
         "members": [p.user_id for p in principals],
         "sessions": sessions,
         "folders": folders,
+        "chats": chats,
         "markers": markers,
     }
 
@@ -1082,6 +1089,18 @@ def cleanup(
             errors.append(f"folder {folder}: outside {workspaces}, left alone")
             continue
         shutil.rmtree(path, ignore_errors=True)
+    for folder in found["chats"]:
+        chat = Path(folder)
+        if chat.is_symlink() or chat.resolve().parent.parent.parent != workspaces:
+            errors.append(f"chat folder {folder}: outside {workspaces}, left alone")
+            continue
+        shutil.rmtree(chat, ignore_errors=True)
+        # Drop chats/ and the person folder only if the test made them.
+        for parent in (chat.parent, chat.parent.parent):
+            try:
+                parent.rmdir()
+            except OSError:
+                break
     for marker in found["markers"]:
         Path(marker).unlink(missing_ok=True)
     if found["members"]:
