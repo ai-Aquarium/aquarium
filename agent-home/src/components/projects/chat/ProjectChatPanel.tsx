@@ -213,7 +213,15 @@ export function ProjectChatPanel({
   // Mark this project chat as seen in FinishedView when the panel is open
   // and whenever a turn finishes while the user is already viewing it.
   // PR1 keys `project_chat` finished items by the project id.
-  useMarkFinishedSeen("project_chat", projectId ?? null, !hidden, busy);
+  // `hidden` starts with desktop layout before `useIsDesktop()` updates on
+  // mount, so on narrow viewports require `phoneOpen` to avoid clearing
+  // unread entries when opening another tab on a phone.
+  const isWideViewport =
+    typeof window === "undefined" ||
+    typeof window.matchMedia !== "function" ||
+    window.matchMedia("(min-width: 1024px)").matches;
+  const chatVisiblyOpen = !hidden && (phoneOpen || isWideViewport);
+  useMarkFinishedSeen("project_chat", projectId ?? null, chatVisiblyOpen, busy);
   useEffect(() => {
     if (!polling) return;
     const timer = setInterval(() => void refresh(), TIMELINE_POLL_MS);
