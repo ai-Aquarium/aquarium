@@ -96,7 +96,13 @@ function Star({ filled, size = 12 }: { filled?: boolean; size?: number }) {
  * waiting on, the outputs so far and the grade/compare tools. Tick two rows
  * (or "Compare with R<n>") for the side-by-side panel.
  */
-export function RunsWorkspace({ project, board, onDiscussInChat }: ProjectTabProps) {
+export function RunsWorkspace({
+  project,
+  board,
+  onDiscussInChat,
+  compact = false,
+  onMaximize,
+}: ProjectTabProps) {
   const t = useT("execution");
   const [history, setHistory] = useState<ProjectRunBrief[]>([]);
   // Re-read the record whenever the polled project read shows a run moved.
@@ -134,6 +140,35 @@ export function RunsWorkspace({ project, board, onDiscussInChat }: ProjectTabPro
     }
     return map;
   }, [board]);
+
+  if (compact) {
+    return (
+      <div
+        data-component="RunsWorkspace"
+        data-compact="true"
+        className="flex min-w-0 flex-col gap-3"
+      >
+        <RunListRail
+          slug={project.slug}
+          runs={runs}
+          liveLimit={activeRunLimit(project)}
+          selected={selectedNo}
+          ticked={ticked}
+          compact
+          onSelect={(n) => {
+            setPicked(n);
+            onMaximize?.();
+          }}
+          onTick={(n) => setTicked((prev) => toggleCompare(prev, n))}
+          onCompare={() => {
+            setComparing(ticked);
+            onMaximize?.();
+          }}
+          onMaximize={onMaximize}
+        />
+      </div>
+    );
+  }
 
   return (
     <div data-component="RunsWorkspace" className="flex min-w-0 flex-col gap-4">
@@ -186,18 +221,22 @@ function RunListRail({
   liveLimit,
   selected,
   ticked,
+  compact = false,
   onSelect,
   onTick,
   onCompare,
+  onMaximize,
 }: {
   slug: string;
   runs: ProjectRunBrief[];
   liveLimit: number;
   selected: number | null;
   ticked: number[];
+  compact?: boolean;
   onSelect: (runNo: number) => void;
   onTick: (runNo: number) => void;
   onCompare: () => void;
+  onMaximize?: () => void;
 }) {
   const t = useT("execution");
   const timeLabel = useTimeLabel();
@@ -205,10 +244,16 @@ function RunListRail({
     <aside
       data-component="RunListRail"
       aria-label={t("workspace.listAria")}
-      className="flex max-h-72 w-full shrink-0 flex-col overflow-hidden rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] lg:max-h-none lg:w-64"
+      className={
+        compact
+          ? "flex w-full min-w-0 flex-col overflow-hidden rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)]"
+          : "flex max-h-72 w-full shrink-0 flex-col overflow-hidden rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] lg:max-h-none lg:w-64"
+      }
     >
       <div className="flex items-center gap-2 border-b border-[var(--color-border)] px-3 py-2.5">
-        <h3 className="flex-1 text-sm font-semibold">{t("table.heading")}</h3>
+        <h3 className={compact ? "flex-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--color-muted)]" : "flex-1 text-sm font-semibold"}>
+          {compact ? t("workspace.recent") : t("table.heading")}
+        </h3>
         <button
           type="button"
           data-appmcp-hint="Compares the ticked runs side by side"
@@ -300,12 +345,22 @@ function RunListRail({
           })
         )}
       </ul>
-      {runs.length > 1 ? (
+      {runs.length > 1 || compact ? (
         <p className="border-t border-[var(--color-border)] px-3 py-2 text-[11px] leading-snug text-[var(--color-muted)]">
           {t("workspace.compareHint")}
         </p>
       ) : null}
-      {selected != null ? (
+      {compact && selected != null && onMaximize ? (
+        <button
+          type="button"
+          onClick={onMaximize}
+          data-action="maximize-runs-hint"
+          data-appmcp-hint="Maximize the Runs panel to open this run in full"
+          className="block w-full border-t border-[var(--color-border)] px-3 py-2 text-left text-xs font-medium text-[var(--color-muted)] hover:text-[var(--color-fg)]"
+        >
+          {t("workspace.maximizeHint", { n: selected })}
+        </button>
+      ) : selected != null ? (
         <Link
           href={`/projects/${encodeURIComponent(slug)}/runs/${selected}`}
           className="block border-t border-[var(--color-border)] px-3 py-2 text-xs font-semibold text-[var(--color-accent)]"

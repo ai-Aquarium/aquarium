@@ -37,6 +37,7 @@ export function PlanStep({
   people,
   onNavigate,
   onDiscussInChat,
+  compact = false,
 }: ProjectTabProps) {
   const t = useT("projects");
   const timeLabel = useTimeLabel();
@@ -114,7 +115,11 @@ export function PlanStep({
   return (
     <div
       data-component="PlanStep"
-      className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_280px]"
+      className={
+        compact
+          ? "flex min-w-0 flex-col gap-3"
+          : "grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_280px]"
+      }
     >
       <div className="flex min-w-0 flex-col gap-3">
         {staleSince > 0 ? (
