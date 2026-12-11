@@ -102,7 +102,7 @@ function byteLimit(max: number): Transform {
   });
 }
 
-/** A web stream that errors once more than `max` bytes have passed. */
+/** A web stream that errors unless exactly `max` bytes pass. */
 export function limitStream(
   body: ReadableStream<Uint8Array>,
   max: number,
@@ -117,6 +117,12 @@ export function limitStream(
             new Error("The body is larger than its Content-Length."),
           );
         else controller.enqueue(chunk);
+      },
+      flush(controller) {
+        if (seen < max)
+          controller.error(
+            new Error("The body is smaller than its declared size."),
+          );
       },
     }),
   );
