@@ -50,6 +50,7 @@ describe("queue-helpers", () => {
     expect(unitHref({ type: "chat", session_id: "s-42" }, "ops")).toBe(
       "/chat?session=s-42&profile=ops",
     );
+    expect(unitHref({ type: "chat", session_id: "agent:main:telegram:dm:123" }, "default")).toBeNull();
     expect(unitHref({ type: "card", project_id: "proj-1", card_id: "c-9" }, "default")).toBe(
       "/projects/proj-1/cards/c-9",
     );

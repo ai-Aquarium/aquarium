@@ -35,7 +35,12 @@ export function waitedMinutes(seconds: number): number {
 export function unitHref(ref: WorkQueueRef | undefined, profile: string): string | null {
   if (!ref || typeof ref !== "object") return null;
   const r = ref as Record<string, unknown>;
-  if (r.type === "chat" && typeof r.session_id === "string" && r.session_id) {
+  if (
+    r.type === "chat" &&
+    typeof r.session_id === "string" &&
+    r.session_id &&
+    !r.session_id.includes(":")
+  ) {
     const params = new URLSearchParams({ session: r.session_id });
     if (profile && profile !== "default") params.set("profile", profile);
     return `/chat?${params.toString()}`;
