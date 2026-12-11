@@ -306,30 +306,46 @@ class TestWeixinStatePersistence:
 class TestWeixinQrLogin:
     @pytest.mark.asyncio
     async def test_qr_login_timeout_uses_monotonic_clock(self, tmp_path):
-        first_qr = {
-            "qrcode": "qr-1",
-            "qrcode_img_content": "https://example.com/qr-1",
-        }
-        pending = {"status": "wait"}
+        from gateway.platforms import weixin_login as wl
 
-        with patch("gateway.platforms.weixin._api_get", new_callable=AsyncMock) as api_get_mock, \
+        waiting = wl.LoginState(login_id="L1", status=wl.STATUS_WAIT, qr_payload="https://example.com/qr-1", refresh_count=0)
+
+        with patch.object(wl, "start_login", new_callable=AsyncMock, return_value=waiting), \
+             patch.object(wl, "poll_login", new_callable=AsyncMock, return_value=waiting) as poll_mock, \
              patch("gateway.platforms.weixin.time") as mock_time, \
+             patch("gateway.platforms.weixin.asyncio.sleep", new_callable=AsyncMock), \
              patch("gateway.platforms.weixin.AIOHTTP_AVAILABLE", True), \
-             patch("gateway.platforms.weixin.aiohttp.ClientSession", create=True) as session_cls, \
              patch("builtins.print"):
-            api_get_mock.side_effect = [first_qr, pending]
             mock_time.monotonic.side_effect = [1000, 1000.2, 1001.1]
             mock_time.time.side_effect = [1000, 900, 901, 902]
-
-            session = AsyncMock()
-            session.__aenter__.return_value = session
-            session.__aexit__.return_value = False
-            session_cls.return_value = session
 
             result = await weixin.qr_login(str(tmp_path), timeout_seconds=1)
 
         assert result is None
-        assert api_get_mock.await_count == 2
+        assert poll_mock.await_count == 1
+
+    @pytest.mark.asyncio
+    async def test_qr_login_prompts_for_pin_and_saves_credentials(self, tmp_path):
+        from gateway.platforms import weixin_login as wl
+
+        creds = {"account_id": "bot@im.bot", "token": "tok", "base_url": "https://ilinkai.weixin.qq.com", "user_id": "u1"}
+        states = [
+            wl.LoginState(login_id="L1", status=wl.STATUS_NEED_PIN, qr_payload=None, refresh_count=0),
+            wl.LoginState(login_id="L1", status=wl.STATUS_CONFIRMED, qr_payload=None, refresh_count=0, credentials=creds),
+        ]
+        waiting = wl.LoginState(login_id="L1", status=wl.STATUS_WAIT, qr_payload="https://example.com/qr", refresh_count=0)
+        with patch.object(wl, "start_login", new_callable=AsyncMock, return_value=waiting), \
+             patch.object(wl, "poll_login", new_callable=AsyncMock, side_effect=states) as poll_mock, \
+             patch("gateway.platforms.weixin.asyncio.sleep", new_callable=AsyncMock), \
+             patch("gateway.platforms.weixin.AIOHTTP_AVAILABLE", True), \
+             patch("builtins.input", return_value="4321"), \
+             patch("builtins.print"):
+            result = await weixin.qr_login(str(tmp_path))
+
+        assert result == creds
+        assert poll_mock.await_args_list[0].kwargs["pin"] is None
+        assert poll_mock.await_args_list[1].kwargs["pin"] == "4321"
+        assert weixin.load_weixin_account(str(tmp_path), "bot@im.bot")["token"] == "tok"
 
 
 class TestWeixinSendMessageIntegration:
