@@ -905,7 +905,12 @@ def data_duties(sources: Iterable[dict], user_id: str, gone: Iterable[str] = ())
 
 #: Where a box admin settles a source claim in agent-home.
 SOURCES_HREF = "/settings/sources"
-_CHANNEL_LABELS = {"email": "mailbox", "whatsapp": "WhatsApp number", "telegram": "Telegram bot"}
+_CHANNEL_LABELS = {
+    "email": "mailbox",
+    "whatsapp": "WhatsApp number",
+    "telegram": "Telegram bot",
+    "weixin": "WeChat bot",
+}
 
 
 def source_claim_entries(conflicts: Iterable[Any]) -> list[dict]:
@@ -1359,13 +1364,18 @@ async def push_new(user_id: str, items: list[dict]) -> int:
         if not fresh:
             return 0
         from plugins.platforms.app.push import send_push
+        from hermes_cli.weixin_delivery import send_to_owner_wechat
 
         sent = 0
         for item in fresh[:5]:
+            detail = item.get("detail") or "Waiting on you"
             sent += await send_push(
                 item["id"], title=item["title"],
-                body=item.get("detail") or "Waiting on you", url=item["href"],
+                body=detail, url=item["href"],
             )
+            wx_text = f"{item['title']}\n{detail}" if item.get("detail") else item["title"]
+            if await send_to_owner_wechat(user_id, wx_text):
+                sent += 1
         return sent
     except Exception:
         logger.warning("needs-you: push failed", exc_info=True)

@@ -969,6 +969,22 @@ def cron_delivery_targets() -> list[dict]:
                 "home_env_var": env_var or None,
             }
         )
+
+    if not any(t["id"] == "weixin" for t in targets):
+        try:
+            from hermes_cli.weixin_delivery import has_connected_weixin
+
+            if has_connected_weixin():
+                targets.append(
+                    {
+                        "id": "weixin",
+                        "name": "WeChat",
+                        "home_target_set": True,
+                        "home_env_var": _resolve_home_env_var("weixin") or None,
+                    }
+                )
+        except Exception:
+            pass
     return targets
 
 
@@ -1007,6 +1023,16 @@ def _resolve_single_delivery_target(job: dict, deliver_value: str) -> Optional[d
     if ":" in deliver_value:
         platform_name, rest = deliver_value.split(":", 1)
         platform_key = platform_name.lower()
+
+        if platform_key == "weixin" and rest.startswith("owner:"):
+            owner_id = rest.removeprefix("owner:").strip()
+            if owner_id:
+                return {
+                    "platform": "weixin",
+                    "chat_id": f"owner:{owner_id}",
+                    "owner_user_id": owner_id,
+                    "thread_id": None,
+                }
 
         from tools.send_message_tool import _parse_target_ref
 
@@ -1049,6 +1075,19 @@ def _resolve_single_delivery_target(job: dict, deliver_value: str) -> Optional[d
         return None
     chat_id = _get_home_target_chat_id(platform_name)
     if not chat_id:
+        if platform_name.lower() == "weixin":
+            owner_user_id = str(
+                job.get("owner_user_id")
+                or (origin.get("user_id") if origin else "")
+                or ""
+            ).strip()
+            if owner_user_id:
+                return {
+                    "platform": "weixin",
+                    "chat_id": f"owner:{owner_user_id}",
+                    "owner_user_id": owner_user_id,
+                    "thread_id": None,
+                }
         return None
 
     return {
@@ -1316,6 +1355,27 @@ def _deliver_result(job: dict, content: str, adapters=None, loop=None) -> Option
         platform_name = target["platform"]
         chat_id = target["chat_id"]
         thread_id = target.get("thread_id")
+
+        if platform_name.lower() == "weixin" and (
+            target.get("owner_user_id") or str(chat_id).startswith("owner:")
+        ):
+            owner_user_id = str(
+                target.get("owner_user_id") or str(chat_id).removeprefix("owner:")
+            ).strip()
+            from hermes_cli.weixin_delivery import send_to_owner_wechat_sync
+
+            media_paths = [str(p) for p, _voice in media_files] or None
+            ok = send_to_owner_wechat_sync(
+                owner_user_id,
+                cleaned_delivery_content.strip(),
+                media_paths=media_paths,
+                loop=loop,
+            )
+            if not ok:
+                msg = f"WeChat delivery failed for owner '{owner_user_id}' (not connected or paused)"
+                logger.warning("Job '%s': %s", job["id"], msg)
+                delivery_errors.append(msg)
+            continue
 
         # Diagnostic: log thread_id for topic-aware delivery debugging
         origin = _resolve_origin(job) or {}

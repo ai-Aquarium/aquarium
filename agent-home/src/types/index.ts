@@ -2195,6 +2195,55 @@ export interface WaBridgesResponse {
   can_add?: boolean;
 }
 
+export type WeChatAccountStatus =
+  | "connected"
+  | "paused"
+  | "stopped"
+  | "disconnected";
+
+/** One bound WeChat (iLink ClawBot) account as returned by /api/weixin-accounts. */
+export interface WeChatAccount {
+  source_id: string;
+  account_label: string;
+  owner_user_id: string;
+  owner_name: string;
+  is_mine: boolean;
+  profile: string;
+  status: WeChatAccountStatus;
+  paused_until: number | null;
+  last_error: string | null;
+  last_inbound_at: number | null;
+}
+
+export interface WeChatAccountsResponse {
+  enabled: boolean;
+  accounts: WeChatAccount[];
+}
+
+export type WeChatLoginStatus =
+  | "wait"
+  | "scanned"
+  | "need_pin"
+  | "pin_blocked"
+  | "expired_refreshed"
+  | "confirmed"
+  | "failed"
+  | "timeout"
+  | "cancelled";
+
+export interface WeChatLoginResponse {
+  login_id: string;
+  status: WeChatLoginStatus;
+  qr_svg: string | null;
+  error?: string | null;
+  source_id?: string | null;
+}
+
+export interface WeChatTestResponse {
+  ok: boolean;
+  error: string | null;
+}
+
 /** What the to-do filter chips can offer without leading to an empty list. */
 export interface TodosFacets {
   stages: { value: string; count: number }[];
@@ -4583,6 +4632,7 @@ export type GetReadyItemId =
   | "people"
   | "google"
   | "whatsapp"
+  | "wechat"
   | "telegram"
   | "email"
   | "tools"
@@ -4630,6 +4680,7 @@ export interface GetReadyResponse {
 export type GetReadyConnection =
   | "google"
   | "whatsapp"
+  | "wechat"
   | "telegram"
   | "email"
   | "tools"
@@ -4637,7 +4688,13 @@ export type GetReadyConnection =
 
 export interface GetReadyConnectionCell {
   state: "set" | "waiting" | "not_set" | "coming";
-  reason?: "step_a" | "qr" | "email_test" | "email_error" | "telegram_link";
+  reason?:
+    | "step_a"
+    | "qr"
+    | "wechat_paused"
+    | "email_test"
+    | "email_error"
+    | "telegram_link";
   count?: number;
 }
 
@@ -4647,7 +4704,7 @@ export interface GetReadyPerson {
   role: string;
   is_you: boolean;
   invited_pending: boolean;
-  connections: Record<GetReadyConnection, GetReadyConnectionCell>;
+  connections: Partial<Record<GetReadyConnection, GetReadyConnectionCell>>;
 }
 
 export interface GetReadyPeopleResponse {
