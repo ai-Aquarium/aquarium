@@ -1106,6 +1106,15 @@ class WeixinAdapter(BasePlatformAdapter):
     """Native Hermes adapter for Weixin personal accounts."""
 
     supports_code_blocks = True  # Weixin renders fenced code blocks
+
+    @property
+    def account_id(self) -> Optional[str]:
+        # A person's bot (an Aquarium source) is ``weixin:<bot id>`` from intake
+        # on, like person Telegram bots (``tgbot:<bot id>``): the busy-session
+        # guard, the session key and reply routing then all see the same bot.
+        if getattr(self, "_isolated", False) and getattr(self, "_account_id", ""):
+            return f"weixin:{self._account_id}"
+        return super().account_id
     splits_long_messages = True  # send() chunks via _split_text()
 
     MAX_MESSAGE_LENGTH = 2000

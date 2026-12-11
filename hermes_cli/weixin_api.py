@@ -18,6 +18,7 @@ config.yaml: the list is then empty and every other route is 404.
 
 from __future__ import annotations
 
+import asyncio
 import io
 import logging
 import time
@@ -165,6 +166,7 @@ async def _channel_owner(ilink_user_id: str) -> Optional[str]:
 
 
 async def _link_channel(user_id: str, ilink_user_id: str, *, link: bool) -> None:
+    """(Un)bind the scanner's iLink id to ``user_id`` in the currently scoped profile."""
     try:
         from hermes_cli.access import PrincipalStore
         from hermes_cli.web_server import _comms_app_store
@@ -203,8 +205,9 @@ async def _bind(principal: Any, profile: str, creds: Dict[str, Any]) -> tuple[Op
         return None, "already_bound"
 
     payload = {"token": token, "account_id": account_id, "user_id": peer, "bound_at": str(time.time())}
-    if creds.get("base_url"):
-        payload["base_url"] = str(creds["base_url"])
+    base_url = runtime.safe_base_url(creds.get("base_url"))
+    if base_url:
+        payload["base_url"] = base_url
     await _store().put(
         principal, provider=PROVIDER, name=account_id, kind=KIND, payload=payload,
         services=[], visibility=f"private:{principal.user_id}",
@@ -252,10 +255,13 @@ async def _login_view(principal: Any, login_id: str, record: _Login, state: Any)
         record.source_id, record.error = await _bind(principal, record.profile, state.credentials or {})
     if status == weixin_login.STATUS_CONFIRMED and record.error is not None:
         status, error = weixin_login.STATUS_FAILED, record.error
+    qr_svg = None
+    if status not in ("confirmed", "failed"):
+        qr_svg = await asyncio.to_thread(_qr_svg, state.qr_payload)
     return {
         "login_id": login_id,
         "status": status,
-        "qr_svg": _qr_svg(state.qr_payload) if status not in ("confirmed", "failed") else None,
+        "qr_svg": qr_svg,
         "error": error,
         "source_id": record.source_id if status == weixin_login.STATUS_CONFIRMED else None,
     }
@@ -278,9 +284,44 @@ def _account_view(source: Any, health: Dict[str, Any], *, mine: bool, owner_name
 
 
 def _profile_home(source: Any):
-    profile = str((source.credential_ref or {}).get("profile") or "default")
-    entry = registry._registry_entry(profile)
-    return entry.hermes_home if entry is not None else None
+    return runtime.profile_home(runtime.credential_profile(source))
+
+
+def _touch_markers(source: Any) -> None:
+    """Wake every gateway that may run ``source``: this one and its profiles'."""
+    runtime.touch_change_marker()
+    profiles = {runtime.credential_profile(source)} | {r.profile_slug for r in source.routes or ()}
+    for profile in profiles:
+        home = runtime.profile_home(profile)
+        if home is not None:
+            runtime.touch_change_marker(home)
+
+
+async def remove_account(principal: Any, source: Any) -> bool:
+    """Disconnect a WeChat bot: remove its source, its token and the scanner's link.
+
+    The token and link live in the profile the bot was bound in (its
+    ``credential_ref``), whichever profile this request runs in. Shared by
+    ``DELETE /api/weixin-accounts/{id}`` and the generic ``DELETE /api/sources/{id}``.
+    """
+    profile = runtime.credential_profile(source)
+    cred = await runtime.source_credential(source)
+
+    async def run(connection):
+        return await registry.remove_source(
+            connection, source_id=source.source_id, actor_user_id=principal.user_id
+        )
+
+    deleted = await _with_box(run)
+    if cred is not None and cred.owner_user_id == principal.user_id:
+        peer = str((cred.payload or {}).get("user_id") or "")
+        with runtime.profile_scope(profile):
+            await _store().delete(principal, PROVIDER, source.address)
+            if peer:
+                await _link_channel(principal.user_id, peer, link=False)
+    runtime.clear_health(source.address, _profile_home(source))
+    _touch_markers(source)
+    return bool(deleted)
 
 
 @router.get("")
@@ -331,7 +372,9 @@ async def start_login(request: Request):
     _LOGINS[state.login_id] = _Login(
         user_id=principal.user_id, profile=get_active_profile_name(), created=time.time()
     )
-    return {"login_id": state.login_id, "status": state.status, "qr_svg": _qr_svg(state.qr_payload)}
+    # _qr_svg may lazy-install qrcode (a blocking pip/uv run), so keep it off the event loop.
+    qr_svg = await asyncio.to_thread(_qr_svg, state.qr_payload)
+    return {"login_id": state.login_id, "status": state.status, "qr_svg": qr_svg}
 
 
 @router.get("/login/{login_id}")
@@ -385,11 +428,7 @@ async def send_test(request: Request, source_id: str):
     _require_enabled()
     principal = await _caller(request)
     source = await _own_source(principal, source_id)
-    cred = next(
-        (c for c in await _own_bots(principal.user_id)
-         if str((c.payload or {}).get("account_id") or "") == source.address),
-        None,
-    )
+    cred = await runtime.source_credential(source)
     payload = (cred.payload if cred else None) or {}
     if not payload.get("token") or not payload.get("user_id"):
         return {"ok": False, "error": "not_connected"}
@@ -409,19 +448,5 @@ async def delete_account(request: Request, source_id: str):
     _require_enabled()
     principal = await _caller(request)
     source = await _own_source(principal, source_id)
-    cred = await _store().get(principal, PROVIDER, source.address)
-
-    async def run(connection):
-        return await registry.remove_source(
-            connection, source_id=source_id, actor_user_id=principal.user_id
-        )
-
-    await _with_box(run)
-    if cred is not None and cred.owner_user_id == principal.user_id:
-        peer = str((cred.payload or {}).get("user_id") or "")
-        await _store().delete(principal, PROVIDER, source.address)
-        if peer:
-            await _link_channel(principal.user_id, peer, link=False)
-    runtime.clear_health(source.address, _profile_home(source))
-    runtime.touch_change_marker()
+    await remove_account(principal, source)
     return {"ok": True}

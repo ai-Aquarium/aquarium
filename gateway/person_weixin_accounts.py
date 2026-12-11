@@ -4,8 +4,8 @@ A person binds their own WeChat bot by scanning a QR code in agent-home
 (``hermes_cli/weixin_api.py``). That saves the bot token as their private
 ``weixin-bot`` credential (provider ``weixin``, name = iLink bot id) and
 registers a ``weixin`` source in the box registry whose ``credential_ref``
-points at it. For every enabled ``weixin`` source whose credential lives in
-this gateway's profile, the gateway runs one isolated ``WeixinAdapter``
+points at it. For every enabled ``weixin`` source with an enabled route to a
+profile this gateway serves, the gateway runs one isolated ``WeixinAdapter``
 (``extra["isolated"]``: no ``WEIXIN_*`` env fallback) and:
 
 * accepts only direct chats from the scanner's iLink user id (adapter
@@ -37,9 +37,11 @@ import logging
 import os
 import re
 import time
-from dataclasses import dataclass
+from contextlib import nullcontext
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
+from urllib.parse import urlparse
 
 from gateway.config import Platform, PlatformConfig
 
@@ -67,6 +69,9 @@ class WeixinAccountSpec:
     peer_user_id: str        # the scanner's iLink user id, the only sender
     token: str
     base_url: str = ""
+    profile: str = "default"   # the enabled route that handles its messages
+    #: The profile whose home holds the bot's credential and health file.
+    home: Optional[Path] = field(default=None, compare=False)
 
     @property
     def account_key(self) -> str:
@@ -74,12 +79,98 @@ class WeixinAccountSpec:
 
     @property
     def fingerprint(self) -> str:
-        raw = f"{self.source_id}|{self.owner_user_id}|{self.peer_user_id}|{self.token}|{self.base_url}"
+        raw = (
+            f"{self.source_id}|{self.owner_user_id}|{self.peer_user_id}|{self.token}"
+            f"|{self.base_url}|{self.profile}"
+        )
         return hashlib.sha256(raw.encode()).hexdigest()
 
 
 def account_key(account_id: str) -> str:
     return f"{ACCOUNT_PREFIX}{account_id}"
+
+
+def safe_base_url(value: Any) -> str:
+    """``value`` when it is an https iLink endpoint under ``weixin.qq.com``, else ``""``.
+
+    A stored credential's ``base_url`` is never trusted as-is: the gateway
+    polls it with the bot token, so anything else falls back to the default.
+    """
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    try:
+        parsed = urlparse(raw)
+        port = parsed.port
+    except ValueError:
+        parsed, port = None, None
+    host = ((parsed.hostname if parsed else "") or "").lower()
+    if (
+        parsed is None
+        or parsed.scheme != "https"
+        or parsed.username or parsed.password
+        or port not in (None, 443)
+        or not (host == "weixin.qq.com" or host.endswith(".weixin.qq.com"))
+    ):
+        logger.warning("Ignoring a WeChat base_url outside https://*.weixin.qq.com")
+        return ""
+    return raw.rstrip("/")
+
+
+def credential_profile(source: Any) -> str:
+    """The profile whose credential store holds the source's bot token."""
+    return str((getattr(source, "credential_ref", None) or {}).get("profile") or "default")
+
+
+def routed_profile(source: Any) -> Optional[str]:
+    """The profile that handles the source's messages: an enabled route.
+
+    The credential's own profile when its route is on, else the first other
+    enabled route; ``None`` when every route is off.
+    """
+    enabled = sorted(
+        str(r.profile_slug) for r in getattr(source, "routes", None) or () if getattr(r, "enabled", False)
+    )
+    if not enabled:
+        return None
+    home = credential_profile(source)
+    return home if home in enabled else enabled[0]
+
+
+def profile_home(profile: str) -> Optional[Path]:
+    from hermes_cli import source_registry as registry
+
+    entry = registry._registry_entry(profile)
+    return entry.hermes_home if entry is not None else None
+
+
+def profile_scope(profile: str):
+    """Enter ``profile``'s runtime scope (its config, credential store, home)."""
+    home = profile_home(profile)
+    if home is None:
+        return nullcontext()
+    from hermes_cli.console_scope import _scoped_to
+
+    return _scoped_to(home)
+
+
+async def profile_credentials(profile: str) -> List[Any]:
+    """Every ``weixin-bot`` credential in ``profile``'s own store."""
+    from hermes_cli.credential_store import default_credential_store
+
+    with profile_scope(profile):
+        return await default_credential_store().resolve_by_kind(CREDENTIAL_KIND, provider=CREDENTIAL_PROVIDER)
+
+
+async def source_credential(source: Any) -> Optional[Any]:
+    """The source owner's credential for its bot, read from the source's profile."""
+    for cred in await profile_credentials(credential_profile(source)):
+        if (
+            cred.owner_user_id == source.owner_user_id
+            and str((cred.payload or {}).get("account_id") or "") == source.address
+        ):
+            return cred
+    return None
 
 
 def touch_change_marker(hermes_home: Optional[Path] = None) -> None:
@@ -164,37 +255,42 @@ def _adapter_health(adapter: Any) -> Dict[str, Any]:
 
 def desired_weixin_accounts(
     sources: Iterable[Any],
-    credentials: Iterable[Any],
+    credentials: Mapping[str, Iterable[Any]],
     *,
-    profile: str,
+    served: Iterable[str],
     install_account_id: str = "",
+    homes: Optional[Mapping[str, Optional[Path]]] = None,
 ) -> Dict[str, WeixinAccountSpec]:
-    """Enabled ``weixin`` sources of this profile with their owner's credential.
+    """Enabled ``weixin`` sources routed to a ``served`` profile, with their owner's credential.
 
-    A source runs only when its ``credential_ref`` names this profile and the
-    credential belongs to the source's owner, is for the same bot, and records
-    the scanner's iLink user id. The install-wide ``WEIXIN_*`` bot never runs
-    here.
+    ``credentials`` maps a profile to the ``weixin-bot`` credentials in its
+    store. A source runs only when one of its enabled routes is served here
+    and the credential in its ``credential_ref`` profile belongs to the
+    source's owner, is for the same bot, and records the scanner's iLink user
+    id. The install-wide ``WEIXIN_*`` bot never runs here.
     """
-    by_key: Dict[Tuple[str, str], Any] = {}
-    for cred in credentials:
-        if getattr(cred, "kind", "") != CREDENTIAL_KIND:
-            continue
-        payload = getattr(cred, "payload", None) or {}
-        bot = str(payload.get("account_id") or "").strip()
-        if bot:
-            by_key[(str(cred.owner_user_id), bot)] = cred
+    served = set(served)
+    by_key: Dict[Tuple[str, str, str], Any] = {}
+    for profile, creds in credentials.items():
+        for cred in creds:
+            if getattr(cred, "kind", "") != CREDENTIAL_KIND:
+                continue
+            payload = getattr(cred, "payload", None) or {}
+            bot = str(payload.get("account_id") or "").strip()
+            if bot:
+                by_key[(profile, str(cred.owner_user_id), bot)] = cred
     specs: Dict[str, WeixinAccountSpec] = {}
     for source in sources:
         if getattr(source, "channel", "") != "weixin" or not getattr(source, "enabled", False):
             continue
-        ref = getattr(source, "credential_ref", None) or {}
-        if str(ref.get("profile") or "default") != profile:
+        handler = routed_profile(source)
+        if handler is None or handler not in served:
             continue
         if install_account_id and source.address == install_account_id:
             logger.warning("WeChat bot %s is the install's own bot; not run as a person's bot", source.address)
             continue
-        cred = by_key.get((source.owner_user_id, source.address))
+        cred_profile = credential_profile(source)
+        cred = by_key.get((cred_profile, source.owner_user_id, source.address))
         payload = (getattr(cred, "payload", None) or {}) if cred is not None else {}
         token = str(payload.get("token") or "").strip()
         peer = str(payload.get("user_id") or "").strip()
@@ -206,7 +302,9 @@ def desired_weixin_accounts(
             owner_user_id=source.owner_user_id,
             peer_user_id=peer,
             token=token,
-            base_url=str(payload.get("base_url") or "").strip(),
+            base_url=safe_base_url(payload.get("base_url")),
+            profile=handler,
+            home=(homes or {}).get(cred_profile),
         )
         specs[spec.account_key] = spec
     return specs
@@ -222,8 +320,8 @@ def platform_config(spec: WeixinAccountSpec) -> PlatformConfig:
         "allow_from": [spec.peer_user_id],
         "group_policy": "disabled",
     }
-    if spec.base_url:
-        extra["base_url"] = spec.base_url
+    if safe_base_url(spec.base_url):
+        extra["base_url"] = safe_base_url(spec.base_url)
     return PlatformConfig(enabled=True, token=spec.token, extra=extra)
 
 
@@ -256,9 +354,8 @@ class PersonWeixinAccountsMixin:
             and str(getattr(source, "chat_id", None) or "") == spec.peer_user_id
         )
 
-    async def _load_person_wx_state(self) -> Tuple[List[Any], List[Any]]:
+    async def _load_person_wx_state(self) -> Tuple[List[Any], Dict[str, List[Any]]]:
         from hermes_cli import source_registry as registry
-        from hermes_cli.credential_store import default_credential_store
 
         with registry.default_profile_scope():
             connection = await asyncio.wait_for(registry.connect_box(), _REGISTRY_TIMEOUT)
@@ -268,12 +365,23 @@ class PersonWeixinAccountsMixin:
             )
         finally:
             await connection.close()
-        creds = await default_credential_store().resolve_by_kind(CREDENTIAL_KIND, provider=CREDENTIAL_PROVIDER)
+        # Each bot's token is in the store of the profile it was bound in.
+        creds = {
+            profile: await profile_credentials(profile)
+            for profile in sorted({credential_profile(s) for s in sources})
+        }
         return sources, creds
 
-    async def _reconcile_person_weixin_accounts(self) -> None:
-        from hermes_cli.profiles import get_active_profile_name
+    def _person_wx_served_profiles(self) -> set:
+        """This gateway's profiles: the active one, plus every profile when multiplexing."""
+        from hermes_cli.profiles import get_active_profile_name, profiles_to_serve
 
+        served = {get_active_profile_name() or "default"}
+        if getattr(getattr(self, "config", None), "multiplex_profiles", False):
+            served |= {name for name, _home in profiles_to_serve(multiplex=True)}
+        return served
+
+    async def _reconcile_person_weixin_accounts(self) -> None:
         try:
             sources, creds = await self._load_person_wx_state()
         except Exception:
@@ -286,7 +394,8 @@ class PersonWeixinAccountsMixin:
             install = str((legacy.extra or {}).get("account_id") or "").strip()
         install = install or os.getenv("WEIXIN_ACCOUNT_ID", "").strip()
         desired = desired_weixin_accounts(
-            sources, creds, profile=get_active_profile_name(), install_account_id=install
+            sources, creds, served=self._person_wx_served_profiles(), install_account_id=install,
+            homes={profile: profile_home(profile) for profile in creds},
         )
         specs = self._person_wx_specs()
         for key in list(specs):
@@ -297,8 +406,17 @@ class PersonWeixinAccountsMixin:
             if key not in self._person_wx_adapters():
                 await self._start_person_wx(spec)
 
+    def _person_wx_secondary(self, spec: WeixinAccountSpec) -> bool:
+        """Whether ``spec`` is handled by a profile other than this gateway's own."""
+        from hermes_cli.profiles import get_active_profile_name
+
+        return spec.profile != (get_active_profile_name() or "default")
+
     async def _start_person_wx(self, spec: WeixinAccountSpec) -> bool:
-        adapter = self._create_adapter(Platform.WEIXIN, platform_config(spec))
+        # A multiplexed profile's bot is built in that profile's runtime scope.
+        scope = profile_scope(spec.profile) if self._person_wx_secondary(spec) else nullcontext()
+        with scope:
+            adapter = self._create_adapter(Platform.WEIXIN, platform_config(spec))
         if adapter is None:
             return False
         key = spec.account_key
@@ -320,7 +438,7 @@ class PersonWeixinAccountsMixin:
         if not ok:
             await self._stop_person_wx(key)
             return False
-        write_health(spec.account_id, _adapter_health(adapter))
+        write_health(spec.account_id, _adapter_health(adapter), spec.home)
         logger.info("✓ weixin connected (person bot %s)", key)
         return True
 
@@ -332,7 +450,7 @@ class PersonWeixinAccountsMixin:
         if adapter is not None:
             await self._safe_adapter_disconnect(adapter, Platform.WEIXIN)
         if spec is not None:
-            clear_health(spec.account_id)
+            clear_health(spec.account_id, spec.home)
 
     async def _handle_person_wx_fatal_error(self, adapter: Any) -> None:
         for key, live in list(self._person_wx_adapters().items()):
@@ -354,6 +472,8 @@ class PersonWeixinAccountsMixin:
             if source is None or spec is None:
                 return None
             source.account_id = key
+            if self._person_wx_secondary(spec):
+                source.profile = spec.profile
             if not self._person_wx_authorization(source):
                 logger.info("Ignored a message to WeChat bot %s from an unbound sender", key)
                 return None
@@ -371,7 +491,7 @@ class PersonWeixinAccountsMixin:
         for spec_key, adapter in list(self._person_wx_adapters().items()):
             spec = self._person_wx_specs().get(spec_key)
             if spec is not None:
-                write_health(spec.account_id, _adapter_health(adapter))
+                write_health(spec.account_id, _adapter_health(adapter), spec.home)
 
     def _person_wx_marker_mtime(self) -> float:
         from hermes_constants import get_hermes_home
@@ -406,8 +526,6 @@ class PersonWeixinAccountsMixin:
 async def _owner_bots(owner_user_id: str) -> List[Tuple[Any, Any, Optional[Path]]]:
     """``(source, credential, hermes_home)`` for each enabled bot of the owner."""
     from hermes_cli import source_registry as registry
-    from hermes_cli.console_scope import _scoped_to
-    from hermes_cli.credential_store import default_credential_store
 
     with registry.default_profile_scope():
         connection = await asyncio.wait_for(registry.connect_box(), _REGISTRY_TIMEOUT)
@@ -417,30 +535,11 @@ async def _owner_bots(owner_user_id: str) -> List[Tuple[Any, Any, Optional[Path]
         await connection.close()
     out: List[Tuple[Any, Any, Optional[Path]]] = []
     for source in sources:
-        if not source.enabled:
+        if not source.enabled or routed_profile(source) is None:
             continue
-        profile = str((source.credential_ref or {}).get("profile") or "default")
-        entry = registry._registry_entry(profile)
-        home = entry.hermes_home if entry is not None else None
-        if home is not None:
-            with _scoped_to(home):
-                creds = await default_credential_store().resolve_by_kind(
-                    CREDENTIAL_KIND, provider=CREDENTIAL_PROVIDER
-                )
-        else:
-            creds = await default_credential_store().resolve_by_kind(
-                CREDENTIAL_KIND, provider=CREDENTIAL_PROVIDER
-            )
-        cred = next(
-            (
-                c for c in creds
-                if c.owner_user_id == owner_user_id
-                and str((c.payload or {}).get("account_id") or "") == source.address
-            ),
-            None,
-        )
+        cred = await source_credential(source)
         if cred is not None:
-            out.append((source, cred, home))
+            out.append((source, cred, profile_home(credential_profile(source))))
     return out
 
 
@@ -470,7 +569,7 @@ async def send_via_bot(
     extra: Dict[str, Any] = {
         "isolated": True,
         "account_id": account_id,
-        "base_url": base_url or wx.ILINK_BASE_URL,
+        "base_url": safe_base_url(base_url) or wx.ILINK_BASE_URL,
         "cdn_base_url": wx.WEIXIN_CDN_BASE_URL,
     }
 
@@ -519,7 +618,7 @@ async def send_to_owner(
     if not owner_user_id:
         return False
     candidates: List[Tuple[str, str, str, str, Optional[Path]]] = [
-        (spec.account_id, spec.token, spec.peer_user_id, spec.base_url, None)
+        (spec.account_id, spec.token, spec.peer_user_id, spec.base_url, spec.home)
         for adapter, spec in list(_LIVE.values())
         if spec.owner_user_id == owner_user_id
     ]

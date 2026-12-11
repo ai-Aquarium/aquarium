@@ -254,13 +254,14 @@ async def source_pconfig(source: registry.Source, *, subject: Optional[str] = No
         token = str(payload.get("token") or "")
         if not token:
             return None
+        from gateway.person_weixin_accounts import safe_base_url
         from gateway.platforms.weixin import ILINK_BASE_URL
 
         # Every identity field explicit, so no WEIXIN_* env value fills a gap.
         extra = {
             "isolated": True,
             "account_id": source.address,
-            "base_url": str(payload.get("base_url") or ILINK_BASE_URL),
+            "base_url": safe_base_url(payload.get("base_url")) or ILINK_BASE_URL,
         }
         return PlatformConfig(enabled=True, token=token, extra=extra)
     if source.channel == "email":

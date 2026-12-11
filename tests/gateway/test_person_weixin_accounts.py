@@ -43,11 +43,12 @@ def source(source_id, bot, owner, *, enabled=True, profile="default"):
         source_id=source_id, channel="weixin", address=bot, owner_user_id=owner,
         enabled=enabled, credential_ref={"profile": profile, "kind": "weixin-bot",
                                          "provider": "weixin", "name": bot},
+        routes=(SimpleNamespace(profile_slug=profile, enabled=True),),
     )
 
 
 def creds():
-    return asyncio.run(default_credential_store().resolve_by_kind("weixin-bot", provider="weixin"))
+    return {"default": asyncio.run(default_credential_store().resolve_by_kind("weixin-bot", provider="weixin"))}
 
 
 class FakePrincipalStore:
@@ -98,7 +99,7 @@ def make_runner(sources_box):
 
     async def load():
         found = await default_credential_store().resolve_by_kind("weixin-bot", provider="weixin")
-        return list(sources_box), found
+        return list(sources_box), {"default": found}
 
     runner._create_adapter = create
     runner._connect_adapter_with_timeout = connect
@@ -120,12 +121,12 @@ def test_only_enabled_sources_with_the_owners_own_credential_run(home):
         source("s3", "c0ffee@im.bot", "bob"),
         source("s4", ALICE_BOT, "alice", profile="cfo"),
     ]
-    desired = wx.desired_weixin_accounts(sources, creds(), profile="default")
+    desired = wx.desired_weixin_accounts(sources, creds(), served={"default"})
     assert list(desired) == [f"weixin:{ALICE_BOT}"]
     spec = desired[f"weixin:{ALICE_BOT}"]
     assert (spec.owner_user_id, spec.peer_user_id, spec.token) == ("alice", ALICE_WX, "tok-alice")
     # The install's own bot is never run a second time as a person's bot.
-    assert wx.desired_weixin_accounts(sources, creds(), profile="default", install_account_id=ALICE_BOT) == {}
+    assert wx.desired_weixin_accounts(sources, creds(), served={"default"}, install_account_id=ALICE_BOT) == {}
 
 
 def test_person_adapter_ignores_the_install_bot_env(home, monkeypatch):
@@ -137,7 +138,7 @@ def test_person_adapter_ignores_the_install_bot_env(home, monkeypatch):
     monkeypatch.setenv("WEIXIN_DM_POLICY", "open")
     monkeypatch.setenv("WEIXIN_ALLOWED_USERS", "stranger@im.wechat")
     save(ALICE, ALICE_BOT, ALICE_WX, "tok-alice")
-    spec = wx.desired_weixin_accounts([source("s1", ALICE_BOT, "alice")], creds(), profile="default")[
+    spec = wx.desired_weixin_accounts([source("s1", ALICE_BOT, "alice")], creds(), served={"default"})[
         f"weixin:{ALICE_BOT}"
     ]
     adapter = WeixinAdapter(wx.platform_config(spec))
@@ -258,3 +259,47 @@ def test_health_file_goes_stale_when_the_gateway_stops_reporting(home):
     data["updated_at"] = time.time() - wx.HEALTH_STALE_SECONDS - 1
     path.write_text(json.dumps(data))
     assert wx.read_health(ALICE_BOT)["state"] == "disconnected"
+
+
+# -- review follow-ups ------------------------------------------------------------
+
+
+def test_repro_stored_base_url_outside_ilink_is_never_polled(home):
+    for bad in ("http://169.254.169.254/latest", "https://evil.example.com",
+                "https://ilinkai.weixin.qq.com.evil.io", "http://ilinkai.weixin.qq.com"):
+        asyncio.run(default_credential_store().put(
+            ALICE, provider="weixin", name=ALICE_BOT, kind="weixin-bot",
+            payload={"token": "t", "account_id": ALICE_BOT, "user_id": ALICE_WX, "base_url": bad},
+            visibility="private:alice",
+        ))
+        spec = wx.desired_weixin_accounts([source("s1", ALICE_BOT, "alice")], creds(), served={"default"})[
+            f"weixin:{ALICE_BOT}"
+        ]
+        assert wx.platform_config(spec).extra.get("base_url") in (None, "https://ilinkai.weixin.qq.com"), bad
+
+
+def test_repro_busy_follow_up_is_authorized_and_keyed_like_the_run(home):
+    pytest.importorskip("aiohttp")
+    from gateway.platforms.weixin import WeixinAdapter
+
+    save(ALICE, ALICE_BOT, ALICE_WX, "tok-alice")
+    runner, _ = make_runner([source("s1", ALICE_BOT, "alice")])
+    asyncio.run(runner._reconcile_person_weixin_accounts())
+    spec = runner._person_wx_specs()[f"weixin:{ALICE_BOT}"]
+    real = WeixinAdapter(wx.platform_config(spec))
+    # What the adapter hands its busy-session guard, before any handler runs.
+    raw = real.build_source(chat_id=ALICE_WX, chat_type="dm", user_id=ALICE_WX, user_name=ALICE_WX)
+    assert raw.account_id == f"weixin:{ALICE_BOT}"
+    assert runner._is_user_authorized(raw) is True
+
+
+def test_repro_disabled_route_stops_the_bot(home):
+    save(ALICE, ALICE_BOT, ALICE_WX, "tok-alice")
+    off = source("s1", ALICE_BOT, "alice")
+    off.routes = (SimpleNamespace(profile_slug="default", enabled=False),)
+    assert wx.desired_weixin_accounts([off], creds(), served={"default"}) == {}
+    # Rerouted to another profile: only the gateway serving that profile runs it.
+    off.routes += (SimpleNamespace(profile_slug="cfo", enabled=True),)
+    assert wx.desired_weixin_accounts([off], creds(), served={"default"}) == {}
+    (spec,) = wx.desired_weixin_accounts([off], creds(), served={"default", "cfo"}).values()
+    assert spec.profile == "cfo" and spec.token == "tok-alice"
