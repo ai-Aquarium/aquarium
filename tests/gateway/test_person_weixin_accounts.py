@@ -331,3 +331,26 @@ def test_repro_disabled_route_stops_the_bot(home):
     assert wx.desired_weixin_accounts([off], creds(), served={"default"}) == {}
     (spec,) = wx.desired_weixin_accounts([off], creds(), served={"default", "cfo"}).values()
     assert spec.profile == "cfo" and spec.token == "tok-alice"
+
+
+def test_repro_plain_text_approve_is_checked_as_approve(monkeypatch):
+    from gateway.platforms.base import MessageEvent
+    from gateway.run import GatewayRunner
+    import tools.approval as approval
+
+    runner = object.__new__(GatewayRunner)
+    runner._draining = False
+    runner._is_user_authorized = lambda source: True
+    checked = []
+
+    def check(source, verb):
+        checked.append(verb)
+        return "not allowed"
+
+    runner._check_slash_access = check
+    runner._source_adapter = lambda source: None
+    monkeypatch.setattr(approval, "has_blocking_approval", lambda key: True)
+    src = SessionSource(platform=Platform.WEIXIN, chat_id=ALICE_WX, chat_type="dm", user_id=ALICE_WX)
+    for word, verb in (("yes", "approve"), ("always", "approve"), ("no", "deny")):
+        asyncio.run(GatewayRunner._handle_active_session_busy_message(runner, MessageEvent(text=word, source=src), "k"))
+        assert checked[-1] == verb
