@@ -84,12 +84,13 @@ export function visibleSettingsSections(access: SettingsAccess): SettingsSection
 }
 
 /** An entry on the Settings index: a section, or a page with its own route. */
-export type SettingsEntryId = SettingsSectionId | "activity" | "people" | "capacity";
+export type SettingsEntryId = SettingsSectionId | "activity" | "people" | "capacity" | "queue";
 
 const ENTRY_HREF: Partial<Record<SettingsEntryId, string>> = {
   activity: "/activity",
   people: "/users",
   capacity: "/capacity",
+  queue: "/queue",
 };
 
 export function settingsEntryHref(id: SettingsEntryId): string {
@@ -117,6 +118,7 @@ export const ADMIN_ENTRIES: SettingsEntryId[] = [
   "tools",
   "entity-goal",
   "capacity",
+  "queue",
   "uploads",
   "apps",
   "menu",

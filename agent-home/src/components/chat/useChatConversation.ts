@@ -194,7 +194,7 @@ export function useChatConversation({
   }
   const [error, setError] = useState<string | null>(null);
   const [approvals, setApprovals] = useState<Record<string, ChatApprovalRequest>>({});
-  const [decisions, setDecisions] = useState<Record<string, string>>({});
+  const [decisions, setDecisions] = useState<Record<string, { text: string; persist?: boolean }>>({});
   const [liveActivity, setLiveActivity] = useState<Record<string, TurnActivity>>({});
   // Wall clock, ticked once a second only while a turn is in flight, so the
   // elapsed counter / long-task hint / stall warning advance without a timer
@@ -267,9 +267,9 @@ export function useChatConversation({
   const selApproval = approvals[selKey] ?? null;
   const selSecretRequest = secretRequests[selKey] ?? null;
   // An approval or secret note describes the running turn; once it ends the
-  // reply supersedes it. A Stop note stays until the next turn.
+  // reply supersedes it. Stop and queue-cancel notes stay until the next turn.
   const rawDecision = decisions[selKey] ?? null;
-  const selDecision = rawDecision && (selBusy || rawDecision === STOPPED_NOTE) ? rawDecision : null;
+  const selDecision = rawDecision && (selBusy || rawDecision.persist) ? rawDecision.text : null;
   const selTurn = selBusy ? (liveActivity[selKey] ?? null) : null;
   const selRunningTool = runningTool(selTurn);
   const selPending = selBusy ? (pendingInputs[selKey] ?? []) : [];
@@ -539,21 +539,30 @@ export function useChatConversation({
     return {
       onAccepted: (runId, sid) =>
         touch(() => ({ accepted: true, runId, sessionId: sid })),
+      onQueued: (pos) =>
+        touch(() => ({ accepted: true, queued: pos })),
+      onQueueStarted: () =>
+        touch(() => ({ accepted: true, queued: null })),
+      onQueueCancelled: (info) => {
+        touch(() => ({ queued: null, stopping: true }));
+        setDecisions((prev) => ({ ...prev, [turnKey]: { text: info.message, persist: true } }));
+      },
       onCancelled: () => {
-        touch(() => ({ stopping: true }));
-        setDecisions((prev) => ({ ...prev, [turnKey]: STOPPED_NOTE }));
+        touch(() => ({ queued: null, stopping: true }));
+        setDecisions((prev) => ({ ...prev, [turnKey]: { text: STOPPED_NOTE, persist: true } }));
       },
       onDelta: (delta) => {
         const buf = liveRef.current.get(turnKey);
         setLive((buf?.assistant ?? "") + delta);
-        touch(() => ({ accepted: true }));
+        touch(() => ({ accepted: true, queued: null }));
       },
       onReasoning: (text) =>
-        touch((cur) => ({ reasoning: cur.reasoning + text, accepted: true })),
+        touch((cur) => ({ reasoning: cur.reasoning + text, accepted: true, queued: null })),
       onToolStart: (tool) =>
         touch((cur) => ({
           tools: [...cur.tools, { ...tool, done: false }],
           accepted: true,
+          queued: null,
         })),
       onToolComplete: (tool) =>
         touch((cur) => ({
@@ -575,8 +584,8 @@ export function useChatConversation({
       onError: (message) => setError(message),
       onReconnect: (state) =>
         setDecisions((prev) => {
-          if (state) return { ...prev, [turnKey]: reconnectText(state) };
-          return RECONNECT_NOTES.has(prev[turnKey] ?? "") ? dropKey(prev, turnKey) : prev;
+          if (state) return { ...prev, [turnKey]: { text: reconnectText(state) } };
+          return RECONNECT_NOTES.has(prev[turnKey]?.text ?? "") ? dropKey(prev, turnKey) : prev;
         }),
       onInputAccepted: (input) =>
         updatePending(turnKey, (cur) =>
@@ -599,12 +608,16 @@ export function useChatConversation({
         touch(() => ({}));
       },
       onInputDeferred: (itemId) => updatePending(turnKey, (cur) => markDeferred(cur, itemId)),
-      onInputRemoved: (itemId) => {
+      onInputRemoved: (itemId, info) => {
         const item = (pendingRef.current.get(turnKey) ?? []).find((p) => p.itemId === itemId);
         updatePending(turnKey, (cur) => dropPending(cur, itemId));
         // The user's own ✕ needs no notice; anything else never reached the agent.
-        if (removingRef.current.delete(itemId) || !item) return;
-        flagNotSent([item]);
+        if (removingRef.current.delete(itemId)) return;
+        if (item) {
+          flagNotSent([item]);
+        } else if (info?.reason && info.text) {
+          flagNotSent([{ itemId, mode: "queue", text: info.text, status: "queued" }]);
+        }
       },
       onRunChained: (chain) => {
         chainRef.current.set(turnKey, chain);
@@ -1089,7 +1102,7 @@ export function useChatConversation({
       // The turn resumes on the open stream. Clear the card and leave an inline
       // note so it is clear what the agent will now do (or that it was denied).
       setApprovals((prev) => dropKey(prev, targetKey));
-      setDecisions((prev) => ({ ...prev, [targetKey]: decisionText(choice, req) }));
+      setDecisions((prev) => ({ ...prev, [targetKey]: { text: decisionText(choice, req) } }));
     } catch (err) {
       setError(describeError(err, "Your decision could not be submitted."));
     } finally {
@@ -1101,7 +1114,7 @@ export function useChatConversation({
   function resolveSecretRequest(note: string) {
     const targetKey = selKey;
     setSecretRequests((prev) => dropKey(prev, targetKey));
-    setDecisions((prev) => ({ ...prev, [targetKey]: note }));
+    setDecisions((prev) => ({ ...prev, [targetKey]: { text: note } }));
   }
 
   // Approve and Deny share one lock: a second press before the first answer

@@ -44,7 +44,7 @@ export const LOCKED_APP_IDS: readonly string[] = ["home", "settings"];
  * Skills is not here: it follows the role's `view` Skills permission
  * (Settings → Skills permissions, see `withSkillsPermission`).
  */
-export const ADMIN_ONLY_APP_IDS: readonly string[] = ["profiles"];
+export const ADMIN_ONLY_APP_IDS: readonly string[] = ["profiles", "queue"];
 
 /** The app whose visibility follows the `view` Skills permission. */
 export const SKILLS_APP_ID = "skills";
@@ -136,6 +136,15 @@ export const APP_URLS: Record<string, AppUrls> = {
   onboarding: { pages: [{ path: "/onboarding" }], apis: [] },
 };
 
+/**
+ * Admin-only routes that are linked from Settings/Capacity rather than having
+ * their own launcher tile (so they are not in `ROLE_GATED_APPS`, but are still
+ * refused for members and viewers via `withAdminOnly` + `blockedAppForPath`).
+ */
+export const ADMIN_ONLY_URLS: Record<string, AppUrls> = {
+  queue: { pages: [{ path: "/queue" }], apis: [{ path: "/api/work-queue" }] },
+};
+
 /** Path the middleware rewrites a hidden page to. */
 export const NOT_AVAILABLE_PATH = "/not-available";
 
@@ -181,7 +190,7 @@ export function blockedAppForPath(
   const isApi = pathname === "/api" || pathname.startsWith("/api/");
   for (const app of hidden) {
     if (LOCKED_APP_IDS.includes(app)) continue;
-    const urls = APP_URLS[app];
+    const urls = APP_URLS[app] ?? ADMIN_ONLY_URLS[app];
     if (!urls) continue;
     const rules = isApi ? urls.apis : urls.pages;
     if (rules.some((r) => matches(pathname, r))) {

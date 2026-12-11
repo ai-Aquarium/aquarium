@@ -530,5 +530,9 @@
   "PATCH /api/projects/[slug]/batches/[batchId]": "signed-in",
   "GET /api/projects/[slug]/requirements/versions": "signed-in",
   "POST /api/projects/[slug]/requirements/versions": "signed-in",
-  "GET /api/projects/[slug]/requirements/versions/[rev]": "signed-in"
+  "GET /api/projects/[slug]/requirements/versions/[rev]": "signed-in",
+  "GET /api/work-queue": "admin",
+  "POST /api/work-queue/[id]/priority": "admin",
+  "POST /api/work-queue/[id]/cancel": "admin",
+  "PUT /api/work-queue/settings": "admin"
 }

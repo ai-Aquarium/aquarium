@@ -77,11 +77,20 @@ describe("menu access mapping", () => {
     expect(blockedAppForPath("/api/chat/profiles", ["profiles"])).toBeNull();
   });
 
-  it("locks Profiles off for members and viewers; Skills follows the view permission", () => {
+  it("locks Profiles and Work queue off for members and viewers; Skills follows the view permission", () => {
     for (const role of ["member", "viewer"]) {
       expect(isLockedOff(role, "profiles")).toBe(true);
+      expect(isLockedOff(role, "queue")).toBe(true);
       expect(isLockedOff(role, "skills")).toBe(false);
-      expect(withAdminOnly(role, ["graph"])).toEqual(["graph", "profiles"]);
+      expect(withAdminOnly(role, ["graph"])).toEqual(["graph", "profiles", "queue"]);
+      expect(blockedAppForPath("/queue", withAdminOnly(role, []))).toEqual({
+        app: "queue",
+        kind: "page",
+      });
+      expect(blockedAppForPath("/api/work-queue", withAdminOnly(role, []))).toEqual({
+        app: "queue",
+        kind: "api",
+      });
     }
     expect(withSkillsPermission(["graph"], false)).toEqual(["graph", "skills"]);
     expect(withSkillsPermission(["graph"], true)).toEqual(["graph"]);
@@ -89,6 +98,7 @@ describe("menu access mapping", () => {
     expect(withSkillsPermission(["skills"], true)).toEqual(["skills"]);
     expect(withSkillsPermission(["skills"], false)).toEqual(["skills"]);
     expect(isLockedOff("admin", "profiles")).toBe(false);
+    expect(isLockedOff("admin", "queue")).toBe(false);
     expect(isLockedOff("member", "graph")).toBe(false);
     expect(withAdminOnly("admin", [])).toEqual([]);
   });

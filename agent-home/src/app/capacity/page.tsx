@@ -1,3 +1,5 @@
+import Link from "next/link";
+
 import { MobileShell } from "@/components/MobileShell";
 import { CapacityRefresh } from "@/components/capacity/CapacityRefresh";
 import { CapacityView } from "@/components/capacity/CapacityView";
@@ -5,6 +7,7 @@ import { ErrorState } from "@/components/ui/ErrorState";
 import { InfoTip } from "@/components/ui/InfoTip";
 import { getT } from "@/i18n/server";
 import { apiClientForRequest, requirePrincipal } from "@/lib/auth/principal";
+import { canAdminister } from "@/lib/auth/roles";
 import type { CapacityResponse } from "@/types";
 
 // Reads live indicators per request — a cached headroom reading is a wrong one.
@@ -19,7 +22,8 @@ export const dynamic = "force-dynamic";
  * the active-session registry is per profile, so Python aggregates it.
  */
 export default async function Page() {
-  await requirePrincipal();
+  const principal = await requirePrincipal();
+  const isAdmin = canAdminister(principal);
 
   let capacity: CapacityResponse | null = null;
   let error: string | null = null;
@@ -36,7 +40,21 @@ export default async function Page() {
       title={t("entry.capacity")}
       subtitle={t("capacity.subtitle")}
       info={<InfoTip label={t("capacity.infoLabel")}>{t("capacity.info")}</InfoTip>}
-      actions={<CapacityRefresh />}
+      actions={
+        <div className="flex items-center gap-2">
+          {isAdmin && (
+            <Link
+              href="/queue"
+              className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-1.5 text-[13px] font-medium text-[var(--color-text)] hover:bg-[var(--color-surface-2)]"
+              data-appmcp-hint="Open the box-wide work queue"
+              title={t("entry.queue.hint")}
+            >
+              {t("capacity.openQueue")}
+            </Link>
+          )}
+          <CapacityRefresh />
+        </div>
+      }
       wide
     >
       {capacity === null ? (

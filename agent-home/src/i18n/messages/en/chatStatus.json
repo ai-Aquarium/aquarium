@@ -1,5 +1,6 @@
 {
   "sending": "Received · connecting…",
+  "queued": "Waiting for a free slot…",
   "thinking": "Agent {name} is thinking…",
   "thinkingUnnamed": "Agent is thinking…",
   "writing": "Agent {name} is writing…",

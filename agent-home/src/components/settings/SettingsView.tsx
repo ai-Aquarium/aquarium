@@ -157,6 +157,7 @@ const ENTRY_ICON: Record<SettingsEntryId, (p: IconProps) => ReactNode> = {
   tools: GridIcon,
   "entity-goal": SparklesIcon,
   capacity: CpuIcon,
+  queue: ClockIcon,
   uploads: HardDriveIcon,
   apps: FolderIcon,
   menu: SettingsIcon,
