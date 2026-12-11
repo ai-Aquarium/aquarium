@@ -15500,10 +15500,14 @@ def _acquire_kanban_work_queue_slot(task_id: str, task: Any = None) -> tuple[Any
         _touch_wait_heartbeat()
 
     stop_hb = threading.Event()
+    _max_rt_raw = getattr(task, "max_runtime_seconds", None)
+    _hb_interval = float(_KANBAN_QUEUE_HEARTBEAT_INTERVAL_S)
+    if isinstance(_max_rt_raw, (int, float)) and _max_rt_raw > 0:
+        _hb_interval = min(_hb_interval, max(0.5, float(_max_rt_raw) / 3.0))
+    _hb_interval = max(0.05, _hb_interval)
 
     def _hb_ticker() -> None:
-        interval = max(0.05, float(_KANBAN_QUEUE_HEARTBEAT_INTERVAL_S))
-        while not stop_hb.wait(timeout=interval):
+        while not stop_hb.wait(timeout=_hb_interval):
             _touch_wait_heartbeat(force=True)
 
     hb_thread = threading.Thread(
@@ -15511,6 +15515,7 @@ def _acquire_kanban_work_queue_slot(task_id: str, task: Any = None) -> tuple[Any
         name=f"kanban-queue-hb-{task_id}",
         daemon=True,
     )
+    _touch_wait_heartbeat(force=True)
     hb_thread.start()
     try:
         slot = work_queue.acquire(spec, on_wait=_on_wait)
