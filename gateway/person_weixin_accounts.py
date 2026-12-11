@@ -504,13 +504,6 @@ class PersonWeixinAccountsMixin:
             return None
         return principal
 
-    async def _person_wx_owner_still_active(self, source) -> bool:
-        """False when *source* reached a person's WeChat bot whose owner is no longer active."""
-        spec = self._person_wx_specs().get(str(getattr(source, "account_id", "") or ""))
-        if spec is None:
-            return True
-        return await self._person_wx_owner(spec) is not None
-
     def _make_person_wx_handler(self, key: str):
         async def _handler(event):
             source = getattr(event, "source", None)
