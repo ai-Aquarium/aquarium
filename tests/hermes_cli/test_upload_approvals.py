@@ -44,7 +44,7 @@ def test_one_request_covers_the_whole_operation_and_waits_for_an_admin():
     assert [f["name"] for f in row.public()["files"]] == ["a.mov", "b.mov"]
     assert [p.id for p in ua.pending()] == [row.id]
     with pytest.raises(ua.UploadApprovalForbidden):
-        ua.consume(row.id, MIA, name="a.mov", size=2 * GB)
+        ua.consume(row.id, MIA, surface="chat", target="s1", name="a.mov", size=2 * GB)
 
 
 @pytest.mark.parametrize("who", [OWNER, ADMIN], ids=["owner", "admin"])
@@ -101,15 +101,15 @@ def test_each_listed_file_is_spent_once_by_the_requester_only():
     row = _ask()
     ua.decide(row.id, ADMIN, approve=True)
     with pytest.raises(ua.UploadApprovalNotFound):
-        ua.consume(row.id, TOM, name="a.mov", size=2 * GB)
+        ua.consume(row.id, TOM, surface="chat", target="s1", name="a.mov", size=2 * GB)
     with pytest.raises(ua.UploadApprovalForbidden, match="not an approved file"):
-        ua.consume(row.id, MIA, name="a.mov", size=3 * GB)
-    ua.consume(row.id, MIA, name="a.mov", size=2 * GB, key="imp1")
+        ua.consume(row.id, MIA, surface="chat", target="s1", name="a.mov", size=3 * GB)
+    ua.consume(row.id, MIA, surface="chat", target="s1", name="a.mov", size=2 * GB, key="imp1")
     # a retry of the same upload is fine; a second upload of the file is not
-    ua.consume(row.id, MIA, name="a.mov", size=2 * GB, key="imp1")
+    ua.consume(row.id, MIA, surface="chat", target="s1", name="a.mov", size=2 * GB, key="imp1")
     with pytest.raises(ua.UploadApprovalForbidden):
-        ua.consume(row.id, MIA, name="a.mov", size=2 * GB, key="imp2")
-    done = ua.consume(row.id, MIA, name="b.mov", size=GB + 1)
+        ua.consume(row.id, MIA, surface="chat", target="s1", name="a.mov", size=2 * GB, key="imp2")
+    done = ua.consume(row.id, MIA, surface="chat", target="s1", name="b.mov", size=GB + 1)
     assert all(f["used"] for f in done.public()["files"])
 
 
@@ -117,14 +117,14 @@ def test_denied_and_expired_approvals_cannot_be_spent(monkeypatch):
     denied = _ask()
     ua.decide(denied.id, ADMIN, approve=False)
     with pytest.raises(ua.UploadApprovalForbidden, match="denied"):
-        ua.consume(denied.id, MIA, name="a.mov", size=2 * GB)
+        ua.consume(denied.id, MIA, surface="chat", target="s1", name="a.mov", size=2 * GB)
     approved = _ask()
     ua.decide(approved.id, ADMIN, approve=True)
     later = time.time() + ua.APPROVED_TTL_SECONDS + 1
     monkeypatch.setattr(ua.time, "time", lambda: later)
     assert ua.get(approved.id, MIA).live_status == ua.EXPIRED
     with pytest.raises(ua.UploadApprovalForbidden, match="expired"):
-        ua.consume(approved.id, MIA, name="a.mov", size=2 * GB)
+        ua.consume(approved.id, MIA, surface="chat", target="s1", name="a.mov", size=2 * GB)
 
 
 def test_someone_else_cannot_read_a_request():
@@ -196,9 +196,13 @@ def test_http_round_trip_ask_approve_spend(client, acting):
 
     acting["as"] = MIA
     assert client.get(f"/api/upload-approvals/{approval_id}").json()["status"] == "approved"
-    spend = client.post(f"/api/upload-approvals/{approval_id}/consume", json={"name": "big.zip", "size": 2 * GB})
+    spend = client.post(f"/api/upload-approvals/{approval_id}/consume", json={
+        "name": "big.zip", "size": 2 * GB, "surface": "project", "target": "atlas",
+    })
     assert spend.status_code == 200
-    again = client.post(f"/api/upload-approvals/{approval_id}/consume", json={"name": "big.zip", "size": 2 * GB})
+    again = client.post(f"/api/upload-approvals/{approval_id}/consume", json={
+        "name": "big.zip", "size": 2 * GB, "surface": "project", "target": "atlas",
+    })
     assert again.status_code == 403
 
 
@@ -210,3 +214,31 @@ def test_http_refuses_over_the_hard_limit_from_settings(client, acting):
         "surface": "chat", "files": [{"name": "big.zip", "size": 3 * GB}],
     })
     assert resp.status_code == 413
+
+
+def test_an_approval_only_covers_its_own_destination():
+    row = _ask()
+    ua.decide(row.id, ADMIN, approve=True)
+    with pytest.raises(ua.UploadApprovalForbidden, match="different upload destination"):
+        ua.consume(row.id, MIA, name="a.mov", size=2 * GB, surface="project", target="s1")
+    with pytest.raises(ua.UploadApprovalForbidden, match="different upload destination"):
+        ua.consume(row.id, MIA, name="a.mov", size=2 * GB, surface="chat", target="other")
+    with pytest.raises(ua.UploadApprovalForbidden, match="different upload destination"):
+        ua.consume(row.id, MIA, name="a.mov", size=2 * GB, surface="chat", target=None)
+    ua.consume(row.id, MIA, name="a.mov", size=2 * GB, surface="chat", target="s1")
+
+
+def test_http_a_lower_effective_limit_from_the_bff_can_ask_but_never_raise(client, acting):
+    files = [{"name": "mid.zip", "size": 500 * 1024**2}]
+    refused = client.post("/api/upload-approvals", json={"surface": "chat", "target": None, "files": files})
+    assert refused.status_code == 400 and "does not need approval" in refused.json()["detail"]
+    asked = client.post("/api/upload-approvals", json={
+        "surface": "chat", "target": None, "files": files, "no_approval_max_bytes": 250 * 1024**2,
+    })
+    assert asked.status_code == 200, asked.text
+    assert asked.json()["status"] == "pending"
+    raised = client.post("/api/upload-approvals", json={
+        "surface": "chat", "target": None, "files": [{"name": "x", "size": 2 * GB}],
+        "no_approval_max_bytes": 4 * GB,
+    })
+    assert raised.status_code == 200 and raised.json()["status"] == "pending"

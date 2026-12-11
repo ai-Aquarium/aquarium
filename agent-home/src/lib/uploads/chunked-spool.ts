@@ -18,10 +18,18 @@
  * marker so a retried finalize can never store or register twice.
  */
 import { createReadStream, createWriteStream } from "node:fs";
-import { mkdir, readdir, readFile, rm, stat, statfs, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  statfs,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { Readable } from "node:stream";
+import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { NextResponse } from "next/server";
 
@@ -76,7 +84,92 @@ async function spoolSize(path: string): Promise<number> {
   }
 }
 
-export function chunkError(detail: string, status: number, error = "import_failed") {
+/** Spools with a request writing or finalizing right now (one at a time). */
+const activeSpools = new Set<string>();
+
+class ChunkOverflow extends Error {}
+
+/** Passes at most `max` bytes, then fails, so nothing past the declared size reaches disk. */
+function byteLimit(max: number): Transform {
+  let seen = 0;
+  return new Transform({
+    transform(chunk: Buffer, _enc, cb) {
+      seen += chunk.length;
+      if (seen > max)
+        cb(new ChunkOverflow("Chunk exceeds the declared total size."));
+      else cb(null, chunk);
+    },
+  });
+}
+
+/** A web stream that errors once more than `max` bytes have passed. */
+export function limitStream(
+  body: ReadableStream<Uint8Array>,
+  max: number,
+): ReadableStream<Uint8Array> {
+  let seen = 0;
+  return body.pipeThrough(
+    new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        seen += chunk.byteLength;
+        if (seen > max)
+          controller.error(
+            new Error("The body is larger than its Content-Length."),
+          );
+        else controller.enqueue(chunk);
+      },
+    }),
+  );
+}
+
+function markerPaths(spool: string) {
+  return {
+    done: spool.replace(/\.part$/, ".done"),
+    cancel: spool.replace(/\.part$/, ".cancel"),
+  };
+}
+
+async function exists(path: string): Promise<boolean> {
+  try {
+    await stat(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Cancel a chunked upload: later chunks get 410, staged bytes go, and a
+ * stored result (now, or when a running finalize finishes) is handed to
+ * `discard`. The marker is written before the result is checked, and
+ * finalize writes its result before checking the marker, so one of the two
+ * always sees the other.
+ */
+export async function cancelChunkedUpload(
+  principal: Principal,
+  uploadId: string,
+  discard: (payload: unknown) => Promise<void>,
+): Promise<NextResponse> {
+  const spool = spoolPathFor(principal, uploadId);
+  const { done, cancel } = markerPaths(spool);
+  await mkdir(dirname(spool), { recursive: true });
+  await writeFile(cancel, "");
+  await rm(spool, { force: true });
+  try {
+    const payload = JSON.parse(await readFile(done, "utf8"));
+    await discard(payload);
+    await rm(done, { force: true });
+  } catch {
+    // Nothing stored (yet).
+  }
+  return NextResponse.json({ cancelled: true });
+}
+
+export function chunkError(
+  detail: string,
+  status: number,
+  error = "import_failed",
+) {
   return NextResponse.json({ error, detail }, { status });
 }
 
@@ -112,7 +205,12 @@ export interface ChunkHandlers {
   /** Checked on every chunk (limits, approval, space); a response refuses it. */
   admit: (chunk: ChunkInfo) => Promise<NextResponse | null>;
   /** Store the assembled file; a 2xx JSON answer is cached for retries. */
-  finalize: (body: ReadableStream<Uint8Array>, total: number) => Promise<NextResponse>;
+  finalize: (
+    body: ReadableStream<Uint8Array>,
+    total: number,
+  ) => Promise<NextResponse>;
+  /** Undo a stored result when the upload was cancelled meanwhile. */
+  discard?: (payload: unknown) => Promise<void>;
   /** Log prefix (`import`, `chat-upload`, …). */
   label?: string;
 }
@@ -122,7 +220,7 @@ export async function handleChunk(
   request: Request,
   principal: Principal,
   chunk: ChunkInfo,
-  { admit, finalize, label = "import" }: ChunkHandlers,
+  { admit, finalize, discard, label = "import" }: ChunkHandlers,
 ): Promise<NextResponse> {
   const { uploadId, offset, total } = chunk;
   const refused = await admit(chunk);
@@ -130,7 +228,10 @@ export async function handleChunk(
 
   await sweepSpool();
   const spool = spoolPathFor(principal, uploadId);
-  const donePath = spool.replace(/\.part$/, ".done");
+  const { done: donePath, cancel: cancelPath } = markerPaths(spool);
+  if (await exists(cancelPath)) {
+    return chunkError("This upload was cancelled.", 410, "cancelled");
+  }
 
   // Idempotent finalize: a retry after a lost response returns the cached
   // result instead of re-uploading and double-registering.
@@ -144,67 +245,113 @@ export async function handleChunk(
   }
 
   await mkdir(dirname(spool), { recursive: true });
-  const received = await spoolSize(spool);
-  if (offset !== received) {
-    return NextResponse.json({ error: "offset_mismatch", received }, { status: 409 });
+  if (activeSpools.has(spool)) {
+    return NextResponse.json(
+      { error: "offset_mismatch", received: await spoolSize(spool) },
+      { status: 409 },
+    );
+  }
+  activeSpools.add(spool);
+  try {
+    return await appendOrFinalize();
+  } finally {
+    activeSpools.delete(spool);
   }
 
-  if (offset < total) {
-    if (!request.body) {
-      return chunkError("A request body is required.", 400, "missing_file");
+  async function appendOrFinalize(): Promise<NextResponse> {
+    const received = await spoolSize(spool);
+    if (offset !== received) {
+      return NextResponse.json(
+        { error: "offset_mismatch", received },
+        { status: 409 },
+      );
     }
-    if (offset === 0) {
-      // Fresh upload — refuse early if the spool disk can't hold the file.
-      try {
-        const fs2 = await statfs(spoolRoot());
-        if (fs2.bavail * fs2.bsize < total) {
-          return chunkError("Not enough free space to stage this import.", 507);
-        }
-      } catch {
-        // statfs unavailable/failed — proceed and let writes surface ENOSPC.
+
+    if (offset < total) {
+      if (!request.body) {
+        return chunkError("A request body is required.", 400, "missing_file");
       }
+      if (offset === 0) {
+        // Fresh upload — refuse early if the spool disk can't hold the file.
+        try {
+          const fs2 = await statfs(spoolRoot());
+          if (fs2.bavail * fs2.bsize < total) {
+            return chunkError(
+              "Not enough free space to stage this import.",
+              507,
+            );
+          }
+        } catch {
+          // statfs unavailable/failed — proceed and let writes surface ENOSPC.
+        }
+      }
+      const t0 = Date.now();
+      try {
+        await pipeline(
+          Readable.fromWeb(
+            request.body as unknown as import("node:stream/web").ReadableStream,
+          ),
+          byteLimit(total - offset),
+          createWriteStream(spool, { flags: "a" }),
+        );
+      } catch (err) {
+        if (err instanceof ChunkOverflow) {
+          await rm(spool, { force: true });
+          return chunkError(err.message, 400, "chunk_overflow");
+        }
+        return chunkError(
+          err instanceof Error ? err.message : "Chunk write failed.",
+          502,
+          "chunk_write_failed",
+        );
+      }
+      const now = await spoolSize(spool);
+      if (now > total) {
+        await rm(spool, { force: true });
+        return chunkError(
+          "Chunk exceeds the declared total size.",
+          400,
+          "chunk_overflow",
+        );
+      }
+      console.info(
+        `${label}-chunk user=${principal.user_id} id=${uploadId.slice(0, 8)} received=${now} total=${total} ms=${Date.now() - t0}`,
+      );
+      return NextResponse.json({ received: now });
     }
+
+    // offset === received === total → finalize
     const t0 = Date.now();
     try {
-      await pipeline(
-        Readable.fromWeb(request.body as unknown as import("node:stream/web").ReadableStream),
-        createWriteStream(spool, { flags: "a" }),
+      // Exactly the declared (approved) bytes, even if the file changed since.
+      const res = await finalize(
+        Readable.toWeb(
+          createReadStream(spool, { start: 0, end: total - 1 }),
+        ) as unknown as ReadableStream<Uint8Array>,
+        total,
       );
+      if (res.status >= 200 && res.status < 300) {
+        const payload = await res
+          .clone()
+          .json()
+          .catch(() => null);
+        if (payload) await writeFile(donePath, JSON.stringify(payload));
+        await rm(spool, { force: true });
+        if (await exists(cancelPath)) {
+          if (payload && discard) await discard(payload);
+          await rm(donePath, { force: true });
+          return chunkError("This upload was cancelled.", 410, "cancelled");
+        }
+      }
+      console.info(
+        `${label}-finalize user=${principal.user_id} id=${uploadId.slice(0, 8)} bytes=${total} status=${res.status} ms=${Date.now() - t0}`,
+      );
+      return res;
     } catch (err) {
       return chunkError(
-        err instanceof Error ? err.message : "Chunk write failed.",
+        err instanceof Error ? err.message : "Import failed.",
         502,
-        "chunk_write_failed",
       );
     }
-    const now = await spoolSize(spool);
-    if (now > total) {
-      await rm(spool, { force: true });
-      return chunkError("Chunk exceeds the declared total size.", 400, "chunk_overflow");
-    }
-    console.info(
-      `${label}-chunk user=${principal.user_id} id=${uploadId.slice(0, 8)} received=${now} total=${total} ms=${Date.now() - t0}`,
-    );
-    return NextResponse.json({ received: now });
-  }
-
-  // offset === received === total → finalize
-  const t0 = Date.now();
-  try {
-    const res = await finalize(
-      Readable.toWeb(createReadStream(spool)) as unknown as ReadableStream<Uint8Array>,
-      total,
-    );
-    if (res.status >= 200 && res.status < 300) {
-      const payload = await res.clone().json().catch(() => null);
-      if (payload) await writeFile(donePath, JSON.stringify(payload));
-      await rm(spool, { force: true });
-    }
-    console.info(
-      `${label}-finalize user=${principal.user_id} id=${uploadId.slice(0, 8)} bytes=${total} status=${res.status} ms=${Date.now() - t0}`,
-    );
-    return res;
-  } catch (err) {
-    return chunkError(err instanceof Error ? err.message : "Import failed.", 502);
   }
 }

@@ -24,6 +24,7 @@ const uploadChatMedia = vi.fn(
   },
 );
 const registerFile = vi.fn(async () => ({ ok: true }));
+const uploadStorage = vi.fn(async (): Promise<{ free_bytes: number | null }> => ({ free_bytes: null }));
 const linkToProject = vi.fn(async (_slug: string, payload: Record<string, unknown>) => ({
   ...payload,
   profile: "default",
@@ -31,7 +32,7 @@ const linkToProject = vi.fn(async (_slug: string, payload: Record<string, unknow
 
 vi.mock("@/lib/auth/principal", () => ({
   getPrincipal: () => getPrincipal(),
-  apiClientForRequest: async () => ({ registerFile, linkToProject }),
+  apiClientForRequest: async () => ({ registerFile, linkToProject, uploadStorage }),
 }));
 vi.mock("@/lib/env", () => ({ mediaBucket: () => "hermes-media" }));
 vi.mock("@/lib/supabase/storage", () => ({
@@ -71,6 +72,20 @@ describe("POST /api/projects/:slug/files/upload", () => {
     vi.clearAllMocks();
     __resetUploadReplays();
     getPrincipal.mockResolvedValue(principal);
+  });
+
+  it("refuses from Content-Length when the file can't fit, without reading the body (507)", async () => {
+    uploadStorage.mockResolvedValueOnce({ free_bytes: 10 * 1024 * 1024 });
+    const formData = vi.fn();
+    const req = new Request("http://home.test/api/projects/mou/files/upload", {
+      method: "POST",
+      headers: { "content-length": String(500 * 1024 * 1024) },
+    });
+    Object.defineProperty(req, "formData", { value: formData });
+    const res = (await POST(req, { params: Promise.resolve({ slug: "mou" }) })) as unknown as Response;
+    expect(res.status).toBe(507);
+    expect(formData).not.toHaveBeenCalled();
+    expect(uploadChatMedia).not.toHaveBeenCalled();
   });
 
   it("answers 401 without a session", async () => {

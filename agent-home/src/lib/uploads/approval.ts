@@ -51,6 +51,9 @@ export function approvalGate(
 export interface AdmitFile {
   name: string;
   size: number;
+  /** Where the file goes: an approval only covers the destination it was granted for. */
+  surface: "chat" | "project" | "import";
+  target: string | null;
   /** The upload's own id (chunked uploads): a retry spends the approval again for free. */
   key?: string;
 }
@@ -78,7 +81,13 @@ export async function admitUpload(
     const client = await apiClientForRequest();
     await client.request(`/api/upload-approvals/${encodeURIComponent(id)}/consume`, {
       method: "POST",
-      json: { name: file.name, size: file.size, key: file.key ?? null },
+      json: {
+        name: file.name,
+        size: file.size,
+        surface: file.surface,
+        target: file.target || null,
+        key: file.key ?? null,
+      },
     });
     return null;
   } catch (err) {

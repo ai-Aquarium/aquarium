@@ -201,6 +201,19 @@ describe("POST /api/chat/upload", () => {
     expect(res.status).toBe(200);
   });
 
+  it("refuses from Content-Length when the file can't fit, without reading the body (507)", async () => {
+    uploadStorage.mockResolvedValue({ free_bytes: 10 * 1024 * 1024 });
+    const formData = vi.fn();
+    const req = new Request(URL_, {
+      method: "POST",
+      headers: { "content-length": String(500 * 1024 * 1024) },
+    });
+    Object.defineProperty(req, "formData", { value: formData });
+    const res = (await POST(req)) as unknown as Response;
+    expect(res.status).toBe(507);
+    expect(formData).not.toHaveBeenCalled();
+  });
+
   it("refuses a file bigger than the free upload disk space with 507, in plain words", async () => {
     uploadStorage.mockResolvedValue({ free_bytes: 1024 });
     const res = await post(new File([new Uint8Array(4096)], "big.bin"));
@@ -308,7 +321,7 @@ describe("POST /api/chat/upload (chunked, approved)", () => {
     for (const call of consume.mock.calls) {
       expect(call).toEqual([
         "/api/upload-approvals/ua_abc123/consume",
-        { method: "POST", json: { name: "clip one.mp4", size: TOTAL, key: "up-1" } },
+        { method: "POST", json: { name: "clip one.mp4", size: TOTAL, surface: "chat", target: "s1", key: "up-1" } },
       ]);
     }
     expect(consume).toHaveBeenCalledTimes(3);

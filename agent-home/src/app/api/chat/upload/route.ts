@@ -42,7 +42,7 @@ import { mediaBucket } from "@/lib/env";
 import { guardBodyRoute } from "@/lib/http/body-route-guard";
 import { removeChatMedia, storageAvailable, uploadChatMediaStream } from "@/lib/supabase/storage";
 import { admitUpload, approvalGate } from "@/lib/uploads/approval";
-import { handleChunk, isChunked, readChunkInfo } from "@/lib/uploads/chunked-spool";
+import { cancelChunkedUpload, handleChunk, isChunked, readChunkInfo } from "@/lib/uploads/chunked-spool";
 import type { Principal } from "@/types";
 
 const ROUTE = "/api/chat/upload";
@@ -79,7 +79,8 @@ async function handleUpload(
   // The multipart body is a little larger than the file, hence the slack.
   const length = Number(request.headers.get("content-length") ?? "0");
   if (Number.isFinite(length) && length > MULTIPART_SLACK_BYTES) {
-    const early = multipartRefusal(request, length - MULTIPART_SLACK_BYTES, policy);
+    const estimate = length - MULTIPART_SLACK_BYTES;
+    const early = multipartRefusal(request, estimate, policy) ?? uploadRefusal(estimate, policy);
     if (early) return early;
   }
 
@@ -142,7 +143,13 @@ async function handleChunkedUpload(
   return handleChunk(request, principal, chunk, {
     label: "chat-upload",
     admit: ({ uploadId, offset, total }) =>
-      admitUpload(request, policy, { name, size: total, key: uploadId }, { space: offset === 0 }),
+      admitUpload(
+        request,
+        policy,
+        { name, size: total, key: uploadId, surface: "chat", target: sessionId || null },
+        { space: offset === 0 },
+      ),
+    discard: (payload) => discardAttachment(principal, payload),
     finalize: (body, total) =>
       storeAttachment(principal, sessionId, { name, contentType, size: total, body }),
   });
@@ -188,12 +195,22 @@ async function storeAttachment(
   }
 }
 
+/**
+ * DELETE `{path}`: remove a stored attachment. DELETE with header
+ * `x-import-id`: cancel a chunked upload — its staged bytes go, and so does
+ * the stored attachment if it was already stored (or is being stored now:
+ * finalize checks for the cancellation when it finishes).
+ */
 export async function DELETE(request: Request): Promise<NextResponse> {
   const denied = await guardBodyRoute(request);
   if (denied) return denied;
   const principal = await getPrincipal();
   if (!principal) {
     return NextResponse.json({ error: "unauthenticated" }, { status: 401 });
+  }
+  const uploadId = request.headers.get("x-import-id")?.trim();
+  if (uploadId) {
+    return cancelChunkedUpload(principal, uploadId, (payload) => discardAttachment(principal, payload));
   }
   if (!storageAvailable()) {
     return NextResponse.json(
@@ -222,4 +239,9 @@ export async function DELETE(request: Request): Promise<NextResponse> {
       { status: 502 },
     );
   }
+}
+
+async function discardAttachment(principal: Principal, payload: unknown): Promise<void> {
+  const path = (payload as { path?: unknown } | null)?.path;
+  if (typeof path === "string") await removeChatMedia(principal, path).catch(() => false);
 }
