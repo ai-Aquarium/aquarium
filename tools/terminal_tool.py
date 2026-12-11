@@ -1978,7 +1978,7 @@ def _chat_folder(task_id: Optional[str], overrides: Dict[str, Any], env_type: st
         return None
     if not task_id or task_id == "default" or os.getenv("HERMES_KANBAN_TASK"):
         return None
-    if os.getenv("HERMES_CRON_SESSION"):
+    if _in_cron_job():
         return None  # a cron job works in its own workdir (TERMINAL_CWD)
     try:
         from tools.access_policy import chat_folder
@@ -1988,6 +1988,15 @@ def _chat_folder(task_id: Optional[str], overrides: Dict[str, Any], env_type: st
         logger.warning("No chat folder for %s: %s", task_id[:16], exc)
         return None
     return str(folder) if folder else None
+
+
+def _in_cron_job() -> bool:
+    """Whether this context runs a cron job. ``HERMES_CRON_SESSION`` stays set
+    for the whole gateway once one job ran; ``run_job`` sets its delivery vars
+    in the job's own context, and a chat never does."""
+    from gateway.session_context import _UNSET, _VAR_MAP
+
+    return _VAR_MAP["HERMES_CRON_AUTO_DELIVER_PLATFORM"].get() is not _UNSET
 
 
 def _chat_root(task_id: str) -> str:
