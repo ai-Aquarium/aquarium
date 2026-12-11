@@ -242,6 +242,11 @@ def _authoritative_workspace_root(task_id: str = "default") -> str | None:
     Returns ``None`` only when there is genuinely no reliable anchor, in which
     case callers fall back to the process cwd.
     """
+    from tools.terminal_tool import chat_working_dir
+
+    chat = chat_working_dir(task_id)
+    if chat:
+        return chat
     live = _get_live_tracking_cwd(task_id)
     if live:
         return live
@@ -270,7 +275,8 @@ def _authoritative_workspace_root(task_id: str = "default") -> str | None:
 def _resolve_base_dir(task_id: str = "default") -> Path:
     """Return the ABSOLUTE base directory for resolving relative paths.
 
-    Resolution order:
+    Resolution order (a member's own folder comes first; an owner's or
+    admin's chat on the local backend starts in its chat folder):
       1. The task's live terminal cwd (the directory the agent is actually
          working in — e.g. a git worktree). Authoritative when known.
       2. A registered task/session cwd override (TUI/Desktop/ACP sessions

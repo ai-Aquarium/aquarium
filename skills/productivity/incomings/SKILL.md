@@ -1,7 +1,7 @@
 ---
 name: incomings
 description: Read WhatsApp, email, calendar, Telegram arrivals.
-version: 1.2.0
+version: 1.3.0
 author: core
 license: MIT
 platforms: [linux, macos, windows]
@@ -59,7 +59,7 @@ hermes incomings show <item-id>
 | `list --unremembered` | not yet kept in memory (`--remembered` for the opposite) |
 | `hermes incomings search "text"` | full-text over sender, conversation, subject, body |
 | `hermes incomings show <id>` | full body + attachments of one arrival |
-| `hermes files get <file id> --out /tmp/x.jpg` | save one attachment (id from `show`) to read it |
+| `hermes files get <file id> --out ./x.jpg` | save one attachment (id from `show`) to read it |
 | `--cursor <token>` | next page: re-run the `more:` line printed under a page |
 | `--json` | machine-readable output on any verb |
 | `hermes ref M512` | the arrival a user's short ref (`M512`) names: id, title, channel, profile |
@@ -73,9 +73,11 @@ hermes incomings show <item-id>
    pages.
 5. To read an attachment (a WhatsApp photo, an emailed PDF), take its id from
    `show` (`--json`: `attachments[].id`), then
-   `hermes files get <file id> --out /tmp/<name>` and open the saved file:
-   `vision_analyze` with `image_url=/tmp/<name>` for an image, or the
-   office-documents / ocr-and-documents scripts for a document.
+   `hermes files get <file id> --out ./<name>` and open the saved file:
+   `vision_analyze` with `image_url=./<name>` (or the full path printed after
+   `saved:`) for an image, or the office-documents / ocr-and-documents
+   scripts for a document. Save into the chat's own folder (the terminal
+   starts there), not `/tmp`, which every chat on the box shares.
 
 ## Pitfalls
 

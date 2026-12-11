@@ -27,6 +27,8 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import hashlib
+import logging
+import os
 import re
 from pathlib import Path
 from typing import Any, Dict, FrozenSet, Iterable, Iterator, List, Optional, Tuple
@@ -223,6 +225,48 @@ def current_principal_binding() -> Tuple[Optional[str], Optional[str], bool]:
     """``(user_id, role, trusted_local)`` bound for the current tool call."""
     user_id, role, trusted_local, _key = _principal.get()
     return user_id, role, trusted_local
+
+
+def chat_folder(session_key: Optional[str]) -> Optional[Path]:
+    """``$HERMES_HOME/workspaces/<person>/chats/<chat>/``, the chat's own
+    working folder, or ``None`` when no person is bound.
+
+    Every chat's terminal runs as the same user, so this keeps one chat's
+    files out of another's way rather than walling them off."""
+    user_id, _role, _trusted, _key = _principal.get()
+    if not user_id or not session_key:
+        return None
+    from hermes_constants import get_hermes_home
+
+    person = Path(get_hermes_home()) / "workspaces" / _folder_name(str(user_id))
+    root = person / "chats" / _folder_name(str(session_key))
+    for folder in (person, person / "chats", root):
+        # workspaces/ is writable by the terminal user: never follow a link
+        # it planted, or the chmod below would open up the link's target.
+        if folder.is_symlink():
+            logging.getLogger(__name__).warning("Chat folder path %s is a symlink; not using it", folder)
+            return None
+        folder.mkdir(parents=True, exist_ok=True)
+        _share_with_terminal_group(folder)
+    return root.resolve()
+
+
+def _share_with_terminal_group(folder: Path) -> None:
+    """``chmod 2770`` *folder* itself (not a symlink's target): the terminal
+    user (``terminal.run_as``) shares the setgid group of ``workspaces/``."""
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    if not nofollow or not hasattr(os, "fchmod"):
+        return
+    try:
+        fd = os.open(folder, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | nofollow)
+    except OSError:
+        return
+    try:
+        os.fchmod(fd, 0o2770)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
 
 
 def current_files_root() -> Optional[Path]:
