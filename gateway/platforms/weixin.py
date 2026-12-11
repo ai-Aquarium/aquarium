@@ -67,6 +67,7 @@ from gateway.platforms.base import (
     cache_image_from_bytes,
 )
 from hermes_constants import get_hermes_home
+from gateway.session import SessionSource
 from utils import atomic_json_write
 
 ILINK_BASE_URL = "https://ilinkai.weixin.qq.com"
@@ -1115,6 +1116,17 @@ class WeixinAdapter(BasePlatformAdapter):
         if getattr(self, "_isolated", False) and getattr(self, "_account_id", ""):
             return f"weixin:{self._account_id}"
         return super().account_id
+
+    def build_source(self, *args: Any, **kwargs: Any) -> SessionSource:
+        source = super().build_source(*args, **kwargs)
+        # A person's bot: its one bound sender is that person from intake on,
+        # as the handler will resolve them, so the guard's session key (clarify
+        # replies, busy follow-ups) is the key the run registered under.
+        owner = getattr(self, "_owner_user_id", "")
+        if owner and source.chat_type == "dm" and source.user_id in self._allow_from:
+            source.internal_user_id = owner
+        return source
+
     splits_long_messages = True  # send() chunks via _split_text()
 
     MAX_MESSAGE_LENGTH = 2000
@@ -1187,6 +1199,7 @@ class WeixinAdapter(BasePlatformAdapter):
             group_allow_from = _env("WEIXIN_GROUP_ALLOWED_USERS", "")
         self._allow_from = self._coerce_list(allow_from)
         self._group_allow_from = self._coerce_list(group_allow_from)
+        self._owner_user_id = str(extra.get("owner_user_id") or "").strip() if self._isolated else ""
         self._split_multiline_messages = _coerce_bool(
             extra.get("split_multiline_messages")
             or _env("WEIXIN_SPLIT_MULTILINE_MESSAGES"),

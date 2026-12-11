@@ -318,6 +318,7 @@ def platform_config(spec: WeixinAccountSpec) -> PlatformConfig:
         "token": spec.token,
         "dm_policy": "allowlist",
         "allow_from": [spec.peer_user_id],
+        "owner_user_id": spec.owner_user_id,
         "group_policy": "disabled",
     }
     if safe_base_url(spec.base_url):
@@ -465,6 +466,44 @@ class PersonWeixinAccountsMixin:
 
         return check
 
+    def _person_wx_principal_store(self, profile: str):
+        """``profile``'s own principal store (people differ per profile), cached."""
+        stores = getattr(self, "_person_wx_principal_stores", None)
+        if stores is None:
+            stores = self._person_wx_principal_stores = {}
+        if profile not in stores:
+            try:
+                from hermes_cli.access import PrincipalStore
+                from hermes_cli.config import load_config_readonly
+                from hermes_cli.datastore import get_store
+
+                with profile_scope(profile):
+                    stores[profile] = PrincipalStore(
+                        get_store("supabase-app", "prod", config=load_config_readonly() or {})
+                    )
+            except Exception:
+                logger.warning("No principal store for profile %s", profile, exc_info=True)
+                return None
+        return stores[profile]
+
+    async def _person_wx_owner(self, spec: WeixinAccountSpec):
+        """The bot's owner as an active person of the profile the bot is routed to."""
+        if not self._person_wx_secondary(spec):
+            return await self._person_bot_owner(spec.owner_user_id)
+        store = self._person_wx_principal_store(spec.profile)
+        if store is None:
+            return None
+        try:
+            # Read in that profile's scope too: its schema is claimed by its home.
+            with profile_scope(spec.profile):
+                principal = await store.get(spec.owner_user_id)
+        except Exception:
+            logger.warning("Could not resolve the owner of a WeChat bot", exc_info=True)
+            return None
+        if principal is None or not getattr(principal, "active", True):
+            return None
+        return principal
+
     def _make_person_wx_handler(self, key: str):
         async def _handler(event):
             source = getattr(event, "source", None)
@@ -477,7 +516,7 @@ class PersonWeixinAccountsMixin:
             if not self._person_wx_authorization(source):
                 logger.info("Ignored a message to WeChat bot %s from an unbound sender", key)
                 return None
-            principal = await self._person_bot_owner(spec.owner_user_id)
+            principal = await self._person_wx_owner(spec)
             if principal is None:
                 logger.warning("WeChat bot %s: owner is not an active person; ignored", key)
                 return None
