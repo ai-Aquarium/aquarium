@@ -149,7 +149,11 @@ export async function POST(request: Request): Promise<NextResponse> {
     return handleChunkedImport(request, principal, meta);
   }
 
-  const contentLength = Number(request.headers.get("content-length") ?? "0");
+  // Browsers drop Content-Length on a streaming body, so the client also
+  // declares the size in `x-file-size`.
+  const contentLength = Number(
+    request.headers.get("content-length") ?? request.headers.get("x-file-size") ?? "0",
+  );
   if (!request.body) {
     return NextResponse.json(
       { error: "missing_file", detail: "A request body is required." },
@@ -160,7 +164,7 @@ export async function POST(request: Request): Promise<NextResponse> {
   // declared, and the body may not run past it.
   if (!Number.isSafeInteger(contentLength) || contentLength <= 0) {
     return NextResponse.json(
-      { error: "length_required", detail: "Send Content-Length, or upload in chunks." },
+      { error: "length_required", detail: "Send Content-Length or x-file-size, or upload in chunks." },
       { status: 411 },
     );
   }
