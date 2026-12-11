@@ -2234,8 +2234,6 @@ def terminal_tool(
                 )
             cwd = config["cwd"]
         chat_cwd = _chat_folder(task_id, overrides, env_type)
-        if chat_cwd:
-            cwd = chat_cwd
         default_timeout = config["timeout"]
         effective_timeout = timeout or default_timeout
 
@@ -2763,12 +2761,16 @@ def terminal_tool(
                         execute_kwargs["secret_env"] = _secret_values
                     if chat_cwd:
                         before = _cwd_file_stamp(env)
+                        shared_cwd = getattr(env, "cwd", None)
+                        env.cwd = command_cwd
                         result = env.execute(_in_chat_folder(command, chat_cwd), **execute_kwargs)
                         live = getattr(env, "cwd", None)
-                        # A command that exits early never records its cwd, and
-                        # env.cwd is still the last chat's: keep this chat's.
+                        # A command that exits early never records its cwd.
                         if isinstance(live, str) and live.strip() and _cwd_file_stamp(env) != before:
                             _chat_cwds[chat_cwd] = live
+                        # The shared env's cwd stays where callers without a
+                        # chat folder (cron jobs) left it.
+                        env.cwd = shared_cwd
                     else:
                         result = env.execute(command, **execute_kwargs)
                 except Exception as e:
