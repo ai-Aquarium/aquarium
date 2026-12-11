@@ -149,4 +149,19 @@ describe("RunningView", () => {
     expect(scrollBy).toHaveBeenCalledWith({ left: 160, behavior: "smooth" });
     expect(list.className).toContain("snap-x");
   });
+
+  it("re-measures overflow when an existing chip grows without changing item count", () => {
+    let scrollWidth = 180;
+    const { rerender } = render(<RunningView items={[item({ name: "Short" })]} now={MOCK_NOW} />);
+    const list = screen.getByRole("list");
+    Object.defineProperty(list, "clientWidth", { configurable: true, value: 200 });
+    Object.defineProperty(list, "scrollWidth", { configurable: true, get: () => scrollWidth });
+    fireEvent.scroll(list);
+    const right = screen.getByLabelText("Scroll running work right") as HTMLButtonElement;
+    expect(right.disabled).toBe(true);
+
+    scrollWidth = 360;
+    rerender(<RunningView items={[item({ name: "Much longer running activity name", count: 3 })]} now={MOCK_NOW} />);
+    expect(right.disabled).toBe(false);
+  });
 });

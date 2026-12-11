@@ -25,7 +25,7 @@ export function ActivityPill({ items, now, stale }: { items: ActivityItem[]; now
         data-stale={stale || undefined}
         onClick={() => setOpen(true)}
         aria-label={`${items.length} working — show what's running`}
-        className={`inline-flex h-8 min-w-11 shrink-0 justify-center items-center gap-1 rounded-[var(--radius-full)] border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-[13px] font-semibold tabular-nums text-[var(--color-fg)] ${
+        className={`inline-flex h-8 shrink-0 items-center justify-center gap-1 rounded-[var(--radius-full)] border border-[var(--color-border)] bg-[var(--color-surface)] px-2 text-[13px] font-semibold tabular-nums text-[var(--color-fg)] ${
           stale ? "opacity-60" : ""
         }`}
       >

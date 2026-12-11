@@ -64,7 +64,7 @@ export function RunningView({
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [measure, running.length]);
+  }, [measure, items]);
 
   const page = (dir: -1 | 1) => {
     const el = scroller.current;
