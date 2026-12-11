@@ -18,7 +18,7 @@ from gateway import person_weixin_accounts as runtime
 from gateway.platforms import weixin_login
 from hermes_cli import reply_accounts
 from hermes_cli import source_registry as registry
-from hermes_cli.access import PrincipalStore
+from hermes_cli.access import Principal, PrincipalStore
 from hermes_cli.credential_store import default_credential_store
 from tests.hermes_cli._pg_fixture import hermes_root, pg_config, postgres_dsn  # noqa: F401
 from tests.hermes_cli.test_source_registry_e2e import (  # noqa: F401 — pytest fixture
@@ -267,3 +267,158 @@ def test_public_views_mask_the_bot_id():
     assert BOT not in registry.public_text(f"bot {BOT} failed", "weixin", BOT)
     # Telegram/WhatsApp masking is unchanged by the new channel.
     assert registry.normalize_address("telegram", "123456789:AAF-secret") == "123456789"
+
+
+# -- review follow-ups ------------------------------------------------------------
+
+
+def _connect(client, wx, *, bot=BOT, peer=PEER, token=TOKEN, base_url="https://ilinkai.weixin.qq.com"):
+    login_id = client.post("/api/weixin-accounts/login").json()["login_id"]
+    wx.statuses = [{"status": "confirmed", "ilink_bot_id": bot, "bot_token": token,
+                    "baseurl": base_url, "ilink_user_id": peer}]
+    done = client.get(f"/api/weixin-accounts/login/{login_id}").json()
+    assert done["status"] == "confirmed", done
+    return done["source_id"]
+
+
+def _creds(home=None):
+    from hermes_cli.console_scope import _scoped_to
+
+    async def read():
+        return await default_credential_store().resolve_by_kind("weixin-bot", provider="weixin")
+
+    if home is None:
+        return asyncio.run(read())
+    with _scoped_to(home):
+        datastore._verified_schemas.clear()
+        return asyncio.run(read())
+
+
+def _linked(peer, home=None):
+    from hermes_cli.console_scope import _scoped_to
+    from hermes_cli.web_server import _comms_app_store
+
+    datastore._verified_schemas.clear()
+
+    async def read():
+        return await PrincipalStore(_comms_app_store()).resolve_by_channel("weixin", peer)
+
+    if home is None:
+        return asyncio.run(read())
+    with _scoped_to(home):
+        return asyncio.run(read())
+
+
+def test_repro_generic_credentials_api_cannot_write_a_weixin_bot(box, wx, hermes_root, monkeypatch):  # noqa: F811
+    set_flag(hermes_root, True)
+    john = as_user(monkeypatch, "john")
+    forged = {"kind": "weixin-bot", "payload": {"token": "t", "account_id": BOT, "user_id": PEER,
+                                                "base_url": "http://169.254.169.254"}}
+    assert john.put(f"/api/credentials/weixin/{BOT}", json=forged).status_code == 409
+    _connect(john, wx)
+    other = {"kind": "api-key", "payload": {"api_key": "x"}}
+    assert john.put(f"/api/credentials/weixin/{BOT}", json=other).status_code == 409
+    (cred,) = _creds()
+    assert cred.payload["token"] == TOKEN
+
+
+def test_repro_bind_and_reply_ignore_a_base_url_outside_ilink(box, wx, hermes_root, monkeypatch):  # noqa: F811
+    set_flag(hermes_root, True)
+    john = as_user(monkeypatch, "john")
+    _connect(john, wx, base_url="http://10.0.0.1:8080")
+    (cred,) = _creds()
+    assert "base_url" not in cred.payload
+    # A credential written some other way is still never trusted.
+    asyncio.run(default_credential_store().put(
+        Principal(user_id="john", display="John", role="member"), provider="weixin", name=BOT,
+        kind="weixin-bot", payload={**cred.payload, "base_url": "http://10.0.0.1:8080"},
+        visibility="private:john",
+    ))
+    _, pconfig = reply_accounts.resolve_send_account("weixin", f"weixin:{BOT}", user_id="john")
+    assert pconfig.extra["base_url"] == "https://ilinkai.weixin.qq.com"
+
+
+def test_repro_generic_register_cannot_claim_a_weixin_bot(box, wx, hermes_root, monkeypatch):  # noqa: F811
+    set_flag(hermes_root, True)
+    mary = as_user(monkeypatch, "mary")
+    assert mary.post("/api/sources", json={"channel": "weixin", "address": BOT}).status_code == 400
+    assert mary.post("/api/sources", json={"channel": "weixin",
+                                           "credential_ref": {"kind": "weixin-bot"}}).status_code == 400
+    assert _box(box["dsn"], lambda c: registry.list_sources(c, channel="weixin")) == []
+    # The real owner can still bind it.
+    _connect(as_user(monkeypatch, "john"), wx)
+
+
+def test_repro_generic_source_delete_cleans_up_like_disconnect(box, wx, hermes_root, monkeypatch):  # noqa: F811
+    set_flag(hermes_root, True)
+    john = as_user(monkeypatch, "john")
+    source_id = _connect(john, wx)
+    assert _linked(PEER).user_id == "john"
+    assert john.delete(f"/api/sources/{source_id}").json() == {"deleted": True}
+    assert _creds() == []
+    assert _linked(PEER) is None
+
+
+def _bind_in_profile(box, profile, *, route_enabled=True):
+    """John's bot whose credential and channel link live in ``profile``."""
+    from hermes_cli.console_scope import _scoped_to
+    from hermes_cli.web_server import _comms_app_store
+
+    home = box["homes"][profile]
+    john = Principal(user_id="john", display="John", role="member")
+    with _scoped_to(home):
+        datastore._verified_schemas.clear()
+        asyncio.run(default_credential_store().initialize())
+        asyncio.run(default_credential_store().put(
+            john, provider="weixin", name=BOT, kind="weixin-bot",
+            payload={"token": TOKEN, "account_id": BOT, "user_id": PEER}, visibility="private:john",
+        ))
+        asyncio.run(PrincipalStore(_comms_app_store()).link_channel("john", "weixin", PEER))
+    datastore._verified_schemas.clear()
+    ref = {"profile": profile, "kind": "weixin-bot", "provider": "weixin", "name": BOT, "owner_user_id": "john"}
+
+    async def make(c):
+        made = await registry.register_source(c, channel="weixin", address=BOT, owner_user_id="john",
+                                              credential_ref=ref)
+        await registry.set_route(c, source_id=made.source_id, profile_slug=profile,
+                                 enabled=route_enabled, actor_user_id="john")
+        return made.source_id
+
+    return _box(box["dsn"], make), home
+
+
+def test_repro_test_and_disconnect_use_the_bots_own_profile(box, wx, hermes_root, monkeypatch):  # noqa: F811
+    set_flag(hermes_root, True)
+    source_id, cfo_home = _bind_in_profile(box, "cfo")
+    import gateway.platforms.weixin as platform
+
+    async def fake_direct(*, extra, token, chat_id, message, media_files=None):
+        return {"success": True}
+
+    monkeypatch.setattr(platform, "send_weixin_direct", fake_direct)
+    runtime.write_health(BOT, {"state": "connected", "paused_until": None, "last_error": None,
+                               "last_inbound_at": None}, cfo_home)
+    john = as_user(monkeypatch, "john")
+    assert john.post(f"/api/weixin-accounts/{source_id}/test").json() == {"ok": True, "error": None}
+    assert john.delete(f"/api/weixin-accounts/{source_id}").json() == {"ok": True}
+    assert _creds(cfo_home) == []
+    assert _linked(PEER, cfo_home) is None
+
+
+def test_repro_multiplex_runs_a_bot_bound_in_a_secondary_profile(box, wx, hermes_root, monkeypatch):  # noqa: F811
+    from tests.gateway.test_person_weixin_accounts import make_runner
+
+    _bind_in_profile(box, "cfo")
+    runner, _ = make_runner([])
+    del runner._load_person_wx_state  # the real registry + per-profile stores
+    runner.config.multiplex_profiles = True
+    asyncio.run(runner._reconcile_person_weixin_accounts())
+    assert list(runner._person_wx_adapters()) == [f"weixin:{BOT}"]
+    asyncio.run(runner._stop_all_person_wx())
+
+    # Without multiplexing the default gateway leaves it to cfo's own gateway.
+    runner, _ = make_runner([])
+    del runner._load_person_wx_state
+    runner.config.multiplex_profiles = False
+    asyncio.run(runner._reconcile_person_weixin_accounts())
+    assert runner._person_wx_adapters() == {}

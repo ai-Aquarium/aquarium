@@ -149,6 +149,11 @@ class ResolveBody(BaseModel):
     action: Literal["keep", "transfer"]
 
 
+WEIXIN_REGISTER_REFUSED = (
+    "A WeChat bot is connected by scanning its QR code under Settings, not by its id."
+)
+
+
 async def _caller(request: Request):
     from hermes_cli.credentials_api import _principal
 
@@ -223,6 +228,9 @@ async def register(request: Request, body: RegisterBody):
     roles = await registry.active_profile_roles(principal.user_id)
     if roles and not registry.may_route_with(roles):
         raise HTTPException(status_code=403, detail=registry.VIEWER_REGISTER_REFUSED)
+    if str(body.channel or "").strip().lower() == "weixin":
+        # Only the QR bind proves who holds a WeChat bot; a bare id claims nothing.
+        raise HTTPException(status_code=400, detail=WEIXIN_REGISTER_REFUSED)
     address, ref, display, derived = body.address, body.credential_ref, body.display, False
     if not (address or "").strip():
         try:
@@ -286,12 +294,20 @@ async def delete_source(request: Request, source_id: str):
             raise registry.SourceNotFound(f"No such source: {source_id}")
         if source.owner_user_id != principal.user_id:
             raise registry.SourcePermissionError("Only the source's owner can remove it.")
+        if source.channel == "weixin":
+            return source
         deleted = await registry.remove_source(
             connection, source_id=source_id, actor_user_id=principal.user_id
         )
         return {"deleted": deleted}
 
-    return await _with_box(run)
+    result = await _with_box(run)
+    if isinstance(result, registry.Source):
+        # Same cleanup as the WeChat disconnect: token and scanner link too.
+        from hermes_cli import weixin_api
+
+        return {"deleted": await weixin_api.remove_account(principal, result)}
+    return result
 
 
 @router.patch("/{source_id}")

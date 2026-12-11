@@ -152,6 +152,15 @@ async def put_credential(request: Request, provider: str, name: str):
     ):
         # Linking must go through /api/telegram-bot (it proves the Telegram id).
         raise HTTPException(409, "manage your Telegram bot under /api/telegram-bot")
+    from gateway import person_weixin_accounts as weixin_runtime
+
+    if kind == weixin_runtime.CREDENTIAL_KIND or (
+        provider == weixin_runtime.CREDENTIAL_PROVIDER
+        and getattr(await _own_entry(store, principal, provider, name), "kind", None)
+        == weixin_runtime.CREDENTIAL_KIND
+    ):
+        # Only the QR bind (/api/weixin-accounts) proves the bot and its endpoint.
+        raise HTTPException(409, "manage your WeChat bot under /api/weixin-accounts")
     if provider == vpn.PROVIDER:
         # VPNs and network folders share provider "fortinet" (and so one name
         # space per owner): never let one silently replace the other.

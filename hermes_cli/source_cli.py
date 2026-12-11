@@ -93,6 +93,10 @@ def source_list_command(args: argparse.Namespace) -> int:
 
 
 def source_register_command(args: argparse.Namespace) -> int:
+    if str(args.channel or "").strip().lower() == "weixin":
+        print("A WeChat bot is connected by scanning its QR code in agent-home, not by its id.",
+              file=sys.stderr)
+        return 2
     owner = (args.owner or "").strip() or _actor(args)
     source = _run(lambda c: registry.register_source(
         c, channel=args.channel, address=args.address,
