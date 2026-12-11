@@ -760,3 +760,300 @@ def test_delegate_slot_context_propagates_across_threads(isolated_queue: Path):
             ex.submit(_child_worker).result(timeout=5.0)
 
         assert captured == [parent_slot]
+
+
+# ── 8. Review-requested hardening tests ──────────────────────────────────────
+
+
+def test_kanban_card_queue_wait_keeps_claim_heartbeat_and_runtime_budget_fresh(
+    isolated_queue: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """A kanban card waiting in the queue keeps claim/heartbeat fresh and does not consume max_runtime_seconds."""
+    import contextlib
+    import os
+
+    import cli
+    import hermes_cli.cli_agent_setup_mixin as setup_mixin
+    from hermes_cli import kanban_db as kdb
+
+    db_path = isolated_queue / "kanban.db"
+    conn = kdb.connect(db_path)
+    try:
+        task_id = kdb.create_task(
+            conn,
+            title="Long queued card",
+            assignee="default",
+            max_runtime_seconds=2,
+        )
+        claimed = kdb.claim_task(conn, task_id)
+        assert claimed is not None and claimed.id == task_id
+        run_id = kdb._current_run_id(conn, task_id)
+        assert run_id is not None
+
+        # Simulate the claim having aged before queue wait heartbeat ticks.
+        old_ts = int(time.time()) - 7200
+        with kdb.write_txn(conn):
+            conn.execute(
+                "UPDATE tasks SET worker_pid = ?, claim_expires = ?, last_heartbeat_at = ?, started_at = ? WHERE id = ?",
+                (os.getpid(), old_ts, old_ts, old_ts, task_id),
+            )
+            conn.execute(
+                "UPDATE task_runs SET worker_pid = ?, claim_expires = ?, last_heartbeat_at = ?, started_at = ? WHERE id = ?",
+                (os.getpid(), old_ts, old_ts, old_ts, run_id),
+            )
+    finally:
+        conn.close()
+
+    @contextlib.contextmanager
+    def _connect_temp():
+        c = kdb.connect(db_path)
+        try:
+            yield c
+        finally:
+            c.close()
+
+    monkeypatch.setattr(kdb, "connect_closing", _connect_temp)
+    monkeypatch.setattr(cli, "_KANBAN_QUEUE_HEARTBEAT_INTERVAL_S", 0.05)
+    monkeypatch.setattr(
+        setup_mixin,
+        "_kanban_card_person",
+        lambda: SimpleNamespace(user_id="mia", role="member"),
+    )
+    monkeypatch.setenv("HERMES_KANBAN_RUN_ID", str(run_id))
+
+    holder_ready = threading.Event()
+    holder_release = threading.Event()
+
+    def _hold():
+        with wq.acquire(
+            wq.WorkSpec(kind="chat", profile="default", title="busy", ref={"type": "chat", "session_id": "s0"})
+        ):
+            holder_ready.set()
+            holder_release.wait(timeout=10.0)
+
+    t = threading.Thread(target=_hold, daemon=True)
+    t.start()
+    assert holder_ready.wait(timeout=5.0)
+
+    slot_box: list[tuple] = []
+
+    def _worker():
+        slot_box.append(cli._acquire_kanban_work_queue_slot(task_id, claimed))
+
+    wt = threading.Thread(target=_worker, daemon=True)
+    wt.start()
+    try:
+        assert _wait_until(lambda: len(wq.snapshot()["waiting"]) == 1)
+        # Wait for at least one queue-wait heartbeat tick to refresh the DB.
+        def _refreshed() -> bool:
+            c = kdb.connect(db_path)
+            try:
+                row = c.execute(
+                    "SELECT t.last_heartbeat_at, t.claim_expires, r.started_at "
+                    "FROM tasks t JOIN task_runs r ON r.id = t.current_run_id WHERE t.id = ?",
+                    (task_id,),
+                ).fetchone()
+                now_i = int(time.time())
+                return (
+                    row is not None
+                    and int(row["last_heartbeat_at"] or 0) >= now_i - 5
+                    and int(row["claim_expires"] or 0) > now_i + 60
+                    and int(row["started_at"] or 0) >= now_i - 5
+                )
+            finally:
+                c.close()
+
+        assert _wait_until(_refreshed, timeout=5.0), "queue wait did not refresh kanban heartbeat/claim/started_at"
+
+        # None of the kanban liveness/timeout sweeps reclaim or kill the waiting card.
+        killed: list[tuple] = []
+        c = kdb.connect(db_path)
+        try:
+            assert kdb.release_stale_claims(c, signal_fn=lambda p, s: killed.append((p, s))) == 0
+            assert kdb.detect_stale_running(c, stale_timeout_seconds=1, signal_fn=lambda p, s: killed.append((p, s))) == []
+            assert kdb.enforce_max_runtime(c, signal_fn=lambda p, s: killed.append((p, s))) == []
+            assert killed == []
+        finally:
+            c.close()
+
+        # Release blocker -> card is admitted and releases its slot cleanly.
+        holder_release.set()
+        wt.join(timeout=5.0)
+        assert not wt.is_alive()
+        slot, exit_code = slot_box[0]
+        assert exit_code is None
+        assert slot is not None
+        slot.release()
+    finally:
+        holder_release.set()
+        t.join(timeout=5.0)
+        wt.join(timeout=5.0)
+
+
+@pytest.mark.parametrize("busy_mode", ["interrupt", "queue", "steer"])
+def test_gateway_followup_during_queue_wait_preserves_messages(
+    isolated_queue: Path, monkeypatch: pytest.MonkeyPatch, busy_mode: str
+):
+    """Follow-up messages while a gateway turn waits in the queue are queued safely in interrupt/queue/steer modes."""
+    import gateway.run as gw_run
+    from gateway.config import Platform
+    from gateway.platforms.base import MessageType
+    from gateway.run import GatewayRunner, _AGENT_PENDING_SENTINEL
+
+    runner = GatewayRunner.__new__(GatewayRunner)
+    runner._busy_input_mode = busy_mode
+    runner._running_agents = {"sess-1": _AGENT_PENDING_SENTINEL}
+    runner._running_agents_ts = {"sess-1": time.time()}
+    cancel_ev = threading.Event()
+    runner._queue_cancel_events = {"sess-1": cancel_ev}
+    runner._busy_ack_ts = {}
+    runner._pending_queue_lock = threading.Lock()
+    runner._pending_message_queues = {}
+    runner._draining = False
+
+    sent_acks: list[str] = []
+    adapter = SimpleNamespace(
+        _pending_messages={},
+        _send_with_retry=AsyncMock(side_effect=lambda chat_id, content, **_kw: sent_acks.append(content)),
+    )
+    runner.adapters = {Platform.WHATSAPP: adapter}
+    source = SimpleNamespace(
+        platform=Platform.WHATSAPP,
+        user_id="wa-1",
+        chat_id="chat-wa-1",
+        thread_id=None,
+    )
+    followup = SimpleNamespace(
+        text="second message while waiting",
+        source=source,
+        message_type=MessageType.TEXT,
+        is_internal=False,
+        media_urls=[],
+        media_types=[],
+        message_id="msg-2",
+        raw_message=None,
+        get_command=lambda: None,
+    )
+
+    monkeypatch.setattr(runner, "_is_user_authorized", lambda _src: True)
+    monkeypatch.setattr(runner, "_source_adapter", lambda _src: adapter)
+    monkeypatch.setattr(runner, "_agent_has_active_subagents", lambda _a: False)
+    monkeypatch.setattr(runner, "_session_has_compression_in_flight", lambda _k: False)
+    monkeypatch.setattr(runner, "_reply_anchor_for_event", lambda _e: None)
+    monkeypatch.setattr(runner, "_thread_metadata_for_source", lambda *_a, **_kw: {})
+    monkeypatch.setattr(gw_run, "_load_gateway_config", lambda: {})
+    monkeypatch.setenv("HERMES_GATEWAY_BUSY_ACK_ENABLED", "true")
+
+    async def _run():
+        handled = await runner._handle_active_session_busy_message(followup, "sess-1")
+        assert handled is True
+
+    asyncio.run(_run())
+
+    # Follow-up was preserved in adapter._pending_messages (not lost), Turn 1's queue wait
+    # was not cancelled, and in default interrupt mode the ack truthfully reports queued.
+    assert "sess-1" in adapter._pending_messages
+    assert adapter._pending_messages["sess-1"].text == "second message while waiting"
+    assert not cancel_ev.is_set()
+    assert sent_acks
+    assert "queued" in sent_acks[0].lower()
+
+
+def test_agent_home_stream_cancel_endpoint_sets_queue_cancel_and_persists_no_transcript(
+    isolated_queue: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """POST /api/sessions/{sid}/chat/stream/cancel sets queue_cancel_event and leaves 0 messages in SessionDB."""
+    from fastapi.testclient import TestClient
+
+    from hermes_cli import web_server as ws
+    from hermes_state import SessionDB
+
+    db_path = isolated_queue / "state.db"
+    db = SessionDB(db_path=db_path)
+    db.create_session(session_id="sess-cancel-1", source="agent_home", user_id="mia")
+    db.close()
+
+    monkeypatch.setattr(ws.app.state, "auth_required", False, raising=False)
+    monkeypatch.setattr(ws.app.state, "bound_host", None, raising=False)
+    monkeypatch.setattr(ws, "_open_session_db_for_profile", lambda _profile: SessionDB(db_path=db_path))
+    monkeypatch.setattr(ws, "_require_chat_access_by_id", lambda *_a, **_kw: None)
+
+    principal = SimpleNamespace(user_id="mia", display="Mia", role="member", is_owner=False)
+
+    async def _fake_principal(_req, _profile=None):
+        return principal
+
+    monkeypatch.setattr(ws, "_chat_principal", _fake_principal)
+
+    agent_called = []
+    monkeypatch.setattr(
+        "gateway.session_chat.run_session_turn_sync",
+        lambda **kw: (agent_called.append(kw), ({"final_response": "nope"}, {}))[1],
+    )
+
+    tc = TestClient(ws.app)
+    tc.headers[ws._SESSION_HEADER_NAME] = ws._SESSION_TOKEN
+
+    # Hold the single box slot on a background thread.
+    holder_ready = threading.Event()
+    holder_release = threading.Event()
+
+    def _hold():
+        with wq.acquire(
+            wq.WorkSpec(kind="chat", profile="default", title="busy", ref={"type": "chat", "session_id": "s0"})
+        ):
+            holder_ready.set()
+            holder_release.wait(timeout=10.0)
+
+    t = threading.Thread(target=_hold, daemon=True)
+    t.start()
+    assert holder_ready.wait(timeout=5.0)
+    try:
+        async def _drive_and_cancel():
+            loop = asyncio.get_running_loop()
+            run_id, entry = ws._launch_chat_run(
+                principal=principal,
+                profile="default",
+                sid="sess-cancel-1",
+                user_message="please do not persist me",
+                history=[],
+                primary_queue=None,
+            )
+            try:
+                deadline = time.monotonic() + 5.0
+                while not any(ev == "queued" for ev, _ in entry["buffer"]) and time.monotonic() < deadline:
+                    await asyncio.sleep(0.02)
+                assert any(ev == "queued" for ev, _ in entry["buffer"])
+
+                # Call the real HTTP cancel endpoint in a thread so the event loop stays responsive.
+                resp = await asyncio.to_thread(
+                    tc.post,
+                    "/api/sessions/sess-cancel-1/chat/stream/cancel",
+                    json={"run_id": run_id, "profile": "default"},
+                )
+                assert resp.status_code == 200
+                assert resp.json()["cancelled"] is True
+                assert entry["queue_cancel_event"].is_set()
+
+                while not entry["done"] and time.monotonic() < deadline:
+                    await asyncio.sleep(0.02)
+                assert entry["done"]
+                qc = [data for ev, data in entry["buffer"] if ev == "queue_cancelled"]
+                assert len(qc) == 1
+                assert qc[0]["by"] == "user"
+            finally:
+                ws._CHAT_RUNS.pop(run_id, None)
+
+        asyncio.run(_drive_and_cancel())
+    finally:
+        holder_release.set()
+        t.join(timeout=5.0)
+
+    # Agent never ran and SessionDB transcript has zero user or assistant messages.
+    assert agent_called == []
+    check_db = SessionDB(db_path=db_path)
+    try:
+        assert check_db.get_messages_as_conversation("sess-cancel-1") == []
+    finally:
+        check_db.close()
+

@@ -7018,6 +7018,56 @@ def heartbeat_worker(
     return True
 
 
+def touch_queue_wait_heartbeat(
+    conn: sqlite3.Connection,
+    task_id: str,
+    *,
+    expected_run_id: Optional[int] = None,
+    ttl_seconds: Optional[int] = None,
+) -> bool:
+    """Keep a running claim alive while the worker waits in the box work queue.
+
+    Refreshes ``last_heartbeat_at`` and ``claim_expires`` so neither
+    ``release_stale_claims`` nor ``detect_stale_workers`` reclaims a queued
+    worker, and advances the active run's ``started_at`` so queue wait time
+    does not consume ``max_runtime_seconds``.
+    """
+    now = int(time.time())
+    expires = now + _resolve_claim_ttl_seconds(ttl_seconds)
+    with write_txn(conn):
+        if expected_run_id is None:
+            cur = conn.execute(
+                "UPDATE tasks SET last_heartbeat_at = ?, claim_expires = ? "
+                "WHERE id = ? AND status = 'running'",
+                (now, expires, task_id),
+            )
+        else:
+            cur = conn.execute(
+                "UPDATE tasks SET last_heartbeat_at = ?, claim_expires = ? "
+                "WHERE id = ? AND status = 'running' AND current_run_id = ?",
+                (now, expires, task_id, int(expected_run_id)),
+            )
+        if cur.rowcount != 1:
+            return False
+        run_id = (
+            int(expected_run_id)
+            if expected_run_id is not None
+            else _current_run_id(conn, task_id)
+        )
+        if run_id is not None:
+            conn.execute(
+                "UPDATE task_runs SET last_heartbeat_at = ?, claim_expires = ?, started_at = ? "
+                "WHERE id = ?",
+                (now, expires, now, run_id),
+            )
+        else:
+            conn.execute(
+                "UPDATE tasks SET started_at = ? WHERE id = ? AND status = 'running'",
+                (now, task_id),
+            )
+    return True
+
+
 def enforce_max_runtime(
     conn: sqlite3.Connection,
     *,

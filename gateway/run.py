@@ -5280,6 +5280,18 @@ class GatewayRunner(
                 session_key,
             )
             effective_mode = "queue"
+        demoted_for_work_queue = (
+            effective_mode == "interrupt"
+            and running_agent is _AGENT_PENDING_SENTINEL
+            and session_key in getattr(self, "_queue_cancel_events", {})
+        )
+        if demoted_for_work_queue:
+            logger.info(
+                "Demoting busy_input_mode 'interrupt' to 'queue' for session %s "
+                "because the turn is still waiting in the box work queue",
+                session_key,
+            )
+            effective_mode = "queue"
         steered = False
         if effective_mode == "steer":
             steer_text = (event.text or "").strip()

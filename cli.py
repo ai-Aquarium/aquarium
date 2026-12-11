@@ -15426,6 +15426,9 @@ def _run_kanban_goal_loop_q(cli: "HermesCLI", first_response: str) -> None:
     )
 
 
+_KANBAN_QUEUE_HEARTBEAT_INTERVAL_S = 60.0
+
+
 def _acquire_kanban_work_queue_slot(task_id: str, task: Any = None) -> tuple[Any, Optional[int]]:
     """Acquire a box-wide work queue slot for a kanban card worker before its agent starts.
 
@@ -15469,16 +15472,57 @@ def _acquire_kanban_work_queue_slot(task_id: str, task: Any = None) -> tuple[Any
         role=role,
         watched=False,
     )
+
+    run_raw = os.environ.get("HERMES_KANBAN_RUN_ID", "")
+    expected_run_id = int(run_raw) if run_raw.isdigit() else None
+    hb_lock = threading.Lock()
+    last_hb = {"ts": 0.0}
+
+    def _touch_wait_heartbeat(*, force: bool = False) -> None:
+        now_m = time.monotonic()
+        with hb_lock:
+            if not force and (now_m - last_hb["ts"]) < min(10.0, _KANBAN_QUEUE_HEARTBEAT_INTERVAL_S):
+                return
+            last_hb["ts"] = now_m
+        try:
+            from hermes_cli import kanban_db as _kb
+
+            with _kb.connect_closing() as conn:
+                _kb.touch_queue_wait_heartbeat(
+                    conn,
+                    task_id,
+                    expected_run_id=expected_run_id,
+                )
+        except Exception:
+            logger.debug("kanban queue wait heartbeat failed for %s", task_id, exc_info=True)
+
+    def _on_wait(_pos: Any) -> None:
+        _touch_wait_heartbeat()
+
+    stop_hb = threading.Event()
+
+    def _hb_ticker() -> None:
+        interval = max(0.05, float(_KANBAN_QUEUE_HEARTBEAT_INTERVAL_S))
+        while not stop_hb.wait(timeout=interval):
+            _touch_wait_heartbeat(force=True)
+
+    hb_thread = threading.Thread(
+        target=_hb_ticker,
+        name=f"kanban-queue-hb-{task_id}",
+        daemon=True,
+    )
+    hb_thread.start()
     try:
-        slot = work_queue.acquire(spec)
+        slot = work_queue.acquire(spec, on_wait=_on_wait)
+        # Refresh claim/heartbeat and reset active run started_at at admission
+        # so queue wait time never eats into max_runtime_seconds.
+        _touch_wait_heartbeat(force=True)
         return slot, None
     except work_queue.QueueCancelled:
         reason = "An admin cancelled this request while it was waiting."
         try:
             from hermes_cli import kanban_db as _kb
 
-            run_raw = os.environ.get("HERMES_KANBAN_RUN_ID", "")
-            expected_run_id = int(run_raw) if run_raw.isdigit() else None
             with _kb.connect_closing() as conn:
                 _kb.block_task(
                     conn,
@@ -15496,6 +15540,9 @@ def _acquire_kanban_work_queue_slot(task_id: str, task: Any = None) -> tuple[Any
             return None, KANBAN_RATE_LIMIT_EXIT_CODE
         except Exception:
             return None, 75
+    finally:
+        stop_hb.set()
+        hb_thread.join(timeout=1.0)
 
 
 def main(
