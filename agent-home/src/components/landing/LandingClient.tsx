@@ -92,12 +92,13 @@ export function LandingClient({
   const activity = useActivityRunning();
   const finished = useActivityFinished(activity.items);
   const toolPins = useToolPins(initialToolPins);
+  const [sessionProfile, setSessionProfile] = useState(currentProfile);
   const { agents, leftProfile, setLeftProfile, rightProfile, setRightProfile } =
-    useLandingAgents(profiles, currentProfile);
+    useLandingAgents(profiles, sessionProfile);
   const multiAgent = agents.length > 1;
   const agentNames = useMemo(() => agents.map((p) => p.name), [agents]);
-  const leftTarget = targetProfileParam(leftProfile, currentProfile);
-  const rightTarget = targetProfileParam(rightProfile, currentProfile);
+  const leftTarget = targetProfileParam(leftProfile, sessionProfile);
+  const rightTarget = targetProfileParam(rightProfile, sessionProfile);
 
   // Box-wide Needs you drives the top-bar badge, tab title, app badge, and greeting.
   const needsYou = useNeedsYou();
@@ -188,7 +189,7 @@ export function LandingClient({
   const chatId = params?.get("chat") || null;
   const incomingId = chatId ? null : params?.get("incoming") || null;
   const panelParam = params?.get("panel");
-  const chatProfile = params?.get("profile") || currentProfile;
+  const chatProfile = params?.get("profile") || sessionProfile;
   const [opened, setOpened] = useState<OpenedChat | null>(null);
   const openedChat = opened?.id === chatId ? opened : null;
   const [renamed, setRenamed] = useState<{ id: string; title: string } | null>(null);
@@ -197,13 +198,15 @@ export function LandingClient({
 
   const openChat = (id: string, profile: string, meta: Omit<OpenedChat, "id">) => {
     const href =
-      profile === "default" && currentProfile !== "default"
+      profile === "default" && sessionProfile !== "default"
         ? `/?chat=${encodeURIComponent(id)}&profile=default`
         : landingChatHref(id, profile);
     // Opening a chat belonging to another profile switches the signed-in session
     // profile just as before, while selecting an agent tile does not.
-    if (profile && profile !== currentProfile) {
-      void switchSessionProfile(profile);
+    if (profile && profile !== sessionProfile) {
+      void switchSessionProfile(profile).then((res) => {
+        if (res.ok) setSessionProfile(profile);
+      });
     }
     // A second press (or Enter) on the open chat adds no history entry.
     if (window.location.pathname + window.location.search !== href) {
@@ -245,7 +248,7 @@ export function LandingClient({
   const attention = useIncomingsAttention(leftProfile, leftTarget);
   const leftCountsRaw = useIncomingsAttentionByProfile(
     multiAgent ? agentNames : [],
-    currentProfile,
+    sessionProfile,
   );
   const leftAgentCounts = useMemo(() => {
     const out: Record<string, number | null> = {};
@@ -299,7 +302,16 @@ export function LandingClient({
       <IncomingsPanel
         incomings={incomings}
         activeId={inDrawer ? null : incomingId}
-        onOpen={inDrawer ? undefined : openIncoming}
+        onOpen={
+          inDrawer
+            ? leftProfile !== sessionProfile
+              ? (item) => {
+                  openIncoming(item);
+                  onNavigate?.();
+                }
+              : undefined
+            : openIncoming
+        }
         onDone={(item) => void markIncomingDone(item)}
         onNavigate={onNavigate}
       />
@@ -309,7 +321,7 @@ export function LandingClient({
   const chats = {
     profile: leftTarget,
     selectedProfile: leftProfile,
-    sessionProfile: currentProfile,
+    sessionProfile,
     hideNewChatPicker: true,
     profiles: agents,
     activeSessionId: chatId,
@@ -403,7 +415,7 @@ export function LandingClient({
               accountName={accountName}
               accountRole={accountRole}
               accountRoles={accountRoles}
-              currentProfile={currentProfile}
+              currentProfile={sessionProfile}
             />
             {toolPins.available && tools && tools.length > 0 ? (
               <ToolsView tools={tools} health={toolHealth} pins={toolPins.pins} />
@@ -438,7 +450,7 @@ export function LandingClient({
           ) : (
             <LandingComposer
               profiles={agents}
-              currentProfile={currentProfile}
+              currentProfile={sessionProfile}
               needsYouCount={needsYouTotal}
               name={accountName}
               onOpenChat={openSession}
