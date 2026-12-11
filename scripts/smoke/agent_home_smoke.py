@@ -181,6 +181,8 @@ PAGES: Tuple[PageSpec, ...] = (
         admin_markers=("ProfilesView",),
         admin_names=("Agent Profiles", "代理設定檔"),
         member_markers=("NotAvailableForRole",)),
+    # Work queue: owner/admin only; members and viewers get the not-available page.
+    PageSpec("/queue", member_markers=("NotAvailableForRole",)),
     PageSpec("/skills", admin_markers=("SkillsView",), member_redirect=SKILLS_HIDDEN),
     PageSpec("/skills/zz-smoke-missing", admin_not_found=True, member_redirect=SKILLS_HIDDEN),
     PageSpec("/skills/zz-smoke-missing/edit", admin_not_found=True, member_redirect=SKILLS_HIDDEN),
