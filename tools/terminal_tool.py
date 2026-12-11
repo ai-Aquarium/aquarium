@@ -1978,6 +1978,8 @@ def _chat_folder(task_id: Optional[str], overrides: Dict[str, Any], env_type: st
         return None
     if not task_id or task_id == "default" or os.getenv("HERMES_KANBAN_TASK"):
         return None
+    if os.getenv("HERMES_CRON_SESSION"):
+        return None  # a cron job works in its own workdir (TERMINAL_CWD)
     try:
         from tools.access_policy import chat_folder
 
