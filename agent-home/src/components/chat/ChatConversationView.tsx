@@ -202,6 +202,7 @@ export function ChatConversationView({
       {readOnly ?? (
       <Composer
         sending={selBusy}
+        queued={Boolean(selTurn?.queued)}
         storageEnabled={storageEnabled}
         sessionId={sessionId}
         initialText={composerInitialText}

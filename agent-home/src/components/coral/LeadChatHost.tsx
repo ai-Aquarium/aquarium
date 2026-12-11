@@ -312,6 +312,7 @@ export function LeadChatHost({
               narrow
               onMenuOpenChange={setComposerMenuOpen}
               sending={conv.selBusy}
+              queued={Boolean(selTurn?.queued)}
               stopping={selTurn?.stopping ?? false}
               storageEnabled={storageEnabled}
               sessionId={conv.sessionId}

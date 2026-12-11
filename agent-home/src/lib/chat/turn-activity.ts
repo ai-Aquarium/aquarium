@@ -80,6 +80,7 @@ export function deriveActivity(input: {
   if (secret) return "waiting_secret";
   if (!busy) return "idle";
   if (turn?.stopping) return "stopping";
+  if (turn?.queued) return "queued";
   if (turn?.tools.some((t) => !t.done)) return "tool";
   if (hasOutput) return "streaming";
   if (turn && !turn.accepted) return "sending";
