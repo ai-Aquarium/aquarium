@@ -170,11 +170,14 @@ export function PeopleAndRoles({
                         {person.invited_pending ? ` · ${t("people.invited")}` : ""}
                       </span>
                     </td>
-                    {people.connections.map((c) => (
-                      <td key={c} className={`px-3 py-2 ${CELL_CLASS[person.connections[c].state]}`}>
-                        {cellText(t, person.connections[c])}
-                      </td>
-                    ))}
+                    {people.connections.map((c) => {
+                      const cell = person.connections[c] ?? { state: "not_set" as const };
+                      return (
+                        <td key={c} className={`px-3 py-2 ${CELL_CLASS[cell.state]}`}>
+                          {cellText(t, cell)}
+                        </td>
+                      );
+                    })}
                   </tr>
                 ))}
               </ResizableTable>
@@ -194,14 +197,17 @@ export function PeopleAndRoles({
                     </span>
                   </p>
                   <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
-                    {people.connections.map((c) => (
-                      <div key={c} className="flex justify-between gap-2">
-                        <dt className="text-[var(--color-muted)]">{t(`conn.${c}`)}</dt>
-                        <dd className={CELL_CLASS[person.connections[c].state]}>
-                          {cellText(t, person.connections[c])}
-                        </dd>
-                      </div>
-                    ))}
+                    {people.connections.map((c) => {
+                      const cell = person.connections[c] ?? { state: "not_set" as const };
+                      return (
+                        <div key={c} className="flex justify-between gap-2">
+                          <dt className="text-[var(--color-muted)]">{t(`conn.${c}`)}</dt>
+                          <dd className={CELL_CLASS[cell.state]}>
+                            {cellText(t, cell)}
+                          </dd>
+                        </div>
+                      );
+                    })}
                   </dl>
                 </li>
               ))}

@@ -62,7 +62,11 @@ ITEMS: tuple[ItemSpec, ...] = (
     ItemSpec("backups", 10, SAFETY, True),
     ItemSpec("security", 11, SAFETY, True),
 )
-ITEMS_BY_ID: Dict[str, ItemSpec] = {item.id: item for item in ITEMS}
+WECHAT_ITEM = ItemSpec("wechat", 12, CONNECTIONS, False)
+ITEMS_BY_ID: Dict[str, ItemSpec] = {
+    **{item.id: item for item in ITEMS},
+    WECHAT_ITEM.id: WECHAT_ITEM,
+}
 
 
 @dataclass
@@ -111,11 +115,24 @@ class Context:
         return self.is_owner or self.role in MANAGER_ROLES
 
 
+def wechat_ui_enabled(config: Mapping[str, Any]) -> bool:
+    """True when ``platforms.weixin.enabled_in_ui`` is enabled in config.yaml."""
+    from hermes_cli.weixin_delivery import weixin_ui_enabled
+
+    return weixin_ui_enabled(config)
+
+
 def visible_items(ctx: Context) -> List[ItemSpec]:
-    """Owner/admin get all eleven; everyone else only their connections."""
-    if ctx.is_manager:
-        return list(ITEMS)
-    return [item for item in ITEMS if item.per_person]
+    """Owner/admin get all items; everyone else only their connections.
+
+    WeChat is included in Connections only when ``platforms.weixin.enabled_in_ui``
+    is enabled.
+    """
+    base = list(ITEMS) if ctx.is_manager else [item for item in ITEMS if item.per_person]
+    if wechat_ui_enabled(ctx.config):
+        idx = next((i + 1 for i, item in enumerate(base) if item.id == "whatsapp"), len(base))
+        base.insert(idx, WECHAT_ITEM)
+    return base
 
 
 def can_see(ctx: Context, item_id: str) -> bool:
@@ -413,6 +430,25 @@ async def status_whatsapp(ctx: Context) -> ItemStatus:
     return ItemStatus(ATTENTION, "whatsapp.stopped")
 
 
+def weixin_accounts(user_id: Optional[str] = None) -> List[Dict[str, Any]]:
+    """Per-person WeChat accounts with their live status, never credentials."""
+    from hermes_cli.weixin_delivery import list_weixin_accounts
+
+    return list_weixin_accounts(user_id)
+
+
+async def status_wechat(ctx: Context) -> ItemStatus:
+    accounts = await asyncio.to_thread(weixin_accounts, ctx.user_id)
+    if not accounts:
+        return ItemStatus(NOT_STARTED, "wechat.none")
+    connected = [a for a in accounts if a.get("status") == "connected"]
+    if connected:
+        return ItemStatus(DONE, "wechat.done", {"count": len(connected)})
+    if any(a.get("status") == "paused" for a in accounts):
+        return ItemStatus(ATTENTION, "wechat.paused")
+    return ItemStatus(ATTENTION, "wechat.stopped")
+
+
 def telegram_bot_states(creds: List[Any]) -> Dict[str, str]:
     """Per person, their own @BotFather bot (hermes_cli/telegram_bot_api):
     ``linked`` or ``saved`` (token pasted, Telegram account not linked yet)."""
@@ -598,6 +634,7 @@ STATUS_PROVIDERS: Dict[str, StatusProvider] = {
     "people": status_people,
     "google": status_google,
     "whatsapp": status_whatsapp,
+    "wechat": status_wechat,
     "telegram": status_telegram,
     "email": status_email,
     "tools": status_tools,
@@ -792,6 +829,15 @@ async def people_status(ctx: Context) -> Dict[str, Any]:
     telegram = _secret_present(ctx.env, "TELEGRAM_BOT_TOKEN")
     bot_states = telegram_bot_states(creds)
     mcp_counts = personal_mcp_counts(creds)
+    show_wechat = wechat_ui_enabled(ctx.config)
+    all_wx = await asyncio.to_thread(weixin_accounts) if show_wechat else []
+    wx_by_owner: Dict[str, List[Dict[str, Any]]] = {}
+    for acct in all_wx:
+        wx_by_owner.setdefault(str(acct.get("owner_user_id") or ""), []).append(acct)
+
+    connections = list(PEOPLE_CONNECTIONS)
+    if show_wechat:
+        connections.insert(connections.index("whatsapp") + 1, "wechat")
 
     rows = []
     for person in people:
@@ -811,6 +857,14 @@ async def people_status(ctx: Context) -> Dict[str, Any]:
             cells["whatsapp"] = {"state": WAITING, "reason": "qr"}
         else:
             cells["whatsapp"] = {"state": NOT_SET}
+        if show_wechat:
+            theirs_wx = wx_by_owner.get(person.user_id, [])
+            if any(a.get("status") == "connected" for a in theirs_wx):
+                cells["wechat"] = {"state": SET}
+            elif any(a.get("status") == "paused" for a in theirs_wx):
+                cells["wechat"] = {"state": WAITING, "reason": "wechat_paused"}
+            else:
+                cells["wechat"] = {"state": NOT_SET}
         tg = _telegram_status(bot_states.get(person.user_id), is_owner and telegram)
         if tg.status == DONE:
             cells["telegram"] = {"state": SET}
@@ -834,4 +888,4 @@ async def people_status(ctx: Context) -> Dict[str, Any]:
                 "connections": cells,
             }
         )
-    return {"connections": list(PEOPLE_CONNECTIONS), "people": rows}
+    return {"connections": connections, "people": rows}
