@@ -690,7 +690,10 @@ async def folder_bridge_search_files(
             continue
         matches.extend(found)
     if not matches and problems:
-        return {"ok": False, "detail": "; ".join(problems)}
+        err_out: dict[str, Any] = {"ok": False, "detail": "; ".join(problems)}
+        if truncated:
+            err_out["truncated"] = True
+        return err_out
     out: dict[str, Any] = {"ok": True, "matches": matches[:limit]}
     if truncated:
         out["truncated"] = True
