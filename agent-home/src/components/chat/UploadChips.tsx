@@ -62,7 +62,8 @@ function Chip({
   onRetry: () => void;
 }) {
   const failed = item.status === "failed";
-  const inFlight = item.status === "uploading" || item.status === "queued";
+  const waitingApproval = item.status === "approval";
+  const inFlight = item.status === "uploading" || item.status === "queued" || waitingApproval;
   const pct = item.total > 0 ? Math.min(100, Math.round((item.loaded / item.total) * 100)) : 0;
   return (
     <li
@@ -101,11 +102,15 @@ function Chip({
                   item.status === "uploading" ? "text-[var(--color-accent)]" : "text-[var(--color-muted)]"
                 }`}
               >
-                {item.status === "uploading" ? `${pct}%` : "Queued"}
+                {item.status === "uploading" ? `${pct}%` : waitingApproval ? "Waiting for approval" : "Queued"}
               </span>
             </span>
             <span className="text-xs tabular-nums text-[var(--color-muted)]">
-              {item.status === "uploading" ? progressText(item.loaded, item.total) : "Waiting to upload…"}
+              {item.status === "uploading"
+                ? progressText(item.loaded, item.total)
+                : waitingApproval
+                  ? `${formatSize(item.size)} · an owner or admin must approve it`
+                  : "Waiting to upload…"}
             </span>
           </>
         ) : (

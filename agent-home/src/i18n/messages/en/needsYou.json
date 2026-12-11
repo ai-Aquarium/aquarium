@@ -55,7 +55,8 @@
     "data_draft": "Dictionary draft",
     "data_schema": "Schema change",
     "data_health": "Source health",
-    "source_claim": "Source claim"
+    "source_claim": "Source claim",
+    "upload_approval": "Upload approval"
   },
   "suggestedOrigin": {
     "analysis": "System insight",
@@ -124,7 +125,9 @@
     "dataSchema": "The {source} schema changed — its dictionary needs an update",
     "dataSchemaUnnamed": "A data source's schema changed — its dictionary needs an update",
     "dataHealth": "Can't connect to {source} — its hourly check failed",
-    "dataHealthUnnamed": "Can't connect to a data source — its hourly check failed"
+    "dataHealthUnnamed": "Can't connect to a data source — its hourly check failed",
+    "uploadApproval": "{who} wants to upload {count} files ({size})",
+    "uploadApprovalOne": "{who} wants to upload 1 file ({size})"
   },
   "details": {
     "changesOne": "1 change",

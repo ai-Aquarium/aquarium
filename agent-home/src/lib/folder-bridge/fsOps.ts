@@ -18,6 +18,15 @@ import type {
   ImportResult,
   SearchMatch,
 } from "@/lib/folder-bridge/types";
+import { formatUploadLimit } from "@/lib/chat/upload-limit";
+import { uploadLimits } from "@/lib/chat/upload-limit-client";
+import {
+  approvalRefusedMessage,
+  requestUploadApproval,
+  waitForUploadApproval,
+  withApproval,
+} from "@/lib/uploads/approval-client";
+import { DEFAULT_CHUNK_SIZE, uploadInChunks } from "@/lib/uploads/chunked-client";
 
 const MAX_DEPTH = 12;
 const MAX_VISITED = 5000;
@@ -248,31 +257,41 @@ interface ImportResponse {
 }
 
 /**
- * Chunked import. Browsers abort any single request that runs long enough
- * (Safari kills a ~1 GiB POST at ~300 s on every network tried), so files
- * above the threshold go up in sequential slices the BFF appends to a spool
- * file; a final empty request at offset == total makes it stream the
- * assembled file to Storage and register it. Every request is short, every
- * `{received}` response is the server's authoritative byte count (lost
- * responses resync via 409 instead of re-sending), and each chunk retries
- * with backoff — so a killed connection costs one chunk, not the import.
+ * Chunked import (`lib/uploads/chunked-client.ts`): files above the
+ * threshold go up in sequential short slices, so no request runs into the
+ * browser's ~300 s watchdog and a killed connection costs one chunk.
  */
-const DEFAULT_IMPORT_CHUNK_SIZE = 16 * 1024 * 1024;
+const DEFAULT_IMPORT_CHUNK_SIZE = DEFAULT_CHUNK_SIZE;
 let importChunkSize = DEFAULT_IMPORT_CHUNK_SIZE;
-const IMPORT_CHUNK_MAX_ATTEMPTS = 4;
 
 /** Test-only: override the chunk size so multi-chunk paths run on tiny files. */
 export function __setImportChunkSizeForTest(value: number | undefined): void {
   importChunkSize = value ?? DEFAULT_IMPORT_CHUNK_SIZE;
 }
 
-function newImportId(): string {
-  return typeof crypto !== "undefined" && "randomUUID" in crypto
-    ? crypto.randomUUID()
-    : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-}
+/** Smallest limit Settings → Uploads allows: smaller files skip the lookup. */
+const MIN_LIMIT_BYTES = 1024 * 1024;
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/**
+ * Over the no-approval limit, ask an owner or admin first (one import is one
+ * operation) and wait for the answer; the approval id goes with the upload.
+ */
+async function importApproval(file: File, folderLabel: string): Promise<string | undefined> {
+  if (file.size <= MIN_LIMIT_BYTES) return undefined;
+  const limits = await uploadLimits();
+  if (!limits || file.size <= limits.maxBytes) return undefined;
+  if (file.size > limits.approvedMaxBytes) {
+    throw new Error(`Import failed: over the ${formatUploadLimit(limits.approvedMaxBytes)} upload limit.`);
+  }
+  const asked = await requestUploadApproval("import", folderLabel || null, [
+    { name: file.name, size: file.size },
+  ]);
+  const answer = await waitForUploadApproval(asked);
+  if (answer?.status !== "approved") {
+    throw new Error(`Import failed: ${approvalRefusedMessage(answer?.status ?? "expired")}.`);
+  }
+  return answer.id;
+}
 
 /** Reported as bytes leave this tab's network stack, throttled by the caller. */
 export type ImportProgressCallback = (sent: number, total: number) => void;
@@ -348,10 +367,11 @@ export async function importFile(
 ): Promise<ImportResult> {
   const handle = await resolveFile(root, path);
   const file = await handle.getFile();
+  const approvalId = await importApproval(file, folderLabel);
   onProgress?.(0, file.size);
 
   if (file.size > importChunkSize) {
-    return importFileChunked(file, folderId, path, folderLabel, fetchImpl, onProgress);
+    return importFileChunked(file, folderId, path, folderLabel, fetchImpl, onProgress, approvalId);
   }
 
   const canStream = supportsStreamingRequestBody();
@@ -374,13 +394,16 @@ export async function importFile(
     // Required by the fetch spec for a streaming request body; irrelevant
     // (and untyped) for a plain File/Blob body, so only set it when needed.
     ...(canStream ? { duplex: "half" } : {}),
-    headers: {
-      "content-type": file.type || "application/octet-stream",
-      "x-file-name": encodeURIComponent(file.name),
-      "x-source-path": encodeURIComponent(path),
-      "x-folder-label": encodeURIComponent(folderLabel),
-      "content-length": String(file.size),
-    },
+    headers: withApproval(
+      {
+        "content-type": file.type || "application/octet-stream",
+        "x-file-name": encodeURIComponent(file.name),
+        "x-source-path": encodeURIComponent(path),
+        "x-folder-label": encodeURIComponent(folderLabel),
+        "content-length": String(file.size),
+      },
+      approvalId,
+    ),
     // TS's DOM lib doesn't type `duplex` yet, though it's required by the
     // fetch spec for a streaming request body and every relevant browser
     // implements it.
@@ -424,11 +447,7 @@ function importResultFromBody(
   };
 }
 
-/**
- * Upload `file` in importChunkSize slices. `offset` is always the count
- * the server has confirmed (`received`), so retries and resyncs never
- * duplicate bytes: a 409 means "your offset is stale — here's the truth".
- */
+/** Upload `file` in importChunkSize slices (see `uploadInChunks`). */
 async function importFileChunked(
   file: File,
   folderId: string,
@@ -436,79 +455,26 @@ async function importFileChunked(
   folderLabel: string,
   fetchImpl: typeof fetch,
   onProgress?: ImportProgressCallback,
+  approvalId?: string,
 ): Promise<ImportResult> {
-  const importId = newImportId();
-  const chunkHeaders = (offset: number): Record<string, string> => ({
-    "content-type": file.type || "application/octet-stream",
-    "x-file-name": encodeURIComponent(file.name),
-    "x-source-path": encodeURIComponent(path),
-    "x-folder-label": encodeURIComponent(folderLabel),
-    "x-import-id": importId,
-    "x-import-offset": String(offset),
-    "x-import-total": String(file.size),
+  const data = await uploadInChunks({
+    url: "/api/files/import",
+    file,
+    chunkSize: importChunkSize,
+    fetchImpl,
+    onProgress,
+    failure: "Import failed",
+    headers: withApproval(
+      {
+        "content-type": file.type || "application/octet-stream",
+        "x-file-name": encodeURIComponent(file.name),
+        "x-source-path": encodeURIComponent(path),
+        "x-folder-label": encodeURIComponent(folderLabel),
+      },
+      approvalId,
+    ),
   });
-
-  const post = async (
-    offset: number,
-    body: Blob | null,
-  ): Promise<{ res: Response; data: ImportResponse }> => {
-    const res = await fetchImpl("/api/files/import", {
-      method: "POST",
-      ...(body ? { body } : {}),
-      headers: chunkHeaders(offset),
-    });
-    return { res, data: await readImportResponse(res) };
-  };
-
-  let offset = 0;
-  while (offset < file.size) {
-    const end = Math.min(offset + importChunkSize, file.size);
-    for (let attempt = 0; ; attempt++) {
-      try {
-        const { res, data } = await post(offset, file.slice(offset, end));
-        if (res.status === 409 && typeof data.received === "number") {
-          offset = data.received; // resync to the server's byte count
-          break;
-        }
-        if (!res.ok) {
-          throw new Error(
-            data.detail || data.error || `Import failed (HTTP ${res.status}).`,
-          );
-        }
-        offset = typeof data.received === "number" ? data.received : end;
-        break;
-      } catch (err) {
-        if (attempt + 1 >= IMPORT_CHUNK_MAX_ATTEMPTS) throw err;
-        await sleep(500 * 2 ** attempt);
-      }
-    }
-    onProgress?.(Math.min(offset, file.size), file.size);
-  }
-
-  // Finalize: empty request at offset == total → server streams the spool to
-  // Storage and registers the asset. Idempotent server-side, so it can be
-  // retried like any chunk.
-  for (let attempt = 0; ; attempt++) {
-    try {
-      const { res, data } = await post(file.size, null);
-      if (res.status === 409 && typeof data.received === "number") {
-        if (data.received >= file.size) continue;
-        throw new Error(
-          `Import failed: the server only received ${data.received} of ${file.size} bytes.`,
-        );
-      }
-      if (!res.ok) {
-        throw new Error(
-          data.detail || data.error || `Import failed (HTTP ${res.status}).`,
-        );
-      }
-      onProgress?.(file.size, file.size);
-      return importResultFromBody(data, folderId, path, file);
-    } catch (err) {
-      if (attempt + 1 >= IMPORT_CHUNK_MAX_ATTEMPTS) throw err;
-      await sleep(500 * 2 ** attempt);
-    }
-  }
+  return importResultFromBody(data as ImportResponse, folderId, path, file);
 }
 
 export async function fileMetadata(

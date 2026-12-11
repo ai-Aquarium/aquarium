@@ -442,6 +442,7 @@ from hermes_cli.incomings_api import router as _incomings_router  # noqa: E402
 from hermes_cli.todos_api import router as _todos_router  # noqa: E402
 from hermes_cli.credentials_api import router as _credentials_router  # noqa: E402
 from hermes_cli.secret_requests_api import router as _secret_requests_router  # noqa: E402
+from hermes_cli.upload_approvals_api import router as _upload_approvals_router  # noqa: E402
 from hermes_cli.personal_mcp import router as _personal_mcp_router  # noqa: E402
 from hermes_cli.google_client_api import router as _google_client_router  # noqa: E402
 from hermes_cli.vpn_api import router as _vpn_router  # noqa: E402
@@ -498,6 +499,7 @@ app.include_router(_incomings_router)
 app.include_router(_todos_router)
 app.include_router(_credentials_router)
 app.include_router(_secret_requests_router)
+app.include_router(_upload_approvals_router)
 app.include_router(_personal_mcp_router)
 app.include_router(_google_client_router)
 app.include_router(_vpn_router)
@@ -13891,6 +13893,14 @@ async def needs_you(request: Request):
         _log.warning("needs-you: source claims failed", exc_info=True)
 
     try:
+        if ny.is_upload_approver(principal):
+            from hermes_cli import upload_approvals as ua
+
+            items.extend(ny.mark_team(ny.upload_approval_entries(await asyncio.to_thread(ua.pending))))
+    except Exception:
+        _log.warning("needs-you: upload approvals failed", exc_info=True)
+
+    try:
         own_enrolled = await _enrolled_profiles(me)
         enrolled = set() if admin else own_enrolled
         if not interactive:
@@ -17942,7 +17952,9 @@ async def capacity_upload_storage_endpoint(request: Request):
     except Exception:
         config = {}
     body = collect_upload_storage(config).as_dict()
-    body["max_bytes"] = _agent_home_upload_settings()["max_bytes"]
+    limits = _agent_home_upload_settings()
+    body["max_bytes"] = limits["max_bytes"]
+    body["approved_max_bytes"] = limits["approved_max_bytes"]
     return body
 
 
@@ -17958,7 +17970,8 @@ def _agent_home_upload_settings() -> dict:
 
 
 class AgentHomeUploadsUpdate(BaseModel):
-    max_bytes: int
+    max_bytes: Optional[int] = None
+    approved_max_bytes: Optional[int] = None
 
 
 @app.get("/api/agent-home/uploads")
@@ -17970,20 +17983,24 @@ async def get_agent_home_uploads(request: Request):
 
 @app.put("/api/agent-home/uploads")
 async def update_agent_home_uploads(body: AgentHomeUploadsUpdate, request: Request):
-    """Set ``agent_home.uploads.max_bytes``. Owner and admin only; 400 out of range."""
-    from hermes_cli.agent_home_uploads import set_upload_max_bytes, upload_settings
+    """Set the upload limits (``agent_home.uploads``). Owner and admin only; 400 when invalid."""
+    from hermes_cli.agent_home_uploads import set_upload_limits
 
     await _require_role_limits_editor(
         request, detail="Only the owner or an admin can change the upload limit."
     )
     with _profile_scope("default"):
         config = load_config()
+        if body.max_bytes is None and body.approved_max_bytes is None:
+            raise HTTPException(status_code=400, detail="Send max_bytes and/or approved_max_bytes.")
         try:
-            set_upload_max_bytes(config, body.max_bytes)
+            settings = set_upload_limits(
+                config, max_bytes=body.max_bytes, approved_max_bytes=body.approved_max_bytes
+            )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         save_config(config)
-    return upload_settings(config)
+    return settings
 
 
 # ---------------------------------------------------------------------------

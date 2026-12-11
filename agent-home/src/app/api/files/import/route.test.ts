@@ -39,6 +39,7 @@ const uploadChatMediaStream = vi.fn(
     };
   },
 );
+const consume = vi.fn<(path: string, init: unknown) => Promise<unknown>>(async () => ({ status: "approved" }));
 const registerFile = vi.fn(async (payload: Record<string, unknown>) => ({
   id: "asset-1",
   ...payload,
@@ -46,7 +47,7 @@ const registerFile = vi.fn(async (payload: Record<string, unknown>) => ({
 
 vi.mock("@/lib/auth/principal", () => ({
   getPrincipal: () => getPrincipal(),
-  apiClientForRequest: async () => ({ registerFile }),
+  apiClientForRequest: async () => ({ registerFile, request: consume }),
 }));
 vi.mock("@/lib/env", () => ({ mediaBucket: () => "agent-home-media" }));
 vi.mock("@/lib/supabase/storage", () => ({
@@ -138,12 +139,48 @@ describe("POST /api/files/import", () => {
     expect(await res.json()).toMatchObject({ error: "missing_file" });
   });
 
-  it("413s over the size cap", async () => {
+  it("asks for approval over the no-approval limit (403, nothing stored)", async () => {
     const res = await postRaw(new Uint8Array(65), {
       "content-length": "65",
     });
-    expect(res.status).toBe(413);
+    expect(res.status).toBe(403);
+    expect(((await res.json()) as { error: string }).error).toBe("approval_required");
     expect(uploadChatMediaStream).not.toHaveBeenCalled();
+    expect(consume).not.toHaveBeenCalled();
+  });
+
+  it("spends the named approval for the file, then stores it", async () => {
+    const res = await postRaw(new Uint8Array(65), {
+      "content-length": "65",
+      "x-file-name": "big.bin",
+      "x-upload-approval": "ua_abc123",
+    });
+    expect(res.status).toBe(200);
+    expect(consume).toHaveBeenCalledWith("/api/upload-approvals/ua_abc123/consume", {
+      method: "POST",
+      json: { name: "big.bin", size: 65, key: null },
+    });
+  });
+
+  it("refuses when the approval is not valid for this file", async () => {
+    const { HermesApiError } = await import("@/lib/api/client");
+    consume.mockRejectedValueOnce(new HermesApiError(403, "used"));
+    const res = await postRaw(new Uint8Array(65), {
+      "content-length": "65",
+      "x-upload-approval": "ua_abc123",
+    });
+    expect(res.status).toBe(403);
+    expect(((await res.json()) as { error: string }).error).toBe("approval_invalid");
+    expect(uploadChatMediaStream).not.toHaveBeenCalled();
+  });
+
+  it("413s over the hard limit even with an approval", async () => {
+    const res = await postRaw(new Uint8Array(1), {
+      "content-length": String(5 * 1024 ** 3 + 1),
+      "x-upload-approval": "ua_abc123",
+    });
+    expect(res.status).toBe(413);
+    expect(consume).not.toHaveBeenCalled();
   });
 
   it("streams the exact bytes, registers the row, and returns the hash", async () => {

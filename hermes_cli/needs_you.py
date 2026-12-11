@@ -66,6 +66,7 @@ SEVERITY_BY_SOURCE = {
     "profile_suggestion": "fyi",
     "pin_suggestion": "fyi",
     "source_claim": "approval",
+    "upload_approval": "approval",
     "goal_atlas": "review",
 }
 
@@ -943,6 +944,61 @@ def source_claim_entries(conflicts: Iterable[Any]) -> list[dict]:
                              {"action": "keep"}),
                 _post_action("transfer", "Transfer to claimant", "primary", endpoint,
                              {"action": "transfer"}),
+            ],
+        ))
+    return out
+
+
+#: Where the upload limits live in agent-home.
+UPLOADS_HREF = "/settings/uploads"
+
+
+def _gb(size: int) -> str:
+    return f"{size / 1024**3:.1f} GB"
+
+
+def is_upload_approver(principal: Any) -> bool:
+    from hermes_cli.upload_approvals import is_admin
+
+    return is_admin(principal)
+
+
+def upload_approval_entries(approvals: Iterable[Any]) -> list[dict]:
+    """Pending upload approvals (``hermes_cli.upload_approvals``) for owners/admins.
+
+    One entry per operation (``upload_approval:<id>``) listing its files and
+    total size, with Approve / Deny posted to the agent-home BFF.
+    """
+    out: list[dict] = []
+    for a in approvals:
+        endpoint = f"/api/uploads/approvals/{a.id}"
+        who = a.requester_name or a.requester_user_id
+        count = len(a.files)
+        noun = "file" if count == 1 else "files"
+        names = ", ".join(f"{f['name']} ({_gb(f['size'])})" for f in a.files[:5])
+        more = f" and {count - 5} more" if count > 5 else ""
+        out.append(entry(
+            id=f"upload_approval:{a.id}",
+            source="upload_approval",
+            title=f"{who} wants to upload {count} {noun} ({_gb(a.total_bytes)})",
+            i18n=_title(
+                "titles.uploadApproval" if count != 1 else "titles.uploadApprovalOne",
+                who=who, count=count, size=_gb(a.total_bytes),
+            ),
+            detail=f"{names}{more}. Each file is over the no-approval limit.",
+            context={
+                "approval_id": a.id,
+                "surface": a.surface,
+                "target": a.target,
+                "requester_user_id": a.requester_user_id,
+                "file_count": count,
+                "total_bytes": a.total_bytes,
+            },
+            href=UPLOADS_HREF,
+            created_at=a.created_at,
+            actions=[
+                _post_action("approve", "Approve", "primary", endpoint, {"decision": "approve"}),
+                _post_action("deny", "Deny", "danger", endpoint, {"decision": "deny"}),
             ],
         ))
     return out

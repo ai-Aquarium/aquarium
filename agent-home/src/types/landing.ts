@@ -26,6 +26,7 @@ export type NeedsYouSource =
   | "data_health"
   /** FG-03: someone claimed a source another user owns (box owner/admin only). */
   | "source_claim"
+  | "upload_approval"
   /** A pending notification that maps to no source above (e.g. a proactive ask). */
   | "notification";
 

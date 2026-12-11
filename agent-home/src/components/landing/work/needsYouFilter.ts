@@ -40,6 +40,7 @@ const APPROVAL_SOURCES = new Set<string>([
   "chat_tool_approval",
   "webview_approval",
   "source_claim",
+  "upload_approval",
 ]);
 const MESSAGE_SOURCES = new Set<string>(["todo", "notification"]);
 const DATA_SOURCES = new Set<string>(["data_draft", "data_schema", "data_health"]);

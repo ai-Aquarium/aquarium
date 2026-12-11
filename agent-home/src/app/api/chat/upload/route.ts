@@ -13,9 +13,13 @@
  *
  * Memory: `formData()` buffers the whole multipart body (undici), so an
  * upload costs about its own size in RSS while it is handled; the bytes then
- * stream to Storage (hashed on the way) without a second copy. The size
- * limit (Settings → Uploads, default 1 GB) bounds that; multi-GB files belong
- * on the chunked `/api/files/import` path, which spools to disk.
+ * stream to Storage (hashed on the way) without a second copy. The
+ * no-approval limit (Settings → Uploads, default 1 GB) bounds that.
+ *
+ * Bigger files (up to the hard limit, default 5 GB) need an approved upload
+ * operation (`x-upload-approval`, `lib/uploads/approval.ts`) and must come
+ * in chunks (`x-import-id`/`-offset`/`-total`, headers `x-file-name` and
+ * `x-session-id`), which spool to disk (`lib/uploads/chunked-spool.ts`).
  *
  * DELETE {path} removes one of the caller's own uploaded-but-unsent objects.
  *
@@ -28,10 +32,17 @@ import { apiClientForRequest, getPrincipal } from "@/lib/auth/principal";
 import { hashingStream } from "@/lib/chat/hashing-stream";
 import { INVALID_FORM_DETAIL } from "@/lib/chat/upload-error";
 import { logUploadFailure, type UploadFailureInfo } from "@/lib/chat/upload-log";
-import { MULTIPART_SLACK_BYTES, uploadPolicy, uploadRefusal } from "@/lib/chat/upload-space";
+import {
+  MULTIPART_SLACK_BYTES,
+  uploadPolicy,
+  uploadRefusal,
+  type UploadPolicy,
+} from "@/lib/chat/upload-space";
 import { mediaBucket } from "@/lib/env";
 import { guardBodyRoute } from "@/lib/http/body-route-guard";
 import { removeChatMedia, storageAvailable, uploadChatMediaStream } from "@/lib/supabase/storage";
+import { admitUpload, approvalGate } from "@/lib/uploads/approval";
+import { handleChunk, isChunked, readChunkInfo } from "@/lib/uploads/chunked-spool";
 import type { Principal } from "@/types";
 
 const ROUTE = "/api/chat/upload";
@@ -61,12 +72,14 @@ async function handleUpload(
     );
   }
 
+  const policy = await uploadPolicy();
+  if (isChunked(request)) return handleChunkedUpload(request, principal, policy, info);
+
   // Refuse before reading the body: formData() buffers the whole upload.
   // The multipart body is a little larger than the file, hence the slack.
-  const policy = await uploadPolicy();
   const length = Number(request.headers.get("content-length") ?? "0");
   if (Number.isFinite(length) && length > MULTIPART_SLACK_BYTES) {
-    const early = uploadRefusal(length - MULTIPART_SLACK_BYTES, policy);
+    const early = multipartRefusal(request, length - MULTIPART_SLACK_BYTES, policy);
     if (early) return early;
   }
 
@@ -86,14 +99,65 @@ async function handleUpload(
   }
   info.fileSize = file.size;
   info.fileType = file.type;
-  const refused = uploadRefusal(file.size, policy);
+  const refused = multipartRefusal(request, file.size, policy) ?? uploadRefusal(file.size, policy);
   if (refused) return refused;
 
+  return storeAttachment(principal, sessionId, {
+    name: file.name || "upload",
+    contentType: file.type || "application/octet-stream",
+    size: file.size,
+    body: file.stream(),
+  });
+}
+
+/**
+ * A multipart body over the no-approval limit is never read (it would be
+ * buffered whole): 413/403 from the approval gate, else a pointer to the
+ * chunked path.
+ */
+function multipartRefusal(request: Request, size: number, policy: UploadPolicy): NextResponse | null {
+  if (size <= policy.maxBytes) return null;
+  return (
+    approvalGate(request, size, policy) ??
+    NextResponse.json(
+      { error: "chunked_required", detail: "Approved uploads must be sent in chunks." },
+      { status: 413 },
+    )
+  );
+}
+
+async function handleChunkedUpload(
+  request: Request,
+  principal: Principal,
+  policy: UploadPolicy,
+  info: UploadFailureInfo,
+): Promise<NextResponse> {
+  const chunk = readChunkInfo(request);
+  if (chunk instanceof NextResponse) return chunk;
+  const name = decodeURIComponent(request.headers.get("x-file-name") ?? "") || "upload";
+  const sessionId = decodeURIComponent(request.headers.get("x-session-id") ?? "");
+  const contentType = request.headers.get("content-type") || "application/octet-stream";
+  info.fileSize = chunk.total;
+  info.fileType = contentType;
+  return handleChunk(request, principal, chunk, {
+    label: "chat-upload",
+    admit: ({ uploadId, offset, total }) =>
+      admitUpload(request, policy, { name, size: total, key: uploadId }, { space: offset === 0 }),
+    finalize: (body, total) =>
+      storeAttachment(principal, sessionId, { name, contentType, size: total, body }),
+  });
+}
+
+async function storeAttachment(
+  principal: Principal,
+  sessionId: string,
+  file: { name: string; contentType: string; size: number; body: ReadableStream<Uint8Array> },
+): Promise<NextResponse> {
   try {
-    const hashed = hashingStream(file.stream());
+    const hashed = hashingStream(file.body);
     const stored = await uploadChatMediaStream(principal, sessionId, {
-      name: file.name || "upload",
-      contentType: file.type || "application/octet-stream",
+      name: file.name,
+      contentType: file.contentType,
       body: hashed.stream,
     });
     const attachment = { ...stored, size: file.size };

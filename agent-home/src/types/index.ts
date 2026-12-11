@@ -4148,12 +4148,16 @@ export interface UploadStorageStatus {
   low: boolean;
   /** Upload size limit (config.yaml `agent_home.uploads.max_bytes`, default 1 GB). */
   max_bytes?: number | null;
+  /** Hard limit with approval (`agent_home.uploads.approved_max_bytes`, default 5 GB). */
+  approved_max_bytes?: number | null;
 }
 
 /** `GET/PUT /api/agent-home/uploads` — Settings → Uploads. */
 export interface UploadSettings {
   max_bytes: number;
   default_max_bytes: number;
+  approved_max_bytes?: number;
+  default_approved_max_bytes?: number;
   min_max_bytes: number;
   max_max_bytes: number;
 }

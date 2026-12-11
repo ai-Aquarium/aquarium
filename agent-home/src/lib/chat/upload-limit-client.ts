@@ -1,22 +1,31 @@
 "use client";
 
 /**
- * The upload size limit as the browser sees it (Settings → Uploads via
- * `GET /api/settings/uploads`), fetched once per page load. Null when it
- * cannot be read — the server enforces the limit regardless.
+ * The upload limits as the browser sees them (Settings → Uploads via
+ * `GET /api/settings/uploads`), fetched once per page load: the largest file
+ * without approval and the hard limit with approval. Null when they cannot
+ * be read — the server enforces them regardless.
  */
-let cached: Promise<number | null> | null = null;
+export interface UploadLimits {
+  maxBytes: number;
+  approvedMaxBytes: number;
+}
 
-export function uploadLimitBytes(): Promise<number | null> {
+let cached: Promise<UploadLimits | null> | null = null;
+
+export function uploadLimits(): Promise<UploadLimits | null> {
   cached ??= fetch("/api/settings/uploads")
     .then(async (res) => {
       if (!res.ok) return null;
       const body = (await res.json()) as {
         max_bytes?: unknown;
+        approved_max_bytes?: unknown;
         legacy_override_bytes?: unknown;
       };
       const value = body.legacy_override_bytes ?? body.max_bytes;
-      return typeof value === "number" && value > 0 ? value : null;
+      if (typeof value !== "number" || value <= 0) return null;
+      const hard = typeof body.approved_max_bytes === "number" ? body.approved_max_bytes : value;
+      return { maxBytes: value, approvedMaxBytes: Math.max(hard, value) };
     })
     .catch(() => null)
     .then((value) => {
@@ -26,7 +35,12 @@ export function uploadLimitBytes(): Promise<number | null> {
   return cached;
 }
 
-/** Test hook: forget the cached limit. */
+/** The no-approval limit alone. */
+export function uploadLimitBytes(): Promise<number | null> {
+  return uploadLimits().then((l) => l?.maxBytes ?? null);
+}
+
+/** Test hook: forget the cached limits. */
 export function __resetUploadLimit(): void {
   cached = null;
 }

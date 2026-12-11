@@ -9,6 +9,13 @@
  */
 export const DEFAULT_UPLOAD_MAX_BYTES = 1024 ** 3;
 
+/**
+ * The hard limit (`agent_home.uploads.approved_max_bytes`, default 5 GB):
+ * files above the no-approval limit need an owner or admin to approve them,
+ * and nothing bigger than this is accepted.
+ */
+export const DEFAULT_APPROVED_MAX_BYTES = 5 * 1024 ** 3;
+
 /** The legacy env override, or null when unset/invalid. */
 export function legacyUploadMaxBytes(): number | null {
   const raw = Number(process.env.AGENT_HOME_UPLOAD_MAX_BYTES);
@@ -22,6 +29,15 @@ export function resolveUploadMaxBytes(configured: unknown): number {
   return typeof configured === "number" && Number.isFinite(configured) && configured > 0
     ? configured
     : DEFAULT_UPLOAD_MAX_BYTES;
+}
+
+/** The hard limit in force: the configured one, never below the no-approval limit. */
+export function resolveApprovedMaxBytes(configured: unknown, maxBytes: number): number {
+  const hard =
+    typeof configured === "number" && Number.isFinite(configured) && configured > 0
+      ? configured
+      : DEFAULT_APPROVED_MAX_BYTES;
+  return Math.max(hard, maxBytes);
 }
 
 /**

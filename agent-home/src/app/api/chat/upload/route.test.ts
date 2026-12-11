@@ -29,12 +29,13 @@ const registerFile = vi.fn<(payload: { sha256: string }) => Promise<{ ok: boolea
   async () => ({ ok: true }),
 );
 const uploadStorage = vi.fn<
-  () => Promise<{ free_bytes: number | null; max_bytes?: number | null }>
+  () => Promise<{ free_bytes: number | null; max_bytes?: number | null; approved_max_bytes?: number | null }>
 >(async () => ({ free_bytes: null }));
+const consume = vi.fn<(path: string, init: unknown) => Promise<unknown>>(async () => ({ status: "approved" }));
 
 vi.mock("@/lib/auth/principal", () => ({
   getPrincipal: () => getPrincipal(),
-  apiClientForRequest: async () => ({ registerFile, uploadStorage }),
+  apiClientForRequest: async () => ({ registerFile, uploadStorage, request: consume }),
 }));
 vi.mock("@/lib/env", () => ({ mediaBucket: () => "hermes-media" }));
 vi.mock("@/lib/supabase/storage", () => ({
@@ -43,6 +44,7 @@ vi.mock("@/lib/supabase/storage", () => ({
     (uploadChatMediaStream as (...a: unknown[]) => unknown)(...args),
   removeChatMedia: (...args: unknown[]) =>
     (removeChatMedia as (...a: unknown[]) => unknown)(...args),
+  slug: (input: string) => input.replace(/[^A-Za-z0-9._-]+/g, "_") || "file",
 }));
 
 const principal: Principal = {
@@ -105,12 +107,34 @@ describe("POST /api/chat/upload", () => {
     expect(uploadChatMediaStream).not.toHaveBeenCalled();
   });
 
-  it("refuses a file above the configured limit with 413", async () => {
+  it("asks for approval above the configured limit (403)", async () => {
     uploadStorage.mockResolvedValue({ free_bytes: null, max_bytes: 1024 * 1024 });
     const res = await post(new File([new Uint8Array(1024 * 1024 + 1)], "big.bin"));
-    expect(res.status).toBe(413);
+    expect(res.status).toBe(403);
     expect(uploadChatMediaStream).not.toHaveBeenCalled();
-    expect(((await res.json()) as { detail: string }).detail).toMatch(/1 MB upload limit/);
+    const body = (await res.json()) as { error: string; detail: string };
+    expect(body.error).toBe("approval_required");
+    expect(body.detail).toMatch(/over 1 MB need an owner or admin/);
+  });
+
+  it("refuses a file above the hard limit with 413", async () => {
+    uploadStorage.mockResolvedValue({ free_bytes: null, max_bytes: 1024 * 1024, approved_max_bytes: 2 * 1024 * 1024 });
+    const res = await post(new File([new Uint8Array(2 * 1024 * 1024 + 1)], "big.bin"), {
+      "x-upload-approval": "ua_abc123",
+    });
+    expect(res.status).toBe(413);
+    expect(((await res.json()) as { detail: string }).detail).toMatch(/2 MB upload limit/);
+    expect(consume).not.toHaveBeenCalled();
+  });
+
+  it("never buffers an approved multipart body: big files must come in chunks", async () => {
+    uploadStorage.mockResolvedValue({ free_bytes: null, max_bytes: 1024 * 1024 });
+    const res = await post(new File([new Uint8Array(1024 * 1024 + 1)], "big.bin"), {
+      "x-upload-approval": "ua_abc123",
+    });
+    expect(res.status).toBe(413);
+    expect(((await res.json()) as { error: string }).error).toBe("chunked_required");
+    expect(uploadChatMediaStream).not.toHaveBeenCalled();
   });
 
   it("defaults to a 1 GB limit (refused from Content-Length, body unread)", async () => {
@@ -121,8 +145,8 @@ describe("POST /api/chat/upload", () => {
     });
     Object.defineProperty(req, "formData", { value: formData });
     const res = (await POST(req)) as unknown as Response;
-    expect(res.status).toBe(413);
-    expect(((await res.json()) as { detail: string }).detail).toMatch(/1 GB upload limit/);
+    expect(res.status).toBe(403);
+    expect(((await res.json()) as { detail: string }).detail).toMatch(/over 1 GB need an owner or admin/);
     expect(formData).not.toHaveBeenCalled();
   });
 
@@ -130,7 +154,7 @@ describe("POST /api/chat/upload", () => {
     vi.stubEnv("AGENT_HOME_UPLOAD_MAX_BYTES", "100");
     uploadStorage.mockResolvedValue({ free_bytes: null, max_bytes: 1024 ** 3 });
     const res = await post(new File([new Uint8Array(101)], "a.bin"));
-    expect(res.status).toBe(413);
+    expect(res.status).toBe(403);
   });
 
   it("accepts a file above the old 10 MB middleware cap", async () => {
@@ -219,5 +243,74 @@ describe("DELETE /api/chat/upload", () => {
     getPrincipal.mockResolvedValue(null);
     expect((await del({ path: "mia/s1/a.png" })).status).toBe(401);
     expect(removeChatMedia).not.toHaveBeenCalled();
+  });
+});
+
+describe("POST /api/chat/upload (chunked, approved)", () => {
+  let spoolTmp: string;
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    getPrincipal.mockResolvedValue(principal);
+    uploadStorage.mockResolvedValue({ free_bytes: null, max_bytes: 1024 * 1024 });
+    const { mkdtemp } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    spoolTmp = await mkdtemp(join(tmpdir(), "chat-upload-test-"));
+    vi.stubEnv("TMPDIR", spoolTmp);
+  });
+
+  afterEach(async () => {
+    vi.unstubAllEnvs();
+    const { rm } = await import("node:fs/promises");
+    await rm(spoolTmp, { recursive: true, force: true });
+  });
+
+  const TOTAL = 1024 * 1024 + 10;
+
+  function chunk(offset: number, bytes: Uint8Array | null, headers: Record<string, string> = {}) {
+    return POST(
+      new Request(URL_, {
+        method: "POST",
+        ...(bytes ? { body: bytes as BodyInit } : {}),
+        headers: {
+          "content-type": "video/mp4",
+          "x-file-name": encodeURIComponent("clip one.mp4"),
+          "x-session-id": "s1",
+          "x-import-id": "up-1",
+          "x-import-offset": String(offset),
+          "x-import-total": String(TOTAL),
+          ...headers,
+        },
+      }),
+    ) as unknown as Promise<Response>;
+  }
+
+  it("refuses the first chunk without an approval", async () => {
+    const res = await chunk(0, new Uint8Array(10));
+    expect(res.status).toBe(403);
+    expect(((await res.json()) as { error: string }).error).toBe("approval_required");
+  });
+
+  it("spools chunks, spends the approval once per upload id and stores the file", async () => {
+    const approved = { "x-upload-approval": "ua_abc123" };
+    const first = await chunk(0, new Uint8Array(TOTAL - 10).fill(1), approved);
+    expect(first.status).toBe(200);
+    expect(await first.json()).toEqual({ received: TOTAL - 10 });
+    const second = await chunk(TOTAL - 10, new Uint8Array(10).fill(2), approved);
+    expect(await second.json()).toEqual({ received: TOTAL });
+    const done = await chunk(TOTAL, null, approved);
+    expect(done.status).toBe(200);
+    const body = (await done.json()) as { path: string; size: number; name: string };
+    expect(body).toMatchObject({ path: "mia/s1/clip one.mp4", size: TOTAL, name: "clip one.mp4" });
+    expect(uploadChatMediaStream).toHaveBeenCalledOnce();
+    expect(registerFile).toHaveBeenCalledOnce();
+    for (const call of consume.mock.calls) {
+      expect(call).toEqual([
+        "/api/upload-approvals/ua_abc123/consume",
+        { method: "POST", json: { name: "clip one.mp4", size: TOTAL, key: "up-1" } },
+      ]);
+    }
+    expect(consume).toHaveBeenCalledTimes(3);
   });
 });

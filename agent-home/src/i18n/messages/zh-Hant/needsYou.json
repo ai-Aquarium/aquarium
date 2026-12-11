@@ -55,7 +55,8 @@
     "data_draft": "字典草稿",
     "data_schema": "結構變更",
     "data_health": "來源健康",
-    "source_claim": "來源申領"
+    "source_claim": "來源申領",
+    "upload_approval": "上載批准"
   },
   "suggestedOrigin": {
     "analysis": "系統洞察",
@@ -124,7 +125,9 @@
     "dataSchema": "{source} 的結構有變 — 字典需要更新",
     "dataSchemaUnnamed": "一個數據來源的結構有變 — 字典需要更新",
     "dataHealth": "無法連線到 {source} — 每小時檢查失敗",
-    "dataHealthUnnamed": "無法連線到一個數據來源 — 每小時檢查失敗"
+    "dataHealthUnnamed": "無法連線到一個數據來源 — 每小時檢查失敗",
+    "uploadApproval": "{who} 想上載 {count} 個檔案（{size}）",
+    "uploadApprovalOne": "{who} 想上載 1 個檔案（{size}）"
   },
   "details": {
     "changesOne": "1 項修改",

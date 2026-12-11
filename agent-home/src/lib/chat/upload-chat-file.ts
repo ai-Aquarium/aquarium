@@ -1,9 +1,12 @@
 /**
  * One chat attachment upload with real progress and a Cancel that works at
  * any time (every chat composer). POSTs to `/api/chat/upload` over XHR —
- * `fetch` has no upload progress.
+ * `fetch` has no upload progress. A file with an upload approval (over the
+ * no-approval limit) goes up in chunks instead, naming the approval.
  */
 import { parseJsonObject, uploadFailureReason } from "@/lib/chat/upload-error";
+import { withApproval } from "@/lib/uploads/approval-client";
+import { ChunkedUploadError, uploadInChunks } from "@/lib/uploads/chunked-client";
 import type { ChatAttachment } from "@/types";
 
 export type ChatUploadResult =
@@ -51,12 +54,68 @@ export function deleteChatUpload(path: string): Promise<void> {
   );
 }
 
+function failed(message: string): ChatUploadResult {
+  return {
+    ok: false,
+    cancelled: false,
+    error: message.startsWith("Upload failed") ? message : `Upload failed: ${message}`,
+  };
+}
+
+/** An approved big file: chunks to `/api/chat/upload`, resumable by `uploadId`. */
+function uploadChatFileChunked(
+  file: File,
+  onProgress: (loaded: number, total: number) => void,
+  sessionId: string | null | undefined,
+  approvalId: string,
+  uploadId: string | undefined,
+): ChatUpload {
+  const controller = new AbortController();
+  let cancelled = false;
+  const cancelledResult: ChatUploadResult = { ok: false, cancelled: true, error: "" };
+  const headers: Record<string, string> = {
+    "content-type": file.type || "application/octet-stream",
+    "x-file-name": encodeURIComponent(file.name),
+  };
+  if (sessionId) headers["x-session-id"] = encodeURIComponent(sessionId);
+  const done = uploadInChunks({
+    url: "/api/chat/upload",
+    file,
+    headers: withApproval(headers, approvalId),
+    onProgress,
+    signal: controller.signal,
+    uploadId,
+  }).then(
+    (data): ChatUploadResult => {
+      const result = outcome(file, 200, JSON.stringify(data));
+      if (!cancelled) return result;
+      if (result.ok) void deleteChatUpload(result.attachment.path);
+      return cancelledResult;
+    },
+    (err): ChatUploadResult => {
+      if (cancelled) return cancelledResult;
+      return err instanceof ChunkedUploadError ? failed(err.message) : { ok: false, cancelled: false, error: NO_CONNECTION };
+    },
+  );
+  return {
+    done,
+    cancel: () => {
+      if (cancelled) return;
+      cancelled = true;
+      controller.abort();
+    },
+  };
+}
+
 export function uploadChatFile(
   file: File,
   onProgress: (loaded: number, total: number) => void,
   /** The conversation the file is for; its storage key is scoped to it. */
   sessionId?: string | null,
+  /** The upload approval for a file over the no-approval limit. */
+  approval?: { id: string; uploadId?: string },
 ): ChatUpload {
+  if (approval) return uploadChatFileChunked(file, onProgress, sessionId, approval.id, approval.uploadId);
   const xhr = new XMLHttpRequest();
   let cancelled = false;
   let sent = false;
