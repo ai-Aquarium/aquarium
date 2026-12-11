@@ -197,7 +197,23 @@ def request_secret_tool(
         sr.expire(req.id)
         return _unavailable(name, "the secure prompt could not be shown")
 
-    status = sr.wait(req.id, timeout, should_stop=_interrupted)
+    _wq_slot = None
+    try:
+        from hermes_cli import work_queue as _wq
+
+        _wq_slot = _wq.current_slot()
+        if _wq_slot is not None:
+            _wq_slot.suspend()
+    except Exception:
+        _wq_slot = None
+    try:
+        status = sr.wait(req.id, timeout, should_stop=_interrupted)
+    finally:
+        if _wq_slot is not None:
+            try:
+                _wq_slot.resume()
+            except Exception:
+                logger.debug("request_secret work queue resume failed", exc_info=True)
     if surface.resolved is not None:
         try:
             surface.resolved(req.id, status)
@@ -235,7 +251,24 @@ def _request_by_link(sr, name, label, purpose, kind, username, session_key, time
     if sent.get("status") != "sent" or not request_id:
         hint = sent.get("hint") or UNAVAILABLE_HINT.format(name=name)
         return json.dumps({"status": "unavailable", "hint": hint})
-    return _result(sr.wait(request_id, timeout, should_stop=_interrupted), name, kind)
+    _wq_slot = None
+    try:
+        from hermes_cli import work_queue as _wq
+
+        _wq_slot = _wq.current_slot()
+        if _wq_slot is not None:
+            _wq_slot.suspend()
+    except Exception:
+        _wq_slot = None
+    try:
+        status = sr.wait(request_id, timeout, should_stop=_interrupted)
+    finally:
+        if _wq_slot is not None:
+            try:
+                _wq_slot.resume()
+            except Exception:
+                logger.debug("request_secret link work queue resume failed", exc_info=True)
+    return _result(status, name, kind)
 
 
 def _result(status: str, name: str, kind: str) -> str:

@@ -98,6 +98,16 @@ def clarify_tool(
             ensure_ascii=False,
         )
 
+    _wq_slot = None
+    try:
+        from hermes_cli import work_queue as _wq
+
+        _wq_slot = _wq.current_slot()
+        if _wq_slot is not None:
+            _wq_slot.suspend()
+    except Exception:
+        _wq_slot = None
+
     try:
         user_response = callback(question, choices)
     except Exception as exc:
@@ -105,6 +115,12 @@ def clarify_tool(
             {"error": f"Failed to get user input: {exc}"},
             ensure_ascii=False,
         )
+    finally:
+        if _wq_slot is not None:
+            try:
+                _wq_slot.resume()
+            except Exception:
+                pass
 
     return json.dumps({
         "question": question,

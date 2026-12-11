@@ -15426,6 +15426,78 @@ def _run_kanban_goal_loop_q(cli: "HermesCLI", first_response: str) -> None:
     )
 
 
+def _acquire_kanban_work_queue_slot(task_id: str, task: Any = None) -> tuple[Any, Optional[int]]:
+    """Acquire a box-wide work queue slot for a kanban card worker before its agent starts.
+
+    Returns ``(slot, exit_code)``. When ``exit_code`` is not None, the worker
+    should exit with that code without starting the agent (0 after blocking on
+    admin cancel; ``KANBAN_RATE_LIMIT_EXIT_CODE`` on QueueFull so the dispatcher
+    requeues the card for the next tick).
+    """
+    from hermes_cli import work_queue
+
+    if not work_queue.enabled() or work_queue.current_slot() is not None:
+        return None, None
+
+    user_id = getattr(task, "owner_user_id", None) if task is not None else None
+    role = None
+    try:
+        from hermes_cli.cli_agent_setup_mixin import _kanban_card_person
+
+        person = _kanban_card_person()
+        if person is not None:
+            user_id = getattr(person, "user_id", user_id)
+            role = getattr(person, "role", None)
+    except Exception:
+        logger.debug("kanban work queue role lookup failed", exc_info=True)
+
+    try:
+        from hermes_cli.profiles import get_active_profile
+
+        profile = get_active_profile() or getattr(task, "assignee", None) or "default"
+    except Exception:
+        profile = getattr(task, "assignee", None) or "default"
+
+    title = (getattr(task, "title", None) or f"Card {task_id}")[:120]
+    project_id = getattr(task, "project_id", None)
+    spec = work_queue.WorkSpec(
+        kind="card",
+        profile=profile,
+        title=title,
+        ref={"type": "card", "project_id": project_id, "card_id": task_id},
+        user_id=user_id,
+        role=role,
+        watched=False,
+    )
+    try:
+        slot = work_queue.acquire(spec)
+        return slot, None
+    except work_queue.QueueCancelled:
+        reason = "An admin cancelled this request while it was waiting."
+        try:
+            from hermes_cli import kanban_db as _kb
+
+            run_raw = os.environ.get("HERMES_KANBAN_RUN_ID", "")
+            expected_run_id = int(run_raw) if run_raw.isdigit() else None
+            with _kb.connect_closing() as conn:
+                _kb.block_task(
+                    conn,
+                    task_id,
+                    reason=reason,
+                    expected_run_id=expected_run_id,
+                )
+        except Exception:
+            logger.warning("Failed to block cancelled kanban task %s", task_id, exc_info=True)
+        return None, 0
+    except work_queue.QueueFull:
+        try:
+            from hermes_cli.kanban_db import KANBAN_RATE_LIMIT_EXIT_CODE
+
+            return None, KANBAN_RATE_LIMIT_EXIT_CODE
+        except Exception:
+            return None, 75
+
+
 def main(
     query: str = None,
     q: str = None,
@@ -15716,6 +15788,7 @@ def main(
     if query or image:
         if not cli._claim_active_session("cli", stderr=bool(quiet)):
             sys.exit(1)
+        _kanban_work_slot = None
         try:
             query, single_query_images = _collect_query_images(query, image)
             # Kanban workers spawn with ``hermes chat -q "work kanban task <id>"``;
@@ -15727,6 +15800,7 @@ def main(
             # model's vision input.
             single_query_image_urls: list[str] = []
             _kanban_task_id = os.environ.get("HERMES_KANBAN_TASK", "").strip()
+            _kanban_task_obj = None
             if _kanban_task_id:
                 try:
                     from hermes_cli import kanban_db as _kb
@@ -15735,6 +15809,7 @@ def main(
                     _conn = _kb.connect()
                     try:
                         _task = _kb.get_task(_conn, _kanban_task_id)
+                        _kanban_task_obj = _task
                     finally:
                         try:
                             _conn.close()
@@ -15759,6 +15834,12 @@ def main(
                 # Quiet mode: suppress banner, spinner, tool previews.
                 # Only print the final response and parseable session info.
                 cli.tool_progress_mode = "off"
+                if _kanban_task_id:
+                    _kanban_work_slot, _wq_exit = _acquire_kanban_work_queue_slot(
+                        _kanban_task_id, _kanban_task_obj
+                    )
+                    if _wq_exit is not None:
+                        sys.exit(_wq_exit)
                 if cli._ensure_runtime_credentials():
                     effective_query: Any = query
                     if single_query_images or single_query_image_urls:
@@ -15939,6 +16020,11 @@ def main(
                 cli.chat(query, images=single_query_images or None)
                 cli._print_exit_summary()
         finally:
+            if _kanban_work_slot is not None:
+                try:
+                    _kanban_work_slot.release()
+                except Exception:
+                    logger.debug("Failed to release kanban work queue slot", exc_info=True)
             _finalize_single_query(cli)
         return
     

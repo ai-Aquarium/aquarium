@@ -2671,6 +2671,57 @@ def run_job(job: dict) -> tuple[bool, str, str, Optional[str]]:
     if prompt is None:
         logger.info("Job '%s': script produced no output, skipping AI call.", job_name)
         return True, "", SILENT_MARKER, None
+
+    # Acquire a box-wide work queue slot before starting the LLM run.
+    # no_agent and wakeAgent=false jobs short-circuit above and never enter the queue.
+    from hermes_cli import work_queue as _work_queue
+
+    _work_slot = None
+    if _work_queue.enabled() and _work_queue.current_slot() is None:
+        try:
+            from hermes_cli.profiles import get_active_profile
+
+            _wq_profile = get_active_profile() or "default"
+        except Exception:
+            _wq_profile = "default"
+        _wq_user_id = (
+            getattr(_principal, "user_id", None)
+            if _principal is not None
+            else (job.get("owner_user_id") or None)
+        )
+        _wq_role = getattr(_principal, "role", None) if _principal is not None else None
+        _wq_spec = _work_queue.WorkSpec(
+            kind="cron",
+            profile=_wq_profile,
+            title=job_name[:120],
+            ref={"type": "cron", "job_id": job_id},
+            user_id=_wq_user_id,
+            role=_wq_role,
+            watched=False,
+        )
+        try:
+            _work_slot = _work_queue.acquire(_wq_spec)
+        except _work_queue.QueueCancelled:
+            logger.info("Job '%s' (ID: %s): skipped (cancelled in work queue)", job_name, job_id)
+            skipped_doc = (
+                f"# Cron Job: {job_name}\n\n"
+                f"**Job ID:** {job_id}\n"
+                f"**Run Time:** {_hermes_now().strftime('%Y-%m-%d %H:%M:%S')}\n"
+                f"**Status:** skipped\n\n"
+                "An admin cancelled this request while it was waiting.\n"
+            )
+            return True, skipped_doc, SILENT_MARKER, "skipped: An admin cancelled this request while it was waiting."
+        except _work_queue.QueueFull:
+            logger.info("Job '%s' (ID: %s): skipped (work queue full)", job_name, job_id)
+            skipped_doc = (
+                f"# Cron Job: {job_name}\n\n"
+                f"**Job ID:** {job_id}\n"
+                f"**Run Time:** {_hermes_now().strftime('%Y-%m-%d %H:%M:%S')}\n"
+                f"**Status:** skipped\n\n"
+                "Work queue is full; waiting for the next tick.\n"
+            )
+            return True, skipped_doc, SILENT_MARKER, "skipped: Work queue is full; waiting for the next tick."
+
     origin = _resolve_origin(job)
     _cron_session_id = f"cron_{job_id}_{_hermes_now().strftime('%Y%m%d_%H%M%S')}"
     _trace, _trace_ledger, _trace_context = _start_cron_trace(
@@ -3220,6 +3271,11 @@ def run_job(job: dict) -> tuple[bool, str, str, Optional[str]]:
         return False, output, "", error_msg
 
     finally:
+        if _work_slot is not None:
+            try:
+                _work_slot.release()
+            except Exception:
+                logger.debug("Job '%s': work queue slot release failed", job_id, exc_info=True)
         _finish_cron_trace(_trace, _trace_ledger, _trace_context, job_id)
         # Restore TERMINAL_CWD to whatever it was before this job ran.  We
         # only ever mutate it when the job has a workdir; see the setup block
@@ -3355,7 +3411,8 @@ def run_one_job(job: dict, *, adapters=None, loop=None, verbose: bool = False) -
             success = False
             error = "Agent completed but produced empty response (model error, timeout, or misconfiguration)"
 
-        mark_job_run(job["id"], success, error, delivery_error=delivery_error)
+        _status_override = "skipped" if (success and isinstance(error, str) and error.startswith("skipped:")) else None
+        mark_job_run(job["id"], success, error, delivery_error=delivery_error, status=_status_override)
         return True
 
     except Exception as e:
