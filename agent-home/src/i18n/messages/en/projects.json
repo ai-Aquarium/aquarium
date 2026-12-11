@@ -27,6 +27,10 @@
   },
   "status": "Status",
   "statusAria": "Project status",
+  "statusDetails": "Details",
+  "statusHideDetails": "Hide details",
+  "statusDetailsAria": "Show status details",
+  "statusHideDetailsAria": "Hide status details",
   "needsYou": "{count} need you",
   "needsYouOne": "1 needs you",
   "wizard": {

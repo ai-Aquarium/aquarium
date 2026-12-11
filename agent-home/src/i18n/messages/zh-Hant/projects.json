@@ -27,6 +27,10 @@
   },
   "status": "狀態",
   "statusAria": "項目狀態",
+  "statusDetails": "詳情",
+  "statusHideDetails": "隱藏詳情",
+  "statusDetailsAria": "顯示狀態詳情",
+  "statusHideDetailsAria": "隱藏狀態詳情",
   "needsYou": "{count} 項需要你處理",
   "needsYouOne": "1 項需要你處理",
   "wizard": {

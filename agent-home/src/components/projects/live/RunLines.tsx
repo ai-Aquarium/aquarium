@@ -26,15 +26,17 @@ const CHIP: Record<RunChipTone, string> = {
 export function RunsStrip({
   project,
   onNavigate,
+  className = "mt-2",
 }: {
   project: ProjectDetail;
   onNavigate: (tab: ProjectTab) => void;
+  className?: string;
 }) {
   const chips = runChips(project);
   if (chips.length === 0) return null;
   const base = `/projects/${encodeURIComponent(project.slug)}/runs`;
   return (
-    <nav data-component="RunsStrip" aria-label="Recent runs" className="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
+    <nav data-component="RunsStrip" aria-label="Recent runs" className={`${className} flex flex-wrap items-center gap-1.5 text-xs`}>
       {chips.map((chip) => (
         <Link
           key={chip.runNo}

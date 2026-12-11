@@ -9,19 +9,16 @@ import {
   type ProjectChatData,
 } from "@/components/projects/chat/ProjectChatPanel";
 import { ProjectLog } from "@/components/projects/log/ProjectLog";
-import { ChevronDownIcon } from "@/components/ui/icons";
 import { Sheet } from "@/components/ui/Sheet";
 import { useT } from "@/i18n";
-import { usePersistentState } from "@/lib/use-persistent-state";
 
 import { AddToProjectSheet } from "@/components/projects/AddToProjectSheet";
 import { EditBriefSheet } from "@/components/projects/EditBriefSheet";
 import { ProjectCategoryTag } from "@/components/projects/categories/ProjectCategoryTag";
 import { useProjectCategories } from "@/components/projects/categories/useProjectCategories";
 import { ProjectLifecycleMenu } from "@/components/projects/ProjectLifecycleMenu";
-import { ReadinessChecklist } from "@/components/projects/ReadinessChecklist";
+import { ProjectStatusHeader } from "@/components/projects/ProjectStatusHeader";
 import { RefBadge } from "@/components/refs/RefBadge";
-import { JourneyBar } from "@/components/projects/dashboard/JourneyBar";
 import { nextAction } from "@/components/projects/dashboard/nextAction";
 import {
   extraFindings,
@@ -43,10 +40,6 @@ import { Pill, type Tone } from "@/components/ui/Pill";
 import { useRefresh } from "@/components/ui/useRefresh";
 import { useProjectEvents } from "@/components/projects/useProjectEvents";
 import { ChangeRequestSheet } from "@/components/projects/changes/ChangeRequestSheet";
-import { LiveStatusBar } from "@/components/projects/live/LiveStatusBar";
-import { RunBadge } from "@/components/projects/live/RunBadge";
-import { OlderRunOutputs } from "@/components/projects/live/RunLines";
-import { awaitingByRun } from "@/components/projects/live/runLabels";
 import { CardsStep } from "@/components/projects/cards/CardsStep";
 import { DashboardTab } from "@/components/projects/tabs/DashboardTab";
 import { RunsWorkspace } from "@/components/projects/execution/RunsWorkspace";
@@ -261,35 +254,6 @@ export function ProjectDetailView({
     (last, run) => (!last || run.run_no > last.run_no ? run : last),
     null,
   );
-  // A saved open/closed choice (this browser) wins over the live-run default.
-  const [savedStatus, saveStatus] = usePersistentState<StatusPref>(
-    STATUS_OPEN_KEY,
-    null,
-    parseStatusPref,
-    String,
-  );
-  const statusOpen = savedStatus
-    ? savedStatus === "open"
-    : needsYou > 0 || Boolean(liveRun);
-  // The folded phone header leads with the run it is about.
-  const awaitingRuns = awaitingByRun(project);
-  const badgeRun = liveRun?.run_no ?? (awaitingRuns?.length === 1 ? awaitingRuns[0]!.runNo : null);
-  const statusLine = [
-    liveRun
-      ? liveRun.status === "running"
-        ? "working"
-        : liveRun.status
-      : badgeRun != null
-        ? "delivered · needs your acceptance"
-        : project.status,
-    needsYou === 1
-      ? t("needsYouOne")
-      : needsYou > 1
-        ? t("needsYou", { count: needsYou })
-        : null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
   const desktop = useIsDesktop();
   // "Open project" on a chat's project card (`?chat=open`): carry on in the
   // docked chat. After hydration, once the saved dock state has loaded.
@@ -461,10 +425,13 @@ export function ProjectDetailView({
         busy={refreshing}
         label={refreshing ? "Talking to the agent…" : undefined}
       >
+        <div
+          data-component="ProjectTitleCard"
+          className={`rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-3 sm:p-4 ${phoneHide}`}
+        >
         <header
           id="project-header"
           data-component="ProjectTitleBand"
-          className={`rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4 ${phoneHide}`}
         >
           <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
             {/* left: the page title with the tools directly beneath it */}
@@ -599,6 +566,20 @@ export function ProjectDetailView({
             </div>
           </div>
         </header>
+        <ProjectStatusHeader
+          project={project}
+          board={board}
+          action={action}
+          readiness={readiness}
+          runnable={runnable}
+          findings={findings}
+          canLead={canLead}
+          canAct={canAct}
+          onNavigate={selectTab}
+          onReveal={reveal}
+          onChangeRequest={openChange}
+        />
+        </div>
       </BusyRegion>
 
       <div className="flex min-w-0 flex-col gap-4 lg:flex-row lg:items-start lg:gap-6">
@@ -606,94 +587,6 @@ export function ProjectDetailView({
           data-component="ProjectMain"
           className={`flex min-w-0 flex-1 flex-col gap-4 ${dock.mode === "max" ? "lg:hidden" : ""}`}
         >
-          <div className={`flex min-w-0 flex-col gap-4 ${phoneHide}`}>
-
-          {/* ── Status: the journey bar and live status; collapsible on a phone ── */}
-          <aside
-            data-component="ProjectStatus"
-            aria-label={t("statusAria")}
-            data-open={statusOpen ? "true" : "false"}
-            className={`min-w-0 rounded-2xl border-2 border-[var(--color-accent)] bg-[var(--color-surface)] p-3 shadow-lg`}
-          >
-            <button
-              type="button"
-              data-action="toggle-project-status"
-              aria-expanded={statusOpen}
-              onClick={() => saveStatus(statusOpen ? "closed" : "open")}
-              className="flex min-h-11 w-full items-center gap-2 text-left lg:hidden"
-            >
-              <span className="text-sm font-semibold">{t("status")}</span>
-              {badgeRun != null ? (
-                <RunBadge
-                  runNo={badgeRun}
-                  tone={liveRun?.status === "running" ? "live" : "attention"}
-                  size="sm"
-                />
-              ) : null}
-              <span className="min-w-0 flex-1 truncate text-xs text-[var(--color-muted)]">
-                {statusLine}
-              </span>
-              <ChevronDownIcon
-                aria-hidden
-                className={`h-4 w-4 shrink-0 text-[var(--color-muted)] transition-transform ${statusOpen ? "rotate-180" : ""}`}
-              />
-            </button>
-            <div
-              className={`flex flex-col gap-3 ${statusOpen ? "mt-2 lg:mt-0" : "max-lg:hidden"}`}
-            >
-              <div data-component="ProjectStickyBars">
-                <JourneyBar
-                  project={project}
-                  action={action}
-                  readiness={readiness}
-                  canLead={canLead}
-                  canAct={canAct}
-                  onNavigate={selectTab}
-                  onReveal={reveal}
-                  onChangeRequest={openChange}
-                  flat
-                  showRuns
-                />
-              </div>
-              <div>
-                <LiveStatusBar
-                  project={project}
-                  board={board}
-                  runnable={runnable}
-                  ownsNextStep={false}
-                  flat
-                  hideWhenIdle={action.key === "outputs"}
-                />
-                <OlderRunOutputs project={project} onNavigate={selectTab} onChangeRequest={openChange} />
-              </div>
-            </div>
-          </aside>
-
-          {/* ── Readiness: below the journey bar ────────────────────────── */}
-          {!project.archived && !runnable ? (
-            <section
-              data-component="ProjectDetails"
-              aria-label="Project details"
-              className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] px-4 py-3"
-            >
-              <details
-                data-component="ProjectReadinessDetails"
-                className="mt-2"
-              >
-                <summary className="cursor-pointer select-none text-xs font-medium text-[var(--color-muted)]">
-                  Before it can run ·{" "}
-                  {readiness.filter((item) => item.ok).length} of{" "}
-                  {readiness.length} ready
-                </summary>
-                <ReadinessChecklist
-                  items={readiness}
-                  findings={findings}
-                  onItem={reveal}
-                />
-              </details>
-            </section>
-          ) : null}
-        </div>
         <ProjectSpine
           active={view}
           onSelect={selectView}
@@ -880,12 +773,4 @@ export function ProjectUsageLine({ usage }: { usage: ProjectUsage }) {
       )}
     </p>
   );
-}
-
-type StatusPref = "open" | "closed" | null;
-
-const STATUS_OPEN_KEY = "aquarium.projects.statusOpen";
-
-function parseStatusPref(raw: string): StatusPref {
-  return raw === "open" || raw === "closed" ? raw : null;
 }

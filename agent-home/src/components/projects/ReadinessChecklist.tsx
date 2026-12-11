@@ -17,6 +17,7 @@ export function ReadinessChecklist({
   activating = false,
   onNavigate,
   onItem,
+  flat = false,
 }: {
   items: ReadinessItem[];
   findings: { code: string; severity: string; text: string }[];
@@ -27,6 +28,8 @@ export function ReadinessChecklist({
   onNavigate?: (tab: ProjectTab) => void;
   /** Open the item's tab and reveal its field (wins over `onNavigate`). */
   onItem?: (item: ReadinessItem) => void;
+  /** True when the parent card draws the border and heading. */
+  flat?: boolean;
 }) {
   const missing = items.filter((item) => !item.ok);
   if (missing.length === 0 && findings.length === 0) return null;
@@ -34,14 +37,18 @@ export function ReadinessChecklist({
   return (
     <div
       data-component="ReadinessChecklist"
-      className="mt-3 rounded-xl border border-dashed border-[var(--color-border)] bg-[var(--color-surface-2)] p-3"
+      className={
+        flat
+          ? ""
+          : "mt-3 rounded-xl border border-dashed border-[var(--color-border)] bg-[var(--color-surface-2)] p-3"
+      }
     >
-      {missing.length > 0 ? (
+      {!flat && missing.length > 0 ? (
         <p className="text-xs font-medium uppercase tracking-wide text-[var(--color-muted)]">
           Before it can run — in order
         </p>
       ) : null}
-      <ol className="mt-1 flex flex-col gap-1.5">
+      <ol className={`${flat ? "mt-1.5" : "mt-1"} flex flex-col gap-1.5`}>
         {items.map((item) => {
           return (
             <li key={item.key} className="flex items-start gap-2 text-sm">
