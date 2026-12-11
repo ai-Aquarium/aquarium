@@ -85,7 +85,15 @@ export function isReplyToSend(entry: NeedsYouEntry): boolean {
   return entry.source === "todo" && entry.severity === "approval" && (entry.actions ?? []).some((a) => a.id === "send");
 }
 
-function SourceSection({ source, inboxId }: { source: SuggestedTaskSource | null; inboxId?: string | null }) {
+function SourceSection({
+  source,
+  inboxId,
+  profile,
+}: {
+  source: SuggestedTaskSource | null;
+  inboxId?: string | null;
+  profile?: string;
+}) {
   const { t } = useNeedsYouText();
   if (!source) return null;
   const body = (source.body ?? "").trim();
@@ -106,7 +114,14 @@ function SourceSection({ source, inboxId }: { source: SuggestedTaskSource | null
         </blockquote>
       ) : null}
       {inboxId ? (
-        <Link href={`/inbox/${encodeURIComponent(inboxId)}`} className={LINK}>
+        <Link
+          href={
+            profile
+              ? withTargetProfileQuery(`/inbox/${encodeURIComponent(inboxId)}`, profile)
+              : `/inbox/${encodeURIComponent(inboxId)}`
+          }
+          className={LINK}
+        >
           {t("detailsView.links.inbox")}
         </Link>
       ) : null}
@@ -385,7 +400,7 @@ function EntryBody({
           {description}
         </p>
       ) : null}
-      <SourceSection source={arrival.source} inboxId={arrival.id} />
+      <SourceSection source={arrival.source} inboxId={arrival.id} profile={profile} />
       <WhySection why={why} detail={detail} entry={entry} />
       <DoesSection ids={[...(entry.actions ?? []).map((a) => a.id), ...(entry.notification_id && !entry.foreign ? ["snooze"] : [])]} labelOf={(id) => text.action(entry.actions.find((a) => a.id === id)?.label ?? (id === "snooze" ? "Snooze" : id))} />
       <LinkedSection entry={entry} todo={todoId ? { id: todoId, ref: detail?.ref } : null} />
@@ -475,7 +490,7 @@ function SuggestedBody({ task, profile }: { task: SuggestedTask; profile?: strin
           {description}
         </p>
       ) : null}
-      <SourceSection source={task.source} inboxId={task.todo.source_ref ?? detail?.source?.id ?? null} />
+      <SourceSection source={task.source} inboxId={task.todo.source_ref ?? detail?.source?.id ?? null} profile={profile} />
       <WhySection why={t("detailsView.why.suggested")} detail={detail ?? null} />
       <DoesSection ids={["work", "snooze", "dismiss"]} labelOf={(id) => ({ work: "Work on this", snooze: "Snooze", dismiss: "Dismiss" })[id] ?? id} />
       <LinkedSection todo={{ id: task.todo.id, ref: task.todo.ref }} />
