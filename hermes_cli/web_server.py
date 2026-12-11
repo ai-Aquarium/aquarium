@@ -14086,11 +14086,18 @@ async def needs_you(request: Request):
         from hermes_cli.profiles import get_active_profile_name
 
         here = get_active_profile_name()
-        items = [
-            *ny.tag_profile([i for i in items if i["context"].get("arrival_key")], here),
-            *[i for i in items if not i["context"].get("arrival_key")],
-        ]
-        items.extend(await ny.arrival_entries_elsewhere(principal.user_id))
+        if only_profile:
+            # Already scoped to `only_profile` by require_profile_scope: tag all
+            # notifications from this profile's store so for_profile() keeps
+            # ordinary notifications too, and skip arrival_entries_elsewhere()
+            # so shared arrivals keep this profile's own notification_id.
+            items = ny.tag_profile(items, here)
+        else:
+            items = [
+                *ny.tag_profile([i for i in items if i["context"].get("arrival_key")], here),
+                *[i for i in items if not i["context"].get("arrival_key")],
+            ]
+            items.extend(await ny.arrival_entries_elsewhere(principal.user_id))
     except Exception:
         _log.warning("needs-you: other profiles' arrivals failed", exc_info=True)
 
