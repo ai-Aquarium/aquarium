@@ -988,6 +988,18 @@ def cron_delivery_targets() -> list[dict]:
     return targets
 
 
+def _prefer_personal_weixin(job_owner: str) -> bool:
+    """Return True when WeChat cron delivery should route through the owner's personal bot."""
+    if not job_owner:
+        return False
+    from hermes_cli.weixin_delivery import has_connected_weixin
+
+    if has_connected_weixin(job_owner):
+        return True
+    # No connected personal bot: fall back to the box-level bot when configured.
+    return not (os.getenv("WEIXIN_TOKEN") or _get_home_target_chat_id("weixin"))
+
+
 def _resolve_single_delivery_target(job: dict, deliver_value: str) -> Optional[dict]:
     """Resolve one concrete auto-delivery target for a cron job."""
 
@@ -1003,16 +1015,13 @@ def _resolve_single_delivery_target(job: dict, deliver_value: str) -> Optional[d
 
     if deliver_value == "origin":
         if origin:
-            if origin.get("platform") == "weixin" and job_owner:
-                is_personal = str(origin.get("account_id") or "").startswith("weixin:")
-                has_box_bot = bool(os.getenv("WEIXIN_TOKEN") or _get_home_target_chat_id("weixin"))
-                if is_personal or not has_box_bot:
-                    return {
-                        "platform": "weixin",
-                        "chat_id": f"owner:{job_owner}",
-                        "owner_user_id": job_owner,
-                        "thread_id": None,
-                    }
+            if origin.get("platform") == "weixin" and _prefer_personal_weixin(job_owner):
+                return {
+                    "platform": "weixin",
+                    "chat_id": f"owner:{job_owner}",
+                    "owner_user_id": job_owner,
+                    "thread_id": None,
+                }
             return {
                 "platform": origin["platform"],
                 "chat_id": str(origin["chat_id"]),
@@ -1086,16 +1095,13 @@ def _resolve_single_delivery_target(job: dict, deliver_value: str) -> Optional[d
         }
 
     platform_name = deliver_value
-    if platform_name.lower() == "weixin" and job_owner:
-        is_personal = bool(origin and str(origin.get("account_id") or "").startswith("weixin:"))
-        has_box_bot = bool(os.getenv("WEIXIN_TOKEN") or _get_home_target_chat_id("weixin"))
-        if is_personal or not has_box_bot:
-            return {
-                "platform": "weixin",
-                "chat_id": f"owner:{job_owner}",
-                "owner_user_id": job_owner,
-                "thread_id": None,
-            }
+    if platform_name.lower() == "weixin" and _prefer_personal_weixin(job_owner):
+        return {
+            "platform": "weixin",
+            "chat_id": f"owner:{job_owner}",
+            "owner_user_id": job_owner,
+            "thread_id": None,
+        }
 
     if origin and origin.get("platform") == platform_name:
         return {
@@ -1370,6 +1376,7 @@ def _deliver_result(job: dict, content: str, adapters=None, loop=None) -> Option
         return msg
 
     delivery_errors = []
+    origin = _resolve_origin(job) or {}
 
     for target in targets:
         platform_name = target["platform"]
@@ -1384,7 +1391,7 @@ def _deliver_result(job: dict, content: str, adapters=None, loop=None) -> Option
             ).strip()
             job_owner = str(
                 job.get("owner_user_id")
-                or (origin.get("user_id") if origin else "")
+                or origin.get("user_id")
                 or ""
             ).strip()
             if not job_owner or owner_user_id != job_owner:
@@ -1408,7 +1415,6 @@ def _deliver_result(job: dict, content: str, adapters=None, loop=None) -> Option
             continue
 
         # Diagnostic: log thread_id for topic-aware delivery debugging
-        origin = _resolve_origin(job) or {}
         origin_thread = origin.get("thread_id")
         if origin_thread and not thread_id:
             logger.warning(

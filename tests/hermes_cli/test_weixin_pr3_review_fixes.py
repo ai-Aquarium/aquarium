@@ -272,3 +272,154 @@ def test_finding6_weekly_digest_respects_created_and_deliver_now(
         wx_send.assert_awaited_once_with("leo", "Weekly digest\n\nLine 1", media_paths=None)
     else:
         wx_send.assert_not_awaited()
+
+
+# ---------------------------------------------------------------------------
+# PR #1349 review fixes (findings 1–3)
+# ---------------------------------------------------------------------------
+
+
+def _seed_connected_personal_bot(monkeypatch, tmp_path, *, owner_user_id: str = "leo"):
+    """Wire real source_registry + real person_weixin_accounts.write_health/read_health."""
+    from gateway import person_weixin_accounts as runtime
+    from hermes_cli import source_registry
+
+    runtime.write_health(
+        f"bot-{owner_user_id}-1",
+        {
+            "state": "connected",
+            "paused_until": None,
+            "last_error": None,
+            "last_inbound_at": 1700000000.0,
+        },
+        hermes_home=tmp_path,
+    )
+
+    real_source = source_registry.Source(
+        source_id=f"src-wx-{owner_user_id}",
+        channel="weixin",
+        address=f"bot-{owner_user_id}-1",
+        owner_user_id=owner_user_id,
+        display="My WeChat",
+        credential_ref={"profile": "default"},
+        enabled=True,
+    )
+    fake_conn = SimpleNamespace(close=AsyncMock())
+    monkeypatch.setattr(source_registry, "connect_box", AsyncMock(return_value=fake_conn))
+    monkeypatch.setattr(
+        source_registry,
+        "list_sources",
+        AsyncMock(
+            side_effect=lambda conn, *, owner_user_id=None, channel=None, **kw: (
+                [real_source]
+                if (owner_user_id is None or owner_user_id == real_source.owner_user_id)
+                and (channel is None or channel == "weixin")
+                else []
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        source_registry,
+        "_registry_entry",
+        lambda _profile: SimpleNamespace(hermes_home=tmp_path),
+    )
+    return runtime
+
+
+def test_pr1349_finding1_deliver_result_owner_from_origin_does_not_raise_unbound_origin(
+    monkeypatch, tmp_path
+):
+    """Finding 1: _deliver_result must not raise UnboundLocalError on `origin` when owner comes from origin."""
+    from cron import scheduler
+
+    runtime = _seed_connected_personal_bot(monkeypatch, tmp_path, owner_user_id="leo")
+    send_mock = AsyncMock(return_value=True)
+    monkeypatch.setattr(runtime, "send_to_owner", send_mock)
+    monkeypatch.setattr(scheduler, "load_config", lambda: {"cron": {"wrap_response": False}})
+
+    # No top-level owner_user_id — owner comes solely from origin.user_id.
+    job = {
+        "id": "job-wx-origin-only",
+        "name": "Morning ping",
+        "deliver": "origin",
+        "origin": {
+            "platform": "weixin",
+            "chat_id": "ilink-peer-999",
+            "user_id": "leo",
+        },
+    }
+    err = scheduler._deliver_result(job, "Hello from cron")
+    assert err is None
+    send_mock.assert_awaited_once_with("leo", "Hello from cron", media_paths=None)
+
+
+def test_pr1349_finding2_personal_bot_preferred_over_shared_bot_without_origin_account_id(
+    monkeypatch, tmp_path
+):
+    """Finding 2: With both shared and personal bots configured (and no origin account_id),
+    a personal WeChat job routes via send_to_owner, not the shared bot."""
+    from cron import scheduler
+
+    runtime = _seed_connected_personal_bot(monkeypatch, tmp_path, owner_user_id="leo")
+    send_mock = AsyncMock(return_value=True)
+    monkeypatch.setattr(runtime, "send_to_owner", send_mock)
+    # Both a shared box-level bot AND a personal bot are configured.
+    monkeypatch.setenv("WEIXIN_TOKEN", "shared-box-token")
+    monkeypatch.setenv("WEIXIN_HOME_CHANNEL", "shared-home-chat")
+    monkeypatch.setattr(scheduler, "load_config", lambda: {"cron": {"wrap_response": False}})
+
+    # Real _origin_from_env() does not store account_id.
+    job = {
+        "id": "job-wx-both-bots",
+        "name": "Personal reminder",
+        "deliver": "origin",
+        "owner_user_id": "leo",
+        "origin": {
+            "platform": "weixin",
+            "chat_id": "ilink-peer-123",
+            "user_id": "leo",
+        },
+    }
+    target = scheduler._resolve_single_delivery_target(job, "origin")
+    assert target == {
+        "platform": "weixin",
+        "chat_id": "owner:leo",
+        "owner_user_id": "leo",
+        "thread_id": None,
+    }
+    err = scheduler._deliver_result(job, "Personal reminder text")
+    assert err is None
+    send_mock.assert_awaited_once_with("leo", "Personal reminder text", media_paths=None)
+
+
+def test_pr1349_finding3_external_deliver_weixin_uses_personal_bot_when_shared_token_has_no_home_chat(
+    monkeypatch, tmp_path
+):
+    """Finding 3: For jobs created outside WeChat (deliver='weixin'), a connected personal bot
+    must be used even if WEIXIN_TOKEN is set without WEIXIN_HOME_CHANNEL."""
+    from cron import scheduler
+
+    runtime = _seed_connected_personal_bot(monkeypatch, tmp_path, owner_user_id="leo")
+    send_mock = AsyncMock(return_value=True)
+    monkeypatch.setattr(runtime, "send_to_owner", send_mock)
+    monkeypatch.setenv("WEIXIN_TOKEN", "shared-box-token")
+    monkeypatch.delenv("WEIXIN_HOME_CHANNEL", raising=False)
+    monkeypatch.setattr(scheduler, "load_config", lambda: {"cron": {"wrap_response": False}})
+
+    job = {
+        "id": "job-wx-external",
+        "name": "Web-created job",
+        "deliver": "weixin",
+        "owner_user_id": "leo",
+        "origin": None,
+    }
+    target = scheduler._resolve_single_delivery_target(job, "weixin")
+    assert target == {
+        "platform": "weixin",
+        "chat_id": "owner:leo",
+        "owner_user_id": "leo",
+        "thread_id": None,
+    }
+    err = scheduler._deliver_result(job, "External cron output")
+    assert err is None
+    send_mock.assert_awaited_once_with("leo", "External cron output", media_paths=None)
