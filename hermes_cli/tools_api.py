@@ -474,6 +474,78 @@ async def list_tools(request: Request, mode: Optional[str] = None, include: str 
     return {"configured": True, "mode": resolved_mode, "tools": rows}
 
 
+async def _visible_internal_tool_ids(viewer: Any) -> set[str]:
+    """IDs of internal (non-external) tools visible to ``viewer`` (C2)."""
+    from hermes_cli.datastore import get_store
+    from hermes_cli.tools_registry import ToolRegistry
+
+    resolved_mode = _resolve_tool_mode(None)
+    try:
+        registry = ToolRegistry(get_store("supabase-app", resolved_mode))
+        await registry.initialize()
+        tools = await registry.list_for_principal(viewer)
+    except RuntimeError:
+        return set()
+    return {
+        str(t.id)
+        for t in tools
+        if getattr(t, "kind", None) != "external"
+        and getattr(t, "hosting", None) != "external"
+    }
+
+
+@router.get("/api/me/tool-pins")
+async def get_my_tool_pins(request: Request):
+    """The signed-in person's ordered pinned internal tools (ToolsView bar)."""
+    from hermes_cli.user_prefs import get_tool_pins
+
+    try:
+        viewer = await _principal(request)
+    except HTTPException:
+        raise
+    except RuntimeError:
+        return {"pins": []}
+    allowed = await _visible_internal_tool_ids(viewer)
+    saved = await asyncio.to_thread(get_tool_pins, viewer.user_id)
+    return {"pins": [tid for tid in saved if tid in allowed]}
+
+
+@router.put("/api/me/tool-pins")
+async def put_my_tool_pins(request: Request):
+    """Save the signed-in person's pinned internal tools (max 50, ordered,
+    de-duplicated). External apps and tools the caller cannot see are stripped."""
+    from hermes_cli.user_prefs import MAX_TOOL_PINS, set_tool_pins
+
+    try:
+        viewer = await _principal(request)
+    except HTTPException:
+        raise
+    except RuntimeError:
+        return {"pins": []}
+    try:
+        body = await request.json()
+    except Exception:
+        body = None
+    if not isinstance(body, dict) or not isinstance(body.get("pins"), list):
+        raise HTTPException(status_code=400, detail="pins must be a list of tool ids")
+    raw_pins = body["pins"]
+    if not all(isinstance(p, str) for p in raw_pins):
+        raise HTTPException(status_code=400, detail="each pin must be a string tool id")
+    allowed = await _visible_internal_tool_ids(viewer)
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for raw in raw_pins:
+        tid = raw.strip()
+        if not tid or tid in seen or tid not in allowed:
+            continue
+        seen.add(tid)
+        cleaned.append(tid)
+        if len(cleaned) >= MAX_TOOL_PINS:
+            break
+    saved = await asyncio.to_thread(set_tool_pins, viewer.user_id, cleaned)
+    return {"pins": saved}
+
+
 @router.get("/api/tools/changes")
 async def list_tool_changes(request: Request, mode: Optional[str] = None, limit: int = 50):
     """Render the C5/FG-12 change log entries visible to the caller (C2)."""

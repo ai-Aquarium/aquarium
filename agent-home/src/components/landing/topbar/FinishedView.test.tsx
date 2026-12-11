@@ -159,7 +159,7 @@ describe("FinishedView", () => {
       />,
     );
     const header = container.querySelector('[data-component="TopBar"]')!;
-    const running = header.querySelector('[data-component="RunningStrip"]');
+    const running = header.querySelector('[data-component="RunningView"]');
     const finished = header.querySelector('[data-component="FinishedView"]');
     expect(running).not.toBeNull();
     expect(finished).not.toBeNull();

@@ -68,7 +68,7 @@ describe("LandingClient activity", () => {
       return el!;
     });
     expect(panel).toBeTruthy();
-    expect(document.querySelectorAll('[data-component="RunningStrip"] [role="listitem"]')).toHaveLength(
+    expect(document.querySelectorAll('[data-component="RunningView"] [role="listitem"]')).toHaveLength(
       MOCK_ACTIVITY.length,
     );
     expect(screen.getAllByTestId("scheduled-count")[0].textContent).toBe("6");

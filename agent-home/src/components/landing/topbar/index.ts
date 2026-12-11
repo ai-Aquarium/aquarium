@@ -1,8 +1,7 @@
 export { TopBar, TopBarView, type TopBarProps, type TopBarData } from "./TopBar";
 export { HealthPill, HealthReadings } from "./HealthPill";
 export { NeedsYouBadge } from "./NeedsYouBadge";
-export { MobileActivityStrip } from "./MobileActivityStrip";
-export { RunningStripView } from "./RunningStrip";
+export { RunningView } from "./RunningView";
 export { FinishedView } from "./FinishedView";
 export { ToolsView } from "./ToolsView";
 export { ScheduledButton, SCHEDULED_HREF, scheduledTooltip } from "./ScheduledButton";

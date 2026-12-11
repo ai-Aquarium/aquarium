@@ -729,6 +729,7 @@ export function ProjectDetailView({
 
       <ProjectChatPanel
         slug={project.slug}
+        projectId={project.id}
         chat={chat ?? null}
         state={dock}
         dispatch={dockDispatch}

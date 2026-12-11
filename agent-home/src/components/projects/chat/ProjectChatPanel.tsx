@@ -81,6 +81,7 @@ export interface CoAuthorContext {
  */
 export function ProjectChatPanel({
   slug,
+  projectId,
   chat,
   state,
   dispatch,
@@ -92,6 +93,7 @@ export function ProjectChatPanel({
   playbook,
 }: {
   slug: string;
+  projectId?: string;
   chat: ProjectChatData | null;
   state: DockState;
   dispatch: (action: DockAction) => void;
@@ -208,6 +210,10 @@ export function ProjectChatPanel({
 
   // Live: other members' turns arrive while the chat is on screen and idle.
   const polling = Boolean(chat?.timeline) && !hidden && !busy;
+  // Mark this project chat as seen in FinishedView when the panel is open
+  // and whenever a turn finishes while the user is already viewing it.
+  // PR1 keys `project_chat` finished items by the project id.
+  useMarkFinishedSeen("project_chat", projectId ?? null, !hidden, busy);
   useEffect(() => {
     if (!polling) return;
     const timer = setInterval(() => void refresh(), TIMELINE_POLL_MS);
@@ -366,7 +372,6 @@ function ProjectChatPane({
     followInitialMessages: true,
   });
   const busy = conv.selBusy;
-  useMarkFinishedSeen("project_chat", conv.sessionId ?? sessionFor(timeline, profile), !hidden, busy);
   const me = timeline.me;
   const canPost = timeline.can_post !== false;
   const prefill = useComposerPrefill();

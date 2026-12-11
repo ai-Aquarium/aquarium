@@ -47,7 +47,10 @@ import type {
 import type { AdminQueryPage, DataGrant, DataGrantLevel, DataSource, DataSourceDoc, DictionaryVersion, EvalQuestion, ImproveRun, ImproveState } from "@/types/data";
 import type {
   ChatInputMode,
+  ActivityFinished,
   ActivityItem,
+  FinishedItemKind,
+  ToolPinsResponse,
   GoogleClientCheck,
   GoogleClientSaveResult,
   GoogleClientStatus,
@@ -2713,6 +2716,54 @@ export class HermesApiClient {
   async activityScheduled(owners?: string): Promise<ScheduledSummary> {
     const q = owners ? `?owners=${encodeURIComponent(owners)}` : "";
     return this.request(`/api/activity/scheduled${q}`);
+  }
+
+  /** Recently finished chats, project chats and project runs for the caller. */
+  async activityFinished(): Promise<ActivityFinished> {
+    return this.request("/api/activity/finished");
+  }
+
+  /** Mark one finished item viewed (idempotent removal). */
+  async markFinishedSeen(
+    kind: FinishedItemKind,
+    id: string,
+  ): Promise<{ ok: boolean; removed: boolean }> {
+    return this.request("/api/activity/finished/seen", {
+      method: "POST",
+      json: { kind, id },
+    });
+  }
+
+  /** Dismiss one finished item (chip × button; idempotent). */
+  async dismissFinished(
+    kind: FinishedItemKind,
+    id: string,
+  ): Promise<{ ok: boolean; removed: boolean }> {
+    return this.request("/api/activity/finished/dismiss", {
+      method: "POST",
+      json: { kind, id },
+    });
+  }
+
+  /** Clear all finished items for the caller. */
+  async clearFinished(): Promise<{ ok: boolean; removed: number }> {
+    return this.request("/api/activity/finished/clear", {
+      method: "POST",
+      json: {},
+    });
+  }
+
+  /** The signed-in person's ordered pinned internal tools. */
+  async myToolPins(): Promise<ToolPinsResponse> {
+    return this.request("/api/me/tool-pins");
+  }
+
+  /** Save the signed-in person's ordered pinned internal tools. */
+  async setMyToolPins(pins: string[]): Promise<ToolPinsResponse> {
+    return this.request("/api/me/tool-pins", {
+      method: "PUT",
+      json: { pins },
+    });
   }
 
   /** The instance's project categories, in column order, with project counts. */

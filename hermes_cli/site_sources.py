@@ -3019,6 +3019,18 @@ async def list_runs(site: Site, *, limit: int = 50, db: Optional[SiteDatabase] =
     return [jsonable(dict(r)) for r in rows]
 
 
+async def list_running_runs(
+    site: Site, *, limit: int = 10, db: Optional[SiteDatabase] = None
+) -> List[Dict[str, Any]]:
+    async with _reader(site, db) as conn:
+        rows = await conn.fetch(
+            "SELECT id, mode, trigger, started_at, finished_at, status FROM _runs "
+            "WHERE status = 'running' ORDER BY started_at DESC LIMIT $1",
+            max(1, min(int(limit), 50)),
+        )
+    return [jsonable(dict(r)) for r in rows]
+
+
 # ---------------------------------------------------------------------------
 # Refresh (backend, no LLM) + scheduler
 # ---------------------------------------------------------------------------

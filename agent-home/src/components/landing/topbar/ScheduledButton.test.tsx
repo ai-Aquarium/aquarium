@@ -38,7 +38,7 @@ describe("ScheduledButton", () => {
     const link = screen.getByRole("link", { name: /^Scheduled: 6/ });
     expect(link.textContent).toBe("6");
     expect(link.getAttribute("data-variant")).toBe("compact");
-    expect(link.className).toContain("h-11");
+    expect(link.className).toContain("h-8");
     expect(link.getAttribute("href")).toBe("/projects?schedule=set");
   });
 });

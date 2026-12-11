@@ -62,32 +62,38 @@ def _names(items):
 
 
 def test_project_work_follows_project_and_card_visibility(env):
-    project, shared, private = _running_project(env)
-    run_name = f"{project['name']} · run 1"
+    project, _shared, _private = _running_project(env)
 
+    # Owner sees the running run + both running cards (shared + Mallory's private) grouped into 1 project chip.
     owner_view = act.project_items(OWNER, set())
-    assert _names(owner_view) == sorted([
-        ("project_run", run_name),
-        ("card", "Shared card"),
-        ("card", "Mallory's private card"),
-    ])
+    assert len(owner_view) == 1
+    row = owner_view[0]
+    assert row["kind"] == "project"
+    assert row["id"] == project["id"]
+    assert row["name"] == project["name"]
+    assert row["href"] == f"/projects/{project['slug']}"
+    assert row["status"] == "running"
+    assert row["count"] == 3
+    assert row["started_at"] == 1700000000
 
+    # Member sees the running run + shared card (not Mallory's private card) -> count 2.
     _member(project["id"], "ada", "lead")
     member_view = act.project_items(MEMBER_P, set())
-    assert _names(member_view) == sorted([("project_run", run_name), ("card", "Shared card")])
-    card = next(i for i in member_view if i["kind"] == "card")
-    assert card["href"] == f"/projects/{project['slug']}/cards/{shared}"
-    assert card["started_at"] == 1700000000
-    run = next(i for i in member_view if i["kind"] == "project_run")
-    assert run["href"] == f"/projects/{project['slug']}/runs/1"
-    assert run["status"] == "running" and run["profile"] == "default"
+    assert len(member_view) == 1
+    assert member_view[0]["kind"] == "project"
+    assert member_view[0]["id"] == project["id"]
+    assert member_view[0]["href"] == f"/projects/{project['slug']}"
+    assert member_view[0]["count"] == 2
+    assert member_view[0]["started_at"] == 1700000000
 
     # Not a member, not enrolled in the project's profile: nothing.
     assert act.project_items(STRANGER, set()) == []
-    # The private card's owner sees their own card.
+    # The private card's owner sees their own card + shared + run -> count 3.
     mallory = Principal(user_id="mallory", display="M", role="member")  # type: ignore[arg-type]
     _member(project["id"], "mallory", "member")
-    assert ("card", "Mallory's private card") in _names(act.project_items(mallory, set()))
+    mallory_view = act.project_items(mallory, set())
+    assert len(mallory_view) == 1
+    assert mallory_view[0]["count"] == 3
 
 
 def test_finished_work_is_not_listed(env):
@@ -121,24 +127,21 @@ def _held_run(env, card_status, block_kind=None):
     return project
 
 
-def _run_status(items):
-    return next(i["status"] for i in items if i["kind"] == "project_run")
-
-
-def test_a_run_blocked_on_a_person_is_waiting_not_running(env):
+def test_a_run_blocked_on_a_person_is_dropped(env):
     _held_run(env, "blocked", "needs_input")
-    assert _run_status(act.project_items(OWNER, set())) == "waiting"
+    assert act.project_items(OWNER, set()) == []
 
 
-def test_a_run_held_at_a_review_checkpoint_is_waiting(env, monkeypatch):
+def test_a_run_held_at_a_review_checkpoint_is_dropped(env, monkeypatch):
     from hermes_cli import projects_run
 
     _held_run(env, "triage")
-    assert _run_status(act.project_items(OWNER, set())) == "running"
+    items = act.project_items(OWNER, set())
+    assert len(items) == 1 and items[0]["kind"] == "project" and items[0]["status"] == "running"
     monkeypatch.setattr(
         projects_run, "checkpoint_wait_info", lambda *a, **k: {"checkpoint_step_key": "review"}
     )
-    assert _run_status(act.project_items(OWNER, set())) == "waiting"
+    assert act.project_items(OWNER, set()) == []
 
 
 def _marker(cron_dir, job_id, name):
@@ -363,9 +366,9 @@ class _LineageDB(_FakeDB):
         return self.sessions.get(sid)
 
 
-def test_project_chat_links_open_its_project_not_the_chat_page(env):
-    """A project chat is not on /chat (it lists no project chats), so a link
-    there would open the newest other chat instead."""
+def test_project_chat_folds_into_project_chip(env):
+    """Running project chats fold into their project's chip (with count and
+    earliest started_at); non-project chats stay kind 'chat'."""
     project = _create(env)
     with projects_db.connect_closing() as conn:
         projects_db.add_project_link(
@@ -383,18 +386,24 @@ def test_project_chat_links_open_its_project_not_the_chat_page(env):
         "s-mine": {"end_reason": "branched"},
     })
     runs = [
-        {"session_id": sid, "profile": None, "started_at": 1.0}
-        for sid in ("s-group", "s-mine", "s-tip", "s-branch", "s-plain")
+        {"session_id": "s-group", "profile": None, "started_at": 20.0},
+        {"session_id": "s-mine", "profile": None, "started_at": 10.0},
+        {"session_id": "s-tip", "profile": None, "started_at": 30.0},
+        {"session_id": "s-branch", "profile": None, "started_at": 40.0},
+        {"session_id": "s-plain", "profile": None, "started_at": 50.0},
     ]
-    hrefs = {i["id"]: i["href"] for i in act.chat_items(runs, None, lambda p: db)}
-    project_page = f"/projects/{project['slug']}?chat=open"
-    assert hrefs == {
-        "s-group": project_page,
-        "s-mine": project_page,
-        "s-tip": project_page,
-        "s-branch": "/chat?session=s-branch",
-        "s-plain": "/chat?session=s-plain",
-    }
+    items = act.chat_items(runs, None, lambda p: db)
+    by_id = {i["id"]: i for i in items}
+    assert set(by_id) == {project["id"], "s-branch", "s-plain"}
+    proj_item = by_id[project["id"]]
+    assert proj_item["kind"] == "project"
+    assert proj_item["href"] == f"/projects/{project['slug']}"
+    assert proj_item["count"] == 3
+    assert proj_item["started_at"] == 10.0
+    assert by_id["s-branch"]["kind"] == "chat"
+    assert by_id["s-branch"]["href"] == "/chat?session=s-branch"
+    assert by_id["s-plain"]["kind"] == "chat"
+    assert by_id["s-plain"]["href"] == "/chat?session=s-plain"
 
 
 def test_finalize_orders_newest_first_and_bounds():
@@ -586,36 +595,100 @@ def test_a_running_card_outside_any_project_is_listed(env):
 def test_a_run_whose_card_is_at_work_is_not_counted_twice(env):
     _held_run(env, "running")
     items = act.project_items(OWNER, set())
-    assert [i["kind"] for i in items] == ["card"]
+    assert len(items) == 1
+    assert items[0]["kind"] == "project"
     assert items[0]["status"] == "running"
+    assert items[0]["count"] == 1
 
 
-def test_a_run_between_cards_is_waiting(env):
+def test_a_run_between_cards_is_dropped(env):
     _held_run(env, "done")
-    assert _run_status(act.project_items(OWNER, set())) == "waiting"
+    assert act.project_items(OWNER, set()) == []
 
 
 def test_a_run_with_a_card_about_to_start_is_running(env):
     _held_run(env, "ready")
-    assert _run_status(act.project_items(OWNER, set())) == "running"
+    items = act.project_items(OWNER, set())
+    assert len(items) == 1
+    assert items[0]["kind"] == "project"
+    assert items[0]["status"] == "running"
+    assert items[0]["count"] == 1
 
 
-def test_a_held_project_card_outside_a_run_is_waiting(env):
+def test_a_held_project_card_outside_a_run_is_dropped(env):
     project = _create(env)
     _activate(env, project)
     with kanban_db.connect_closing() as bconn:
         card = kanban_db.create_task(bconn, title="Sign the contract", project_id=project["id"])
         bconn.execute("UPDATE tasks SET status = 'blocked' WHERE id = ?", (card,))
         bconn.commit()
-    items = act.project_items(OWNER, set())
-    assert [(i["id"], i["status"]) for i in items] == [(card, "waiting")]
+    assert act.project_items(OWNER, set()) == []
     assert act.project_items(STRANGER, set()) == []
 
 
-def test_a_held_card_of_an_open_run_is_counted_by_the_run(env):
+def test_a_held_card_of_an_open_run_is_dropped(env):
     _held_run(env, "blocked", "needs_input")
-    items = act.project_items(OWNER, set())
-    assert [(i["kind"], i["status"]) for i in items] == [("project_run", "waiting")]
+    assert act.project_items(OWNER, set()) == []
+
+
+def test_merge_items_combines_project_work_across_sources():
+    merged = act.merge_items([
+        act._item("project", "p1", "Market research", 200.0, "/projects/mr", "default", "running", "leo", count=1),
+        act._item("project", "p1", "Market research", 100.0, "/projects/mr", "default", "running", "leo", count=2),
+        act._item("chat", "s1", "Quick chat", 150.0, "/chat?session=s1", None, "running", "leo"),
+    ])
+    by_key = {(i["kind"], i["id"]): i for i in merged}
+    assert by_key[("project", "p1")]["count"] == 3
+    assert by_key[("project", "p1")]["started_at"] == 100.0
+    assert ("chat", "s1") in by_key
+
+
+def test_site_sync_items_respects_access_and_owners(monkeypatch):
+    import asyncio
+    from hermes_cli import site_sources as ss
+    from hermes_cli.access import personal_view
+
+    site_leo = SimpleNamespace(
+        id="site-1", slug="acme", name="Acme Portal", profile="default", owner_user_id="leo",
+    )
+    site_eve = SimpleNamespace(
+        id="site-2", slug="beta", name="Beta Portal", profile="default", owner_user_id="eve",
+    )
+    site_granted = SimpleNamespace(
+        id="site-3", slug="gamma", name="Gamma Portal", profile="default", owner_user_id="sam",
+    )
+
+    async def _list_sites(*, profile=None, db=None):
+        return [site_leo, site_eve, site_granted]
+
+    async def _grants_of(user_id, *, db=None):
+        return {"site-3": "read"} if user_id == "ada" else {}
+
+    async def _list_running_runs(site, *, limit=10, db=None):
+        return [
+            {"id": f"run-{site.id}", "status": "running", "started_at": "2026-11-10T12:00:00Z"},
+        ]
+
+    monkeypatch.setattr(ss, "list_sites", _list_sites)
+    monkeypatch.setattr(ss, "grants_of", _grants_of)
+    monkeypatch.setattr(ss, "list_running_runs", _list_running_runs)
+    monkeypatch.setattr(ss, "current_profile", lambda: "default")
+
+    # Owner in personal view ("Just me"): only own site
+    just_me = asyncio.run(act.site_sync_items(OWNER, reader=personal_view(OWNER), others=set()))
+    assert len(just_me) == 1
+    assert just_me[0]["kind"] == "site_sync"
+    assert just_me[0]["name"] == "Acme Portal"
+    assert just_me[0]["href"] == "/sites/site-1?tab=runs"
+    assert just_me[0]["started_at"] == datetime(2026, 11, 10, 12, 0, 0, tzinfo=__import__("datetime").timezone.utc).timestamp()
+
+    # Owner widened with owners={eve}: sees own + eve's
+    widened = asyncio.run(act.site_sync_items(OWNER, reader=personal_view(OWNER), others={"eve"}))
+    assert sorted(i["name"] for i in widened) == ["Acme Portal", "Beta Portal"]
+
+    # Member ada: sees only site granted to ada
+    ada_items = asyncio.run(act.site_sync_items(MEMBER_P, reader=personal_view(MEMBER_P), others=set()))
+    assert [i["name"] for i in ada_items] == ["Gamma Portal"]
 
 
 def test_triage_turns_are_their_owner_s(tmp_path):
