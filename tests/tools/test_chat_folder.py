@@ -156,6 +156,17 @@ def test_cron_job_keeps_its_workdir(home, shell):
     assert contextvars.copy_context().run(job) == str(home / "workspaces")
 
 
+def test_a_cron_job_after_a_chat_keeps_its_workdir(home, shell):
+    from gateway.session_context import _VAR_MAP
+
+    run("mkdir -p sub && cd sub", "chat-a")
+
+    def job():
+        _VAR_MAP["HERMES_CRON_AUTO_DELIVER_PLATFORM"].set("")
+        return run("pwd", "cron_job1_20261211_090000")
+
+    assert contextvars.copy_context().run(job) == str(home / "workspaces")
+
 def test_a_chat_after_a_cron_job_keeps_its_folder(home, shell, monkeypatch):
     monkeypatch.setenv("HERMES_CRON_SESSION", "1")  # left set by run_job
     assert run("pwd", "chat-a") == str(home / "workspaces" / "leo" / "chats" / "chat-a")
