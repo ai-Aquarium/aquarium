@@ -293,6 +293,34 @@ def test_repro_busy_follow_up_is_authorized_and_keyed_like_the_run(home):
     assert runner._is_user_authorized(raw) is True
 
 
+def test_repro_clarify_reply_is_keyed_like_the_run_that_asked(home):
+    pytest.importorskip("aiohttp")
+    from gateway.platforms.weixin import WeixinAdapter
+    from tools import clarify_gateway
+
+    save(ALICE, ALICE_BOT, ALICE_WX, "tok-alice")
+    runner, _ = make_runner([source("s1", ALICE_BOT, "alice")])
+    asyncio.run(runner._reconcile_person_weixin_accounts())
+    key = f"weixin:{ALICE_BOT}"
+    real = WeixinAdapter(wx.platform_config(runner._person_wx_specs()[key]))
+
+    def inbound(user):
+        return real.build_source(chat_id=user, chat_type="dm", user_id=user, user_name=user)
+
+    # The run registers its prompt under the key of the source it was handled as.
+    assert asyncio.run(runner._make_person_wx_handler(key)(SimpleNamespace(source=inbound(ALICE_WX)))) == "ok"
+    run_key = runner._session_key_for_source(runner.handled[-1])
+    clarify_gateway.register(clarify_id="wx-clarify", session_key=run_key, question="Which one?", choices=None)
+    try:
+        # The adapter's guard looks the prompt up by its intake key, before any handler.
+        intake_key = build_session_key(inbound(ALICE_WX))
+        assert clarify_gateway.get_pending_for_session(intake_key, include_choice_prompts=True) is not None
+    finally:
+        clarify_gateway.clear_session(run_key)
+    # Only the bound sender is taken as the owner at intake.
+    assert inbound(BOB_WX).internal_user_id is None
+
+
 def test_repro_disabled_route_stops_the_bot(home):
     save(ALICE, ALICE_BOT, ALICE_WX, "tok-alice")
     off = source("s1", ALICE_BOT, "alice")

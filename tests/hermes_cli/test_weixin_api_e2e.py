@@ -359,29 +359,29 @@ def test_repro_generic_source_delete_cleans_up_like_disconnect(box, wx, hermes_r
     assert _linked(PEER) is None
 
 
-def _bind_in_profile(box, profile, *, route_enabled=True):
-    """John's bot whose credential and channel link live in ``profile``."""
+def _bind_in_profile(box, profile, *, route_enabled=True, owner="john"):
+    """``owner``'s bot whose credential and channel link live in ``profile``."""
     from hermes_cli.console_scope import _scoped_to
     from hermes_cli.web_server import _comms_app_store
 
     home = box["homes"][profile]
-    john = Principal(user_id="john", display="John", role="member")
+    john = Principal(user_id=owner, display=owner, role="member")
     with _scoped_to(home):
         datastore._verified_schemas.clear()
         asyncio.run(default_credential_store().initialize())
         asyncio.run(default_credential_store().put(
             john, provider="weixin", name=BOT, kind="weixin-bot",
-            payload={"token": TOKEN, "account_id": BOT, "user_id": PEER}, visibility="private:john",
+            payload={"token": TOKEN, "account_id": BOT, "user_id": PEER}, visibility=f"private:{owner}",
         ))
-        asyncio.run(PrincipalStore(_comms_app_store()).link_channel("john", "weixin", PEER))
+        asyncio.run(PrincipalStore(_comms_app_store()).link_channel(owner, "weixin", PEER))
     datastore._verified_schemas.clear()
-    ref = {"profile": profile, "kind": "weixin-bot", "provider": "weixin", "name": BOT, "owner_user_id": "john"}
+    ref = {"profile": profile, "kind": "weixin-bot", "provider": "weixin", "name": BOT, "owner_user_id": owner}
 
     async def make(c):
-        made = await registry.register_source(c, channel="weixin", address=BOT, owner_user_id="john",
+        made = await registry.register_source(c, channel="weixin", address=BOT, owner_user_id=owner,
                                               credential_ref=ref)
         await registry.set_route(c, source_id=made.source_id, profile_slug=profile,
-                                 enabled=route_enabled, actor_user_id="john")
+                                 enabled=route_enabled, actor_user_id=owner)
         return made.source_id
 
     return _box(box["dsn"], make), home
@@ -422,3 +422,28 @@ def test_repro_multiplex_runs_a_bot_bound_in_a_secondary_profile(box, wx, hermes
     runner.config.multiplex_profiles = False
     asyncio.run(runner._reconcile_person_weixin_accounts())
     assert runner._person_wx_adapters() == {}
+
+
+def test_repro_secondary_profile_bot_is_handled_as_an_owner_known_only_there(box, wx, hermes_root, monkeypatch):  # noqa: F811
+    from types import SimpleNamespace
+
+    from gateway.config import Platform
+    from gateway.session import SessionSource
+    from tests.gateway.test_person_weixin_accounts import make_runner
+
+    # cfo_owner is a person in cfo only; the default gateway's own store has no such user.
+    _bind_in_profile(box, "cfo", owner="cfo_owner")
+    runner, _ = make_runner([])
+    del runner._load_person_wx_state
+    del runner._get_principal_store  # the gateway's real (default-profile) principal store
+    runner.config.multiplex_profiles = True
+    asyncio.run(runner._reconcile_person_weixin_accounts())
+    handler = runner._make_person_wx_handler(f"weixin:{BOT}")
+    event = SimpleNamespace(source=SessionSource(platform=Platform.WEIXIN, chat_id=PEER, chat_type="dm",
+                                                 user_id=PEER))
+    try:
+        assert asyncio.run(handler(event)) == "ok"
+    finally:
+        asyncio.run(runner._stop_all_person_wx())
+    assert event.source.profile == "cfo"
+    assert (event.source.internal_user_id, event.source.internal_user_role) == ("cfo_owner", "owner")
