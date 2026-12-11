@@ -367,7 +367,6 @@ const BOX_WIDE_PATHS = [
   "/api/gateway/drain",
   "/api/audio",
   "/api/wa-bridges",
-  "/api/weixin-accounts",
   "/api/email-accounts",
   "/api/comms/people",
   "/api/aquarium",

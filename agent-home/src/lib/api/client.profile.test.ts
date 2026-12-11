@@ -120,4 +120,12 @@ describe("HermesApiClient profile binding (FG-28)", () => {
       expect(isBoxWidePath(`${prefix}/x?y=1`), prefix).toBe(true);
     }
   });
+
+  it("keeps ?profile= on /api/weixin-accounts so named-profile members can set up WeChat", async () => {
+    expect(isBoxWidePath("/api/weixin-accounts")).toBe(false);
+    expect(isBoxWidePath("/api/weixin-accounts/login")).toBe(false);
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(ok({ enabled: true, accounts: [] }));
+    await bound().weixinAccounts();
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain("profile=maintenance");
+  });
 });

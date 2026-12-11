@@ -130,7 +130,11 @@ def test_review_pass_weekly_digest_delivers_to_wechat(monkeypatch):
     )
     fake_notifications = SimpleNamespace(
         create=AsyncMock(
-            return_value=SimpleNamespace(notification=SimpleNamespace(id="n-digest-1"))
+            return_value=SimpleNamespace(
+                notification=SimpleNamespace(id="n-digest-1"),
+                created=True,
+                deliver_now=True,
+            )
         )
     )
 
@@ -233,6 +237,7 @@ def test_cron_deliver_result_reports_error_when_owner_wechat_unavailable(monkeyp
         "id": "job-wx-2",
         "name": "Morning brief",
         "deliver": "weixin:owner:mia",
+        "owner_user_id": "mia",
     }
     err = scheduler._deliver_result(job, "Hello Mia")
     assert err is not None

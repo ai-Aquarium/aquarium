@@ -992,12 +992,27 @@ def _resolve_single_delivery_target(job: dict, deliver_value: str) -> Optional[d
     """Resolve one concrete auto-delivery target for a cron job."""
 
     origin = _resolve_origin(job)
+    job_owner = str(
+        job.get("owner_user_id")
+        or (origin.get("user_id") if origin else "")
+        or ""
+    ).strip()
 
     if deliver_value == "local":
         return None
 
     if deliver_value == "origin":
         if origin:
+            if origin.get("platform") == "weixin" and job_owner:
+                is_personal = str(origin.get("account_id") or "").startswith("weixin:")
+                has_box_bot = bool(os.getenv("WEIXIN_TOKEN") or _get_home_target_chat_id("weixin"))
+                if is_personal or not has_box_bot:
+                    return {
+                        "platform": "weixin",
+                        "chat_id": f"owner:{job_owner}",
+                        "owner_user_id": job_owner,
+                        "thread_id": None,
+                    }
             return {
                 "platform": origin["platform"],
                 "chat_id": str(origin["chat_id"]),
@@ -1026,13 +1041,20 @@ def _resolve_single_delivery_target(job: dict, deliver_value: str) -> Optional[d
 
         if platform_key == "weixin" and rest.startswith("owner:"):
             owner_id = rest.removeprefix("owner:").strip()
-            if owner_id:
-                return {
-                    "platform": "weixin",
-                    "chat_id": f"owner:{owner_id}",
-                    "owner_user_id": owner_id,
-                    "thread_id": None,
-                }
+            if not owner_id or not job_owner or owner_id != job_owner:
+                logger.warning(
+                    "Job '%s': refusing cross-user WeChat target 'weixin:owner:%s' (job owner=%r)",
+                    job.get("id", "?"),
+                    owner_id,
+                    job_owner,
+                )
+                return None
+            return {
+                "platform": "weixin",
+                "chat_id": f"owner:{owner_id}",
+                "owner_user_id": owner_id,
+                "thread_id": None,
+            }
 
         from tools.send_message_tool import _parse_target_ref
 
@@ -1064,6 +1086,17 @@ def _resolve_single_delivery_target(job: dict, deliver_value: str) -> Optional[d
         }
 
     platform_name = deliver_value
+    if platform_name.lower() == "weixin" and job_owner:
+        is_personal = bool(origin and str(origin.get("account_id") or "").startswith("weixin:"))
+        has_box_bot = bool(os.getenv("WEIXIN_TOKEN") or _get_home_target_chat_id("weixin"))
+        if is_personal or not has_box_bot:
+            return {
+                "platform": "weixin",
+                "chat_id": f"owner:{job_owner}",
+                "owner_user_id": job_owner,
+                "thread_id": None,
+            }
+
     if origin and origin.get("platform") == platform_name:
         return {
             "platform": platform_name,
@@ -1075,19 +1108,6 @@ def _resolve_single_delivery_target(job: dict, deliver_value: str) -> Optional[d
         return None
     chat_id = _get_home_target_chat_id(platform_name)
     if not chat_id:
-        if platform_name.lower() == "weixin":
-            owner_user_id = str(
-                job.get("owner_user_id")
-                or (origin.get("user_id") if origin else "")
-                or ""
-            ).strip()
-            if owner_user_id:
-                return {
-                    "platform": "weixin",
-                    "chat_id": f"owner:{owner_user_id}",
-                    "owner_user_id": owner_user_id,
-                    "thread_id": None,
-                }
         return None
 
     return {
@@ -1362,6 +1382,16 @@ def _deliver_result(job: dict, content: str, adapters=None, loop=None) -> Option
             owner_user_id = str(
                 target.get("owner_user_id") or str(chat_id).removeprefix("owner:")
             ).strip()
+            job_owner = str(
+                job.get("owner_user_id")
+                or (origin.get("user_id") if origin else "")
+                or ""
+            ).strip()
+            if not job_owner or owner_user_id != job_owner:
+                msg = f"Refusing cross-user WeChat delivery to '{owner_user_id}' (job owner='{job_owner}')"
+                logger.warning("Job '%s': %s", job["id"], msg)
+                delivery_errors.append(msg)
+                continue
             from hermes_cli.weixin_delivery import send_to_owner_wechat_sync
 
             media_paths = [str(p) for p, _voice in media_files] or None
