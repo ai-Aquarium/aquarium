@@ -41,7 +41,7 @@ export async function GET(req: Request): Promise<NextResponse> {
       client.activityScheduled(owners).catch(() => null),
     ]);
     return {
-      items: Array.isArray(items) ? items : [],
+      items: Array.isArray(items) ? items.filter((item) => item.status === "running") : [],
       scheduled: scheduled && typeof scheduled === "object" ? scheduled : null,
     };
   };

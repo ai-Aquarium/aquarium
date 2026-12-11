@@ -4578,6 +4578,13 @@ def close_project_run(
         ).fetchone()
         if row is not None:
             mark_correlation_dirty(conn, row["project_id"])
+        if status in ("done", "failed", "cancelled"):
+            try:
+                from hermes_cli import activity_finished
+
+                activity_finished.record_project_run_finished(conn, run_id, status=status)
+            except Exception:
+                logger.debug("activity_finished: failed recording closed run %s", run_id, exc_info=True)
     return closed
 
 

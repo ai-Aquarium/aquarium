@@ -28,8 +28,10 @@ sessions ``last_active < 300s`` heuristic, which says "recently active", not
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 from urllib.parse import urlencode, quote
@@ -50,8 +52,13 @@ def _item(
     profile: Optional[str],
     status: str,
     owner: Optional[str] = None,
+    count: Optional[int] = None,
 ) -> dict[str, Any]:
-    extra = {"owner_user_id": owner} if owner else {}
+    extra: dict[str, Any] = {}
+    if owner:
+        extra["owner_user_id"] = owner
+    if count is not None and count >= 1:
+        extra["count"] = int(count)
     return {
         **extra,
         "kind": kind,
@@ -90,9 +97,9 @@ def _compression_lineage(db, session_id: str) -> list[str]:
     return lineage
 
 
-def _project_chat_slugs(refs: Iterable[str]) -> dict[str, str]:
-    """``{conversation id: project slug}`` for the conversations among *refs*
-    that are a project's chat. Those live on the project page, not ``/chat``."""
+def _project_chat_projects(refs: Iterable[str]) -> dict[str, dict[str, Any]]:
+    """``{conversation id: {id, slug, name, owner_user_id}}`` for conversations
+    among *refs* that are an active project's chat."""
     from hermes_cli import projects_db
     from hermes_cli.projects_chat_api import CHAT_LABEL, GROUP_LABEL
 
@@ -102,12 +109,22 @@ def _project_chat_slugs(refs: Iterable[str]) -> dict[str, str]:
     marks = ",".join("?" * len(refs))
     with projects_db.connect_closing() as conn:
         rows = conn.execute(
-            "SELECT l.ref, p.slug FROM project_links l "
+            "SELECT l.ref, p.id, p.slug, p.name, p.owner_user_id FROM project_links l "
             "JOIN projects p ON p.id = l.project_id "
-            f"WHERE l.kind = 'conversation' AND l.label IN (?, ?) AND l.ref IN ({marks})",
+            f"WHERE l.kind = 'conversation' AND l.label IN (?, ?) AND p.archived = 0 "
+            f"AND l.ref IN ({marks})",
             (CHAT_LABEL, GROUP_LABEL, *refs),
         ).fetchall()
-    return {r[0]: r[1] for r in rows}
+    return {
+        r[0]: {"id": r[1], "slug": r[2], "name": r[3], "owner_user_id": r[4]}
+        for r in rows
+    }
+
+
+def _project_chat_slugs(refs: Iterable[str]) -> dict[str, str]:
+    """``{conversation id: project slug}`` for the conversations among *refs*
+    that are a project's chat. Those live on the project page, not ``/chat``."""
+    return {ref: info["slug"] for ref, info in _project_chat_projects(refs).items()}
 
 
 def _project_href(slug: str, *rest: Any) -> str:
@@ -165,17 +182,40 @@ def chat_items(
             except Exception:
                 pass
         try:
-            projects = _project_chat_slugs(r for v in visible for r in v[4])
+            projects = _project_chat_projects(r for v in visible for r in v[4])
         except Exception:
             logger.debug("activity: project chat links unavailable", exc_info=True)
             projects = {}
         for sid, title, run, owner, lineage in visible:
-            slug = next((projects[r] for r in lineage if r in projects), None)
-            href = _project_href(slug) + "?chat=open" if slug else _chat_href(sid, profile)
-            out.append(
-                _item("chat", sid, title, run.get("started_at"), href, profile, "running", owner)
-            )
-    return out
+            proj = next((projects[r] for r in lineage if r in projects), None)
+            if proj is not None:
+                out.append(
+                    _item(
+                        "project",
+                        proj["id"],
+                        proj["name"],
+                        run.get("started_at"),
+                        _project_href(proj["slug"]),
+                        profile,
+                        "running",
+                        owner or proj.get("owner_user_id"),
+                        count=1,
+                    )
+                )
+            else:
+                out.append(
+                    _item(
+                        "chat",
+                        sid,
+                        title,
+                        run.get("started_at"),
+                        _chat_href(sid, profile),
+                        profile,
+                        "running",
+                        owner,
+                    )
+                )
+    return merge_items(out)
 
 
 # ---------------------------------------------------------------------------
@@ -265,28 +305,29 @@ def _run_state(pconn, project, run: dict) -> tuple[str, set[str], set[str]]:
 
 
 def project_items(principal, enrolled: Iterable[str]) -> list[dict]:
-    """Project runs, running cards (a card outside any project too) and held
-    project cards the caller can read. Only projects that actually have live
-    work are loaded and permission-checked."""
+    """Actively running project work (grouped to one ``project`` chip per
+    project with a ``count``) and standalone running cards (outside any
+    project) the caller can read. Waiting/blocked/in-review items are omitted."""
     from hermes_cli import kanban_db, projects_db
     from hermes_cli.projects_api import _can_read, _member_role_sync
 
     enrolled_set = set(enrolled)
     cards = _running_cards(principal)
-    held = _board_cards(principal, _HELD, project_only=True)
     out: list[dict] = []
+    # project_id -> list of (started_at, profile) for each actively running unit
+    grouped: dict[str, list[tuple[Optional[float], Optional[str]]]] = {}
     with projects_db.connect_closing() as conn:
         runs = [
             dict(r)
             for r in conn.execute(
                 "SELECT id, project_id, run_no, status, started_at, profile "
-                "FROM project_runs WHERE status IN ('running', 'waiting') "
+                "FROM project_runs WHERE status = 'running' "
                 f"ORDER BY started_at DESC LIMIT {_PER_SOURCE_LIMIT}"
             ).fetchall()
         ]
         wanted = (
             {r["project_id"] for r in runs}
-            | {c["project_id"] for c in cards + held if c["project_id"]}
+            | {c["project_id"] for c in cards if c["project_id"]}
         )
         readable: dict[str, Any] = {}
         for pid in wanted:
@@ -308,43 +349,46 @@ def project_items(principal, enrolled: Iterable[str]) -> list[dict]:
 
         listed = [c for c in cards if not c["project_id"] or _own_board(c) is not None]
         listed_ids = {c["id"] for c in listed}
-        in_runs: set[str] = set()
         for run in runs:
             project = readable.get(run["project_id"])
             if project is None:
                 continue
-            status, at_work, ids = _run_state(conn, project, run)
-            in_runs |= ids
-            # Its working card is listed; the run is not counted twice.
+            status, at_work, _ids = _run_state(conn, project, run)
+            if status != "running":
+                continue
+            # Its working card(s) are counted below; do not double-count the run.
             if at_work & listed_ids:
                 continue
-            out.append(
-                _item(
-                    "project_run", run["id"], f"{project.name} · run {run['run_no']}",
-                    run["started_at"], _project_href(project.slug, "runs", run["run_no"]),
-                    run.get("profile"), status, project.owner_user_id,
-                )
-            )
+            grouped.setdefault(project.id, []).append((run["started_at"], run.get("profile")))
+
     for card in listed:
         project = _own_board(card) if card["project_id"] else None
-        out.append(
-            _item(
-                "card", card["id"], card["title"], card["started_at"],
-                _project_href(project.slug, "cards", card["id"]) if project else None,
-                card.get("assignee"), "running",
-                project.owner_user_id if project else card.get("owner_user_id"),
+        if project is not None:
+            grouped.setdefault(project.id, []).append((card["started_at"], card.get("assignee")))
+        else:
+            out.append(
+                _item(
+                    "card", card["id"], card["title"], card["started_at"],
+                    None, card.get("assignee"), "running", card.get("owner_user_id"),
+                )
             )
-        )
-    for card in held:
-        project = _own_board(card)
-        # A held card of an open run is counted by that run.
-        if project is None or card["id"] in in_runs:
-            continue
+
+    for pid, entries in grouped.items():
+        project = readable[pid]
+        starts = [float(s) for s, _p in entries if s]
+        earliest = min(starts) if starts else None
+        profile = next((p for _s, p in entries if p), None)
         out.append(
             _item(
-                "card", card["id"], card["title"], card["started_at"],
-                _project_href(project.slug, "cards", card["id"]),
-                card.get("assignee"), "waiting", project.owner_user_id,
+                "project",
+                project.id,
+                project.name,
+                earliest,
+                _project_href(project.slug),
+                profile,
+                "running",
+                project.owner_user_id,
+                count=len(entries),
             )
         )
     return out
@@ -706,6 +750,134 @@ def scheduled_summary(
         "cron_jobs": cron_jobs,
         "next_run_at": min(next_runs) if next_runs else None,
     }
+
+
+def _parse_started_at(value: Any) -> Optional[float]:
+    if value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return float(value) if value else None
+    if isinstance(value, datetime):
+        return value.timestamp()
+    if isinstance(value, str):
+        try:
+            return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            return None
+    return None
+
+
+async def site_sync_items(
+    principal,
+    *,
+    reader: Any = None,
+    others: Optional[set] = None,
+) -> list[dict]:
+    """Running site-to-schema refreshes on sites the caller may access."""
+    from hermes_cli import site_sources as ss
+
+    try:
+        sites = await ss.list_sites(profile=ss.current_profile())
+    except Exception:
+        logger.debug("activity: site sources unavailable", exc_info=True)
+        return []
+    if not sites:
+        return []
+
+    try:
+        if reader is not None:
+            reader_grants = (
+                {} if ss._is_profile_admin(reader) else await ss.grants_of(reader.user_id)
+            )
+            principal_grants = (
+                reader_grants
+                if not others
+                else (
+                    {}
+                    if ss._is_profile_admin(principal)
+                    else await ss.grants_of(principal.user_id)
+                )
+            )
+            accessible = [
+                site
+                for site in sites
+                if ss.access_level(site, reader, reader_grants.get(site.id)) is not None
+                or (
+                    others
+                    and site.owner_user_id in others
+                    and ss.access_level(site, principal, principal_grants.get(site.id))
+                    is not None
+                )
+            ]
+        else:
+            grants = (
+                {} if ss._is_profile_admin(principal) else await ss.grants_of(principal.user_id)
+            )
+            accessible = [
+                site
+                for site in sites
+                if ss.access_level(site, principal, grants.get(site.id)) is not None
+            ]
+    except Exception:
+        logger.debug("activity: site grants unavailable", exc_info=True)
+        return []
+
+    if not accessible:
+        return []
+
+    async def _runs_for(site) -> list[tuple[Any, dict]]:
+        try:
+            rows = await ss.list_running_runs(site)
+        except Exception:
+            logger.debug("activity: site %s runs unavailable", site.id, exc_info=True)
+            return []
+        return [(site, r) for r in rows if r.get("status") == "running"]
+
+    results = await asyncio.gather(*(_runs_for(s) for s in accessible))
+    out: list[dict] = []
+    for pair_list in results:
+        for site, run in pair_list:
+            out.append(
+                _item(
+                    "site_sync",
+                    f"{site.id}:{run['id']}",
+                    site.name or site.slug,
+                    _parse_started_at(run.get("started_at")),
+                    f"/sites/{quote(str(site.id), safe='')}?tab=runs",
+                    site.profile,
+                    "running",
+                    site.owner_user_id,
+                )
+            )
+    return out
+
+
+def merge_items(items: list[dict]) -> list[dict]:
+    """Merge ``project`` rows with the same project id (summing ``count`` and
+    taking the earliest ``started_at``), and deduplicate other rows by
+    ``(kind, id)``."""
+    out: list[dict] = []
+    by_key: dict[tuple[str, str], dict] = {}
+    for item in items:
+        key = (item["kind"], item["id"])
+        existing = by_key.get(key)
+        if existing is None:
+            copy = dict(item)
+            by_key[key] = copy
+            out.append(copy)
+            continue
+        if item["kind"] == "project":
+            existing["count"] = int(existing.get("count") or 1) + int(item.get("count") or 1)
+            a, b = existing.get("started_at"), item.get("started_at")
+            if a and b:
+                existing["started_at"] = min(a, b)
+            elif b:
+                existing["started_at"] = b
+            if not existing.get("profile") and item.get("profile"):
+                existing["profile"] = item["profile"]
+            if not existing.get("owner_user_id") and item.get("owner_user_id"):
+                existing["owner_user_id"] = item["owner_user_id"]
+    return out
 
 
 def finalize(items: list[dict]) -> list[dict]:
