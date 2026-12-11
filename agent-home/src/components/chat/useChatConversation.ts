@@ -608,12 +608,16 @@ export function useChatConversation({
         touch(() => ({}));
       },
       onInputDeferred: (itemId) => updatePending(turnKey, (cur) => markDeferred(cur, itemId)),
-      onInputRemoved: (itemId) => {
+      onInputRemoved: (itemId, info) => {
         const item = (pendingRef.current.get(turnKey) ?? []).find((p) => p.itemId === itemId);
         updatePending(turnKey, (cur) => dropPending(cur, itemId));
         // The user's own ✕ needs no notice; anything else never reached the agent.
-        if (removingRef.current.delete(itemId) || !item) return;
-        flagNotSent([item]);
+        if (removingRef.current.delete(itemId)) return;
+        if (item) {
+          flagNotSent([item]);
+        } else if (info?.reason && info.text) {
+          flagNotSent([{ itemId, mode: "queue", text: info.text, status: "queued" }]);
+        }
       },
       onRunChained: (chain) => {
         chainRef.current.set(turnKey, chain);

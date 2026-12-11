@@ -57,8 +57,8 @@ export interface ChatStreamHandlers {
   onInputSteered?(itemId: string): void;
   /** A steer the turn finished before reading; it runs as the next turn. */
   onInputDeferred?(itemId: string): void;
-  /** A queued message was removed before it started. */
-  onInputRemoved?(itemId: string): void;
+  /** A queued message was removed before it started (optional `reason`/`text` on abort). */
+  onInputRemoved?(itemId: string, info?: { text?: string; reason?: string }): void;
   /**
    * The server started the next turn itself (a queued message, a leftover
    * steer, or a Stop & send). Arrives before `done`; attach to `nextRunId`.
@@ -241,6 +241,9 @@ function replayGuard(h: ChatStreamHandlers): ChatStreamHandlers {
     onCancelled: () => {
       if (once("cancelled")) h.onCancelled?.();
     },
+    onQueueCancelled: (info) => {
+      if (once("queue_cancelled")) h.onQueueCancelled?.(info);
+    },
     onError: (m) => {
       if (once(`err:${m}`)) h.onError?.(m);
     },
@@ -253,8 +256,8 @@ function replayGuard(h: ChatStreamHandlers): ChatStreamHandlers {
     onInputDeferred: (id) => {
       if (once(`id:${id}`)) h.onInputDeferred?.(id);
     },
-    onInputRemoved: (id) => {
-      if (once(`ir:${id}`)) h.onInputRemoved?.(id);
+    onInputRemoved: (id, info) => {
+      if (once(`ir:${id}`)) h.onInputRemoved?.(id, info);
     },
     onRunChained: (c) => {
       if (once(`rc:${c.nextRunId}`)) h.onRunChained?.(c);
@@ -615,7 +618,14 @@ async function consumeStream(
       if (itemId) handlers.onInputDeferred?.(itemId);
     } else if (event === "input.removed") {
       const itemId = str(data.item_id);
-      if (itemId) handlers.onInputRemoved?.(itemId);
+      if (itemId) {
+        const text = str(data.text);
+        const reason = str(data.reason);
+        handlers.onInputRemoved?.(
+          itemId,
+          text !== undefined || reason !== undefined ? { text, reason } : undefined,
+        );
+      }
     } else if (event === "run.chained") {
       const nextRunId = str(data.next_run_id);
       const source = str(data.source) as ChatRunChain["source"] | undefined;

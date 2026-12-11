@@ -104,6 +104,48 @@ describe("QueueWaitingChip & queue SSE events", () => {
     });
   });
 
+  it("parses queue_cancelled by user and input.removed with reason on queue abort", async () => {
+    const sse = [
+      'event: run.accepted\ndata: {"run_id":"r-3","session_id":"s-3"}\n\n',
+      'event: queue_cancelled\ndata: {"by":"user","message":"Cancelled while waiting in queue.","run_id":"r-3"}\n\n',
+      'event: input.removed\ndata: {"item_id":"inp_1","text":"follow up","reason":"queue_cancelled","run_id":"r-3"}\n\n',
+      'event: input.removed\ndata: {"item_id":"inp_2","text":"second","reason":"queue_full","run_id":"r-3"}\n\n',
+    ].join("");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          new ReadableStream({
+            start(c) {
+              c.enqueue(new TextEncoder().encode(sse));
+              c.close();
+            },
+          }),
+          { status: 200, headers: { "content-type": "text/event-stream" } },
+        ),
+      ),
+    );
+    const onQueueCancelled = vi.fn();
+    const onInputRemoved = vi.fn();
+    await streamChatTurn(
+      { sessionId: "s-3", message: "hello", attachments: [] },
+      { onQueueCancelled, onInputRemoved },
+    );
+
+    expect(onQueueCancelled).toHaveBeenCalledWith({
+      by: "user",
+      message: "Cancelled while waiting in queue.",
+    });
+    expect(onInputRemoved).toHaveBeenCalledWith("inp_1", {
+      text: "follow up",
+      reason: "queue_cancelled",
+    });
+    expect(onInputRemoved).toHaveBeenCalledWith("inp_2", {
+      text: "second",
+      reason: "queue_full",
+    });
+  });
+
   it("derives queued activity instead of thinking while turn.queued is set", () => {
     const turn = {
       ...emptyActivity("r-1"),
