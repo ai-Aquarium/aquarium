@@ -8,6 +8,7 @@ import { RefBadge } from "@/components/refs/RefBadge";
 import { useChatConversation } from "@/components/chat/useChatConversation";
 import { ArrowRightIcon, ChevronLeftIcon, XIcon } from "@/components/ui/icons";
 import { useT } from "@/i18n";
+import { useMarkFinishedSeen } from "@/lib/activity/useMarkFinishedSeen";
 
 import { chatHref, chatsApi } from "./chats/chatsApi";
 import { displayTitle, type LandingSession } from "./chats/model";
@@ -74,6 +75,7 @@ export function LandingChatView({
     onSessionsStale: () => void refresh(),
   });
   const busy = conv.selBusy;
+  useMarkFinishedSeen("chat", sessionId, true, busy);
   useEffect(() => {
     onBusyChange?.(busy);
   }, [busy, onBusyChange]);

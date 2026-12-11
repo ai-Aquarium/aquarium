@@ -8,6 +8,7 @@ import { AquariumMark } from "@/components/brand/AquariumMark";
 import { BoxLogo } from "@/components/brand/BoxLogo";
 import { useBranding } from "@/components/brand/BrandingProvider";
 import { buildInfo, useStatusSummary, type StatusSummaryState } from "@/components/ui/useStatusSummary";
+import { useActivityFinished, type ActivityFinishedState } from "@/components/ui/useActivityFinished";
 import { useActivityRunning, type ActivityRunningState } from "@/components/ui/useActivityRunning";
 import type { ProfileRole } from "@/lib/api/my-profiles";
 import { brandName } from "@/lib/branding/branding";
@@ -19,6 +20,7 @@ import { ActivityPill } from "./ActivityPill";
 import { AttentionBanner } from "./AttentionBanner";
 import { AttentionStrip } from "./AttentionStrip";
 import { CoralMenuButton } from "./CoralMenuButton";
+import { FinishedView } from "./FinishedView";
 import { HealthPill } from "./HealthPill";
 import { RunningView } from "./RunningView";
 import { ScheduledButton } from "./ScheduledButton";
@@ -46,6 +48,7 @@ export interface TopBarProps {
 export interface TopBarData {
   status: StatusSummaryState;
   activity: ActivityRunningState;
+  finished?: ActivityFinishedState;
   needsYou: {
     count: number | null;
     blocking: number;
@@ -61,6 +64,7 @@ export interface TopBarData {
 export function TopBarView({
   status,
   activity,
+  finished,
   needsYou,
   onOpenNeedsYou,
   account,
@@ -136,6 +140,9 @@ export function TopBarView({
         stale={activity.stale}
         className={compact ? "hidden lg:flex" : "flex"}
       />
+      {finished ? (
+        <FinishedView items={finished.items} now={finished.now} stale={finished.stale} />
+      ) : null}
       {compact ? (
         <AttentionStrip
           items={needsYou.items}
@@ -167,6 +174,7 @@ export function TopBarView({
 export function TopBar(props: TopBarProps) {
   const status = useStatusSummary();
   const activity = useActivityRunning();
+  const finished = useActivityFinished(activity.items);
   const needsYou = useNeedsYou();
-  return <TopBarView {...props} status={status} activity={activity} needsYou={needsYou} />;
+  return <TopBarView {...props} status={status} activity={activity} finished={finished} needsYou={needsYou} />;
 }

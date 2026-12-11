@@ -58,5 +58,33 @@
     "nextIn": "next in {time}",
     "none": "Nothing scheduled",
     "footer": "{count} scheduled → Projects"
+  },
+  "finished": {
+    "label": "Finished",
+    "notYetViewed": "not yet viewed",
+    "listLabel": "Finished recently",
+    "scrollLeft": "Scroll finished work left",
+    "scrollRight": "Scroll finished work right",
+    "clearAll": "Clear all",
+    "dismiss": "Dismiss {name}",
+    "kind": {
+      "chat": "Chat",
+      "project_chat": "Project chat",
+      "project_run": "Project run",
+      "other": "Work"
+    },
+    "outcome": {
+      "done": "done {time} ago",
+      "error": "error {time} ago",
+      "failed": "failed {time} ago",
+      "cancelled": "cancelled {time} ago"
+    }
+  },
+  "toolsBar": {
+    "label": "Tools",
+    "listLabel": "Pinned tools",
+    "scrollLeft": "Scroll pinned tools left",
+    "scrollRight": "Scroll pinned tools right",
+    "editPins": "Edit pins"
   }
 }

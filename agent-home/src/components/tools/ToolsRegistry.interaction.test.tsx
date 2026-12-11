@@ -101,7 +101,11 @@ describe("ToolsRegistry v2", () => {
     );
     vi.stubGlobal("fetch", fetchMock);
     const { container, getByText, getByRole } = render(
-      <ToolsRegistry viewer={MIA} data={DATA([TOOL({})], { "habit-tracker": { runtime_state: "stopped" } })} />,
+      <ToolsRegistry
+        viewer={MIA}
+        initialPins={[]}
+        data={DATA([TOOL({})], { "habit-tracker": { runtime_state: "stopped" } })}
+      />,
     );
     fireEvent.click(container.querySelector('[data-component="AppTile"] button')!);
     const del = getByText("Delete app…");

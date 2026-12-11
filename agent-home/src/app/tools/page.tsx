@@ -30,14 +30,19 @@ export default async function Page() {
 
   const mode = datastoreMode();
   let data: ToolsPageData = { configured: false, mode, tools: [] };
+  let initialPins: string[] | null = null;
   let error: string | null = null;
   try {
     const client = await apiClientForRequest();
-    const [list, quota] = await Promise.all([
+    const [list, quota, pins] = await Promise.all([
       client.request<ToolsPageData>(`/api/tools?mode=${mode}&include=health`),
       client.request<ToolQuotaResponse>("/api/tools/quota").catch(() => null),
+      client.myToolPins().catch(() => null),
     ]);
     data = { ...list, quota: list.quota ?? quotaSummary(quota) };
+    if (Array.isArray(pins?.pins)) {
+      initialPins = pins.pins.filter((p): p is string => typeof p === "string");
+    }
   } catch (err) {
     error = err instanceof Error ? err.message : "Failed to load tools";
   }
@@ -62,7 +67,7 @@ export default async function Page() {
         <LoadError component="ToolsError" title={ts("pages.tools.loadError")} details={error} />
       ) : (
         <div className="pb-24 lg:pb-8">
-          <ToolsRegistry data={data} viewer={viewer} />
+          <ToolsRegistry data={data} viewer={viewer} initialPins={initialPins} />
         </div>
       )}
     </MobileShell>

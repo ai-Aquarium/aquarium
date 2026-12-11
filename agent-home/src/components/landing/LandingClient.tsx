@@ -5,8 +5,11 @@ import { useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 
 import { Sheet } from "@/components/ui/Sheet";
+import { useActivityFinished } from "@/components/ui/useActivityFinished";
 import { useActivityRunning } from "@/components/ui/useActivityRunning";
 import { useStatusSummary } from "@/components/ui/useStatusSummary";
+import { useToolPins } from "@/components/tools/useToolPins";
+import type { ToolsHealthResponse } from "@/components/tools/toolsModel";
 import { useIdleRedirect } from "@/lib/aquarium/useIdleRedirect";
 import { useNeedsYou } from "@/lib/landing/needsYou";
 import {
@@ -19,7 +22,7 @@ import {
 import { UNDO_MS, useUndoToast } from "@/components/ui/UndoToast";
 import { useT } from "@/i18n";
 import type { ProfileRole } from "@/lib/api/my-profiles";
-import type { IncomingItem, ProfileSummary, Role } from "@/types";
+import type { IncomingItem, ProfileSummary, Role, Tool } from "@/types";
 
 import { ChatsDrawer, ChatsSidebar, useLeftPanelTab, type LeftTabsSlot } from "./chats";
 import { chatsApi, landingChatHref } from "./chats/chatsApi";
@@ -29,7 +32,7 @@ import { LandingChatView } from "./LandingChatView";
 import { LandingComposer } from "./LandingComposer";
 import { IncomingsPanel, LandingIncomingView } from "./incomings";
 import { LandingLayout } from "./LandingLayout";
-import { TopBarView } from "./topbar";
+import { ToolsView, TopBarView } from "./topbar";
 import { useLandingPanels } from "./useLandingPanels";
 import { LandingWorkPanel, type NeedsYouFeed } from "./work";
 import { needsYouCount, tallyOf } from "./work/NeedsYouPanel";
@@ -61,6 +64,9 @@ export function LandingClient({
   accountRole,
   accountRoles,
   storageEnabled = false,
+  tools,
+  toolHealth,
+  initialToolPins,
 }: {
   profiles: ProfileSummary[];
   currentProfile: string;
@@ -71,9 +77,16 @@ export function LandingClient({
   accountRoles?: ProfileRole[];
   /** Attachments can be uploaded from the inline chat's composer. */
   storageEnabled?: boolean;
+  /** Visible apps for the landing-page pinned ToolsView bar. */
+  tools?: Tool[];
+  toolHealth?: ToolsHealthResponse["health"];
+  /** Initial server-read pins (null/undefined falls back to client fetch). */
+  initialToolPins?: string[] | null;
 }) {
   const status = useStatusSummary();
   const activity = useActivityRunning();
+  const finished = useActivityFinished(activity.items);
+  const toolPins = useToolPins(initialToolPins);
   const needsYou = useNeedsYou();
   const suggested = useSuggestedTasks();
   const tally = tallyOf(needsYou);
@@ -228,21 +241,27 @@ export function LandingClient({
     <>
       <LandingLayout
         topBar={
-          <TopBarView
-            status={status}
-            activity={activity}
-            needsYou={{
-              count: needsYou.loading ? null : needsYouTotal,
-              blocking: needsYou.bySeverity.blocking,
-              items: needsYou.items,
-              stale: needsYou.stale,
-            }}
-            onOpenNeedsYou={openNeedsYou}
-            accountName={accountName}
-            accountRole={accountRole}
-            accountRoles={accountRoles}
-            currentProfile={currentProfile}
-          />
+          <>
+            <TopBarView
+              status={status}
+              activity={activity}
+              finished={finished}
+              needsYou={{
+                count: needsYou.loading ? null : needsYouTotal,
+                blocking: needsYou.bySeverity.blocking,
+                items: needsYou.items,
+                stale: needsYou.stale,
+              }}
+              onOpenNeedsYou={openNeedsYou}
+              accountName={accountName}
+              accountRole={accountRole}
+              accountRoles={accountRoles}
+              currentProfile={currentProfile}
+            />
+            {toolPins.available && tools && tools.length > 0 ? (
+              <ToolsView tools={tools} health={toolHealth} pins={toolPins.pins} />
+            ) : null}
+          </>
         }
         sidebar={<ChatsSidebar {...chats} leftTabs={leftTabs} />}
         main={

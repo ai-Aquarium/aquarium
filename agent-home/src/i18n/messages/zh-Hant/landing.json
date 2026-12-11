@@ -58,5 +58,33 @@
     "nextIn": "{time}後下一次",
     "none": "沒有已排程的工作",
     "footer": "{count} 項已排程 → 項目"
+  },
+  "finished": {
+    "label": "已完成",
+    "notYetViewed": "尚未檢視",
+    "listLabel": "最近已完成",
+    "scrollLeft": "向左捲動已完成的工作",
+    "scrollRight": "向右捲動已完成的工作",
+    "clearAll": "全部清除",
+    "dismiss": "關閉 {name}",
+    "kind": {
+      "chat": "對話",
+      "project_chat": "項目對話",
+      "project_run": "項目執行",
+      "other": "工作"
+    },
+    "outcome": {
+      "done": "{time}前完成",
+      "error": "{time}前發生錯誤",
+      "failed": "{time}前失敗",
+      "cancelled": "{time}前已取消"
+    }
+  },
+  "toolsBar": {
+    "label": "工具",
+    "listLabel": "已釘選的工具",
+    "scrollLeft": "向左捲動已釘選的工具",
+    "scrollRight": "向右捲動已釘選的工具",
+    "editPins": "編輯釘選"
   }
 }

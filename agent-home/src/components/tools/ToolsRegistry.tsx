@@ -4,10 +4,13 @@ import Link from "next/link";
 
 import { Pill } from "@/components/ui/Pill";
 import { useT } from "@/i18n/client";
+import { saveToolPins } from "@/lib/tools/pins";
+import { useAction } from "@/lib/use-action";
 import type { Tool, ToolsResponse } from "@/types";
 
 import { AppGrid } from "./AppGrid";
 import { QuotaStrip, type AppQuotaSummary } from "./QuotaStrip";
+import { useToolPins } from "./useToolPins";
 import {
   displayName,
   healthByName,
@@ -104,8 +107,24 @@ function EmptyApps() {
   );
 }
 
-export function ToolsRegistry({ data, viewer = null }: { data: ToolsPageData; viewer?: Viewer | null }) {
+export function ToolsRegistry({
+  data,
+  viewer = null,
+  initialPins,
+}: {
+  data: ToolsPageData;
+  viewer?: Viewer | null;
+  initialPins?: string[] | null;
+}) {
   const t = useT("tools");
+  const toolPins = useToolPins(initialPins);
+  const pinAction = useAction(async (toolId: string) => {
+    const current = toolPins.pins;
+    const next = current.includes(toolId)
+      ? current.filter((id) => id !== toolId)
+      : [...current, toolId];
+    await saveToolPins(next);
+  });
   if (!data.configured) {
     return (
       <div data-component="ToolsRegistry" className="flex flex-col gap-4">
@@ -129,7 +148,18 @@ export function ToolsRegistry({ data, viewer = null }: { data: ToolsPageData; vi
       {local.length || builds.length ? (
         <Section id="local" title={t("section.local")} hint={t("section.localHint")}>
           <BuildingTiles builds={builds} />
-          {local.length ? <AppGrid tools={local} kind="local" health={health} viewer={viewer} label={t("section.local")} /> : null}
+          {local.length ? (
+            <AppGrid
+              tools={local}
+              kind="local"
+              health={health}
+              viewer={viewer}
+              label={t("section.local")}
+              pinnedIds={toolPins.available ? new Set(toolPins.pins) : undefined}
+              pinBusy={pinAction.pending}
+              onTogglePin={toolPins.available ? (id) => void pinAction.run(id) : undefined}
+            />
+          ) : null}
         </Section>
       ) : null}
       {external.length ? (

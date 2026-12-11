@@ -36,7 +36,9 @@
     "openLocal": "{name}, on this box, {status}",
     "openExternal": "{name}, hosted on {provider}, {status}",
     "actions": "Actions for {name}",
-    "building": "{name} is being built — see the run"
+    "building": "{name} is being built — see the run",
+    "pin": "Pin {name} to Home",
+    "unpin": "Unpin {name} from Home"
   },
   "sheet": {
     "title": "{name} actions",
@@ -45,6 +47,8 @@
   },
   "actions": {
     "open": "Open",
+    "pin": "Pin to Home",
+    "unpin": "Unpin from Home",
     "details": "Details, logs and feedback",
     "ask": "Ask the agent to change it",
     "askPrompt": "Change my app {name}: ",

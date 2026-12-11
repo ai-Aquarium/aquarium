@@ -31,6 +31,7 @@ import type {
 } from "@/types";
 import { useTimeLabel } from "@/components/projects/useTimeLabel";
 import { useConfirm } from "@/components/ui/useConfirm";
+import { useMarkFinishedSeen } from "@/lib/activity/useMarkFinishedSeen";
 
 /**
  * One colour per run state, used for the badge, the progress bar and the
@@ -283,6 +284,9 @@ export function RunView({
     (fresh) => setRun((prev) => ({ ...prev, ...fresh })),
     hasActiveCard,
   );
+
+  const terminalRun = run.status === "done" || run.status === "failed" || run.status === "cancelled";
+  useMarkFinishedSeen("project_run", run.id, terminalRun, !terminalRun);
 
   /** Continue/cancel/stop/resume answer with the updated run row; merge it in. */
   const mergeUpdatedRun = (data: Record<string, unknown>) => {

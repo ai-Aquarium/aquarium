@@ -36,7 +36,9 @@
     "openLocal": "{name}，在本機上，{status}",
     "openExternal": "{name}，託管於 {provider}，{status}",
     "actions": "{name} 的操作",
-    "building": "{name} 正在建置 — 查看執行記錄"
+    "building": "{name} 正在建置 — 查看執行記錄",
+    "pin": "將 {name} 釘選到首頁",
+    "unpin": "從首頁取消釘選 {name}"
   },
   "sheet": {
     "title": "{name} 的操作",
@@ -45,6 +47,8 @@
   },
   "actions": {
     "open": "開啟",
+    "pin": "釘選到首頁",
+    "unpin": "從首頁取消釘選",
     "details": "詳細資料、記錄與意見",
     "ask": "請助理修改",
     "askPrompt": "修改我的應用程式 {name}：",

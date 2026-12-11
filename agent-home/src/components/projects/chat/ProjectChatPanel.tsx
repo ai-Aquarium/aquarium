@@ -24,6 +24,7 @@ import {
 import { useProjectAction } from "@/components/projects/useProjectAction";
 import { planDiff } from "@/components/projects/changes/planDiff";
 import { stripInjectedContext } from "@/lib/chat/transcript";
+import { useMarkFinishedSeen } from "@/lib/activity/useMarkFinishedSeen";
 import { useT } from "@/i18n";
 import type {
   ChatAttachment,
@@ -80,6 +81,7 @@ export interface CoAuthorContext {
  */
 export function ProjectChatPanel({
   slug,
+  projectId,
   chat,
   state,
   dispatch,
@@ -91,6 +93,7 @@ export function ProjectChatPanel({
   playbook,
 }: {
   slug: string;
+  projectId?: string;
   chat: ProjectChatData | null;
   state: DockState;
   dispatch: (action: DockAction) => void;
@@ -207,6 +210,18 @@ export function ProjectChatPanel({
 
   // Live: other members' turns arrive while the chat is on screen and idle.
   const polling = Boolean(chat?.timeline) && !hidden && !busy;
+  // Mark this project chat as seen in FinishedView when the panel is open
+  // and whenever a turn finishes while the user is already viewing it.
+  // PR1 keys `project_chat` finished items by the project id.
+  // `hidden` starts with desktop layout before `useIsDesktop()` updates on
+  // mount, so on narrow viewports require `phoneOpen` to avoid clearing
+  // unread entries when opening another tab on a phone.
+  const isWideViewport =
+    typeof window === "undefined" ||
+    typeof window.matchMedia !== "function" ||
+    window.matchMedia("(min-width: 1024px)").matches;
+  const chatVisiblyOpen = !hidden && (phoneOpen || isWideViewport);
+  useMarkFinishedSeen("project_chat", projectId ?? null, chatVisiblyOpen, busy);
   useEffect(() => {
     if (!polling) return;
     const timer = setInterval(() => void refresh(), TIMELINE_POLL_MS);
