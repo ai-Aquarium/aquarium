@@ -187,6 +187,18 @@ describe("POST /api/files/import", () => {
     expect(consume).not.toHaveBeenCalled();
   });
 
+  it("takes the size from x-file-size when a streaming body has no Content-Length", async () => {
+    const res = (await POST(
+      new Request("http://localhost/api/files/import", {
+        method: "POST",
+        body: new Uint8Array(5) as BodyInit,
+        headers: { "x-file-name": "small.txt", "x-file-size": "5" },
+      }),
+    )) as unknown as Response;
+    expect(res.status).toBe(200);
+    expect(uploadChatMediaStream).toHaveBeenCalledTimes(1);
+  });
+
   it("413s over the hard limit even with an approval", async () => {
     const res = await postRaw(new Uint8Array(1), {
       "content-length": String(5 * 1024 ** 3 + 1),

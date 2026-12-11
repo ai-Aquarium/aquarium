@@ -444,6 +444,7 @@ export async function importFile(
         "x-source-path": encodeURIComponent(path),
         "x-folder-label": encodeURIComponent(folderLabel),
         "content-length": String(file.size),
+        "x-file-size": String(file.size),
       },
       approvalId,
     ),

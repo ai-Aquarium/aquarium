@@ -79,6 +79,24 @@ describe("handleChunk", () => {
     expect(discard).not.toHaveBeenCalled();
   });
 
+  it("a cancel while a chunk is being written keeps none of it", async () => {
+    const body = new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        await cancelChunkedUpload(mia, "u6", async () => {});
+        controller.enqueue(new Uint8Array(4));
+        controller.close();
+      },
+    });
+    const res = await handleChunk(
+      new Request("http://home.test/x", { method: "POST", body, duplex: "half" } as RequestInit),
+      mia,
+      { uploadId: "u6", offset: 0, total: 10 },
+      handlers(),
+    );
+    expect(res.status).toBe(410);
+    expect((await spoolFiles()).filter((f) => f.endsWith(".part"))).toEqual([]);
+  });
+
   it("a cancel during finalize discards what finalize stored", async () => {
     const discard = vi.fn(async () => {});
     const h = handlers({
