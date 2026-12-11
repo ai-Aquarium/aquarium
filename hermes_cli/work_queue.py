@@ -324,15 +324,12 @@ def _pid_alive(pid: Any, pid_start: Any = None) -> bool:
         if not _pid_exists(pid_int):
             return False
     except Exception:
-        if sys.platform == "win32":
-            return False
         try:
-            os.kill(pid_int, 0)
-        except ProcessLookupError:
-            return False
-        except PermissionError:
-            pass
-        except OSError:
+            import psutil  # type: ignore
+
+            if not psutil.pid_exists(pid_int):
+                return False
+        except Exception:
             return False
 
     if sys.platform == "linux":
