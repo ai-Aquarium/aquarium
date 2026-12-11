@@ -30,7 +30,7 @@ export function scheduledTooltip(summary: ScheduledSummary, now: number, t: Tran
 /**
  * "◷ Scheduled N": everything set to start later (project schedules, parked
  * cards, admins' standalone jobs), opening Projects › Scheduled. `compact` is
- * the phone variant ("◷ N", a 44 px target).
+ * the phone top-bar variant ("◷ N").
  */
 export function ScheduledButton({
   summary,
@@ -54,7 +54,7 @@ export function ScheduledButton({
       aria-label={t("scheduled.aria", { count: total })}
       className={
         compact
-          ? `inline-flex h-11 min-w-11 shrink-0 items-center justify-center gap-1 rounded-[var(--radius-full)] px-2 text-xs font-medium text-[var(--color-fg)] hover:bg-[var(--color-surface-2)] ${className}`
+          ? `inline-flex h-8 min-w-8 shrink-0 items-center justify-center gap-1 rounded-[var(--radius-full)] border border-[var(--color-border)] bg-[var(--color-surface)] px-2 text-xs font-medium text-[var(--color-fg)] hover:bg-[var(--color-surface-2)] ${className}`
           : `inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[var(--radius-full)] border border-[var(--color-border)] bg-[var(--color-surface)] px-3 text-[13px] font-medium text-[var(--color-fg)] hover:bg-[var(--color-surface-2)] ${className}`
       }
     >

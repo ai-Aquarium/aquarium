@@ -28,9 +28,9 @@ export const MOCK_SUMMARY: StatusSummary = {
 
 export const MOCK_ACTIVITY: ActivityItem[] = [
   { kind: "chat", id: "s1", name: "Plan the Q3 launch", started_at: MOCK_NOW / 1000 - 4 * 60, href: "/chat?session=s1", profile: null, status: "running" },
-  { kind: "project_run", id: "r12", name: "website-redesign · run 12", started_at: MOCK_NOW / 1000 - 41 * 60, href: "/projects/website-redesign", profile: null, status: "running" },
-  { kind: "card", id: "c7", name: "Draft onboarding email", started_at: MOCK_NOW / 1000 - 9 * 60, href: "/projects/marketing", profile: "writer", status: "waiting" },
-  { kind: "cron", id: "j1", name: "Nightly digest", started_at: MOCK_NOW / 1000 - 60, href: "/cron", profile: null, status: "running" },
+  { kind: "project", id: "p1", name: "Market research", started_at: MOCK_NOW / 1000 - 14 * 60, href: "/projects/market-research", profile: null, status: "running", count: 3 },
+  { kind: "cron", id: "j1", name: "Daily inbox digest", started_at: MOCK_NOW / 1000 - 63, href: "/cron", profile: null, status: "running" },
+  { kind: "site_sync", id: "ss1", name: "Docs portal", started_at: MOCK_NOW / 1000 - 48, href: "/sites/ss1", profile: null, status: "running" },
 ];
 
 export function mockEntry(over: Partial<NeedsYouEntry> = {}): NeedsYouEntry {
