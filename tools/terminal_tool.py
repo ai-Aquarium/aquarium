@@ -1999,6 +1999,12 @@ def _in_cron_job() -> bool:
     return _VAR_MAP["HERMES_CRON_AUTO_DELIVER_PLATFORM"].get() is not _UNSET
 
 
+def _chat_cwd(folder: str) -> str:
+    """The chat's last ``cd``, or its folder once that directory is gone."""
+    cwd = _chat_cwds.get(folder)
+    return cwd if cwd and os.path.isdir(cwd) else folder
+
+
 def _chat_root(task_id: str) -> str:
     """The chat's first session id: compression continues a chat under a new
     session id, and the chat keeps its folder."""
@@ -2033,7 +2039,7 @@ def chat_working_dir(task_id: Optional[str]) -> Optional[str]:
     folder = _chat_folder(task_id, resolve_task_overrides(task_id), env_type)
     if not folder:
         return None
-    return _chat_cwds.get(folder) or folder
+    return _chat_cwd(folder)
 
 
 def _cwd_file_stamp(env: Any) -> Optional[int]:
@@ -2492,7 +2498,7 @@ def terminal_tool(
             from tools.process_registry import process_registry
 
             if chat_cwd:
-                effective_cwd = workdir or _chat_cwds.get(chat_cwd) or chat_cwd
+                effective_cwd = workdir or _chat_cwd(chat_cwd)
             else:
                 effective_cwd = _resolve_command_cwd(
                     workdir=workdir,
@@ -2742,7 +2748,7 @@ def terminal_tool(
             while retry_count <= max_retries:
                 try:
                     if chat_cwd:
-                        command_cwd = workdir or _chat_cwds.get(chat_cwd) or chat_cwd
+                        command_cwd = workdir or _chat_cwd(chat_cwd)
                     else:
                         command_cwd = _resolve_command_cwd(
                             workdir=workdir,

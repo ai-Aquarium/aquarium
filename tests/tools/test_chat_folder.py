@@ -161,6 +161,13 @@ def test_a_chat_after_a_cron_job_keeps_its_folder(home, shell, monkeypatch):
     assert run("pwd", "chat-a") == str(home / "workspaces" / "leo" / "chats" / "chat-a")
 
 
+def test_a_deleted_cwd_falls_back_to_the_chat_folder(home, shell):
+    a = home / "workspaces" / "leo" / "chats" / "chat-a"
+    run("mkdir -p sub && cd sub", "chat-a")
+    run('rm -rf "$PWD"', "chat-a")
+    assert run("pwd", "chat-a") == str(a)
+
+
 def test_an_early_exit_keeps_the_chats_own_folder(home, shell):
     a = home / "workspaces" / "leo" / "chats" / "chat-a"
     b = home / "workspaces" / "leo" / "chats" / "chat-b"
