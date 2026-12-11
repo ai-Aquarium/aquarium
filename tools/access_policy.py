@@ -225,6 +225,29 @@ def current_principal_binding() -> Tuple[Optional[str], Optional[str], bool]:
     return user_id, role, trusted_local
 
 
+def chat_folder(session_key: Optional[str]) -> Optional[Path]:
+    """``$HERMES_HOME/workspaces/<person>/chats/<chat>/``, the chat's own
+    working folder, or ``None`` when no person is bound.
+
+    Every chat's terminal runs as the same user, so this keeps one chat's
+    files out of another's way rather than walling them off."""
+    user_id, _role, _trusted, _key = _principal.get()
+    if not user_id or not session_key:
+        return None
+    from hermes_constants import get_hermes_home
+
+    person = Path(get_hermes_home()) / "workspaces" / _folder_name(str(user_id))
+    root = person / "chats" / _folder_name(str(session_key))
+    root.mkdir(parents=True, exist_ok=True)
+    for folder in (person, person / "chats", root):
+        try:
+            # The terminal user (terminal.run_as) shares the group.
+            folder.chmod(0o2770)
+        except OSError:
+            pass
+    return root.resolve()
+
+
 def current_files_root() -> Optional[Path]:
     user_id, role, trusted_local, session_key = _principal.get()
     return files_root(user_id, role, trusted_local=trusted_local, session_key=session_key)

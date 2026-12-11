@@ -35,6 +35,7 @@ import importlib.util
 import json
 import logging
 import os
+import shlex
 import platform
 import re
 import time
@@ -1964,6 +1965,46 @@ def _resolve_notification_flag_conflict(
     return watch_patterns, ""
 
 
+# Where each chat's terminal is (its last `cd`), keyed by chat. All chats
+# share one local env, whose own ``cwd`` follows whichever chat ran last.
+_chat_cwds: Dict[str, str] = {}
+
+
+def _chat_folder(task_id: Optional[str], overrides: Dict[str, Any], env_type: str) -> Optional[str]:
+    """The chat's own folder (see ``access_policy.chat_folder``) when a
+    person's chat runs on the local backend with no workspace of its own: not
+    the CLI, a kanban card (its task workspace) or an ACP/TUI session."""
+    if env_type != "local" or overrides.get("cwd"):
+        return None
+    if not task_id or task_id == "default" or os.getenv("HERMES_KANBAN_TASK"):
+        return None
+    try:
+        from tools.access_policy import chat_folder
+
+        folder = chat_folder(task_id)
+    except OSError as exc:
+        logger.warning("No chat folder for %s: %s", task_id[:16], exc)
+        return None
+    return str(folder) if folder else None
+
+
+def chat_working_dir(task_id: Optional[str]) -> Optional[str]:
+    """Where *task_id*'s chat terminal is now, for file tools' relative paths."""
+    try:
+        env_type = _get_env_config()["env_type"]
+    except Exception:
+        return None
+    folder = _chat_folder(task_id, resolve_task_overrides(task_id), env_type)
+    if not folder:
+        return None
+    return _chat_cwds.get(task_id) or folder
+
+
+def _in_chat_folder(command: str, folder: str) -> str:
+    """*command* with temp files (mktemp, Python's tempfile) in the chat folder."""
+    return f"export TMPDIR={shlex.quote(folder)}\n{command}"
+
+
 def _resolve_command_cwd(
     *,
     workdir: Optional[str],
@@ -2142,6 +2183,9 @@ def terminal_tool(
                     cwd, env_type, config["cwd"],
                 )
             cwd = config["cwd"]
+        chat_cwd = _chat_folder(task_id, overrides, env_type)
+        if chat_cwd:
+            cwd = chat_cwd
         default_timeout = config["timeout"]
         effective_timeout = timeout or default_timeout
 
@@ -2403,15 +2447,18 @@ def terminal_tool(
             # For non-local backends: runs inside the sandbox via env.execute().
             from tools.process_registry import process_registry
 
-            effective_cwd = _resolve_command_cwd(
-                workdir=workdir,
-                env=env,
-                default_cwd=cwd,
-            )
+            if chat_cwd:
+                effective_cwd = workdir or _chat_cwds.get(task_id) or chat_cwd
+            else:
+                effective_cwd = _resolve_command_cwd(
+                    workdir=workdir,
+                    env=env,
+                    default_cwd=cwd,
+                )
             try:
                 if env_type == "local":
                     proc_session = process_registry.spawn_local(
-                        command=command,
+                        command=_in_chat_folder(command, chat_cwd) if chat_cwd else command,
                         cwd=effective_cwd,
                         task_id=effective_task_id,
                         session_key=session_key,
@@ -2650,18 +2697,27 @@ def terminal_tool(
             
             while retry_count <= max_retries:
                 try:
-                    command_cwd = _resolve_command_cwd(
-                        workdir=workdir,
-                        env=env,
-                        default_cwd=cwd,
-                    )
+                    if chat_cwd:
+                        command_cwd = workdir or _chat_cwds.get(task_id) or chat_cwd
+                    else:
+                        command_cwd = _resolve_command_cwd(
+                            workdir=workdir,
+                            env=env,
+                            default_cwd=cwd,
+                        )
                     execute_kwargs = {
                         "timeout": effective_timeout,
                         "cwd": command_cwd,
                     }
                     if _secret_values:
                         execute_kwargs["secret_env"] = _secret_values
-                    result = env.execute(command, **execute_kwargs)
+                    if chat_cwd:
+                        result = env.execute(_in_chat_folder(command, chat_cwd), **execute_kwargs)
+                        live = getattr(env, "cwd", None)
+                        if isinstance(live, str) and live.strip():
+                            _chat_cwds[task_id] = live
+                    else:
+                        result = env.execute(command, **execute_kwargs)
                 except Exception as e:
                     error_str = str(e).lower()
                     if "timeout" in error_str:

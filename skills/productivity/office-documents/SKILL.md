@@ -1,7 +1,7 @@
 ---
 name: office-documents
 description: "Parse, read, update and create PDF and Excel files on the box."
-version: 1.2.0
+version: 1.3.0
 author: Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -114,13 +114,14 @@ Values are typed automatically (`42` → int, `3.5` → float, `true` → bool,
 ### Files registry (imported / produced files)
 
 ```bash
-hermes files get <asset_id> --out /tmp/work/invoice.pdf
-hermes files publish /tmp/work/summary.pdf --conversation "invoices/Q3 summary"
+hermes files get <asset_id> --out ./invoice.pdf
+hermes files publish ./summary.pdf --conversation "invoices/Q3 summary"
 ```
 
 `hermes files get` saves one file the chatting person can see (their uploads,
 inbox attachments, files shared with them) and verifies its sha256 against the
-registry row. `hermes files
+registry row. In chat, save into the chat's own folder (where the terminal
+starts), not `/tmp`, which every chat on the box shares. `hermes files
 publish` (`--name`, `--content-type`, `--conversation`) uploads, registers the
 file on the chatting person's `/files` (surface `agent_home`) and re-downloads
 to confirm the stored bytes match. From chat it acts only as that person — no
@@ -147,7 +148,7 @@ operator's own shell; it needs the Storage key, so it does not work from chat.
 
 1. Locate the input: a local path, or a /files or inbox attachment id
    (`site_db` over `files`, or `hermes incomings show`) →
-   `hermes files get ID --out /tmp/work/NAME`.
+   `hermes files get ID --out ./NAME`.
 2. Inspect before changing: `pdf_tool.py info|text`, `xlsx_tool.py info|dump`.
 3. Do the change into a **new** file (`--out`, or a new output path) so the
    original stays intact; the scripts print a JSON line with bytes / pages /
