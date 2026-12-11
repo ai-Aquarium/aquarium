@@ -1916,13 +1916,18 @@ def _run_single_child(
             except Exception as e:
                 logger.debug("Child text relay failed: %s", e)
 
+        from hermes_cli import work_queue as _wq
+
+        _parent_slot = _wq.current_slot()
+
         def _run_with_thread_capture():
             _worker_thread_holder["t"] = threading.current_thread()
-            return child.run_conversation(
-                user_message=goal,
-                task_id=child_task_id,
-                stream_callback=_relay_child_text,
-            )
+            with _wq.slot_context(_parent_slot):
+                return child.run_conversation(
+                    user_message=goal,
+                    task_id=child_task_id,
+                    stream_callback=_relay_child_text,
+                )
 
         _child_future = _timeout_executor.submit(_run_with_thread_capture)
         try:
@@ -2540,11 +2545,24 @@ def delegate_task(
             completed_count = 0
             spinner_ref = getattr(parent_agent, "_delegate_spinner", None)
 
+            from hermes_cli import work_queue as _wq
+
+            _batch_parent_slot = _wq.current_slot()
+
+            def _run_child_with_slot(task_index, goal, child, parent_agent):
+                with _wq.slot_context(_batch_parent_slot):
+                    return _run_single_child(
+                        task_index=task_index,
+                        goal=goal,
+                        child=child,
+                        parent_agent=parent_agent,
+                    )
+
             with ThreadPoolExecutor(max_workers=max_children) as executor:
                 futures = {}
                 for i, t, child in children:
                     future = executor.submit(
-                        _run_single_child,
+                        _run_child_with_slot,
                         task_index=i,
                         goal=t["goal"],
                         child=child,

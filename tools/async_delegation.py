@@ -230,11 +230,48 @@ def dispatch_async_delegation(
     executor = _get_executor(max_async_children)
 
     def _worker() -> None:
+        from hermes_cli import work_queue as _wq
+
         result: Dict[str, Any] = {}
         status = "error"
         try:
-            result = runner() or {}
-            status = result.get("status") or "completed"
+            try:
+                from hermes_cli.profiles import get_active_profile
+
+                _profile = get_active_profile() or "default"
+            except Exception:
+                _profile = "default"
+            _spec = _wq.WorkSpec(
+                kind="chat",
+                profile=_profile,
+                title="Background subagent",
+                ref={"type": "chat", "session_id": session_key or delegation_id},
+                user_id=None,
+                role=None,
+                watched=False,
+            )
+            with _wq.slot_context(None):
+                with _wq.acquire(_spec):
+                    result = runner() or {}
+                    status = result.get("status") or "completed"
+        except _wq.QueueCancelled:
+            result = {
+                "status": "error",
+                "summary": None,
+                "error": "An admin cancelled this background subagent while it was waiting in the work queue.",
+                "api_calls": 0,
+                "duration_seconds": round(time.time() - dispatched_at, 2),
+            }
+            status = "error"
+        except _wq.QueueFull:
+            result = {
+                "status": "error",
+                "summary": None,
+                "error": "The box work queue is full; background subagent could not start.",
+                "api_calls": 0,
+                "duration_seconds": round(time.time() - dispatched_at, 2),
+            }
+            status = "error"
         except Exception as exc:  # noqa: BLE001 — must never crash the worker
             logger.exception("Async delegation %s crashed", delegation_id)
             result = {
@@ -411,19 +448,52 @@ def dispatch_async_delegation_batch(
     executor = _get_executor(max_async_children)
 
     def _worker() -> None:
+        from hermes_cli import work_queue as _wq
+
         combined: Dict[str, Any] = {}
         status = "error"
         try:
-            combined = runner() or {}
-            # Batch status: completed unless every child errored/was interrupted.
-            child_results = combined.get("results") or []
-            if child_results and all(
-                (r.get("status") not in ("completed", "success"))
-                for r in child_results
-            ):
-                status = "error"
-            else:
-                status = "completed"
+            try:
+                from hermes_cli.profiles import get_active_profile
+
+                _profile = get_active_profile() or "default"
+            except Exception:
+                _profile = "default"
+            _spec = _wq.WorkSpec(
+                kind="chat",
+                profile=_profile,
+                title="Background subagent batch",
+                ref={"type": "chat", "session_id": session_key or delegation_id},
+                user_id=None,
+                role=None,
+                watched=False,
+            )
+            with _wq.slot_context(None):
+                with _wq.acquire(_spec):
+                    combined = runner() or {}
+                    # Batch status: completed unless every child errored/was interrupted.
+                    child_results = combined.get("results") or []
+                    if child_results and all(
+                        (r.get("status") not in ("completed", "success"))
+                        for r in child_results
+                    ):
+                        status = "error"
+                    else:
+                        status = "completed"
+        except _wq.QueueCancelled:
+            combined = {
+                "results": [],
+                "error": "An admin cancelled this background subagent batch while it was waiting in the work queue.",
+                "total_duration_seconds": round(time.time() - dispatched_at, 2),
+            }
+            status = "error"
+        except _wq.QueueFull:
+            combined = {
+                "results": [],
+                "error": "The box work queue is full; background subagent batch could not start.",
+                "total_duration_seconds": round(time.time() - dispatched_at, 2),
+            }
+            status = "error"
         except Exception as exc:  # noqa: BLE001 — must never crash the worker
             logger.exception("Async delegation batch %s crashed", delegation_id)
             combined = {

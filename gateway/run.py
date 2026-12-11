@@ -1764,6 +1764,9 @@ def _own_policy_open_startup_violation(config) -> Optional[str]:
 # between the guard check and actual agent creation.
 _AGENT_PENDING_SENTINEL = object()
 
+# Send one "you're #N in the queue" notice if a gateway chat waits past this many seconds.
+_WORK_QUEUE_NOTICE_DELAY_S = 10.0
+
 
 def _resolve_runtime_agent_kwargs() -> dict:
     """Resolve provider credentials for gateway-created AIAgent instances.
@@ -5274,6 +5277,18 @@ class GatewayRunner(
             logger.info(
                 "Demoting busy_input_mode 'interrupt' to 'queue' for session %s "
                 "because context compression is in flight (#56391)",
+                session_key,
+            )
+            effective_mode = "queue"
+        demoted_for_work_queue = (
+            effective_mode == "interrupt"
+            and running_agent is _AGENT_PENDING_SENTINEL
+            and session_key in getattr(self, "_queue_cancel_events", {})
+        )
+        if demoted_for_work_queue:
+            logger.info(
+                "Demoting busy_input_mode 'interrupt' to 'queue' for session %s "
+                "because the turn is still waiting in the box work queue",
                 session_key,
             )
             effective_mode = "queue"
@@ -9985,7 +10000,26 @@ class GatewayRunner(
         self._persist_active_agents()
         _run_generation = self._begin_session_run_generation(_quick_key)
 
+        _work_slot = None
+        _queue_cancel_ev = threading.Event()
+        if not hasattr(self, "_queue_cancel_events"):
+            self._queue_cancel_events = {}
+        self._queue_cancel_events[_quick_key] = _queue_cancel_ev
+
         try:
+            _work_slot, _queue_reply, _queue_cancelled = await self._acquire_work_queue_slot(
+                event=event,
+                source=source,
+                session_key=_quick_key,
+                watched=not bool(is_internal),
+                cancel_event=_queue_cancel_ev,
+            )
+            if _queue_reply is not None:
+                return _queue_reply
+            if _queue_cancelled:
+                # Cancelled by user (/stop) while waiting in the box queue.
+                return None
+
             _agent_result = await self._handle_message_with_agent(event, source, _quick_key, _run_generation)
             # Goal continuation: after the agent returns a final response
             # for this turn, check any standing /goal — the judge will
@@ -10017,6 +10051,14 @@ class GatewayRunner(
                 logger.debug("goal continuation hook failed: %s", _goal_exc)
             return _agent_result
         finally:
+            if getattr(self, "_queue_cancel_events", None) is not None:
+                if self._queue_cancel_events.get(_quick_key) is _queue_cancel_ev:
+                    self._queue_cancel_events.pop(_quick_key, None)
+            if _work_slot is not None:
+                try:
+                    _work_slot.release()
+                except Exception:
+                    logger.debug("Failed to release work queue slot", exc_info=True)
             # MoA one-shot restore must run on EVERY exit path, not just
             # success. The restore data lives on the per-turn event object
             # (_moa_restore_override), which is discarded once the event goes
@@ -10034,6 +10076,112 @@ class GatewayRunner(
             # inside _run_agent returns False, and the old sentinel-only check here
             # missed the leftover real agent — locking the session out forever (#28686).
             self._release_running_agent_state(_quick_key)
+
+    async def _resolve_work_queue_actor(
+        self, source: "SessionSource"
+    ) -> tuple[Optional[str], Optional[str]]:
+        """Resolve ``(user_id, box_role)`` for work-queue priority."""
+        uid = getattr(source, "internal_user_id", None)
+        if uid:
+            try:
+                store = self._get_principal_store()
+                if store is not None:
+                    person = await store.get(uid)
+                    if person is not None:
+                        return person.user_id, getattr(person, "role", None)
+            except Exception:
+                logger.debug("work queue role lookup failed for %s", uid, exc_info=True)
+        return (uid or getattr(source, "user_id", None)), None
+
+    async def _acquire_work_queue_slot(
+        self,
+        *,
+        event: "MessageEvent",
+        source: "SessionSource",
+        session_key: str,
+        watched: bool,
+        cancel_event: threading.Event,
+    ) -> tuple[Any, Optional[str], bool]:
+        """Wait for a box-wide work queue slot before starting a gateway turn.
+
+        Returns ``(slot, reply_message, cancelled)``. When ``reply_message`` is
+        not None, the caller should return it directly without running the
+        agent. When ``cancelled`` is True and ``reply_message`` is None, the
+        user cancelled the wait (e.g. ``/stop``).
+        """
+        from hermes_cli import work_queue
+
+        if not work_queue.enabled() or work_queue.current_slot() is not None:
+            return None, None, False
+
+        user_id, role = await self._resolve_work_queue_actor(source)
+        try:
+            from hermes_cli.profiles import get_active_profile
+            profile = get_active_profile() or "default"
+        except Exception:
+            profile = "default"
+
+        plat_label = source.platform.value if getattr(source, "platform", None) else "chat"
+        title = f"{plat_label} chat"
+
+        spec = work_queue.WorkSpec(
+            kind="chat",
+            profile=profile,
+            title=title,
+            ref={"type": "chat", "session_id": session_key},
+            user_id=user_id,
+            role=role,
+            watched=watched,
+        )
+
+        latest_pos: dict[str, Any] = {"pos": None}
+        notice_sent = False
+
+        def _on_wait(pos: Any) -> None:
+            latest_pos["pos"] = pos
+
+        async def _send_delayed_notice() -> None:
+            nonlocal notice_sent
+            try:
+                await asyncio.sleep(_WORK_QUEUE_NOTICE_DELAY_S)
+            except asyncio.CancelledError:
+                return
+            pos = latest_pos["pos"]
+            if pos is None or notice_sent or cancel_event.is_set():
+                return
+            notice_sent = True
+            try:
+                adapter = self._source_adapter(source)
+                if adapter and getattr(source, "chat_id", None):
+                    meta = self._thread_metadata_for_source(source)
+                    await adapter.send(
+                        str(source.chat_id),
+                        f"You're #{pos.position} in the queue — your turn will start shortly.",
+                        metadata=meta,
+                    )
+            except Exception:
+                logger.debug("work queue wait notice send failed", exc_info=True)
+
+        notice_task = asyncio.create_task(_send_delayed_notice())
+        try:
+            slot = await work_queue.acquire_async(
+                spec,
+                on_wait=_on_wait,
+                cancel_event=cancel_event,
+            )
+            return slot, None, False
+        except work_queue.QueueFull:
+            return None, "The box is very busy, try again in a few minutes.", True
+        except work_queue.QueueCancelled as exc:
+            if getattr(exc, "by_user", None):
+                return None, "An admin cancelled this request while it was waiting.", True
+            return None, None, True
+        finally:
+            notice_task.cancel()
+            try:
+                await notice_task
+            except (asyncio.CancelledError, Exception):
+                pass
 
     def _restore_moa_one_shot(self, event: "MessageEvent", quick_key: str) -> None:
         """Revert a ``/moa <prompt>`` one-shot model override after its turn.
@@ -10941,9 +11089,7 @@ class GatewayRunner(
                                     _hyg_agent._end_session_on_close = False
                                     _hyg_agent._print_fn = lambda *a, **kw: None
 
-                                    loop = asyncio.get_running_loop()
-                                    _compressed, _ = await loop.run_in_executor(
-                                        None,
+                                    _compressed, _ = await self._run_in_executor_with_context(
                                         lambda: _hyg_agent._compress_context(
                                             _hyg_msgs, "",
                                             approx_tokens=_approx_tokens,
@@ -15515,6 +15661,9 @@ class GatewayRunner(
                 lease.release()
             except Exception:
                 logger.debug("Failed to release active session slot", exc_info=True)
+        q_cancel = getattr(self, "_queue_cancel_events", {}).pop(session_key, None)
+        if q_cancel is not None:
+            q_cancel.set()
         self._running_agents.pop(session_key, None)
         self._running_agents_ts.pop(session_key, None)
         if hasattr(self, "_busy_ack_ts"):

@@ -595,8 +595,18 @@ def execute_tool_calls_concurrent(agent, assistant_message, messages: list, effe
                 results[index] = (function_name, function_args, result, duration, True, False, middleware_trace)
                 return
             except Exception as tool_error:
-                result = f"Error executing tool '{function_name}': {tool_error}"
-                logger.error("_invoke_tool raised for %s: %s", function_name, tool_error, exc_info=True)
+                from hermes_cli import work_queue as _wq
+
+                if isinstance(tool_error, _wq.QueueCancelled):
+                    try:
+                        agent.interrupt("An admin cancelled this request while it was waiting.")
+                    except Exception:
+                        pass
+                    result = _cancelled_tool_result("work queue cancellation")
+                    logger.info("tool %s cancelled by work queue", function_name)
+                else:
+                    result = f"Error executing tool '{function_name}': {tool_error}"
+                    logger.error("_invoke_tool raised for %s: %s", function_name, tool_error, exc_info=True)
             duration = time.time() - start
             is_error, _ = _detect_tool_failure(function_name, result)
             if is_error:
@@ -1450,8 +1460,18 @@ def execute_tool_calls_sequential(agent, assistant_message, messages: list, effe
                     pass
                 raise
             except Exception as tool_error:
-                function_result = f"Error executing tool '{function_name}': {tool_error}"
-                logger.error("handle_function_call raised for %s: %s", function_name, tool_error, exc_info=True)
+                from hermes_cli import work_queue as _wq
+
+                if isinstance(tool_error, _wq.QueueCancelled):
+                    try:
+                        agent.interrupt("An admin cancelled this request while it was waiting.")
+                    except Exception:
+                        pass
+                    function_result = _cancelled_tool_result("work queue cancellation")
+                    logger.info("tool %s cancelled by work queue", function_name)
+                else:
+                    function_result = f"Error executing tool '{function_name}': {tool_error}"
+                    logger.error("handle_function_call raised for %s: %s", function_name, tool_error, exc_info=True)
             finally:
                 tool_duration = time.time() - tool_start_time
                 cute_msg = _get_cute_tool_message_impl(function_name, function_args, tool_duration, result=_spinner_result)
@@ -1493,8 +1513,18 @@ def execute_tool_calls_sequential(agent, assistant_message, messages: list, effe
                     pass
                 raise
             except Exception as tool_error:
-                function_result = f"Error executing tool '{function_name}': {tool_error}"
-                logger.error("handle_function_call raised for %s: %s", function_name, tool_error, exc_info=True)
+                from hermes_cli import work_queue as _wq
+
+                if isinstance(tool_error, _wq.QueueCancelled):
+                    try:
+                        agent.interrupt("An admin cancelled this request while it was waiting.")
+                    except Exception:
+                        pass
+                    function_result = _cancelled_tool_result("work queue cancellation")
+                    logger.info("tool %s cancelled by work queue", function_name)
+                else:
+                    function_result = f"Error executing tool '{function_name}': {tool_error}"
+                    logger.error("handle_function_call raised for %s: %s", function_name, tool_error, exc_info=True)
             tool_duration = time.time() - tool_start_time
 
         if isinstance(function_result, str):

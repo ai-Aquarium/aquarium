@@ -300,6 +300,19 @@ def _run_references_parallel(
     if not reference_models:
         return []
 
+    from hermes_cli import work_queue as _wq
+
+    parent_slot = _wq.current_slot()
+
+    def _run_reference_in_slot(ref_slot, msgs, *, temperature, max_tokens):
+        with _wq.slot_context(parent_slot):
+            return _run_reference(
+                ref_slot,
+                msgs,
+                temperature=temperature,
+                max_tokens=max_tokens,
+            )
+
     results: list[tuple[str, str, Any] | None] = [None] * len(reference_models)
     futures = {}
     workers = min(_MAX_REFERENCE_WORKERS, len(reference_models))
@@ -314,7 +327,7 @@ def _run_references_parallel(
                 continue
             futures[
                 executor.submit(
-                    _run_reference,
+                    _run_reference_in_slot,
                     slot,
                     ref_messages,
                     temperature=temperature,

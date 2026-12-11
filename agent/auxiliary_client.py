@@ -7568,23 +7568,64 @@ def _task_scoped_client(client, task, provider=None, model_hint=None):
 
 # ── Public entry points ──────────────────────────────────────────────────
 
+def _aux_work_queue_spec(task: Optional[str]):
+    from hermes_cli import work_queue
+
+    try:
+        from hermes_cli.profiles import get_active_profile
+
+        profile = get_active_profile() or "default"
+    except Exception:
+        profile = "default"
+    name = str(task or "auxiliary")
+    return work_queue.WorkSpec(
+        kind="system",
+        profile=profile,
+        title=f"Auxiliary: {name}"[:120],
+        ref={"type": "system", "name": name},
+        user_id=None,
+        role=None,
+        watched=False,
+    )
+
+
 @functools.wraps(_call_llm_impl)
 def call_llm(task: str = None, **kwargs) -> Any:
     """Synchronous auxiliary LLM call. Sets the aux-task context so the
     create-shim labels ledger rows ``aux:<task>``; recording itself lives in
     ``_ensure_logged_create`` (covers raw-client consumers too)."""
+    from hermes_cli import work_queue
+
+    slot = None
+    if work_queue.enabled() and work_queue.current_slot() is None:
+        slot = work_queue.acquire(_aux_work_queue_spec(task))
     token = _AUX_TASK_CTX.set(task)
     try:
         return _call_llm_impl(task, **kwargs)
     finally:
         _AUX_TASK_CTX.reset(token)
+        if slot is not None:
+            try:
+                slot.release()
+            except Exception:
+                logger.debug("auxiliary work queue slot release failed", exc_info=True)
 
 
 @functools.wraps(_async_call_llm_impl)
 async def async_call_llm(task: str = None, **kwargs) -> Any:
     """Async twin of ``call_llm`` — same task-context scoping."""
+    from hermes_cli import work_queue
+
+    slot = None
+    if work_queue.enabled() and work_queue.current_slot() is None:
+        slot = await work_queue.acquire_async(_aux_work_queue_spec(task))
     token = _AUX_TASK_CTX.set(task)
     try:
         return await _async_call_llm_impl(task, **kwargs)
     finally:
         _AUX_TASK_CTX.reset(token)
+        if slot is not None:
+            try:
+                slot.release()
+            except Exception:
+                logger.debug("auxiliary work queue slot release failed", exc_info=True)

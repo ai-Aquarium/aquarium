@@ -411,6 +411,21 @@ def _default_runner(
     return result if isinstance(result, str) else None
 
 
+def _owner_role(home: Path, owner_user_id: str) -> Optional[str]:
+    """Best-effort box role for ``owner_user_id`` in ``home``, else ``None``."""
+    try:
+        from agent.profile_runtime import profile_runtime_scope
+        from cron.scheduler import resolve_run_principal
+
+        with profile_runtime_scope(home):
+            principal, _refusal = resolve_run_principal(owner_user_id)
+        if principal is not None and getattr(principal, "user_id", None) == owner_user_id:
+            return getattr(principal, "role", None)
+    except Exception:
+        logger.debug("triage work queue role lookup failed for %s", owner_user_id, exc_info=True)
+    return None
+
+
 def _resolve_owner(home: Path, owner_user_id: str) -> Optional[str]:
     """``None`` when the owner is an active person in the profile at ``home``,
     else why not (the scheduler's refusal rule)."""
@@ -522,15 +537,50 @@ def run_profile_triage(
 
         layer = care_section(kind, home, owner).get("layer")
         prompt = build_triage_prompt(kind, batch, home=home, owner_user_id=owner, config=config)
-        session_id = session_id_for(kind, _batch_id(kind, batch), profile)
+        batch_id = _batch_id(kind, batch)
+        session_id = session_id_for(kind, batch_id, profile)
         run = runner if runner is not None else _default_runner
-        marker = _mark_running(home, kind, session_id, owner)
+        from hermes_cli import work_queue as _work_queue
+
+        _work_slot = None
+        if _work_queue.enabled() and _work_queue.current_slot() is None:
+            _wq_spec = _work_queue.WorkSpec(
+                kind="triage",
+                profile=profile,
+                title=f"{kind.capitalize()} triage",
+                ref={"type": "triage", "batch_id": batch_id},
+                user_id=owner,
+                role=_owner_role(home, owner),
+                watched=False,
+            )
+            try:
+                _work_slot = _work_queue.acquire(_wq_spec)
+            except _work_queue.QueueCancelled:
+                return ProfileTriage(
+                    profile, owner, home,
+                    error="cancelled: An admin cancelled this request while it was waiting.",
+                    session_id=session_id, skills_layer=layer,
+                )
+            except _work_queue.QueueFull:
+                return ProfileTriage(
+                    profile, owner, home,
+                    error="deferred: work queue is full",
+                    session_id=session_id, skills_layer=layer,
+                )
         try:
-            raw = run(prompt, profile_home=home, owner_user_id=owner,
-                      session_id=session_id, config=config)
+            marker = _mark_running(home, kind, session_id, owner)
+            try:
+                raw = run(prompt, profile_home=home, owner_user_id=owner,
+                          session_id=session_id, config=config)
+            finally:
+                if marker is not None:
+                    marker.unlink(missing_ok=True)
         finally:
-            if marker is not None:
-                marker.unlink(missing_ok=True)
+            if _work_slot is not None:
+                try:
+                    _work_slot.release()
+                except Exception:
+                    logger.debug("triage work queue slot release failed", exc_info=True)
         result = parse_triage_reply(raw)
         if result is None:
             snippet = (raw or "").strip().replace("\n", " ")[:120]

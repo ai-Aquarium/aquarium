@@ -12547,7 +12547,9 @@ async def session_chat(session_id: str, request: Request):
                 # loop reads it from the thread it runs on, so binding it on the
                 # request coroutine would leave every tool span untraced. The
                 # profile scope is entered here for the same reason.
-                with _chat_turn_profile_scope(profile), bind_trace(trace):
+                from hermes_cli import work_queue as _wq
+
+                with _wq.slot_context(_work_slot), _chat_turn_profile_scope(profile), bind_trace(trace):
                     return run_session_turn_sync(
                         session_db=run_db,
                         user_message=user_message,
@@ -12561,6 +12563,33 @@ async def session_chat(session_id: str, request: Request):
                 run_db.close()
         finally:
             clear_session_vars(tokens)
+
+    from hermes_cli import work_queue as _work_queue
+
+    _work_slot = None
+    try:
+        _spec = _work_queue.WorkSpec(
+            kind="chat",
+            profile=profile or "default",
+            title="Agent-home chat",
+            ref={"type": "chat", "session_id": sid},
+            user_id=getattr(principal, "user_id", None),
+            role=getattr(principal, "role", None),
+            watched=True,
+        )
+        _work_slot = await _work_queue.acquire_async(_spec)
+    except _work_queue.QueueFull:
+        raise HTTPException(
+            status_code=503,
+            detail="The box is very busy, try again in a few minutes.",
+        )
+    except _work_queue.QueueCancelled as exc:
+        msg = (
+            "An admin cancelled this request while it was waiting."
+            if getattr(exc, "by_user", None)
+            else "Cancelled while waiting in queue."
+        )
+        raise HTTPException(status_code=409, detail=msg)
 
     try:
         result, usage = await loop.run_in_executor(None, _run)
@@ -12582,6 +12611,11 @@ async def session_chat(session_id: str, request: Request):
         )
         raise
     finally:
+        if _work_slot is not None:
+            try:
+                _work_slot.release()
+            except Exception:
+                _log.debug("Failed to release work queue slot", exc_info=True)
         await _flush_agent_home_trace(trace, ledger)
     return {
         "session_id": effective_sid,
@@ -13108,6 +13142,7 @@ def _launch_chat_run(
         # covers a stop that lands before the agent is built.
         "agent": None,
         "cancel_requested": False,
+        "queue_cancel_event": threading.Event(),
         "profile": profile,
         # Wall clock, for the activity bar's "running for" timer.
         "started_at": time.time(),
@@ -13243,6 +13278,8 @@ def _start_chat_run(run_id, run_entry, loop, principal, profile, sid, user_messa
         if run_entry["cancel_requested"] or interrupt:
             agent.interrupt()
 
+    _work_slot_holder: dict[str, Any] = {"slot": None}
+
     def _run():
         # Mirrors the non-streaming session_chat worker, plus the per-run
         # approval surface. set_current_session_key + register_gateway_notify
@@ -13251,6 +13288,7 @@ def _start_chat_run(run_id, run_entry, loop, principal, profile, sid, user_messa
         # approval session key.
         from gateway.session_chat import run_session_turn_sync
         from gateway.session_context import set_session_vars, clear_session_vars
+        from hermes_cli import work_queue as _wq
         from hermes_cli.interactions import bind_trace
         from tools.approval import (
             register_gateway_notify,
@@ -13277,8 +13315,8 @@ def _start_chat_run(run_id, run_entry, loop, principal, profile, sid, user_messa
             try:
                 # Bound here, not on the request coroutine: the tool loop reads
                 # the trace contextvar from the thread it runs on. Same for the
-                # profile scope, which an executor does not inherit.
-                with _chat_turn_profile_scope(profile), bind_trace(trace):
+                # profile scope and work queue slot, which an executor does not inherit.
+                with _wq.slot_context(_work_slot_holder["slot"]), _chat_turn_profile_scope(profile), bind_trace(trace):
                     return run_session_turn_sync(
                         session_db=run_db,
                         user_message=user_message,
@@ -13393,10 +13431,75 @@ def _start_chat_run(run_id, run_entry, loop, principal, profile, sid, user_messa
         )
 
     async def _driver():
+        from hermes_cli import work_queue as _work_queue
+
         result = None
         eff_sid = sid
         turn_outcome: Optional[str] = None
+        work_slot = None
+        queue_aborted = False
+        queue_abort_reason: Optional[str] = None
+        queued_emitted = False
+
+        def _on_queue_wait(pos) -> None:
+            nonlocal queued_emitted
+            queued_emitted = True
+            _enqueue(
+                "queued",
+                {
+                    "position": pos.position,
+                    "ahead": pos.ahead,
+                    "waiting": pos.waiting,
+                    "capacity": pos.capacity,
+                    "run_id": run_id,
+                },
+            )
         try:
+            _spec = _work_queue.WorkSpec(
+                kind="chat",
+                profile=profile or "default",
+                title="Agent-home chat",
+                ref={"type": "chat", "session_id": sid},
+                user_id=getattr(principal, "user_id", None),
+                role=getattr(principal, "role", None),
+                watched=True,
+            )
+            _cancel_ev = run_entry.get("queue_cancel_event")
+            if run_entry.get("cancel_requested") and _cancel_ev is not None:
+                _cancel_ev.set()
+            try:
+                work_slot = await _work_queue.acquire_async(
+                    _spec,
+                    on_wait=_on_queue_wait,
+                    cancel_event=_cancel_ev,
+                )
+            except _work_queue.QueueFull:
+                queue_aborted = True
+                queue_abort_reason = "queue_full"
+                _enqueue(
+                    "error",
+                    {
+                        "message": "The box is very busy, try again in a few minutes.",
+                        "run_id": run_id,
+                    },
+                )
+                return
+            except _work_queue.QueueCancelled as exc:
+                queue_aborted = True
+                queue_abort_reason = "queue_cancelled"
+                if getattr(exc, "by_user", None):
+                    by = "admin"
+                    msg = "An admin cancelled this request while it was waiting."
+                else:
+                    by = "user"
+                    msg = "Cancelled while waiting in queue."
+                _enqueue("queue_cancelled", {"by": by, "message": msg, "run_id": run_id})
+                return
+
+            _work_slot_holder["slot"] = work_slot
+            if queued_emitted:
+                _enqueue("queue_started", {"run_id": run_id})
+
             result, usage = await loop.run_in_executor(None, _run)
             # An interrupted turn reports ``final_response: None``.
             final_response = (result.get("final_response") or "") if isinstance(result, dict) else ""
@@ -13447,10 +13550,46 @@ def _start_chat_run(run_id, run_entry, loop, principal, profile, sid, user_messa
                 f"agent-home turn error: {type(exc).__name__}",
             )
         finally:
-            try:
-                await _chain_next(result, eff_sid)
-            except Exception:
-                _log.exception("[agent-home] chaining the next turn failed run=%s", run_id)
+            if work_slot is not None:
+                try:
+                    work_slot.release()
+                except Exception:
+                    _log.debug("[agent-home] work queue slot release failed run=%s", run_id, exc_info=True)
+            if not queue_aborted:
+                try:
+                    await _chain_next(result, eff_sid)
+                except Exception:
+                    _log.exception("[agent-home] chaining the next turn failed run=%s", run_id)
+            else:
+                try:
+                    chain, deferred, removed = _close_chat_run_inputs(run_entry, None)
+                    for item in removed:
+                        _enqueue(
+                            "input.removed",
+                            {
+                                "item_id": item["item_id"],
+                                "text": item.get("text", ""),
+                                "reason": queue_abort_reason or "queue_cancelled",
+                                "run_id": run_id,
+                            },
+                        )
+                    for owed, _source in chain:
+                        for owed_id in owed.get("item_ids") or [owed["item_id"]]:
+                            text = next(
+                                (i["text"] for i in deferred if i["item_id"] == owed_id),
+                                owed.get("text", ""),
+                            )
+                            _enqueue(
+                                "input.removed",
+                                {
+                                    "item_id": owed_id,
+                                    "text": text,
+                                    "reason": queue_abort_reason or "queue_cancelled",
+                                    "run_id": run_id,
+                                },
+                            )
+                except Exception:
+                    _log.exception("[agent-home] closing aborted run inputs failed run=%s", run_id)
             if turn_outcome is not None and not run_entry.get("next_run_id"):
                 try:
                     from hermes_cli import activity_finished as act_fin
@@ -14153,6 +14292,9 @@ async def session_chat_stream_cancel(session_id: str, request: Request):
     if entry["done"]:
         return {"run_id": run_id, "cancelled": False, "done": True}
     entry["cancel_requested"] = True
+    q_cancel = entry.get("queue_cancel_event")
+    if q_cancel is not None:
+        q_cancel.set()
     agent = entry.get("agent")
     if agent is not None:
         try:

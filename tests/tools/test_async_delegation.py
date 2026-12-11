@@ -206,7 +206,11 @@ def test_interrupt_all_signals_running_children():
     assert evt["status"] == "interrupted"
 
 
-def test_completed_records_pruned_to_cap():
+def test_completed_records_pruned_to_cap(monkeypatch):
+    import contextlib
+    # Bypass SQLite box-queue throttling so 60 dummy lambdas test record pruning
+    # without contending on capacity-4 polling.
+    monkeypatch.setattr("hermes_cli.work_queue.acquire", lambda *a, **kw: contextlib.nullcontext())
     # Run more than the retention cap quickly; ensure list doesn't grow forever.
     for i in range(ad._MAX_RETAINED_COMPLETED + 10):
         ad.dispatch_async_delegation(

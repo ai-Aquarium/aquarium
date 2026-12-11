@@ -122,14 +122,38 @@ def wait_for_response(clarify_id: str, timeout: float) -> Optional[str]:
 
     deadline = time.monotonic() + max(timeout, 0.0)
     activity_state = {"last_touch": time.monotonic(), "start": time.monotonic()}
-    while True:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            break
-        if entry.event.wait(timeout=min(1.0, remaining)):
-            break
-        if touch_activity_if_due is not None:
-            touch_activity_if_due(activity_state, "waiting for user clarify response")
+
+    _wq_slot = None
+    try:
+        from hermes_cli import work_queue as _wq
+
+        _wq_slot = _wq.current_slot()
+        if _wq_slot is not None:
+            _wq_slot.suspend()
+    except Exception:
+        _wq_slot = None
+
+    _resume_cancelled = None
+    try:
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            if entry.event.wait(timeout=min(1.0, remaining)):
+                break
+            if touch_activity_if_due is not None:
+                touch_activity_if_due(activity_state, "waiting for user clarify response")
+    finally:
+        if _wq_slot is not None:
+            try:
+                _wq_slot.resume()
+            except Exception as _resume_exc:
+                from hermes_cli import work_queue as _wq
+
+                if isinstance(_resume_exc, _wq.QueueCancelled):
+                    _resume_cancelled = _resume_exc
+                else:
+                    logger.debug("Clarify work queue resume failed", exc_info=True)
 
     with _lock:
         # Remove from indices regardless of resolution outcome.
@@ -139,6 +163,9 @@ def wait_for_response(clarify_id: str, timeout: float) -> Optional[str]:
             ids.remove(clarify_id)
             if not ids:
                 _session_index.pop(entry.session_key, None)
+
+    if _resume_cancelled is not None:
+        raise _resume_cancelled
 
     return entry.response
 
