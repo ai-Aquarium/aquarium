@@ -15,6 +15,7 @@ import {
   filtersToParams,
 } from "@/components/projects/filters";
 import { apiClientForRequest, requirePrincipal } from "@/lib/auth/principal";
+import { readSession } from "@/lib/auth/session";
 import type { ProjectsFilterState } from "@/components/projects/filters";
 import type { ProjectCategory, ProjectsResponse, ViewDevice } from "@/types";
 
@@ -83,6 +84,18 @@ export default async function Page({
     categories = categoriesRes.items ?? [];
   } catch (err) {
     error = err instanceof Error ? err.message : "Failed to load your projects";
+  }
+
+  const jobId = (params.get("job") ?? "").trim();
+  const wantedProfile = (params.get("profile") ?? "").trim();
+  if (jobId) {
+    const currentProfile = (await readSession())?.profile ?? "default";
+    if (!wantedProfile || wantedProfile === currentProfile) {
+      const match = projects.items.find((p) => p.cron_job_id === jobId);
+      if (match) {
+        redirect(`/projects/${encodeURIComponent(match.slug)}`);
+      }
+    }
   }
 
   const t = await getT("projects");
