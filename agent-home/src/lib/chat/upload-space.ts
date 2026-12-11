@@ -8,7 +8,11 @@
 import { NextResponse } from "next/server";
 
 import { apiClientForRequest } from "@/lib/auth/principal";
-import { resolveUploadMaxBytes, uploadTooLargeDetail } from "@/lib/chat/upload-limit";
+import {
+  resolveApprovedMaxBytes,
+  resolveUploadMaxBytes,
+  uploadTooLargeDetail,
+} from "@/lib/chat/upload-limit";
 
 const GB = 1024 ** 3;
 
@@ -16,7 +20,10 @@ const GB = 1024 ** 3;
 export const MULTIPART_SLACK_BYTES = 64 * 1024;
 
 export interface UploadPolicy {
+  /** Largest upload without approval. */
   maxBytes: number;
+  /** Largest upload with an owner's or admin's approval (the hard limit). */
+  approvedMaxBytes: number;
   freeBytes: number | null;
 }
 
@@ -32,12 +39,15 @@ export async function uploadPolicy(): Promise<UploadPolicy> {
   try {
     const client = await apiClientForRequest();
     const storage = await client.uploadStorage();
+    const maxBytes = resolveUploadMaxBytes(storage?.max_bytes);
     return {
-      maxBytes: resolveUploadMaxBytes(storage?.max_bytes),
+      maxBytes,
+      approvedMaxBytes: resolveApprovedMaxBytes(storage?.approved_max_bytes, maxBytes),
       freeBytes: typeof storage?.free_bytes === "number" ? storage.free_bytes : null,
     };
   } catch {
-    return { maxBytes: resolveUploadMaxBytes(undefined), freeBytes: null };
+    const maxBytes = resolveUploadMaxBytes(undefined);
+    return { maxBytes, approvedMaxBytes: resolveApprovedMaxBytes(undefined, maxBytes), freeBytes: null };
   }
 }
 
@@ -48,7 +58,11 @@ export function tooLarge(maxBytes: number): NextResponse {
   );
 }
 
-/** 413 over the limit, 507 when it clearly cannot fit; null when allowed. */
+/**
+ * 413 over the no-approval limit, 507 when it clearly cannot fit; null when
+ * allowed. Routes that accept approved uploads use `admitUpload`
+ * (`lib/uploads/approval.ts`) instead.
+ */
 export function uploadRefusal(size: number, policy: UploadPolicy): NextResponse | null {
   if (!Number.isFinite(size) || size <= 0) return null;
   if (size > policy.maxBytes) return tooLarge(policy.maxBytes);
@@ -63,5 +77,9 @@ export function uploadRefusal(size: number, policy: UploadPolicy): NextResponse 
 /** Free-space check alone (callers that apply the size limit themselves). */
 export async function uploadSpaceRefusal(size: number): Promise<NextResponse | null> {
   const { freeBytes } = await uploadPolicy();
-  return uploadRefusal(size, { maxBytes: Number.POSITIVE_INFINITY, freeBytes });
+  return uploadRefusal(size, {
+    maxBytes: Number.POSITIVE_INFINITY,
+    approvedMaxBytes: Number.POSITIVE_INFINITY,
+    freeBytes,
+  });
 }

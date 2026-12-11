@@ -67,6 +67,8 @@ PUBLIC = {
 
 #: The handler enforces the role itself: route -> (role, check in its source).
 HANDLER_CHECKED = {
+    # upload approvals: only the owner or an admin answers (upload_approvals.decide)
+    "POST /api/upload-approvals/{approval_id}/decision": ("admin", "ua.decide"),
     # Project templates: only the agent's owners and admins manage them
     "POST /api/registry/project-templates": ("admin", "_require_template_admin"),
     "GET /api/data/sources/{source_id}/admin-queries": ("admin", "_is_profile_admin"),
@@ -245,6 +247,10 @@ SIGNED_IN = {
     "DELETE /api/credentials/{provider}/{name}",
     # FG-37: owner check inside (403 for someone else's request)
     "POST /api/secret-requests/{request_id}",
+    # upload approvals: anyone asks; requester/admin read; only the requester spends
+    "POST /api/upload-approvals",
+    "GET /api/upload-approvals/{approval_id}",
+    "POST /api/upload-approvals/{approval_id}/consume",
     # email_mailboxes_api: the caller's own IMAP/SMTP mailboxes
     "GET /api/email/mailboxes",
     "PUT /api/email/mailboxes/{address}",

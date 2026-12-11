@@ -245,6 +245,8 @@ function StorageForm({ view, saved, onSaved, onEdit }: FormProps<StorageView>) {
 export type UploadsView = {
   max_bytes: number;
   default_max_bytes: number;
+  approved_max_bytes?: number;
+  default_approved_max_bytes?: number;
   min_max_bytes: number;
   max_max_bytes: number;
   legacy_override_bytes: number | null;
@@ -252,7 +254,10 @@ export type UploadsView = {
 
 const MB = 1024 * 1024;
 
-/** Settings → Uploads: the upload size limit (config.yaml, default 1 GB). */
+/**
+ * Settings → Uploads: the largest upload without approval (default 1 GB) and
+ * the hard limit with an owner's or admin's approval (default 5 GB).
+ */
 export function UploadsSettings() {
   return (
     <section data-section="uploads" data-component="UploadsSettings" className="mt-6">
@@ -265,10 +270,16 @@ function UploadsForm({ view, saved, onSaved, onEdit }: FormProps<UploadsView>) {
   const t = useAppsSettingsT();
   const action = useProjectAction<UploadsView>();
   const [mb, setMb] = useState(Math.round(view.max_bytes / MB));
+  const hardNow = view.approved_max_bytes ?? view.max_bytes;
+  const [hardMb, setHardMb] = useState(Math.round(hardNow / MB));
   const min = Math.ceil(view.min_max_bytes / MB);
   const max = Math.floor(view.max_max_bytes / MB);
   const bytes = mb * MB;
-  const valid = mb >= min && mb <= max;
+  const hardBytes = hardMb * MB;
+  const valid = mb >= min && mb <= max && hardMb >= mb && hardMb <= max;
+  const change: { max_bytes?: number; approved_max_bytes?: number } = {};
+  if (bytes !== view.max_bytes) change.max_bytes = bytes;
+  if (hardBytes !== hardNow) change.approved_max_bytes = hardBytes;
   return (
     <>
       <label htmlFor="uploads-max-mb" className="text-xs">
@@ -280,6 +291,17 @@ function UploadsForm({ view, saved, onSaved, onEdit }: FormProps<UploadsView>) {
         {t("uploadsDefault", { limit: formatUploadLimit(view.default_max_bytes), current: formatUploadLimit(view.max_bytes) })}{" "}
         {t("uploadsRange", { min, max })}
       </p>
+      <label htmlFor="uploads-approved-max-mb" className="mt-2 block text-xs">
+        {t("uploadsApprovedMax")}
+        <input id="uploads-approved-max-mb" data-appmcp-hint="Sets the largest upload an owner or admin can approve, in MB" type="number" min={Math.max(min, mb)} max={max} className={inputClass} value={hardMb} disabled={action.busy}
+          onChange={(e) => { onEdit(); setHardMb(Math.max(0, Math.floor(Number(e.target.value) || 0))); }} />
+      </label>
+      <p className="mt-2 text-xs text-[var(--color-muted)]">
+        {t("uploadsApprovedDefault", {
+          limit: formatUploadLimit(view.default_approved_max_bytes ?? hardNow),
+          current: formatUploadLimit(hardNow),
+        })}
+      </p>
       {view.legacy_override_bytes ? (
         <p className="mt-1 text-xs text-[var(--color-warn-text)]">
           {t("uploadsOverride", { limit: formatUploadLimit(view.legacy_override_bytes) })}
@@ -288,13 +310,13 @@ function UploadsForm({ view, saved, onSaved, onEdit }: FormProps<UploadsView>) {
       <ActionButton
         className={`mt-2 ${buttonClass}`}
         data-action="save-uploads"
-        disabled={!valid || bytes === view.max_bytes}
+        disabled={!valid || Object.keys(change).length === 0}
         busy={action.busy}
         busyLabel={t("saving")}
         onAction={() =>
           action.run("/api/settings/uploads", {
             method: "PUT",
-            body: { max_bytes: bytes },
+            body: change,
             skipRefresh: true,
             onSuccess: onSaved,
           })

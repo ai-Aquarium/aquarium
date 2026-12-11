@@ -2,7 +2,9 @@
  * /api/settings/uploads — Settings → Uploads: the upload size limit
  * (config.yaml `agent_home.uploads.max_bytes`, default 1 GB).
  * GET: any signed-in person (the composer pre-checks files against it).
- * PUT {max_bytes}: owner/admin only; Python re-checks and validates.
+ * PUT {max_bytes?, approved_max_bytes?}: owner/admin only; Python re-checks
+ * and validates (the hard limit, `approved_max_bytes`, is the largest upload
+ * an owner or admin may approve; default 5 GB).
  */
 import { NextResponse } from "next/server";
 
@@ -33,9 +35,15 @@ export async function PUT(request: Request): Promise<NextResponse> {
   if (denied) return denied;
   const body = await readObject(request);
   if (body instanceof Response) return body;
-  const maxBytes = body.max_bytes;
-  if (typeof maxBytes !== "number" || !Number.isSafeInteger(maxBytes) || maxBytes <= 0) {
-    return badBody("max_bytes must be a whole number of bytes.");
+  const out: Record<string, number> = {};
+  for (const field of ["max_bytes", "approved_max_bytes"] as const) {
+    const value = body[field];
+    if (value === undefined) continue;
+    if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) {
+      return badBody(`${field} must be a whole number of bytes.`);
+    }
+    out[field] = value;
   }
-  return forward<UploadSettings>(PATH, "PUT", { max_bytes: maxBytes }, withOverride);
+  if (Object.keys(out).length === 0) return badBody("max_bytes must be a whole number of bytes.");
+  return forward<UploadSettings>(PATH, "PUT", out, withOverride);
 }

@@ -104,3 +104,25 @@ def test_upload_storage_probe_carries_the_limit(client, acting):
     assert client.get("/api/capacity/upload-storage").json()["max_bytes"] == GB
     client.put("/api/agent-home/uploads", json={"max_bytes": 3 * GB})
     assert client.get("/api/capacity/upload-storage").json()["max_bytes"] == 3 * GB
+
+
+def test_hard_limit_defaults_to_5gb_and_is_carried_by_the_probe(client, acting):
+    body = client.get("/api/agent-home/uploads").json()
+    assert body["approved_max_bytes"] == 5 * GB == body["default_approved_max_bytes"]
+    assert client.get("/api/capacity/upload-storage").json()["approved_max_bytes"] == 5 * GB
+
+
+def test_hard_limit_can_be_set_but_never_below_the_no_approval_limit(client, acting):
+    resp = client.put("/api/agent-home/uploads", json={"approved_max_bytes": 8 * GB})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["approved_max_bytes"] == 8 * GB
+    assert resp.json()["max_bytes"] == GB
+    assert client.put("/api/agent-home/uploads", json={"approved_max_bytes": GB // 2}).status_code == 400
+    assert client.put("/api/agent-home/uploads", json={}).status_code == 400
+    acting["as"] = MEMBER
+    assert client.put("/api/agent-home/uploads", json={"approved_max_bytes": 2 * GB}).status_code == 403
+
+
+def test_raising_the_no_approval_limit_lifts_the_effective_hard_limit(client, acting):
+    client.put("/api/agent-home/uploads", json={"max_bytes": 6 * GB})
+    assert client.get("/api/agent-home/uploads").json()["approved_max_bytes"] == 6 * GB

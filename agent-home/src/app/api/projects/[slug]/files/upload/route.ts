@@ -16,7 +16,12 @@
  * second time.
  *
  * Memory and limits as `/api/chat/upload`: `formData()` buffers the body,
- * the bytes then stream to Storage; the limit is Settings → Uploads. Not
+ * the bytes then stream to Storage; the limit is Settings → Uploads. Files
+ * over the no-approval limit need an approved upload operation
+ * (`x-upload-approval`) and come in chunks (`x-import-id`/`-offset`/`-total`,
+ * headers `x-file-name`, `x-link-kind`, `x-label`), spooled to disk; the
+ * spool's own finalize marker makes those retry-safe, so they skip the
+ * idempotency replay. Not
  * matched by the middleware (`lib/http/body-route-guard.ts`), so the handler
  * runs `guardBodyRoute` first.
  */
@@ -26,10 +31,17 @@ import { apiClientForRequest, getPrincipal } from "@/lib/auth/principal";
 import { hashingStream } from "@/lib/chat/hashing-stream";
 import { INVALID_FORM_DETAIL } from "@/lib/chat/upload-error";
 import { logUploadFailure, type UploadFailureInfo } from "@/lib/chat/upload-log";
-import { MULTIPART_SLACK_BYTES, uploadPolicy, uploadRefusal } from "@/lib/chat/upload-space";
+import {
+  MULTIPART_SLACK_BYTES,
+  uploadPolicy,
+  uploadRefusal,
+  type UploadPolicy,
+} from "@/lib/chat/upload-space";
 import { mediaBucket } from "@/lib/env";
 import { guardBodyRoute } from "@/lib/http/body-route-guard";
 import { storageAvailable, uploadChatMediaStream } from "@/lib/supabase/storage";
+import { admitUpload, approvalGate } from "@/lib/uploads/approval";
+import { handleChunk, isChunked, readChunkInfo } from "@/lib/uploads/chunked-spool";
 import { invalidRequest, withPrincipal } from "../../../hermes-bridge";
 
 const UPLOAD_LINK_KINDS = new Set(["file", "sample", "reference"]);
@@ -115,6 +127,8 @@ async function upload(
     );
   }
 
+  if (isChunked(request)) return handleChunkedUpload(request, principal, slug, info);
+
   const idemKey = request.headers.get("idempotency-key")?.trim();
   if (!idemKey) return withUploadSlot(() => handleUpload(request, principal, slug, info));
 
@@ -147,7 +161,7 @@ async function handleUpload(
   const policy = await uploadPolicy();
   const length = Number(request.headers.get("content-length") ?? "0");
   if (Number.isFinite(length) && length > MULTIPART_SLACK_BYTES) {
-    const early = uploadRefusal(length - MULTIPART_SLACK_BYTES, policy);
+    const early = multipartRefusal(request, length - MULTIPART_SLACK_BYTES, policy);
     if (early) return early;
   }
 
@@ -163,7 +177,7 @@ async function handleUpload(
   }
   info.fileSize = file.size;
   info.fileType = file.type;
-  const refused = uploadRefusal(file.size, policy);
+  const refused = multipartRefusal(request, file.size, policy) ?? uploadRefusal(file.size, policy);
   if (refused) return refused;
 
   const kind = String(form.get("kind") ?? "file").trim() || "file";
@@ -174,11 +188,75 @@ async function handleUpload(
   const label =
     (form.get("label") as string | null)?.trim() || file.name || undefined;
 
+  return storeAndLink(principal, slug, {
+    name: file.name || "upload",
+    contentType: file.type || "application/octet-stream",
+    size: file.size,
+    body: file.stream(),
+    kind,
+    label,
+  });
+}
+
+/** Multipart over the no-approval limit is never read: see `/api/chat/upload`. */
+function multipartRefusal(request: Request, size: number, policy: UploadPolicy): NextResponse | null {
+  if (size <= policy.maxBytes) return null;
+  return (
+    approvalGate(request, size, policy) ??
+    NextResponse.json(
+      { error: "chunked_required", detail: "Approved uploads must be sent in chunks." },
+      { status: 413 },
+    )
+  );
+}
+
+async function handleChunkedUpload(
+  request: Request,
+  principal: NonNullable<Awaited<ReturnType<typeof getPrincipal>>>,
+  slug: string,
+  info: UploadFailureInfo,
+): Promise<NextResponse> {
+  const chunk = readChunkInfo(request);
+  if (chunk instanceof NextResponse) return chunk;
+  const name = decodeURIComponent(request.headers.get("x-file-name") ?? "") || "upload";
+  const kind = request.headers.get("x-link-kind")?.trim() || "file";
+  if (!UPLOAD_LINK_KINDS.has(kind)) {
+    return invalidRequest("kind must be file, sample or reference.");
+  }
+  const label = decodeURIComponent(request.headers.get("x-label") ?? "").trim() || name;
+  const contentType = request.headers.get("content-type") || "application/octet-stream";
+  info.fileSize = chunk.total;
+  info.fileType = contentType;
+  const policy = await uploadPolicy();
+  return handleChunk(request, principal, chunk, {
+    label: "project-upload",
+    admit: ({ uploadId, offset, total }) =>
+      admitUpload(request, policy, { name, size: total, key: uploadId }, { space: offset === 0 }),
+    finalize: (body, total) =>
+      withUploadSlot(() =>
+        storeAndLink(principal, slug, { name, contentType, size: total, body, kind, label }),
+      ),
+  });
+}
+
+async function storeAndLink(
+  principal: NonNullable<Awaited<ReturnType<typeof getPrincipal>>>,
+  slug: string,
+  file: {
+    name: string;
+    contentType: string;
+    size: number;
+    body: ReadableStream<Uint8Array>;
+    kind: string;
+    label: string | undefined;
+  },
+): Promise<NextResponse> {
+  const { kind, label } = file;
   try {
-    const hashed = hashingStream(file.stream());
+    const hashed = hashingStream(file.body);
     const stored = await uploadChatMediaStream(principal, slug, {
-      name: file.name || "upload",
-      contentType: file.type || "application/octet-stream",
+      name: file.name,
+      contentType: file.contentType,
       body: hashed.stream,
     });
     const attachment = { ...stored, size: file.size };

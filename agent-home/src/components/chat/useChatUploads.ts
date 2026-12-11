@@ -4,13 +4,20 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { deleteChatUpload, uploadChatFile, type ChatUpload } from "@/lib/chat/upload-chat-file";
 import { formatUploadLimit } from "@/lib/chat/upload-limit";
-import { uploadLimitBytes } from "@/lib/chat/upload-limit-client";
+import { uploadLimits } from "@/lib/chat/upload-limit-client";
+import {
+  approvalRefusedMessage,
+  requestUploadApproval,
+  waitForUploadApproval,
+} from "@/lib/uploads/approval-client";
+import { newUploadId } from "@/lib/uploads/chunked-client";
 import type { ChatAttachment } from "@/types";
 
 /** Smallest limit Settings → Uploads allows: smaller files skip the lookup. */
 const MIN_LIMIT_BYTES = 1024 * 1024;
 
-export type UploadStatus = "queued" | "uploading" | "done" | "failed";
+/** `approval`: over the no-approval limit, waiting for an owner or admin. */
+export type UploadStatus = "approval" | "queued" | "uploading" | "done" | "failed";
 
 export interface UploadItem {
   id: string;
@@ -23,6 +30,10 @@ export interface UploadItem {
   error?: string;
   /** Failed for a reason another try can fix (not "too big"). */
   retryable?: boolean;
+  /** The approved operation this file belongs to (files over the no-approval limit). */
+  approvalId?: string;
+  /** Fixed per file, so a retried chunked upload resumes and re-spends its approval for free. */
+  uploadId: string;
   file: File;
 }
 
@@ -37,6 +48,8 @@ export function useChatUploads(sessionId: string | null = null) {
   const [note, setNote] = useState<string | null>(null);
   const itemsRef = useRef<UploadItem[]>([]);
   const handles = useRef(new Map<string, ChatUpload>());
+  /** One wait per approval request, aborted when its files are all gone. */
+  const approvalWaits = useRef(new Map<AbortController, string[]>());
   const nextId = useRef(0);
   const sessionRef = useRef(sessionId);
   useEffect(() => {
@@ -64,6 +77,7 @@ export function useChatUploads(sessionId: string | null = null) {
       next.file,
       (loaded, total) => patch(next.id, { loaded, total }),
       sessionRef.current,
+      next.approvalId ? { id: next.approvalId, uploadId: next.uploadId } : undefined,
     );
     handles.current.set(next.id, handle);
     void handle.done.then((result) => {
@@ -84,36 +98,86 @@ export function useChatUploads(sessionId: string | null = null) {
   // Leaving the page stops whatever is still on the wire.
   useEffect(() => {
     const live = handles.current;
+    const waits = approvalWaits.current;
     return () => {
       for (const h of live.values()) h.cancel();
       live.clear();
+      for (const c of waits.keys()) c.abort();
+      waits.clear();
     };
   }, []);
+
+  /** Ask once for every big file picked together, then queue them when approved. */
+  const askApproval = useCallback(
+    async (big: UploadItem[]) => {
+      const ids = big.map((i) => i.id);
+      const controller = new AbortController();
+      approvalWaits.current.set(controller, ids);
+      const refuse = (error: string) =>
+        update((prev) =>
+          prev.map((i) => (ids.includes(i.id) ? { ...i, status: "failed", error, retryable: false } : i)),
+        );
+      try {
+        const asked = await requestUploadApproval(
+          "chat",
+          sessionRef.current,
+          big.map((i) => ({ name: i.name, size: i.size })),
+        );
+        const answer = await waitForUploadApproval(asked, { signal: controller.signal });
+        if (!answer) return;
+        if (answer.status !== "approved") return refuse(approvalRefusedMessage(answer.status));
+        update((prev) =>
+          prev.map((i) => (ids.includes(i.id) ? { ...i, status: "queued", approvalId: answer.id } : i)),
+        );
+        pumpRef.current();
+      } catch (err) {
+        refuse(err instanceof Error ? err.message : "Could not ask for upload approval");
+      } finally {
+        approvalWaits.current.delete(controller);
+      }
+    },
+    [update],
+  );
 
   const add = useCallback(
     async (files: File[]) => {
       setNote(null);
-      const limit = files.some((f) => f.size > MIN_LIMIT_BYTES) ? await uploadLimitBytes() : null;
+      const limits = files.some((f) => f.size > MIN_LIMIT_BYTES) ? await uploadLimits() : null;
       const added = files.map((file): UploadItem => {
-        const tooBig = limit !== null && file.size > limit;
+        const tooBig = limits !== null && file.size > limits.approvedMaxBytes;
+        const needsApproval = limits !== null && !tooBig && file.size > limits.maxBytes;
         nextId.current += 1;
         return {
           id: `u${nextId.current}`,
           name: file.name,
           size: file.size,
-          status: tooBig ? "failed" : "queued",
+          status: tooBig ? "failed" : needsApproval ? "approval" : "queued",
           loaded: 0,
           total: file.size,
-          error: tooBig ? `Over the ${formatUploadLimit(limit)} upload limit` : undefined,
+          error: tooBig && limits ? `Over the ${formatUploadLimit(limits.approvedMaxBytes)} upload limit` : undefined,
           retryable: false,
+          uploadId: newUploadId(),
           file,
         };
       });
       update((prev) => [...prev, ...added]);
+      const big = added.filter((i) => i.status === "approval");
+      if (big.length) void askApproval(big);
       pump();
     },
-    [pump, update],
+    [askApproval, pump, update],
   );
+
+  /** Stop waiting for an approval nobody needs any more. */
+  const dropApprovalWaits = useCallback(() => {
+    const live = new Set(itemsRef.current.map((i) => i.id));
+    for (const [controller, ids] of approvalWaits.current) {
+      if (!ids.some((id) => live.has(id))) {
+        controller.abort();
+        approvalWaits.current.delete(controller);
+      }
+    }
+  }, []);
 
   /** Stop a queued or running upload; nothing of it is kept. */
   const cancel = useCallback(
@@ -124,10 +188,11 @@ export function useChatUploads(sessionId: string | null = null) {
       handles.current.delete(id);
       if (item.attachment) void deleteChatUpload(item.attachment.path);
       update((prev) => prev.filter((i) => i.id !== id));
+      dropApprovalWaits();
       setNote(`Upload of ${item.name} cancelled. Nothing was kept.`);
       pump();
     },
-    [pump, update],
+    [dropApprovalWaits, pump, update],
   );
 
   /** Take a finished or failed file out of the message. */
@@ -164,6 +229,7 @@ export function useChatUploads(sessionId: string | null = null) {
           loaded: size,
           total: size,
           attachment,
+          uploadId: newUploadId(),
           file: new File([], attachment.name, { type: attachment.content_type }),
         };
       });
@@ -190,7 +256,7 @@ export function useChatUploads(sessionId: string | null = null) {
     seed,
     take,
     attachments,
-    busy: items.some((i) => i.status === "queued" || i.status === "uploading"),
+    busy: items.some((i) => i.status === "approval" || i.status === "queued" || i.status === "uploading"),
     failed: items.filter((i) => i.status === "failed").length,
   };
 }
