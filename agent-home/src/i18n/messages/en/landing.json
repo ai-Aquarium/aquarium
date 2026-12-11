@@ -32,7 +32,19 @@
     "listLabel": "Running now",
     "scrollLeft": "Scroll running work left",
     "scrollRight": "Scroll running work right",
-    "needsYou": "Needs you"
+    "needsYou": "Needs you",
+    "countBadge": "{count} running",
+    "kind": {
+      "chat": "Chat",
+      "project": "Project",
+      "project_run": "Project",
+      "card": "Card",
+      "cron": "Cron",
+      "triage": "Triage",
+      "sync": "Folder sync",
+      "site_sync": "Site sync",
+      "unknown": "Activity"
+    }
   },
   "scheduled": {
     "button": "Scheduled",
