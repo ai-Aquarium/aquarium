@@ -1,13 +1,22 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type ComponentType } from "react";
+import { useCallback, useEffect, useState, type ComponentType } from "react";
 
 import type { ComposerDraft } from "@/components/chat/Composer";
-import { useChatDock, useIsDesktop } from "@/components/projects/chat/ProjectChatDock";
+import { useIsDesktop } from "@/components/projects/chat/ProjectChatDock";
 import {
   ProjectChatPanel,
   type ProjectChatData,
 } from "@/components/projects/chat/ProjectChatPanel";
+import {
+  PROJECT_LEFT_SIZE_KEY,
+  PROJECT_RIGHT_SIZE_KEY,
+  ProjectThreePanelLayout,
+  type LeftTabMeta,
+  type ProjectLeftTab,
+  type ProjectPhoneDrawer,
+} from "@/components/projects/layout/ProjectThreePanelLayout";
+import { useThreePanels } from "@/components/ui/useThreePanels";
 import { ProjectLog } from "@/components/projects/log/ProjectLog";
 import { Sheet } from "@/components/ui/Sheet";
 import { useT } from "@/i18n";
@@ -43,20 +52,17 @@ import { ChangeRequestSheet } from "@/components/projects/changes/ChangeRequestS
 import { CardsStep } from "@/components/projects/cards/CardsStep";
 import { DashboardTab } from "@/components/projects/tabs/DashboardTab";
 import { RunsWorkspace } from "@/components/projects/execution/RunsWorkspace";
-import { RUN_STATUS_WORD } from "@/components/projects/execution/runUi";
 import { InputsTab } from "@/components/projects/tabs/InputsTab";
 import { ScopeTab } from "@/components/projects/tabs/ScopeTab";
 import { IterationsTab } from "@/components/projects/tabs/IterationsTab";
 import { RequirementsDoc } from "@/components/projects/requirements/RequirementsDoc";
 import { OutputsTab } from "@/components/projects/tabs/OutputsTab";
 import { PlanStep } from "@/components/projects/plan/PlanStep";
-import { ProjectSpine, type SpineStepMeta } from "@/components/projects/tabs/ProjectSpine";
 import {
   SHEET_PARTS,
   STEP_PARTS,
   resolveTabParam,
   type ProjectStep,
-  type ProjectView,
   type SheetPart,
 } from "@/components/projects/tabs/sections";
 import { groupInputLinks, inputCount } from "@/components/projects/inputs/inputKinds";
@@ -180,13 +186,24 @@ export function ProjectDetailView({
 
   const t = useT("projects");
   const [target] = useState(() => resolveTabParam(initialTab));
-  const [view, setView] = useState<ProjectView>(target.view);
+  const [leftTab, setLeftTab] = useState<ProjectLeftTab>(
+    target.view === "plan" || target.view === "cards" ? target.view : "requirements",
+  );
+  const [phoneDrawer, setPhoneDrawer] = useState<ProjectPhoneDrawer>(null);
+  const panels = useThreePanels({
+    leftKey: PROJECT_LEFT_SIZE_KEY,
+    rightKey: PROJECT_RIGHT_SIZE_KEY,
+    initialMaximized: target.view === "runs" ? "right" : null,
+  });
+  const { setLeftSize, setRightSize, unmaximize } = panels;
   const [sheet, setSheet] = useState<SheetPart | null>(target.sheet ?? null);
   const [sheetPart, setSheetPart] = useState<SheetPart>(
     target.sheet ?? "skills",
   );
-  // The panels render on the server too; `view` on desktop is never "chat".
-  const shown: ProjectStep = view === "chat" ? "requirements" : view;
+  const desktop = useIsDesktop();
+  // The step the chat co-authors: Runs while that panel is in front.
+  const activeStep: ProjectStep =
+    panels.rightSize === "maximized" || phoneDrawer === "runs" ? "runs" : leftTab;
   const writeTabParam = (value: string | null) => {
     if (typeof window === "undefined") return;
     const url = new URL(window.location.href);
@@ -202,30 +219,47 @@ export function ProjectDetailView({
         ?.scrollIntoView({ block: "start" }),
     );
   };
+  // Scroll to a deep-linked section part if `?tab=` named one.
   useEffect(() => {
     if (target.part) scrollTo(target.part);
   }, [target]);
-  const [dock, dockDispatch] = useChatDock(callerUserId);
-  // "Discuss in chat" (a run comparison): fill the docked chat's composer.
+  // "Discuss in chat" (a run comparison): fill the centre chat's composer.
   const [startRunOpen, setStartRunOpen] = useState(false);
   const [composerDraft, setComposerDraft] = useState<ComposerDraft | undefined>(undefined);
-  // An old tab name (a readiness link, a dashboard card): open its step
-  // and scroll to it, or open the ⋯ sheet on Skills / Settings / Log.
-  const selectTab = useCallback((next: ProjectTab) => {
-    const to = resolveTabParam(next);
-    if (to.sheet) {
-      setSheetPart(to.sheet);
-      setSheet(to.sheet);
-      return;
-    }
-    setView(to.view);
-    writeTabParam(to.part ?? to.view);
-    if (to.part) scrollTo(to.part);
-  }, []);
-  const selectView = (next: ProjectView) => {
-    setView(next);
+  const selectLeftTab = useCallback((next: ProjectLeftTab) => {
+    setLeftTab(next);
     writeTabParam(next);
-  };
+  }, []);
+  const showRuns = useCallback(() => {
+    if (desktop) setRightSize("maximized");
+    else setPhoneDrawer("runs");
+  }, [desktop, setRightSize, setPhoneDrawer]);
+  // An old tab name (a readiness link, a dashboard card): open its panel
+  // and scroll to it, or open the ⋯ sheet on Skills / Settings / Log.
+  const leftMinimized = panels.leftSize === "minimized";
+  const selectTab = useCallback(
+    (next: ProjectTab) => {
+      const to = resolveTabParam(next);
+      if (to.sheet) {
+        setSheetPart(to.sheet);
+        setSheet(to.sheet);
+        return;
+      }
+      if (to.view === "runs") {
+        showRuns();
+      } else if (to.view === "chat") {
+        unmaximize();
+        setPhoneDrawer(null);
+      } else {
+        setLeftTab(to.view);
+        if (!desktop) setPhoneDrawer("steps");
+        else if (leftMinimized) setLeftSize("normal");
+      }
+      writeTabParam(to.part ?? to.view);
+      if (to.part) scrollTo(to.part);
+    },
+    [desktop, leftMinimized, setLeftSize, showRuns, unmaximize],
+  );
   // Open the tab that fixes a readiness gap, then scroll to and ring its field.
   const reveal = useCallback(
     (item: ReadinessItem) => {
@@ -247,38 +281,22 @@ export function ProjectDetailView({
       .filter((task) => task.status === "triage").length ?? 0;
   const skillCandidates = useProjectSkillCandidateCount(project.slug);
   const needsYou = blockedCount + triageCount;
-  const liveRun = project.runs.find(
-    (run) => run.status === "running" || run.status === "waiting",
-  );
-  const lastRun = project.runs.reduce<(typeof project.runs)[number] | null>(
-    (last, run) => (!last || run.run_no > last.run_no ? run : last),
-    null,
-  );
-  const desktop = useIsDesktop();
   // "Open project" on a chat's project card (`?chat=open`): carry on in the
-  // docked chat. After hydration, once the saved dock state has loaded.
-  const dockModeRef = useRef(dock.mode);
-  useEffect(() => {
-    dockModeRef.current = dock.mode;
-  });
+  // centre chat (no side panel in front of it).
   useEffect(() => {
     const id = window.setTimeout(() => {
       const url = new URL(window.location.href);
       if (url.searchParams.get("chat") !== "open") return;
       url.searchParams.delete("chat");
       window.history.replaceState(null, "", url.toString());
-      const wide = window.matchMedia?.("(min-width: 1024px)").matches;
-      if (wide && dockModeRef.current === "min") dockDispatch({ type: "restore" });
+      unmaximize();
     }, 0);
     return () => window.clearTimeout(id);
-  }, [dockDispatch]);
+  }, [unmaximize]);
   const discussInChat = (text: string) => {
     setComposerDraft((prev) => ({ text, seq: (prev?.seq ?? 0) + 1 }));
-    if (desktop) {
-      if (dock.mode === "min") dockDispatch({ type: "restore" });
-    } else {
-      selectView("chat");
-    }
+    unmaximize();
+    setPhoneDrawer(null);
   };
   const tabProps: ProjectTabProps = {
     project,
@@ -295,41 +313,26 @@ export function ProjectDetailView({
     onChangeRequest: openChange,
     onDiscussInChat: discussInChat,
   };
-  const stepParts = STEP_PARTS[shown];
   const inputGroups = groupInputLinks(project.links);
   const cardCount =
     board?.columns.reduce((n, column) => n + column.tasks.length, 0) ??
     project.card_rollup?.total ??
     0;
-  const spineMeta: Record<ProjectStep, SpineStepMeta> = {
+  const leftMeta: Record<ProjectLeftTab, LeftTabMeta> = {
     requirements: {
       pill: inputCount(inputGroups) ? String(inputCount(inputGroups)) : undefined,
-      sub:
+      warn: (project.clarify?.open_count ?? 0) > 0,
+      note:
         (project.clarify?.open_count ?? 0) > 0
           ? `${project.clarify!.open_count} open questions`
-          : `${inputGroups.files.length} files, ${inputGroups.links.length + inputGroups.memories.length} links`,
-      warn: (project.clarify?.open_count ?? 0) > 0,
+          : undefined,
     },
     plan: {
       pill: playbook?.active ? `v${playbook.active.rev}` : undefined,
-      sub: playbook?.active?.steps?.length
-        ? `${playbook.active.steps.length} steps`
-        : "No plan yet",
     },
     cards: {
       pill: cardCount ? String(cardCount) : undefined,
-      sub: "Kanban · Graph",
       warn: needsYou > 0,
-    },
-    runs: {
-      pill: project.runs.length ? String(project.runs.length) : undefined,
-      sub: liveRun
-        ? `R${liveRun.run_no} live`
-        : project.score
-          ? `avg ${project.score.mean.toFixed(1)} ★`
-          : lastRun
-            ? `R${lastRun.run_no} ${RUN_STATUS_WORD[lastRun.status]}`
-            : "No runs yet",
     },
   };
   const action = nextAction(
@@ -359,8 +362,6 @@ export function ProjectDetailView({
     setSheet("skills");
   };
   const SheetSection = sheetPart === "log" ? null : TAB_COMPONENT[sheetPart];
-  // On a phone the Chat tab shows only the tab bar above the chat.
-  const phoneHide = view === "chat" ? "max-lg:hidden" : "";
 
   const latestRunNo = project.runs.length
     ? Math.max(...project.runs.map((r) => r.run_no))
@@ -401,7 +402,7 @@ export function ProjectDetailView({
       suggestions: [t("coauthor.sug.runs1"), t("coauthor.sug.runs2")],
     },
   };
-  const stepDef = stepDefs[shown];
+  const stepDef = stepDefs[activeStep];
   const coAuthorContext: CoAuthorContext = {
     label: stepDef.name,
     stepName: stepDef.name,
@@ -416,8 +417,7 @@ export function ProjectDetailView({
   return (
     <div
       data-component="ProjectDetailView"
-      data-active-view={view}
-      data-dock={dock.mode}
+      data-active-view={activeStep}
       className="flex min-w-0 flex-col gap-4"
     >
       {/* ── Title band: full width, above both columns ─────────────────── */}
@@ -427,7 +427,7 @@ export function ProjectDetailView({
       >
         <div
           data-component="ProjectTitleCard"
-          className={`rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-3 sm:p-4 ${phoneHide}`}
+          className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-3 sm:p-4"
         >
         <header
           id="project-header"
@@ -538,10 +538,7 @@ export function ProjectDetailView({
                 <button
                   type="button"
                   data-appmcp-hint="Opens the latest run's outputs"
-                  onClick={() => {
-                    selectView("runs");
-                    scrollTo("outputs");
-                  }}
+                  onClick={() => selectTab("outputs")}
                   className={TOOL_BTN}
                 >
                   {t("steps.latestOutputs")}
@@ -551,7 +548,7 @@ export function ProjectDetailView({
                   data-action="start-run"
                   data-appmcp-hint="Opens the dialog to start a new run"
                   onClick={() => setStartRunOpen(true)}
-                  className={view === "runs" ? PRIMARY_BTN : TOOL_BTN}
+                  className={activeStep === "runs" ? PRIMARY_BTN : TOOL_BTN}
                 >
                   {t("steps.startRun")}
                 </button>
@@ -582,58 +579,87 @@ export function ProjectDetailView({
         </div>
       </BusyRegion>
 
-      <div className="flex min-w-0 flex-col gap-4 lg:flex-row lg:items-start lg:gap-6">
-        <div
-          data-component="ProjectMain"
-          className={`flex min-w-0 flex-1 flex-col gap-4 ${dock.mode === "max" ? "lg:hidden" : ""}`}
-        >
-        <ProjectSpine
-          active={view}
-          onSelect={selectView}
-          meta={spineMeta}
-        />
-
-        <div
-          data-component="ProjectTabPanel"
-          role="tabpanel"
-          data-active-tab={shown}
-          className={`flex min-w-0 flex-col gap-6 ${phoneHide}`}
-        >
-          {stepParts.map((part) => {
-            const Section = TAB_COMPONENT[part];
-            return (
-              <section
-                key={part}
-                id={`project-section-${part}`}
-                data-section={part}
-                className="flex min-w-0 scroll-mt-20 flex-col gap-2"
-              >
-                {part === "runs" || part === "reqdoc" ? null : (
-                  <h2 className="text-xs font-semibold uppercase tracking-wide text-[var(--color-muted)]">
-                    {part === "scope" ? t("brief") : PROJECT_TAB_LABEL[part]}
-                  </h2>
-                )}
-                <Section {...tabProps} />
-              </section>
-            );
-          })}
-        </div>
-      </div>
-
-      <ProjectChatPanel
-        slug={project.slug}
-        projectId={project.id}
-        chat={chat ?? null}
-        state={dock}
-        dispatch={dockDispatch}
-        phoneOpen={view === "chat"}
-        hidden={desktop ? dock.mode === "min" : view !== "chat"}
-        composerDraft={composerDraft}
-        context={coAuthorContext}
-        needsYou={coAuthorNeedsYou}
-        playbook={playbook}
+      {/* ── Three-panel workspace: Steps (left) · Chat (middle) · Runs (right) ── */}
+      <ProjectThreePanelLayout
+        leftTab={leftTab}
+        onSelectLeftTab={selectLeftTab}
+        leftMeta={leftMeta}
+        leftSize={panels.leftSize}
+        onLeftSizeChange={panels.setLeftSize}
+        leftBadge={needsYou > 0 ? needsYou : cardCount > 0 ? cardCount : null}
+        leftBadgeUrgent={needsYou > 0}
+        rightSize={panels.rightSize}
+        onRightSizeChange={panels.setRightSize}
+        runsCount={project.runs.length}
+        onRestoreLayout={panels.restoreNormal}
+        phoneDrawer={phoneDrawer}
+        onPhoneDrawerChange={setPhoneDrawer}
+        renderLeft={({ maximized }) => (
+          <div className="flex min-w-0 flex-col gap-6">
+            {STEP_PARTS[leftTab].map((part) => {
+              const Section = TAB_COMPONENT[part];
+              return (
+                <section
+                  key={part}
+                  id={`project-section-${part}`}
+                  data-section={part}
+                  className="flex min-w-0 scroll-mt-4 flex-col gap-2"
+                >
+                  {part === "reqdoc" || part === "board" || part === "plan" ? null : (
+                    <h2 className="text-xs font-semibold uppercase tracking-wide text-[var(--color-muted)]">
+                      {part === "scope" ? t("brief") : PROJECT_TAB_LABEL[part]}
+                    </h2>
+                  )}
+                  <Section
+                    {...tabProps}
+                    compact={!maximized}
+                    onMaximize={() => panels.setLeftSize("maximized")}
+                  />
+                </section>
+              );
+            })}
+          </div>
+        )}
+        center={
+          <ProjectChatPanel
+            embedded
+            slug={project.slug}
+            projectId={project.id}
+            chat={chat ?? null}
+            hidden={desktop ? panels.maximized !== null : phoneDrawer !== null}
+            composerDraft={composerDraft}
+            context={coAuthorContext}
+            needsYou={coAuthorNeedsYou}
+            playbook={playbook}
+          />
+        }
+        renderRight={({ maximized }) => (
+          <div className="flex min-w-0 flex-col gap-6">
+            {(maximized ? STEP_PARTS.runs : (["runs"] as const)).map((part) => {
+              const Section = TAB_COMPONENT[part];
+              return (
+                <section
+                  key={part}
+                  id={`project-section-${part}`}
+                  data-section={part}
+                  className="flex min-w-0 scroll-mt-4 flex-col gap-2"
+                >
+                  {part === "runs" ? null : (
+                    <h2 className="text-xs font-semibold uppercase tracking-wide text-[var(--color-muted)]">
+                      {PROJECT_TAB_LABEL[part]}
+                    </h2>
+                  )}
+                  <Section
+                    {...tabProps}
+                    compact={!maximized}
+                    onMaximize={() => panels.setRightSize("maximized")}
+                  />
+                </section>
+              );
+            })}
+          </div>
+        )}
       />
-      </div>
 
       {sheet ? (
         <Sheet
@@ -720,7 +746,7 @@ export function ProjectDetailView({
           project={project}
           playbook={playbook}
           onClose={() => setStartRunOpen(false)}
-          onStarted={() => selectView("runs")}
+          onStarted={showRuns}
         />
       ) : null}
 

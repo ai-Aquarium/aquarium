@@ -104,7 +104,9 @@
     "reportMore": "Show all",
     "reportLess": "Show less",
     "liveNow": "Live now · {count} of {limit}",
-    "liveNowHint": "Runs running or waiting for you. Blocked runs don't use a slot."
+    "liveNowHint": "Runs running or waiting for you. Blocked runs don't use a slot.",
+    "recent": "Recent · newest first",
+    "maximizeHint": "Maximize (‹) to open Run {n} in full."
   },
   "compare": {
     "heading": "Compare runs {runs}",
