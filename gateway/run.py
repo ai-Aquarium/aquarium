@@ -5107,10 +5107,6 @@ class GatewayRunner(
                 session_key,
             )
             return True  # handled (silently dropped); do not fall through
-        owner_active = getattr(self, "_person_wx_owner_still_active", None)
-        if owner_active is not None and not await owner_active(event.source):
-            logger.info("Dropping a WeChat message in an active session: bot owner is not active")
-            return True
 
         # --- Draining case (gateway restarting/stopping) ---
         if self._draining:
