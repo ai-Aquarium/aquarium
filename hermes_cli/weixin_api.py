@@ -18,6 +18,7 @@ config.yaml: the list is then empty and every other route is 404.
 
 from __future__ import annotations
 
+import asyncio
 import io
 import logging
 import time
@@ -254,10 +255,13 @@ async def _login_view(principal: Any, login_id: str, record: _Login, state: Any)
         record.source_id, record.error = await _bind(principal, record.profile, state.credentials or {})
     if status == weixin_login.STATUS_CONFIRMED and record.error is not None:
         status, error = weixin_login.STATUS_FAILED, record.error
+    qr_svg = None
+    if status not in ("confirmed", "failed"):
+        qr_svg = await asyncio.to_thread(_qr_svg, state.qr_payload)
     return {
         "login_id": login_id,
         "status": status,
-        "qr_svg": _qr_svg(state.qr_payload) if status not in ("confirmed", "failed") else None,
+        "qr_svg": qr_svg,
         "error": error,
         "source_id": record.source_id if status == weixin_login.STATUS_CONFIRMED else None,
     }
@@ -368,7 +372,9 @@ async def start_login(request: Request):
     _LOGINS[state.login_id] = _Login(
         user_id=principal.user_id, profile=get_active_profile_name(), created=time.time()
     )
-    return {"login_id": state.login_id, "status": state.status, "qr_svg": _qr_svg(state.qr_payload)}
+    # _qr_svg may lazy-install qrcode (a blocking pip/uv run), so keep it off the event loop.
+    qr_svg = await asyncio.to_thread(_qr_svg, state.qr_payload)
+    return {"login_id": state.login_id, "status": state.status, "qr_svg": qr_svg}
 
 
 @router.get("/login/{login_id}")
