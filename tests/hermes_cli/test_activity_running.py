@@ -754,3 +754,56 @@ def test_folder_syncs_list_while_they_run(monkeypatch):
     asyncio.run(folder_links.sync_link(None, None, link))
     assert [i["name"] for i in during[0]] == ["Sync · Tenders"]
     assert act.sync_items(False, "carol") == [] and act.sync_items(True, "bob") == []
+
+
+def test_the_install_owner_s_own_view_counts_jobs_with_no_owner(env, tmp_path):
+    """A job with no ``owner_user_id`` runs as the install owner (pre-FG-38
+    jobs, sessionless creates), so it is theirs in the "just me" view."""
+    from hermes_cli.access import personal_view
+
+    cron_dir = tmp_path / "cron"
+    _jobs_file(cron_dir, [
+        {"id": "job-u", "name": "Daily report", "enabled": True},
+        {"id": "job-a", "name": "Ada's", "enabled": True, "owner_user_id": "ada"},
+    ])
+    _marker(cron_dir, "job-u", "Daily report")
+    dirs = [("default", cron_dir)]
+    me = OWNER.user_id
+
+    own = act.scheduled_summary(personal_view(OWNER), set(), job_dirs=dirs, mine=me,
+                                owns_unowned=True)
+    assert own["cron_jobs"] == 1 and own["total"] == 1
+    widened = act.scheduled_summary(OWNER, set(), job_dirs=dirs, mine=me, owners={"ada"},
+                                    owns_unowned=True)
+    assert widened["cron_jobs"] == 2
+    [row] = act.cron_items(personal_view(OWNER), set(), dirs, mine=me, owns_unowned=True)
+    assert row["name"] == "Daily report"
+
+    # Anyone else's own view still leaves the box's jobs out.
+    assert act.scheduled_summary(personal_view(ADMIN), set(), job_dirs=dirs,
+                                 mine=ADMIN.user_id)["cron_jobs"] == 0
+    assert act.cron_items(personal_view(ADMIN), set(), dirs, mine=ADMIN.user_id) == []
+
+
+def test_scheduled_route_gives_the_owner_the_box_s_unowned_jobs(route, monkeypatch):
+    from hermes_cli import projects_api, web_server
+
+    client, state = route
+    seen = []
+
+    def _summary(principal, enrolled, job_dirs=None, mine=None, owners=None,
+                 personal=None, owns_unowned=False):
+        seen.append((mine, owns_unowned))
+        return {"total": 0, "projects": 0, "cards": 0, "cron_jobs": 0, "next_run_at": None}
+
+    async def _enrolled(user_id):
+        return set()
+
+    monkeypatch.setattr(act, "scheduled_summary", _summary)
+    monkeypatch.setattr(projects_api, "_enrolled_profiles", _enrolled)
+    monkeypatch.setattr(web_server, "_comms_session_subject", lambda request: "leo")
+    assert client.get("/api/activity/scheduled").status_code == 200
+    state["actor"] = SimpleNamespace(user_id="ann", role="admin", is_owner=False,
+                                     private_visibility="private:ann")
+    client.get("/api/activity/scheduled")
+    assert seen == [("leo", True), ("ann", False)]

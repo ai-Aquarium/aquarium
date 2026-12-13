@@ -460,9 +460,12 @@ def cron_items(
     enrolled: Iterable[str],
     dirs: Iterable[tuple[str, Path]],
     mine: Optional[str] = None,
+    owns_unowned: bool = False,
 ) -> list[dict]:
     """Running cron jobs the caller may see; ``mine`` also shows that
-    person's own standalone jobs (the owner/admin "just me" view)."""
+    person's own standalone jobs (the owner/admin "just me" view).
+    ``owns_unowned``: the caller is the install owner, whose a job with no
+    ``owner_user_id`` is (it runs as them, like jobs from before FG-38)."""
     from cron.jobs import list_running_jobs
     from hermes_cli.projects_api import _instance_admin
 
@@ -486,6 +489,8 @@ def cron_items(
     for profile, job in running:
         project = linked.get(job["job_id"])
         owner = job.get("owner_user_id") or (project.owner_user_id if project else None)
+        if owner is None and owns_unowned:
+            owner = mine
         if project is None and not admin and not (mine and owner == mine):
             continue
         out.append(
@@ -654,6 +659,7 @@ def scheduled_summary(
     mine: Optional[str] = None,
     owners: Optional[Iterable[str]] = None,
     personal: Optional[tuple[Any, Iterable[str]]] = None,
+    owns_unowned: bool = False,
 ) -> dict[str, Any]:
     """What is waiting on time, counted for the caller.
 
@@ -667,7 +673,9 @@ def scheduled_summary(
       board, in such a readable project (a private card is its owner's);
     * ``cron_jobs`` — enabled jobs no project is linked to, owner/admin
       only (anyone else 0: a job behind their project is under
-      ``projects``); with ``mine``, also that person's own jobs.
+      ``projects``); with ``mine``, also that person's own jobs, and with
+      ``owns_unowned`` (``mine`` is the install owner) the jobs with no
+      owner, which run as the install owner.
 
     ``next_run_at`` is the soonest of the counted schedules (epoch seconds,
     from the ``next_run_at`` display caches), or None.
@@ -732,7 +740,7 @@ def scheduled_summary(
             for job in _read_jobs(cron_dir):
                 if not job.get("enabled", True) or job.get("id") in linked_jobs:
                     continue
-                owner = job.get("owner_user_id")
+                owner = job.get("owner_user_id") or (mine if owns_unowned else None)
                 if picked is not None:
                     if owner != mine and owner not in picked:
                         continue
