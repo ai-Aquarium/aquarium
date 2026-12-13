@@ -4,22 +4,22 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type Re
 
 import { DashActionButton } from "@/components/projects/dashboard/DashActionButton";
 import {
-  JOURNEY_STEPS,
+  TRACK_STOPS,
   journeyPhase,
   primaryBlockedReason,
-  readinessLine,
   readinessProgress,
+  trackRunNo,
+  trackStop,
 } from "@/components/projects/dashboard/journey";
 import {
   dismissJourneyHint,
   journeyHintPending,
 } from "@/components/projects/dashboard/journeyHint";
 import type { DashAction, NextAction } from "@/components/projects/dashboard/nextAction";
-import { latestRun } from "@/components/projects/dashboard/derive";
 import { TONE_DOT } from "@/components/projects/dashboard/tone";
 import { RunBadge } from "@/components/projects/live/RunBadge";
 import { RunsStrip } from "@/components/projects/live/RunLines";
-import { awaitingByRun, olderAwaiting, openRunNo } from "@/components/projects/live/runLabels";
+import { awaitingByRun, olderAwaiting } from "@/components/projects/live/runLabels";
 import type { ReadinessItem } from "@/components/projects/readiness";
 import type { ProjectTab } from "@/components/projects/tabs/types";
 import type { ProjectDetail } from "@/types";
@@ -56,6 +56,7 @@ export function JourneyBar({
   showRuns = false,
   compact = false,
   trailing,
+  agentWriting = null,
 }: {
   project: ProjectDetail;
   action: NextAction;
@@ -76,20 +77,19 @@ export function JourneyBar({
   compact?: boolean;
   /** Optional control placed at the right end of the action buttons (e.g. Details toggle). */
   trailing?: ReactNode;
+  /** Set while the agent is actively writing questions or drafting a plan. */
+  agentWriting?: "questions" | "plan" | null;
 }) {
   const phase = journeyPhase(project, readiness, action);
-  const current = JOURNEY_STEPS.findIndex((step) => step.phase === phase);
+  const track = trackStop(project, readiness, action);
+  const current = track.allDone
+    ? TRACK_STOPS.length
+    : TRACK_STOPS.findIndex((s) => s.stop === track.stop);
+  const runLabel = `Run ${trackRunNo(project)}`;
   const closed = project.archived || project.status === "done";
-  const guide = closed ? null : readinessLine(readiness);
   const { next } = readinessProgress(readiness);
   const blocked = primaryBlockedReason(action.primary.intent, { canLead, canAct });
   const delivered = awaitingByRun(project);
-  const stepRun =
-    phase === "running"
-      ? (openRunNo(project) ?? (action.state === "stopped" ? (latestRun(project)?.run_no ?? null) : null))
-      : phase === "review"
-        ? (delivered?.[0]?.runNo ?? null)
-        : null;
   // Outputs to accept: an older run's sit in the slim line under the open
   // run's card; a single run's become that run's card here.
   const outputsHero = showRuns && action.key === "outputs";
@@ -151,12 +151,13 @@ export function JourneyBar({
             : "flex items-center gap-0.5 text-[11px] sm:gap-1 sm:text-xs"
         }
       >
-        {JOURNEY_STEPS.map((step, i) => {
+        {TRACK_STOPS.map((step, i) => {
           const state = i < current ? "done" : i === current ? "current" : "todo";
+          const label = step.stop === "run" ? runLabel : step.label;
           return (
             <li
-              key={step.phase}
-              data-step={step.phase}
+              key={step.stop}
+              data-step={step.stop}
               data-step-state={state}
               aria-current={state === "current" ? "step" : undefined}
               className={`flex items-center ${compact ? "gap-0.5 sm:gap-1 shrink-0" : `gap-1 ${state === "current" ? "shrink-0" : "min-w-0 flex-1"}`}`}
@@ -171,10 +172,9 @@ export function JourneyBar({
                 }`}
               >
                 {state === "done" ? "✓ " : ""}
-                {step.label}
-                {state === "current" && stepRun != null ? ` · Run ${stepRun}` : ""}
+                {label}
               </span>
-              {i < JOURNEY_STEPS.length - 1 ? (
+              {i < TRACK_STOPS.length - 1 ? (
                 <span
                   aria-hidden
                   className={
@@ -309,17 +309,26 @@ export function JourneyBar({
           {confirmation}
         </p>
       ) : null}
-      {guide && next ? (
-        <button
-          type="button"
-          data-component="JourneyReadiness"
-          onClick={() => onReveal(next)}
-          className="mt-1 text-left text-xs text-[var(--color-accent)] underline-offset-2 hover:underline"
+      {agentWriting ? (
+        <p
+          role="status"
+          data-component="JourneyWriting"
+          className="mt-1 flex items-center gap-1.5 text-xs text-[var(--color-muted)]"
         >
-          {guide} →
-        </button>
+          <span
+            aria-hidden
+            data-component="WritingSpinner"
+            className="inline-block h-3 w-3 shrink-0 animate-spin rounded-full border-2 border-[var(--color-accent)] border-t-transparent"
+          />
+          {agentWriting === "plan"
+            ? "The agent is writing the plan · usually 30–60s"
+            : "The agent is writing its questions · usually 30–60s"}
+        </p>
       ) : null}
-      {next?.key === "status" && action.primary.intent.kind !== "activate" && !closed ? (
+      {next?.key === "status" &&
+      action.primary.intent.kind !== "activate" &&
+      action.primary.intent.kind !== "first_run" &&
+      !closed ? (
         <span className="mt-1 inline-flex">
           <DashActionButton
             slug={project.slug}

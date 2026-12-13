@@ -69,6 +69,7 @@ import { IterationsTab } from "@/components/projects/tabs/IterationsTab";
 import { RequirementsDoc } from "@/components/projects/requirements/RequirementsDoc";
 import { OutputsTab } from "@/components/projects/tabs/OutputsTab";
 import { PlanStep } from "@/components/projects/plan/PlanStep";
+import { usePlanDraftState } from "@/components/projects/plan/usePlanDraftState";
 import {
   SHEET_PARTS,
   STEP_PARTS,
@@ -185,6 +186,13 @@ export function ProjectDetailView({
   const readiness = readinessItems(project, playbook);
   const runnable = isRunnable(readiness);
   const findings = extraFindings(doctor, readiness);
+  const hasPlan =
+    Boolean(playbook?.active) || (playbook?.revisions?.length ?? 0) > 0;
+  const planDraft = usePlanDraftState(project.slug, {
+    enabled: !project.archived && playbook != null && !hasPlan,
+    version: playbook,
+  });
+  const agentWriting = planDraft.status === "running" ? "plan" : null;
 
   // §12 live updates: a run promoted in the background becomes visible
   // without a manual reload — the poller refreshes when the event head
@@ -647,15 +655,17 @@ export function ProjectDetailView({
                 >
                   {t("steps.latestOutputs")}
                 </button>
-                <button
-                  type="button"
-                  data-action="start-run"
-                  data-appmcp-hint="Opens the dialog to start a new run"
-                  onClick={() => setStartRunOpen(true)}
-                  className={activeStep === "runs" ? PRIMARY_BTN : TOOL_BTN}
-                >
-                  {t("steps.startRun")}
-                </button>
+                {hasPlan ? (
+                  <button
+                    type="button"
+                    data-action="start-run"
+                    data-appmcp-hint="Opens the dialog to start a new run"
+                    onClick={() => setStartRunOpen(true)}
+                    className={activeStep === "runs" ? PRIMARY_BTN : TOOL_BTN}
+                  >
+                    {t("steps.startRun")}
+                  </button>
+                ) : null}
                 <ProjectLifecycleMenu
                   project={project}
                   callerUserId={callerUserId}
@@ -679,6 +689,7 @@ export function ProjectDetailView({
           onNavigate={selectTab}
           onReveal={reveal}
           onChangeRequest={openChange}
+          agentWriting={agentWriting}
         />
         </div>
       </BusyRegion>
