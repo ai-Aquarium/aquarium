@@ -13914,14 +13914,22 @@ async def activity_running(request: Request):
 async def activity_scheduled(request: Request):
     """What is waiting on time, for agent-home's "Scheduled N" button.
 
-    ``{total, projects, cards, cron_jobs, next_run_at}``, scoped with the
-    same helpers as ``/api/activity/running`` (see
+    ``{total, projects, cards, cron_jobs, next_run_at, items, items_truncated}``,
+    scoped with the same helpers as ``/api/activity/running`` (see
     ``hermes_cli.activity_running.scheduled_summary``).
     """
     from hermes_cli import activity_running as act
     from hermes_cli.projects_api import _enrolled_profiles, _instance_admin
 
-    empty = {"total": 0, "projects": 0, "cards": 0, "cron_jobs": 0, "next_run_at": None}
+    empty = {
+        "total": 0,
+        "projects": 0,
+        "cards": 0,
+        "cron_jobs": 0,
+        "next_run_at": None,
+        "items": [],
+        "items_truncated": False,
+    }
     try:
         principal = await _comms_resolve_principal(request)
     except _CommsNotConfigured:

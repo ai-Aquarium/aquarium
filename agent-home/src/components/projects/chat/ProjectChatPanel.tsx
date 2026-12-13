@@ -8,7 +8,12 @@ import { ComposerPrefillContext, useComposerPrefill } from "@/components/chat/co
 import type { ComposerDraft } from "@/components/chat/Composer";
 import { useChatConversation } from "@/components/chat/useChatConversation";
 import { ProjectChatDock } from "@/components/projects/chat/ProjectChatDock";
+import {
+  PROJECT_CHAT_MEMORY_KEY,
+  ProjectMemoryGraphPane,
+} from "@/components/projects/chat/ProjectMemoryGraphPane";
 import type { DockAction, DockState } from "@/components/projects/chat/dockState";
+import { usePersistentState } from "@/lib/use-persistent-state";
 import {
   missedCount,
   pickerProfiles,
@@ -123,6 +128,12 @@ export function ProjectChatPanel({
   const timeline = useMemo(() => (paged ? pagedView(paged) : null), [paged]);
   const [busy, setBusy] = useState(false);
   const [askAgent, setAskAgent] = useState(true);
+  const [memoryOpen, setMemoryOpen] = usePersistentState<boolean>(
+    PROJECT_CHAT_MEMORY_KEY,
+    false,
+    (raw) => raw === "1",
+    (val) => (val ? "1" : "0"),
+  );
   // A page refresh (a plan saved, discarded or made active) brings a new
   // timeline: take it, so no stale proposal card stays actionable.
   const [seenTimeline, setSeenTimeline] = useState(chat?.timeline);
@@ -281,33 +292,65 @@ export function ProjectChatPanel({
               </p>
             )}
           </div>
+          {projectId ? (
+            <button
+              type="button"
+              data-action="toggle-project-memory-map"
+              data-appmcp-hint="Show or hide this project's memory map beside the chat"
+              aria-pressed={memoryOpen}
+              aria-controls="project-chat-memory-pane"
+              onClick={() => setMemoryOpen(!memoryOpen)}
+              className={`shrink-0 rounded-md border px-2 py-1 text-xs font-medium transition-colors ${
+                memoryOpen
+                  ? "border-[var(--color-accent)] bg-[var(--color-accent)]/10 text-[var(--color-accent)]"
+                  : "border-[var(--color-border)] text-[var(--color-muted)] hover:bg-[var(--color-surface-2)] hover:text-[var(--color-fg)]"
+              }`}
+            >
+              Memory map
+            </button>
+          ) : null}
           {headerAction}
         </header>
-        <div className="flex min-h-0 flex-1 flex-col p-2">
-          {chat && timeline ? (
-            <ComposerPrefillContext.Provider value={prefill}>
-              <ProjectChatPane
-                key={profile}
-                slug={slug}
-                profile={profile}
-                timeline={timeline}
-                older={older}
-                storageEnabled={chat.storageEnabled}
-                hidden={hidden}
-                onMessageCount={noopCount}
-                onBusy={setBusy}
-                onStale={refresh}
-                composerDraft={handoff}
-                onComposerText={onComposerText}
-                askAgent={askAgent}
-                onAskAgent={setAskAgent}
-                context={context}
-                playbook={playbook}
+        <div className="relative flex min-h-0 flex-1 overflow-hidden">
+          {projectId && memoryOpen ? (
+            <aside
+              id="project-chat-memory-pane"
+              data-component="ProjectChatMemoryPane"
+              aria-label="Project memory map"
+              className="flex min-h-0 flex-col border-r border-[var(--color-border)] bg-[var(--color-surface)] max-lg:absolute max-lg:inset-0 max-lg:z-20 max-lg:border-r-0 lg:w-72 lg:shrink-0 xl:w-80"
+            >
+              <ProjectMemoryGraphPane
+                projectId={projectId}
+                onClose={() => setMemoryOpen(false)}
               />
-            </ComposerPrefillContext.Provider>
-          ) : (
-            <p className="p-3 text-sm text-[var(--color-muted)]">{t("dock.unavailable")}</p>
-          )}
+            </aside>
+          ) : null}
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col p-2">
+            {chat && timeline ? (
+              <ComposerPrefillContext.Provider value={prefill}>
+                <ProjectChatPane
+                  key={profile}
+                  slug={slug}
+                  profile={profile}
+                  timeline={timeline}
+                  older={older}
+                  storageEnabled={chat.storageEnabled}
+                  hidden={hidden}
+                  onMessageCount={noopCount}
+                  onBusy={setBusy}
+                  onStale={refresh}
+                  composerDraft={handoff}
+                  onComposerText={onComposerText}
+                  askAgent={askAgent}
+                  onAskAgent={setAskAgent}
+                  context={context}
+                  playbook={playbook}
+                />
+              </ComposerPrefillContext.Provider>
+            ) : (
+              <p className="p-3 text-sm text-[var(--color-muted)]">{t("dock.unavailable")}</p>
+            )}
+          </div>
         </div>
       </section>
     );
