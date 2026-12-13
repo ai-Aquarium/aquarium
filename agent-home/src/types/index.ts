@@ -3448,6 +3448,9 @@ export interface ProjectBoardTask {
   /** The project run this card belongs to (via `project_run_cards`), so
    * the banner can tell a card of the open run from an older orphan. */
   run_no?: number | null;
+  /** The playbook step that run made the card for (`project_run_cards.step_key`);
+   * run cards usually leave `current_step_key` empty. */
+  run_step_key?: string | null;
   /** Approvals this card's worker asked for and nobody has answered yet
    * (`kanban_db.list_task_approvals`). Only filled on `blocked` cards by
    * the project board read. */

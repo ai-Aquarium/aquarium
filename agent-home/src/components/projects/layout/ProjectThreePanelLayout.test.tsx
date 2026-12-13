@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   PROJECT_LEFT_SIZE_KEY,
   PROJECT_RIGHT_SIZE_KEY,
+  ProjectChatSizeControl,
   ProjectThreePanelLayout,
   type ProjectLeftTab,
   type ProjectPhoneDrawer,
@@ -54,6 +55,7 @@ function Harness({
       leftBadge={4}
       rightSize={panels.rightSize}
       onRightSizeChange={panels.setRightSize}
+      centerMaximized={panels.centerMaximized}
       runsCount={runsCount}
       onRestoreLayout={panels.restoreNormal}
       phoneDrawer={phoneDrawer}
@@ -67,7 +69,15 @@ function Harness({
           Left:{leftTab}:{maximized ? "full" : "compact"}
         </div>
       )}
-      center={<div data-testid="center-chat">Shared Project Chat</div>}
+      center={
+        <div data-testid="center-chat">
+          Shared Project Chat
+          <ProjectChatSizeControl
+            maximized={panels.centerMaximized}
+            onMaximizedChange={panels.setCenterMaximized}
+          />
+        </div>
+      }
       renderRight={({ maximized }) => (
         <div data-testid="right-body" data-maximized={String(maximized)}>
           Right:{maximized ? "full" : "compact"}
@@ -185,6 +195,39 @@ describe("ProjectThreePanelLayout", () => {
     );
     expect(grid.dataset.maximized).toBeUndefined();
     expect(grid.style.gridTemplateColumns).toBe("280px minmax(0,1fr) 320px");
+  });
+
+  it("maximizes the middle chat with both side panels as 48px rails and restores it", () => {
+    const first = render(<Harness />);
+    const grid = first.container.querySelector('[data-component="ProjectPanelsGrid"]') as HTMLElement;
+    const restore = first.container.querySelector('[data-action="restore-project-chat"]') as HTMLButtonElement;
+    expect(restore.disabled).toBe(true);
+    fireEvent.click(first.container.querySelector('[data-action="maximize-project-chat"]')!);
+    expect(grid.dataset.maximized).toBe("center");
+    expect(grid.style.gridTemplateColumns).toBe("48px minmax(0,1fr) 48px");
+    expect(screen.getByTestId("center-chat")).toBeTruthy();
+    expect(first.container.querySelector('[data-action="restore-layout"]')).toBeNull();
+    expect(window.localStorage.getItem(PROJECT_LEFT_SIZE_KEY)).toBeNull();
+
+    // ‹ restores the normal three-column layout.
+    fireEvent.click(first.container.querySelector('[data-action="restore-project-chat"]')!);
+    expect(grid.dataset.maximized).toBeUndefined();
+    expect(grid.style.gridTemplateColumns).toBe("280px minmax(0,1fr) 320px");
+
+    // A side rail also restores, and maximizing a side panel clears the chat's maximize.
+    fireEvent.click(first.container.querySelector('[data-action="maximize-project-chat"]')!);
+    fireEvent.click(first.container.querySelector('[data-action="expand-project-runs"]')!);
+    expect(grid.style.gridTemplateColumns).toBe("280px minmax(0,1fr) 320px");
+    fireEvent.click(first.container.querySelector('[data-action="maximize-project-chat"]')!);
+    fireEvent.click(first.container.querySelector('[data-action="expand-project-steps"]')!);
+    fireEvent.click(first.container.querySelector('[data-action="maximize-project-steps"]')!);
+    expect(grid.dataset.maximized).toBe("left");
+
+    // Not persisted: a reload comes back normal.
+    first.unmount();
+    const second = render(<Harness />);
+    const grid2 = second.container.querySelector('[data-component="ProjectPanelsGrid"]') as HTMLElement;
+    expect(grid2.dataset.maximized).toBeUndefined();
   });
 
   it("opens and closes phone full-screen drawers for Project steps and Runs", () => {

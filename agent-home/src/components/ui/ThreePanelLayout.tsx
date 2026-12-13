@@ -272,6 +272,76 @@ export function PanelSizeControl({
   );
 }
 
+/**
+ * Two-state size pill (`‹ •• ›`) for the centre panel: `›` maximizes it (both
+ * side panels become rails), `‹` restores the normal three-column layout.
+ */
+export function CenterSizeControl({
+  maximized,
+  controls,
+  groupLabel,
+  maximizeLabel,
+  restoreLabel,
+  onMaximizedChange,
+  actions = { maximize: "maximize-center", restore: "restore-center" },
+}: {
+  maximized: boolean;
+  controls: string;
+  groupLabel: string;
+  maximizeLabel: string;
+  restoreLabel: string;
+  onMaximizedChange: (next: boolean) => void;
+  actions?: { maximize: string; restore: string };
+}) {
+  return (
+    <div
+      role="group"
+      aria-label={groupLabel}
+      data-slot="center-size-control"
+      data-size={maximized ? "maximized" : "normal"}
+      className="hidden shrink-0 items-center gap-1 rounded-full border border-[var(--color-border)] bg-[var(--color-bg)] px-1 py-0.5 text-[var(--color-muted)] shadow-sm lg:inline-flex"
+    >
+      <button
+        type="button"
+        disabled={!maximized}
+        data-action={actions.restore}
+        data-appmcp-hint={actions.restore}
+        aria-label={restoreLabel}
+        aria-controls={controls}
+        title={restoreLabel}
+        onClick={() => onMaximizedChange(false)}
+        className={STEP_BUTTON}
+      >
+        <ChevronLeftIcon size={12} />
+      </button>
+      <span aria-hidden className="inline-flex items-center gap-1 px-0.5">
+        {[false, true].map((dot) => (
+          <span
+            key={String(dot)}
+            data-active={dot === maximized || undefined}
+            className={`h-1.5 w-1.5 rounded-full ${
+              dot === maximized ? "bg-[var(--color-accent)]" : "bg-[var(--color-border)]"
+            }`}
+          />
+        ))}
+      </span>
+      <button
+        type="button"
+        disabled={maximized}
+        data-action={actions.maximize}
+        data-appmcp-hint={actions.maximize}
+        aria-label={maximizeLabel}
+        aria-controls={controls}
+        title={maximizeLabel}
+        onClick={() => onMaximizedChange(true)}
+        className={STEP_BUTTON}
+      >
+        <ChevronRightIcon size={12} />
+      </button>
+    </div>
+  );
+}
+
 /** The round edge button that collapses a desktop side panel into its rail (used by ChatPane). */
 export function PanelCollapseButton({
   side,
@@ -307,6 +377,7 @@ export function resolveThreePanelGrid({
   hasRight,
   leftRawSize,
   rightRawSize,
+  centerRawMaximized = false,
   leftWidth = SIDEBAR_WIDTH,
   rightWidth = ASIDE_WIDTH,
   railWidth = RAIL_WIDTH,
@@ -315,6 +386,8 @@ export function resolveThreePanelGrid({
   hasRight: boolean;
   leftRawSize: PanelSize;
   rightRawSize: PanelSize;
+  /** The centre panel is maximized: both side panels show as rails. */
+  centerRawMaximized?: boolean;
   leftWidth?: string;
   rightWidth?: string;
   railWidth?: string;
@@ -322,8 +395,13 @@ export function resolveThreePanelGrid({
   const leftMaximized = Boolean(hasLeft && leftRawSize === "maximized");
   const rightMaximized = Boolean(hasRight && !leftMaximized && rightRawSize === "maximized");
   const anyMaximized = leftMaximized || rightMaximized;
-  const leftMinimized = Boolean(hasLeft && (leftRawSize === "minimized" || rightMaximized));
-  const rightMinimized = Boolean(hasRight && (rightRawSize === "minimized" || leftMaximized));
+  const centerMaximized = !anyMaximized && centerRawMaximized;
+  const leftMinimized = Boolean(
+    hasLeft && (leftRawSize === "minimized" || rightMaximized || centerMaximized),
+  );
+  const rightMinimized = Boolean(
+    hasRight && (rightRawSize === "minimized" || leftMaximized || centerMaximized),
+  );
   const leftSize: PanelSize = leftMaximized ? "maximized" : leftMinimized ? "minimized" : "normal";
   const rightSize: PanelSize = rightMaximized ? "maximized" : rightMinimized ? "minimized" : "normal";
 
@@ -341,6 +419,7 @@ export function resolveThreePanelGrid({
     leftMaximized,
     rightMaximized,
     anyMaximized,
+    centerMaximized,
     leftMinimized,
     rightMinimized,
     leftSize,

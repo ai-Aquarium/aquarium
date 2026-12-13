@@ -11,6 +11,7 @@ import {
 import {
   PROJECT_LEFT_SIZE_KEY,
   PROJECT_RIGHT_SIZE_KEY,
+  ProjectChatSizeControl,
   ProjectThreePanelLayout,
   type LeftTabMeta,
   type ProjectLeftTab,
@@ -590,6 +591,7 @@ export function ProjectDetailView({
         leftBadgeUrgent={needsYou > 0}
         rightSize={panels.rightSize}
         onRightSizeChange={panels.setRightSize}
+        centerMaximized={panels.centerMaximized}
         runsCount={project.runs.length}
         onRestoreLayout={panels.restoreNormal}
         phoneDrawer={phoneDrawer}
@@ -626,7 +628,17 @@ export function ProjectDetailView({
             slug={project.slug}
             projectId={project.id}
             chat={chat ?? null}
-            hidden={desktop ? panels.maximized !== null : phoneDrawer !== null}
+            hidden={
+              desktop
+                ? panels.maximized === "left" || panels.maximized === "right"
+                : phoneDrawer !== null
+            }
+            headerAction={
+              <ProjectChatSizeControl
+                maximized={panels.centerMaximized}
+                onMaximizedChange={panels.setCenterMaximized}
+              />
+            }
             composerDraft={composerDraft}
             context={coAuthorContext}
             needsYou={coAuthorNeedsYou}

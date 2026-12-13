@@ -2953,16 +2953,18 @@ async def project_board(request: Request) -> dict[str, Any]:
             # of several concurrent runs lists that run's cards only.
             card_ids = [task["id"] for task in cards]
             run_no_by_task: dict[str, int] = {}
+            run_step_by_task: dict[str, str | None] = {}
             if card_ids:
                 card_ph = ",".join("?" * len(card_ids))
                 with projects_db.connect_closing() as pconn:
                     for row in pconn.execute(
-                        "SELECT rc.task_id, r.run_no FROM project_run_cards rc "
+                        "SELECT rc.task_id, rc.step_key, r.run_no FROM project_run_cards rc "
                         "JOIN project_runs r ON r.id = rc.run_id "
                         f"WHERE rc.task_id IN ({card_ph}) ORDER BY r.run_no",
                         card_ids,
                     ):
                         run_no_by_task[row["task_id"]] = row["run_no"]
+                        run_step_by_task[row["task_id"]] = row["step_key"]
             for task in blocked:
                 task["pending_approvals"] = pending.get(task["id"], [])
                 ev = latest_block_event.get(task["id"])
@@ -2980,6 +2982,9 @@ async def project_board(request: Request) -> dict[str, Any]:
             for task in cards:
                 task["ref"] = refs.get(task["id"])
                 task["run_no"] = run_no_by_task.get(task["id"])
+                # The playbook step the run made the card for: run cards leave
+                # `current_step_key` empty, so the Graph places them by this.
+                task["run_step_key"] = run_step_by_task.get(task["id"])
             return view
 
     return await asyncio.to_thread(_board_sync)

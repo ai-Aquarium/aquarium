@@ -73,8 +73,8 @@ function usePanelPersistedSize(
  * Shared three-state desktop sizing for a left/centre/right panel layout
  * (`minimized | normal | maximized`). `minimized` and `normal` persist per
  * browser; `maximized` is ephemeral so reloading always lands on a usable
- * centre view rather than a full-width side panel. Only one side panel can be
- * maximized at a time.
+ * centre view rather than a full-width side panel. Only one panel (left,
+ * centre or right) can be maximized at a time; the other two become rails.
  */
 export function useThreePanels({
   leftKey,
@@ -87,16 +87,16 @@ export function useThreePanels({
   rightKey: string;
   legacyLeftKey?: string;
   legacyRightKey?: string;
-  initialMaximized?: "left" | "right" | null;
+  initialMaximized?: "left" | "right" | "center" | null;
 }) {
   const [leftBase, setLeftBase] = usePanelPersistedSize(leftKey, legacyLeftKey);
   const [rightBase, setRightBase] = usePanelPersistedSize(rightKey, legacyRightKey);
-  const [maximized, setMaximized] = useState<"left" | "right" | null>(initialMaximized);
+  const [maximized, setMaximized] = useState<"left" | "right" | "center" | null>(initialMaximized);
 
   const leftSize: PanelSize =
-    maximized === "left" ? "maximized" : maximized === "right" ? "minimized" : leftBase;
+    maximized === "left" ? "maximized" : maximized !== null ? "minimized" : leftBase;
   const rightSize: PanelSize =
-    maximized === "right" ? "maximized" : maximized === "left" ? "minimized" : rightBase;
+    maximized === "right" ? "maximized" : maximized !== null ? "minimized" : rightBase;
 
   const setLeftSize = useCallback(
     (next: PanelSize) => {
@@ -124,6 +124,10 @@ export function useThreePanels({
     [setRightBase],
   );
 
+  const setCenterMaximized = useCallback((on: boolean) => {
+    setMaximized(on ? "center" : null);
+  }, []);
+
   const unmaximize = useCallback(() => {
     setMaximized(null);
   }, []);
@@ -140,6 +144,8 @@ export function useThreePanels({
     rightSize,
     setRightSize,
     maximized,
+    centerMaximized: maximized === "center",
+    setCenterMaximized,
     unmaximize,
     restoreNormal,
   };
