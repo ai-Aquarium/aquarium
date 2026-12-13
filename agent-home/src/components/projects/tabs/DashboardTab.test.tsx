@@ -117,7 +117,7 @@ describe("DashboardTab", () => {
     });
     expect(html).toContain('data-state="idle"');
     expect(html).toContain("Start the next iteration");
-    expect(html).toContain("Start iteration 3");
+    expect(html).toContain("Start run");
     expect(html).toContain("Starts run 3 with plan rev 3.");
     expect(html).toContain("Tell the agent what to change");
     expect(html).toContain("Nothing right now. The agent has it.");

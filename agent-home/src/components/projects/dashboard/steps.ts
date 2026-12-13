@@ -22,6 +22,8 @@ export function mutationSteps(slug: string, intent: DashIntent): MutationStep[] 
       return [{ path: `${base}/quick-task/start`, method: "POST" }];
     case "start_run":
       return [{ path: `${base}/runs`, method: "POST" }];
+    case "first_run":
+      return [{ path: `${base}/playbook/${intent.rev}/first-run`, method: "POST", body: {} }];
     case "unblock_card":
       return [
         {
@@ -64,6 +66,10 @@ export function confirmedText(intent: DashIntent, data: unknown): string {
       return runNo != null ? `Run ${runNo} started.` : "Task started again.";
     case "start_run":
       return runNo != null ? `Run ${runNo} started.` : "Run started.";
+    case "first_run":
+      return runNo != null
+        ? `Plan approved and Run ${runNo} started.`
+        : "Plan approved and Run 1 started.";
     case "unblock_card":
       return "Card is back in Ready.";
     case "activate":

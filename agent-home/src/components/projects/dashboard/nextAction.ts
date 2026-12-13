@@ -41,6 +41,7 @@ export type DashIntent =
   | { kind: "retry_task" }
   | { kind: "approve_cards"; taskIds: string[]; startRun: boolean }
   | { kind: "start_run" }
+  | { kind: "first_run"; rev: number }
   | { kind: "unblock_card"; taskId: string }
   | { kind: "activate" }
   | { kind: "mark_done" }
@@ -64,6 +65,7 @@ const MUTATIONS = new Set<DashIntent["kind"]>([
   "retry_task",
   "approve_cards",
   "start_run",
+  "first_run",
   "unblock_card",
   "activate",
   "mark_done",
@@ -157,7 +159,7 @@ function startRunAction(project: ProjectDetail, playbook: ProjectPlaybookRespons
   const next = (latestRun(project)?.run_no ?? 0) + 1;
   const rev = playbook?.active?.rev;
   return {
-    label: `Start iteration ${next}`,
+    label: "Start run",
     pendingLabel: "Starting…",
     effect: `Starts run ${next}${rev != null ? ` with plan rev ${rev}` : ""}.`,
     intent: { kind: "start_run" },
@@ -236,7 +238,57 @@ function scopeItem(
   return null;
 }
 
-function readinessItem(item: ReadinessItem): NeedsYouItem {
+function firstRunPlanRev(
+  project: ProjectDetail,
+  playbook: ProjectPlaybookResponse | null,
+  item: ReadinessItem,
+): number | null {
+  if (latestRun(project) !== null) return null;
+  if (project.status !== "planning" && project.status !== "active") return null;
+  if (item.key === "plan") {
+    if (playbook?.active) return null;
+    const proposed = (playbook?.revisions ?? []).filter((r) => !r.active);
+    if (proposed.length === 0) return null;
+    return proposed.reduce((a, b) => (b.rev > a.rev ? b : a)).rev;
+  }
+  if (item.key === "status" && project.status === "planning") {
+    return playbook?.active?.rev ?? null;
+  }
+  return null;
+}
+
+function readinessItem(
+  item: ReadinessItem,
+  project: ProjectDetail,
+  playbook: ProjectPlaybookResponse | null,
+): NeedsYouItem {
+  const firstRev = firstRunPlanRev(project, playbook, item);
+  if (firstRev != null) {
+    const activatesProject = project.status === "planning";
+    const activatesPlan = !playbook?.active;
+    return {
+      key: `readiness:${item.key}`,
+      group: "readiness",
+      tone: "accent",
+      title: activatesPlan
+        ? `Plan v${firstRev} is ready for your approval`
+        : "Ready to start Run 1",
+      detail: item.hint,
+      action: {
+        label: "Approve plan & start Run 1",
+        pendingLabel: "Starting Run 1…",
+        effect: `Makes plan v${firstRev} active${activatesProject ? ", activates the project," : ""} and starts Run 1.`,
+        intent: { kind: "first_run", rev: firstRev },
+      },
+      secondary: activatesPlan
+        ? {
+            label: "Review the plan",
+            effect: "Opens the Plan tab.",
+            intent: { kind: "navigate", tab: "plan" },
+          }
+        : undefined,
+    };
+  }
   const fix = READINESS_FIX[item.key];
   if (item.key === "status") {
     return {
@@ -422,7 +474,7 @@ export function needsYouItems({
 
     // (e) first unmet readiness item (optional inputs never take the primary action)
     const unmet = firstUnmet(readiness);
-    if (unmet) items.push(readinessItem(unmet));
+    if (unmet) items.push(readinessItem(unmet, project, playbook));
   }
 
   return items;
