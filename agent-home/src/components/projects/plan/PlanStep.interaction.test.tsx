@@ -150,4 +150,40 @@ describe("PlanStep", () => {
     expect(screen.getByTestId("plan-proposal-banner").textContent).toMatch(/A project lead makes it active/);
     expect(screen.queryByRole("button", { name: /Make active/ })).toBeNull();
   });
+
+  it("shows a spinner and time estimate while drafting and refreshes automatically when done", async () => {
+    router.refresh.mockClear();
+    vi.useFakeTimers();
+    try {
+      let polls = 0;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: RequestInfo | URL) => {
+          const url = String(input);
+          if (url.endsWith("/changes")) {
+            return new Response(JSON.stringify({ changes: [], runs: [] }), { status: 200 });
+          }
+          if (url.endsWith("/playbook/draft")) {
+            polls++;
+            return new Response(
+              JSON.stringify(polls === 1 ? { status: "running" } : { status: "done", rev: 1 }),
+              { status: 200 },
+            );
+          }
+          return new Response(JSON.stringify({}), { status: 200 });
+        }),
+      );
+      render(<PlanStep {...props({ playbook: { active: null, revisions: [] } })} />);
+      await vi.advanceTimersByTimeAsync(10);
+      expect(screen.getByText(/The agent is writing the plan/)).toBeTruthy();
+      expect(screen.getByText(/30–60 seconds/)).toBeTruthy();
+      expect(document.querySelector('[data-component="WritingSpinner"]')).toBeTruthy();
+      expect(router.refresh).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(2100);
+      expect(router.refresh).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

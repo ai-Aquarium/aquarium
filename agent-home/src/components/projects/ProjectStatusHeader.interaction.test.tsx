@@ -94,13 +94,13 @@ describe("ProjectStatusHeader", () => {
     const aside = document.querySelector('[data-component="ProjectStatus"]')!;
     expect(aside.getAttribute("data-open")).toBe("false");
 
-    // Progress steps always render in the folded header.
+    // Five-stop track always renders in the folded header.
     const steps = document.querySelector('[data-component="JourneySteps"]')!;
-    expect(steps.textContent).toContain("Set up");
-    expect(steps.textContent).toContain("Ready");
-    expect(steps.textContent).toContain("Running");
+    expect(steps.textContent).toContain("Brief");
+    expect(steps.textContent).toContain("Questions");
+    expect(steps.textContent).toContain("Plan");
+    expect(steps.textContent).toContain("Run 12");
     expect(steps.textContent).toContain("Review");
-    expect(steps.textContent).toContain("Done");
 
     // Toggle starts collapsed.
     const toggle = screen.getByRole("button", { name: "Show status details" });

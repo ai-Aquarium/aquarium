@@ -31,6 +31,7 @@
   "statusHideDetails": "隱藏詳情",
   "statusDetailsAria": "顯示狀態詳情",
   "statusHideDetailsAria": "隱藏狀態詳情",
+  "beforeItCanRun": "執行前檢查",
   "needsYou": "{count} 項需要你處理",
   "needsYouOne": "1 項需要你處理",
   "wizard": {
@@ -419,6 +420,9 @@
     "edit": "編輯",
     "makeCards": "產生卡片",
     "empty": "尚無計劃 — 可請代理人起草一份。",
+    "draftingTitle": "代理人正在撰寫計劃…",
+    "draftingEta": "通常需要 30–60 秒，完成後會自動顯示於此。",
+    "draftFailed": "代理人無法產生計劃。",
     "proposalTitleNoActive": "計劃 v{rev} 已起草，但尚未啟用",
     "proposalTitle": "計劃 v{rev} 已提出",
     "proposalBodyNoActive": "執行只會使用已啟用的計劃。請先查看下方步驟，再啟用它。",

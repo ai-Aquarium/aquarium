@@ -55,8 +55,9 @@ describe("status panel while Run 12 works and Run 11's output waits", () => {
     expect(html).not.toContain('data-component="JourneyHeadline"');
   });
 
-  it("names the run on the journey step and the runs strip", () => {
-    expect(html).toContain("Running · Run 12");
+  it("names the run on the 5-stop track and the runs strip", () => {
+    expect(html).toContain('data-step="run" data-step-state="current"');
+    expect(html).toContain(">Run 12<");
     expect(html).toMatch(/data-run="12" data-tone="live"[^>]*><b[^>]*>Run 12<\/b><span>· live/);
     expect(html).toMatch(/data-run="11" data-tone="attention"[^>]*><b[^>]*>Run 11<\/b><span>· not accepted/);
   });
@@ -79,8 +80,9 @@ describe("status panel after Run 12 delivers", () => {
     expect(html).not.toContain('data-component="OlderRunOutputs"');
   });
 
-  it("the older run's chip says it was replaced; the step says Review · Run 12", () => {
+  it("the older run's chip says it was replaced; the track moves to Review", () => {
     expect(html).toContain("· replaced by Run 12");
-    expect(html).toContain("Review · Run 12");
+    expect(html).toContain("✓ Run 12");
+    expect(html).toContain('data-step="review" data-step-state="current"');
   });
 });
