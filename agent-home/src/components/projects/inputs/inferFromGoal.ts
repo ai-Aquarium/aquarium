@@ -53,13 +53,13 @@ export function cadenceForPreset(preset: CadencePresetId): ProjectCadence {
 }
 
 const WEEKDAY_PATTERNS: readonly { pattern: RegExp; preset: CadencePresetId }[] = [
-  { pattern: /\b(?:every|each|on)\s+mondays?\b|\bmondays\b|\bevery\s+mon\b/i, preset: "weekly_mon" },
-  { pattern: /\b(?:every|each|on)\s+tuesdays?\b|\btuesdays\b|\bevery\s+tues?\b/i, preset: "weekly_tue" },
-  { pattern: /\b(?:every|each|on)\s+wednesdays?\b|\bwednesdays\b|\bevery\s+wed\b/i, preset: "weekly_wed" },
-  { pattern: /\b(?:every|each|on)\s+thursdays?\b|\bthursdays\b|\bevery\s+thurs?\b/i, preset: "weekly_thu" },
-  { pattern: /\b(?:every|each|on)\s+fridays?\b|\bfridays\b|\bevery\s+fri\b/i, preset: "weekly_fri" },
-  { pattern: /\b(?:every|each|on)\s+saturdays?\b|\bsaturdays\b|\bevery\s+sat\b/i, preset: "weekly_sat" },
-  { pattern: /\b(?:every|each|on)\s+sundays?\b|\bsundays\b|\bevery\s+sun\b/i, preset: "weekly_sun" },
+  { pattern: /\b(?:(?:every|each)\s+mondays?|on\s+mondays)\b|\bmondays\b|\bevery\s+mon\b/i, preset: "weekly_mon" },
+  { pattern: /\b(?:(?:every|each)\s+tuesdays?|on\s+tuesdays)\b|\btuesdays\b|\bevery\s+tues?\b/i, preset: "weekly_tue" },
+  { pattern: /\b(?:(?:every|each)\s+wednesdays?|on\s+wednesdays)\b|\bwednesdays\b|\bevery\s+wed\b/i, preset: "weekly_wed" },
+  { pattern: /\b(?:(?:every|each)\s+thursdays?|on\s+thursdays)\b|\bthursdays\b|\bevery\s+thurs?\b/i, preset: "weekly_thu" },
+  { pattern: /\b(?:(?:every|each)\s+fridays?|on\s+fridays)\b|\bfridays\b|\bevery\s+fri\b/i, preset: "weekly_fri" },
+  { pattern: /\b(?:(?:every|each)\s+saturdays?|on\s+saturdays)\b|\bsaturdays\b|\bevery\s+sat\b/i, preset: "weekly_sat" },
+  { pattern: /\b(?:(?:every|each)\s+sundays?|on\s+sundays)\b|\bsundays\b|\bevery\s+sun\b/i, preset: "weekly_sun" },
 ];
 
 const WEEKDAYS_PATTERN =
@@ -134,10 +134,11 @@ export function inferCadenceFromGoal(text: string): InferredCadence {
 
 function trimOnWordBoundary(text: string, maxChars: number): string {
   const clean = text.trim();
-  if (clean.length <= maxChars) return clean;
-  const slice = clean.slice(0, maxChars);
+  const chars = Array.from(clean);
+  if (chars.length <= maxChars) return clean;
+  const slice = chars.slice(0, maxChars).join("");
   const lastSpace = slice.lastIndexOf(" ");
-  if (lastSpace >= Math.floor(maxChars * 0.5)) {
+  if (lastSpace >= Math.floor(slice.length * 0.5)) {
     return slice.slice(0, lastSpace).replace(/[,:;—–-]+$/, "").trim();
   }
   return slice.trim();
@@ -179,7 +180,7 @@ export function inferNameFromGoal(text: string): string {
 }
 
 const DELIVERABLE_VERB =
-  /\b(?:email|send|deliver|produce|write|draft|create|compile|generate|prepare|publish|post|share|build|export)\s+(?:a|an|the|our)?\s*([^.;\n]+)/i;
+  /\b(?:email|send|deliver|produce|write|draft|create|compile|generate|prepare|publish|post|share|build|export)\s+(?:(?:a|an|the|our)\s+)?([^.;\n]+)/i;
 
 /**
  * Derive a first deliverable output title from the goal text (e.g.
@@ -204,9 +205,9 @@ export function inferOutputFromGoal(text: string): string {
  */
 export function goalSentenceFromText(text: string): string {
   const singleLine = text.replace(/\s+/g, " ").trim();
-  if (singleLine.length <= GOAL_MAX_CHARS) return singleLine;
+  if (Array.from(singleLine).length <= GOAL_MAX_CHARS) return singleLine;
   const firstPeriod = singleLine.indexOf(".");
-  if (firstPeriod >= 10 && firstPeriod < GOAL_MAX_CHARS) {
+  if (firstPeriod >= 10 && Array.from(singleLine.slice(0, firstPeriod + 1)).length <= GOAL_MAX_CHARS) {
     return singleLine.slice(0, firstPeriod + 1).trim();
   }
   return trimOnWordBoundary(singleLine, GOAL_MAX_CHARS);

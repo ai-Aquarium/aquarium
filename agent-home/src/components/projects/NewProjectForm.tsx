@@ -104,6 +104,7 @@ export function NewProjectForm({
 
   // ── Optional inputs (collapsed until toggled, held locally until create) ──
   const [inputsOpen, setInputsOpen] = useState(false);
+  const [inputsMounted, setInputsMounted] = useState(false);
   const queue = useUploadQueue({ upload });
   const [memories, setMemories] = useState<Map<string, MemoryRow>>(() => new Map());
   const [entries, setEntries] = useState<(LinkEntry & { id: string })[]>([]);
@@ -264,6 +265,7 @@ export function NewProjectForm({
       ]);
       if (!filesOk || !pointersOk) {
         setPartial(true);
+        setInputsMounted(true);
         setInputsOpen(true);
         return;
       }
@@ -320,7 +322,6 @@ export function NewProjectForm({
         className="flex flex-col gap-5 rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4 sm:p-6"
         onSubmit={(e) => {
           e.preventDefault();
-          void submit();
         }}
       >
         <div className="flex flex-col gap-1.5 text-sm">
@@ -439,7 +440,10 @@ export function NewProjectForm({
                     data-appmcp-hint="Remove this project output"
                     type="button"
                     aria-label={tp("newForm.removeOutput", { index: index + 1 })}
-                    onClick={() => setOutputs((prev) => prev.filter((_t, i) => i !== index))}
+                    onClick={() => {
+                      if (index === 0) setOutputEdited(true);
+                      setOutputs((prev) => prev.filter((_t, i) => i !== index));
+                    }}
                     className="rounded-xl border border-[var(--color-border)] px-3 text-sm text-[var(--color-muted)]"
                   >
                     ×
@@ -479,7 +483,10 @@ export function NewProjectForm({
             data-appmcp-hint="Show or hide optional files, memories and links"
             type="button"
             aria-expanded={inputsOpen}
-            onClick={() => setInputsOpen((open) => !open)}
+            onClick={() => {
+              setInputsMounted(true);
+              setInputsOpen((open) => !open);
+            }}
             className="self-start rounded-xl border border-dashed border-[var(--color-border)] px-3.5 py-2 text-left text-xs text-[var(--color-muted)] transition-colors hover:border-[var(--color-accent)] hover:text-[var(--color-text)]"
           >
             {inputsOpen
@@ -489,10 +496,15 @@ export function NewProjectForm({
                 : tp("newForm.addInputs")}
           </button>
 
-          {inputsOpen ? (
+          {inputsMounted ? (
             <div
               data-component="OptionalInputsPanel"
-              className="flex flex-col gap-4 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-2)]/40 p-4"
+              hidden={!inputsOpen}
+              className={
+                inputsOpen
+                  ? "flex flex-col gap-4 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-2)]/40 p-4"
+                  : "hidden"
+              }
             >
               <section className="flex flex-col gap-2">
                 <h3 className="text-sm font-medium">{tp("newForm.filesHeading")}</h3>
@@ -667,9 +679,10 @@ export function NewProjectForm({
           ) : null}
           <ActionButton
             data-appmcp-hint="Create the project and start clarifying questions"
-            type="submit"
+            type="button"
             busy={busy}
             pendingLabel={pendingLabel}
+            onClick={() => void submit()}
             className="rounded-xl bg-[var(--color-accent)] px-4 py-2 text-sm font-medium text-[var(--color-accent-fg)] disabled:opacity-50"
           >
             {primaryLabel}
