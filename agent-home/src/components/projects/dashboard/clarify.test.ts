@@ -171,11 +171,14 @@ describe("nextAction — scope", () => {
     expect(h.primary.label).toBe("Answer it");
   });
 
-  it("answered but not confirmed: confirm the agent's understanding", () => {
+  it("answered with no plan yet: prompts to draft the plan without a separate confirm step", () => {
     const h = hero(fresh({ clarify: ANSWERED }));
     expect(h.key).toBe("scope:answered");
-    expect(h.headline).toBe("Confirm the agent's understanding");
+    expect(h.headline).toBe("Answers saved — draft the plan");
+    expect(h.primary.label).toBe("Draft the plan");
     expect(h.primary.intent).toEqual({ kind: "navigate", tab: "scope" });
+    // Once a plan exists, no scope prompt nags.
+    expect(items(fresh({ clarify: ANSWERED }), PLAN).some((i) => i.group === "scope")).toBe(false);
   });
 
   it("confirmed: scope asks nothing more; the plan flow takes over", () => {

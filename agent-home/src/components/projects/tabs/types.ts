@@ -1,11 +1,24 @@
 import type { ReadinessItem } from "@/components/projects/readiness";
+import type { ScopeActions } from "@/components/projects/scope/useScopeActions";
 import type {
+  ClarifyState,
   ProjectBoardView,
   ProjectDetail,
   ProjectDirectivesResponse,
   ProjectDoctorDetail,
   ProjectPlaybookResponse,
 } from "@/types";
+
+/** Shared clarify state + actions owned by ProjectDetailView so ScopeTab (left)
+ * and ProjectChatPanel (middle) stay in sync. */
+export interface ClarifyWorkspace {
+  state: ClarifyState | null;
+  loadError: string | null;
+  reload: () => void;
+  actions: ScopeActions;
+  /** Focus the middle Project chat panel where questions live. */
+  openChat: () => void;
+}
 
 /** The project page's tabs, in order. The Dashboard is the landing tab. */
 export const PROJECT_TABS = [
@@ -68,4 +81,6 @@ export interface ProjectTabProps {
   compact?: boolean;
   /** Maximize the host side panel to show the full-width view. */
   onMaximize?: () => void;
+  /** Shared scope-questions workspace when rendered inside ProjectDetailView. */
+  clarify?: ClarifyWorkspace;
 }

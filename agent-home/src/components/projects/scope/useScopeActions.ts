@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback } from "react";
+import { useCallback, useState } from "react";
 
 import { clarifyPath } from "@/components/projects/scope/clarify";
 import { useProjectAction, type ProjectAction } from "@/components/projects/useProjectAction";
@@ -13,11 +13,20 @@ export interface ScopeActions {
   confirmDraft: ProjectAction<ClarifyConfirmResult>;
   /** Any Scope write in flight — every Scope button waits for it. */
   anyBusy: boolean;
+  /** Reason the last plan draft was refused after confirming scope, if any. */
+  draftRefusal: string | null;
+  clearDraftRefusal: () => void;
   askQuestions: (focus: string) => void;
   saveAnswers: (answers: ClarifyAnswerInput[], onSaved: () => void) => void;
   confirmScope: (
     understanding: string | undefined,
     draftPlan: boolean,
+    onDone: (result: ClarifyConfirmResult) => void,
+  ) => void;
+  /** Save any changed answers, then confirm the round and draft the plan in one action. */
+  saveAndDraft: (
+    answers: ClarifyAnswerInput[],
+    onSaved: () => void,
     onDone: (result: ClarifyConfirmResult) => void,
   ) => void;
 }
@@ -33,6 +42,8 @@ export function useScopeActions(slug: string, apply: (state: ClarifyState) => vo
   const confirm = useProjectAction<ClarifyConfirmResult>();
   const confirmDraft = useProjectAction<ClarifyConfirmResult>();
   const anyBusy = ask.busy || save.busy || confirm.busy || confirmDraft.busy;
+  const [draftRefusal, setDraftRefusal] = useState<string | null>(null);
+  const clearDraftRefusal = useCallback(() => setDraftRefusal(null), []);
 
   const askRun = ask.run;
   const askQuestions = useCallback(
@@ -83,5 +94,53 @@ export function useScopeActions(slug: string, apply: (state: ClarifyState) => vo
     [apply, confirmDraftRun, confirmRun, slug],
   );
 
-  return { ask, save, confirm, confirmDraft, anyBusy, askQuestions, saveAnswers, confirmScope };
+  const saveAndDraft = useCallback(
+    (
+      answers: ClarifyAnswerInput[],
+      onSaved: () => void,
+      onDone: (result: ClarifyConfirmResult) => void,
+    ) => {
+      setDraftRefusal(null);
+      const startDraft = () => {
+        void confirmDraftRun(clarifyPath(slug, "confirm"), {
+          body: { draft_plan: true },
+          onSuccess: (result) => {
+            if (result.plan_draft?.status === "refused") {
+              setDraftRefusal(result.plan_draft.detail || "The plan couldn't be drafted yet.");
+            }
+            if (result.state) apply(result.state);
+            onDone(result);
+          },
+        });
+      };
+      if (answers.length === 0) {
+        startDraft();
+        return;
+      }
+      void saveRun(clarifyPath(slug, "answers"), {
+        body: { answers },
+        skipRefresh: true,
+        onSuccess: (state) => {
+          apply(state);
+          onSaved();
+          startDraft();
+        },
+      });
+    },
+    [apply, confirmDraftRun, saveRun, slug],
+  );
+
+  return {
+    ask,
+    save,
+    confirm,
+    confirmDraft,
+    anyBusy,
+    draftRefusal,
+    clearDraftRefusal,
+    askQuestions,
+    saveAnswers,
+    confirmScope,
+    saveAndDraft,
+  };
 }
