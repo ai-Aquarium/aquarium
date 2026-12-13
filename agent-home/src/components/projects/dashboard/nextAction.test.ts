@@ -353,6 +353,19 @@ describe("nextAction priority", () => {
     expect(h.primary.intent).toEqual({ kind: "open_run", runNo: 2 });
   });
 
+  it("(g) a live run with no cards does not count cards from an earlier run", () => {
+    const p = project({ runs: [run({ run_no: 2, status: "running", started_at: NOW - 60, ended_at: null })] });
+    const b = board(
+      card({ id: "old1", status: "done", title: "Old step 1", run_no: 1 }),
+      card({ id: "old2", status: "done", title: "Old step 2", run_no: 1 }),
+    );
+    const h = hero(p, b, [], playbook());
+    expect(h.state).toBe("working");
+    expect(h.headline).toBe("Run 2 is working · 0%");
+    expect(h.progress?.total).toBe(0);
+    expect(h.progress?.percent).toBe(0);
+  });
+
   it("(h) idle after work: start the next iteration, or say what to change", () => {
     const p = project({ runs: [run({ run_no: 2 })] });
     const h = hero(p);
