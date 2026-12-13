@@ -13870,7 +13870,9 @@ async def activity_running(request: Request):
         if not interactive:
             return act.cron_items(principal, enrolled, act.cron_dirs())
         dirs = act.cron_dirs()
-        rows = act.cron_items(reader, own_enrolled, dirs, mine=me)
+        rows = act.cron_items(
+            reader, own_enrolled, dirs, mine=me, owns_unowned=getattr(principal, "is_owner", False),
+        )
         return rows + (_theirs(act.cron_items(principal, enrolled, dirs)) if others else [])
 
     def _collect() -> list:
@@ -13935,11 +13937,13 @@ async def activity_scheduled(request: Request):
         if not others:
             return await asyncio.to_thread(
                 act.scheduled_summary, personal_view(principal), own_enrolled, None, me,
+                owns_unowned=getattr(principal, "is_owner", False),
             )
         return await asyncio.to_thread(
             act.scheduled_summary, principal,
             set() if _instance_admin(principal) else own_enrolled, None, me,
             others, (personal_view(principal), own_enrolled),
+            owns_unowned=getattr(principal, "is_owner", False),
         )
     enrolled = (
         set() if _instance_admin(principal)
