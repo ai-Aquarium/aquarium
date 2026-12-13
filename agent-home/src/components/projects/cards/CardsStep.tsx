@@ -34,6 +34,8 @@ export function CardsStep({
   playbook,
   canLead,
   onDiscussInChat,
+  compact = false,
+  onMaximize,
 }: ProjectTabProps) {
   const t = useT("projects");
   const action = useProjectAction();
@@ -73,6 +75,149 @@ export function CardsStep({
       setDraft("");
       setCardTitle(null);
     }
+  }
+
+  if (compact) {
+    return (
+      <div data-component="CardsStep" data-compact="true" className="flex min-w-0 flex-col gap-3">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <h2 className="text-sm font-semibold">{t("cardsStep.title")}</h2>
+          {tasks.length > 0 ? <Pill tone="muted">{tasks.length}</Pill> : null}
+          <span className="ml-auto flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setCardTitle((v) => (v === null ? "" : null))}
+              disabled={!canEdit}
+              data-appmcp-hint="Add a card by hand"
+              className="rounded-[var(--radius-md)] border border-[var(--color-border)] px-2.5 py-1 text-xs font-semibold disabled:opacity-50"
+            >
+              {t("cardsStep.addCard")}
+            </button>
+          </span>
+        </div>
+
+        {cardTitle !== null ? (
+          <form
+            className="flex gap-1.5"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void addCard();
+            }}
+          >
+            <input
+              autoFocus
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              placeholder={t("cardsStep.cardTitle")}
+              data-appmcp-hint="Title for the new card"
+              className="min-w-0 flex-1 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-transparent px-2.5 py-1.5 text-xs outline-none focus:border-[var(--color-accent)]"
+            />
+            <button
+              type="submit"
+              disabled={action.busy || !draft.trim()}
+              data-appmcp-hint="Create the card"
+              className="rounded-[var(--radius-md)] bg-[var(--color-accent)] px-2.5 py-1.5 text-xs font-semibold text-[var(--color-accent-fg)] disabled:opacity-50"
+            >
+              {t("cardsStep.create")}
+            </button>
+          </form>
+        ) : null}
+        <ActionError action={action} className="text-xs text-[var(--color-danger)]" />
+
+        {tasks.length === 0 ? (
+          <p className="rounded-[var(--radius-md)] border border-dashed border-[var(--color-border)] px-3 py-4 text-center text-xs text-[var(--color-muted)]">
+            {t("cardsStep.empty")}
+          </p>
+        ) : (
+          <ul data-testid="cards-compact-list" className="flex flex-col gap-2">
+            {LANE_ORDER.flatMap((lane) =>
+              lanes[lane].map((task) => {
+                const stepNo =
+                  task.current_step_key != null
+                    ? (stepIndex.get(task.current_step_key) ?? null)
+                    : null;
+                const waiting = (task.pending_approvals?.length ?? 0) > 0;
+                const isSelected = task.id === selectedId;
+                return (
+                  <li key={task.id}>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedId(isSelected ? null : task.id)}
+                      data-card={task.id}
+                      data-appmcp-hint="Open this card's details"
+                      className={`flex w-full min-w-0 flex-col gap-1 rounded-[var(--radius-md)] border px-2.5 py-2 text-left ${
+                        isSelected
+                          ? "border-[var(--color-accent)] bg-[var(--color-surface-2)]"
+                          : waiting
+                            ? "border-[var(--color-warn)] bg-[var(--color-surface)]"
+                            : "border-[var(--color-border)] bg-[var(--color-surface)]"
+                      }`}
+                    >
+                      <span className="flex items-center gap-1.5 text-[11px] text-[var(--color-muted)]">
+                        <span
+                          aria-hidden
+                          className={`inline-block h-2 w-2 shrink-0 rounded-full ${
+                            lane === "done"
+                              ? "bg-[var(--color-success)]"
+                              : lane === "working"
+                                ? "bg-[var(--color-accent)]"
+                                : lane === "waiting"
+                                  ? "bg-[var(--color-warn)]"
+                                  : "bg-[var(--color-muted)]"
+                          }`}
+                        />
+                        <span>{t(`cardsStep.${lane}`)}</span>
+                        {stepNo != null ? <span>· #{stepNo + 1}</span> : task.ref ? <span>· {task.ref}</span> : null}
+                        {waiting ? <Pill tone="warning">{t("cardsStep.approval")}</Pill> : null}
+                      </span>
+                      <span className="truncate text-xs font-medium text-[var(--color-fg)]">
+                        {task.title}
+                      </span>
+                      {task.assignee ? (
+                        <span className="text-[11px] text-[var(--color-muted)]">{task.assignee}</span>
+                      ) : null}
+                    </button>
+                  </li>
+                );
+              }),
+            )}
+          </ul>
+        )}
+
+        {selected ? (
+          <CardPanel
+            task={selected}
+            step={stepOf(selected)}
+            stepNo={
+              selected.current_step_key != null
+                ? (stepIndex.get(selected.current_step_key) ?? null)
+                : null
+            }
+            planRev={playbook?.active?.rev ?? null}
+            slug={project.slug}
+            onClose={() => setSelectedId(null)}
+            onAsk={() =>
+              onDiscussInChat?.(
+                `Card ${selected.ref ?? selected.id}: ${selected.title}`,
+              )
+            }
+            t={t}
+          />
+        ) : null}
+
+        {onMaximize ? (
+          <button
+            type="button"
+            onClick={onMaximize}
+            data-action="maximize-cards"
+            data-appmcp-hint="Maximize the left panel to view Kanban and Graph"
+            className="rounded-[var(--radius-md)] border border-dashed border-[var(--color-border)] px-3 py-2 text-center text-xs font-medium text-[var(--color-muted)] hover:border-[var(--color-accent)] hover:text-[var(--color-fg)]"
+          >
+            {t("cardsStep.maximizeForBoard")}
+          </button>
+        ) : null}
+      </div>
+    );
   }
 
   return (

@@ -455,7 +455,29 @@
     "waitingApproval": "{count} approval(s) waiting for your decision.",
     "cardMeta": "Card {card} · Plan {plan} {step}",
     "openCard": "Open card",
-    "askAgent": "Ask agent"
+    "askAgent": "Ask agent",
+    "maximizeForBoard": "Maximize for Kanban & Graph",
+    "empty": "No cards yet."
+  },
+  "panels": {
+    "stepsHeading": "Project steps",
+    "stepsRail": "Requirements · Plan · Cards",
+    "stepsDrawerButton": "Requirements · Plan · Cards",
+    "runsHeading": "Runs",
+    "runsRail": "Runs",
+    "chatRail": "Project chat",
+    "collapseSteps": "Collapse project steps panel",
+    "expandSteps": "Expand project steps panel",
+    "maximizeSteps": "Maximize project steps panel",
+    "restoreSteps": "Restore project steps panel",
+    "collapseRuns": "Collapse runs panel",
+    "expandRuns": "Expand runs panel",
+    "maximizeRuns": "Maximize runs panel",
+    "restoreRuns": "Restore runs panel",
+    "restoreLayout": "Restore normal layout",
+    "sizeControl": "Panel size",
+    "runsCount": "{count} runs",
+    "closeDrawer": "Close drawer"
   },
   "coauthor": {
     "editing": "editing",

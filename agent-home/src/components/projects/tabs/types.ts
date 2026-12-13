@@ -64,4 +64,8 @@ export interface ProjectTabProps {
   onChangeRequest: (initialText?: string) => void;
   /** Put text into the project chat's composer and bring the chat up. */
   onDiscussInChat?: (text: string) => void;
+  /** True when rendered inside a normal (narrow) side panel or phone drawer. */
+  compact?: boolean;
+  /** Maximize the host side panel to show the full-width view. */
+  onMaximize?: () => void;
 }

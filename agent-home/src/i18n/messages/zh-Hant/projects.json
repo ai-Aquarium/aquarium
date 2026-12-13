@@ -455,7 +455,29 @@
     "waitingApproval": " {count} 。",
     "cardMeta": " {card} · Plan {plan} {step}",
     "openCard": "開啟卡片",
-    "askAgent": "問 Agent"
+    "askAgent": "問 Agent",
+    "maximizeForBoard": "最大化以檢視看板與相依圖",
+    "empty": "尚無卡片。"
+  },
+  "panels": {
+    "stepsHeading": "項目步驟",
+    "stepsRail": "需求 · 計劃 · 卡片",
+    "stepsDrawerButton": "需求 · 計劃 · 卡片",
+    "runsHeading": "執行",
+    "runsRail": "執行",
+    "chatRail": "項目對話",
+    "collapseSteps": "收合項目步驟面板",
+    "expandSteps": "展開項目步驟面板",
+    "maximizeSteps": "最大化項目步驟面板",
+    "restoreSteps": "還原項目步驟面板",
+    "collapseRuns": "收合執行面板",
+    "expandRuns": "展開執行面板",
+    "maximizeRuns": "最大化執行面板",
+    "restoreRuns": "還原執行面板",
+    "restoreLayout": "還原一般版面",
+    "sizeControl": "面板大小",
+    "runsCount": "{count} 次執行",
+    "closeDrawer": "關閉抽屜"
   },
   "coauthor": {
     "editing": "編輯中",

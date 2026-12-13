@@ -50,6 +50,7 @@ export function RequirementsDoc({
   playbook,
   directives,
   canLead,
+  compact = false,
 }: ProjectTabProps) {
   const t = useT("projects");
   const { refresh } = useRefresh();
@@ -231,9 +232,17 @@ export function RequirementsDoc({
   return (
     <div
       data-component="RequirementsDoc"
-      className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_280px]"
+      className={
+        compact
+          ? "flex min-w-0 flex-col gap-3"
+          : "grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_280px]"
+      }
     >
-      <div className="flex min-w-0 flex-col gap-4 rounded-[var(--radius-lg)] border border-[var(--color-border)] bg-[var(--color-surface)] p-4">
+      <div
+        className={`flex min-w-0 flex-col gap-4 rounded-[var(--radius-lg)] border border-[var(--color-border)] bg-[var(--color-surface)] ${
+          compact ? "p-3" : "p-4"
+        }`}
+      >
         {/* Header: title · version · dirty flag, Attach / Discard / Save */}
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="text-sm font-semibold">{t("reqDoc.title")}</h2>

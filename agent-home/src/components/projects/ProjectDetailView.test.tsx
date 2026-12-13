@@ -602,15 +602,17 @@ describe("ProjectDetailView", () => {
     expect(html).toContain("Where this stands");
     expect(html).toContain("Summarised");
     expect(html).toContain("Update summary");
-    // The four-step spine: Requirements / Plan / Cards / Runs (+ Chat on a
-    // phone); Requirements leads, with Skills + Settings + Log behind ⋯.
-    expect(html).toContain('data-component="ProjectSpine"');
-    for (const label of ["Chat", "Requirements", "Plan", "Cards", "Runs"]) {
-      expect(html).toContain(`>${label}`);
+    // Three-panel workspace: Requirements / Plan / Cards on the left,
+    // Project chat in the middle, Runs on the right; Skills + Settings + Log behind ⋯.
+    expect(html).toContain('data-component="ProjectThreePanelLayout"');
+    expect(html).toContain('data-component="ProjectLeftTabs"');
+    for (const label of ["Requirements", "Plan", "Cards", "Runs"]) {
+      expect(html).toContain(label);
     }
     expect(html).toContain('data-active-view="requirements"');
     expect(html).toContain('data-active-tab="requirements"');
-    expect(html).toContain('data-component="ProjectChatDock"');
+    expect(html).toContain('data-component="ProjectChatEmbedded"');
+    expect(html).toContain('data-component="ProjectRightPanel"');
     expect(html).toContain('data-action="project-more"');
     expect(html).not.toContain('data-component="PanelAnchors"');
   });
@@ -636,10 +638,10 @@ describe("ProjectDetailView", () => {
         isInstanceAdmin={false}
       />,
     );
-    // The journey bar sits above the tabs, ahead of Where it stands.
+    // The journey bar sits above the three-panel workspace.
     const barAt = html.indexOf('data-component="JourneyBar"');
     expect(barAt).toBeGreaterThan(-1);
-    expect(barAt).toBeLessThan(html.indexOf('data-component="ProjectSpine"'));
+    expect(barAt).toBeLessThan(html.indexOf('data-component="ProjectThreePanelLayout"'));
     expect(html).not.toContain('data-component="NextActionHero"');
     // Run 14 is waiting: the bar's one click is Continue.
     expect(bar(html)).toContain('data-state="waiting"');
@@ -660,7 +662,8 @@ describe("ProjectDetailView", () => {
         initialTab="iterations"
       />,
     );
-    expect(html).toContain('data-active-tab="runs"');
+    expect(html).toContain('data-active-view="runs"');
+    expect(html).toContain('data-maximized="right"');
     expect(html).toContain('data-component="RunsWorkspace"');
     expect(html).toContain('id="project-section-outputs"');
     expect(html).not.toContain('id="project-section-plan"');
@@ -675,10 +678,11 @@ describe("ProjectDetailView", () => {
         initialTab="nope"
       />,
     );
+    expect(unknown).toContain('data-active-view="requirements"');
     expect(unknown).toContain('data-active-tab="requirements"');
   });
 
-  it("the Runs step names the last run once nothing is live", () => {
+  it("the Runs panel lists the last run once nothing is live", () => {
     const html = renderToStaticMarkup(
       <ProjectDetailView
         project={{ ...PROJECT, runs: [{ ...PROJECT.runs[0], run_no: 3, status: "done" }] }}
@@ -689,11 +693,12 @@ describe("ProjectDetailView", () => {
         isInstanceAdmin={false}
       />,
     );
-    expect(html).toContain("R3 finished");
+    expect(html).toContain('data-component="ProjectRightPanel"');
+    expect(html).toContain("Run 3");
     expect(html).not.toContain("No runs yet");
   });
 
-  it("the spine picks the step and stacks its parts", () => {
+  it("the left panel tabs pick the step and stack its parts", () => {
     const html = renderToStaticMarkup(
       <ProjectDetailView
         project={PROJECT}
@@ -704,16 +709,16 @@ describe("ProjectDetailView", () => {
         isInstanceAdmin={false}
       />,
     );
-    // Requirements leads; its two parts render stacked (no second nav row).
-    expect(html).toContain('data-component="ProjectSpine"');
-    for (const s of ["requirements", "plan", "cards", "runs"]) {
+    // Requirements leads; its two parts render stacked inside the left panel.
+    expect(html).toContain('data-component="ProjectLeftTabs"');
+    for (const s of ["requirements", "plan", "cards"]) {
       expect(html).toContain(`data-step="${s}"`);
     }
     expect(html).toContain('data-active-tab="requirements"');
     expect(html).toContain('id="project-section-reqdoc"');
     expect(html).toContain('id="project-section-scope"');
     expect(html).not.toContain('id="project-section-board"');
-    // A part deep-link selects the step that holds it.
+    // A part deep-link selects the panel/view that holds it.
     const deep = renderToStaticMarkup(
       <ProjectDetailView
         project={PROJECT}
@@ -725,7 +730,8 @@ describe("ProjectDetailView", () => {
         initialTab="outputs"
       />,
     );
-    expect(deep).toContain('data-active-tab="runs"');
+    expect(deep).toContain('data-active-view="runs"');
+    expect(deep).toContain('data-maximized="right"');
     expect(deep).toContain('id="project-section-outputs"');
     expect(deep).not.toContain('id="project-section-scope"');
     // Log moved behind ⋯: ?tab=log opens the sheet, not a step.
@@ -818,7 +824,7 @@ describe("ProjectDetailView", () => {
     expect(bar(html)).toContain("3 of 4 ready — next: activate the project");
     // Inputs outrank activation in nextAction; the guide line still activates.
     expect(bar(html)).toMatch(/<button[^>]*>Activate<\/button>/);
-    expect(html).not.toContain("Run now");
+    expect(bar(html)).not.toContain("Run now");
   });
 
   it("explains what blocks a run and disables Run now until it is ready", () => {
@@ -1252,7 +1258,7 @@ describe("ProjectDetailView — Planning / Execution / Log", () => {
     ];
     for (const [legacy, step, section] of cases) {
       const html = render(legacy);
-      expect(html).toContain(`data-active-tab="${step}"`);
+      expect(html).toContain(`data-active-view="${step}"`);
       if (section) expect(html).toContain(`id="project-section-${section}"`);
     }
   });

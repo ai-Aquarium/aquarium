@@ -91,14 +91,15 @@ export function ProjectChatPanel({
   context,
   needsYou,
   playbook,
+  embedded = false,
 }: {
   slug: string;
   projectId?: string;
   chat: ProjectChatData | null;
-  state: DockState;
-  dispatch: (action: DockAction) => void;
-  phoneOpen: boolean;
-  /** Off screen (minimized dock, another phone tab). */
+  state?: DockState;
+  dispatch?: (action: DockAction) => void;
+  phoneOpen?: boolean;
+  /** Off screen (minimized dock, another phone tab, or side panel maximized). */
   hidden: boolean;
   /** Text a tab hands to the composer ("Discuss in chat"). */
   composerDraft?: ComposerDraft;
@@ -108,6 +109,8 @@ export function ProjectChatPanel({
   needsYou?: number;
   /** For proposal diff lines (no extra fetch). */
   playbook?: ProjectPlaybookResponse | null;
+  /** Render directly inside the three-panel centre column (no side dock chrome). */
+  embedded?: boolean;
 }) {
   const t = useT("projects");
   const [profile, setProfile] = useState(chat?.profile ?? "default");
@@ -220,7 +223,9 @@ export function ProjectChatPanel({
     typeof window === "undefined" ||
     typeof window.matchMedia !== "function" ||
     window.matchMedia("(min-width: 1024px)").matches;
-  const chatVisiblyOpen = !hidden && (phoneOpen || isWideViewport);
+  const chatVisiblyOpen = embedded
+    ? !hidden
+    : !hidden && (Boolean(phoneOpen) || isWideViewport);
   useMarkFinishedSeen("project_chat", projectId ?? null, chatVisiblyOpen, busy);
   useEffect(() => {
     if (!polling) return;
@@ -243,12 +248,73 @@ export function ProjectChatPanel({
     />
   );
 
+  const noopCount = useCallback(() => {}, []);
+
+  if (embedded) {
+    const initial = (profile.trim()[0] ?? "?").toUpperCase();
+    return (
+      <section
+        data-component="ProjectChatEmbedded"
+        aria-label={t("dock.aria")}
+        className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--color-surface)]"
+      >
+        <header
+          data-component="ProjectChatHeader"
+          className="flex shrink-0 items-center gap-2 border-b border-[var(--color-border)] px-3 py-2"
+        >
+          <span
+            aria-hidden
+            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[var(--radius-full)] bg-[var(--color-accent)] text-xs font-semibold text-[var(--color-accent-fg)]"
+          >
+            {initial}
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-sm font-semibold">{t("dock.title")}</p>
+            {chat ? (
+              picker("project-chat-profile")
+            ) : (
+              <p className="truncate text-xs text-[var(--color-muted)]">
+                {t("dock.profile", { profile })}
+              </p>
+            )}
+          </div>
+        </header>
+        <div className="flex min-h-0 flex-1 flex-col p-2">
+          {chat && timeline ? (
+            <ComposerPrefillContext.Provider value={prefill}>
+              <ProjectChatPane
+                key={profile}
+                slug={slug}
+                profile={profile}
+                timeline={timeline}
+                older={older}
+                storageEnabled={chat.storageEnabled}
+                hidden={hidden}
+                onMessageCount={noopCount}
+                onBusy={setBusy}
+                onStale={refresh}
+                composerDraft={handoff}
+                onComposerText={onComposerText}
+                askAgent={askAgent}
+                onAskAgent={setAskAgent}
+                context={context}
+                playbook={playbook}
+              />
+            </ComposerPrefillContext.Provider>
+          ) : (
+            <p className="p-3 text-sm text-[var(--color-muted)]">{t("dock.unavailable")}</p>
+          )}
+        </div>
+      </section>
+    );
+  }
+
   return (
     <ProjectChatDock
-      state={state}
-      dispatch={dispatch}
+      state={state!}
+      dispatch={dispatch!}
       profile={profile}
-      phoneOpen={phoneOpen}
+      phoneOpen={Boolean(phoneOpen)}
       needsYou={needsYou}
       controls={chat ? picker("project-chat-profile") : undefined}
     >
