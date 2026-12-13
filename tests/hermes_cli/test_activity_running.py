@@ -1039,3 +1039,38 @@ def test_unowned_jobs_carry_install_owner_id_only_for_owner(env, tmp_path):
     )
     assert member_view["items"] == []
     assert member_view["total"] == 0
+
+
+def test_busy_board_over_200_scheduled_cards_does_not_drop_readable_cards(env):
+    """Over 200 scheduled cards in an unreadable project must neither undercount
+    nor crowd out a newer scheduled card in a project the caller can read."""
+    unreadable = _create(env, body={"goal": "Private bulk project", "visibility": "private"})
+    readable = _create(env, body={"goal": "Member project", "visibility": "shared"})
+    for p in (unreadable, readable):
+        _activate(env, p)
+    _member(readable["id"], "ada", "member")
+
+    with kanban_db.connect_closing() as bconn:
+        for i in range(205):
+            bconn.execute(
+                "INSERT INTO tasks (id, title, status, visibility, created_at, project_id) "
+                "VALUES (?, ?, 'scheduled', 'shared', ?, ?)",
+                (f"bulk-{i:03d}", f"Bulk {i:03d}", 1_700_000_000 + i, unreadable["id"]),
+            )
+        bconn.execute(
+            "INSERT INTO tasks (id, title, status, visibility, created_at, project_id) "
+            "VALUES (?, ?, 'scheduled', 'shared', ?, ?)",
+            ("ada-card", "Ada's scheduled card", 1_700_001_000, readable["id"]),
+        )
+        bconn.commit()
+
+    member = act.scheduled_summary(MEMBER_P, set(), job_dirs=[])
+    assert _counts(member) == (0, 1, 0, 1)
+    assert member["items_truncated"] is False
+    assert [i["id"] for i in member["items"]] == ["ada-card"]
+
+    owner = act.scheduled_summary(OWNER, set(), job_dirs=[])
+    assert _counts(owner) == (0, 206, 0, 206)
+    assert owner["items_truncated"] is True
+    assert len(owner["items"]) == act.MAX_ITEMS
+    assert owner["items"][0]["id"] == "ada-card"  # alphabetically before "Bulk 000"

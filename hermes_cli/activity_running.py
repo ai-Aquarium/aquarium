@@ -670,9 +670,9 @@ def _scheduled_item(
     }
 
 
-def _scheduled_cards(principal) -> dict[tuple[str, str], list[dict]]:
-    """``{(board, project_id): [card, ...]}`` of cards parked in ``scheduled``,
-    principal-filtered like ``_running_cards`` (bounded per board)."""
+def _scheduled_card_counts(principal) -> dict[tuple[str, str], int]:
+    """``{(board, project_id): n}`` of cards parked in ``scheduled``,
+    principal-filtered like ``_running_cards`` (exact counts, no row limit)."""
     from hermes_cli import kanban_db
 
     try:
@@ -684,22 +684,60 @@ def _scheduled_cards(principal) -> dict[tuple[str, str], list[dict]]:
         logger.debug("activity: board discovery failed", exc_info=True)
         boards = [kanban_db.DEFAULT_BOARD]
     sql = (
-        "SELECT t.id, t.title, t.project_id, t.assignee, t.owner_user_id "
-        "FROM tasks t "
+        "SELECT t.project_id, COUNT(*) AS n FROM tasks t "
         "WHERE t.status = 'scheduled' AND t.project_id IS NOT NULL"
     )
     params: list[Any] = []
     if principal is not None and not getattr(principal, "is_owner", False):
         sql += " AND (t.visibility = 'shared' OR t.visibility = ?)"
         params.append(principal.private_visibility)
-    sql += f" ORDER BY t.created_at ASC LIMIT {_PER_SOURCE_LIMIT}"
-    out: dict[tuple[str, str], list[dict]] = {}
+    sql += " GROUP BY t.project_id"
+    out: dict[tuple[str, str], int] = {}
     for board in boards:
         try:
             with kanban_db.connect_closing(board=board) as bconn:
                 for row in bconn.execute(sql, params).fetchall():
-                    card = dict(row)
-                    out.setdefault((board, card["project_id"]), []).append(card)
+                    out[(board, row["project_id"])] = int(row["n"])
+        except Exception:
+            logger.debug("activity: board %s unreadable", board, exc_info=True)
+    return out
+
+
+def _scheduled_cards_for_projects(
+    principal,
+    readable_by_board: dict[str, list[str]],
+    *,
+    limit: int = MAX_ITEMS,
+) -> list[dict]:
+    """Up to *limit* scheduled card rows per board, restricted to the
+    caller's already-authorized *readable_by_board* projects.
+
+    Ordered to match ``scheduled_summary``'s tie-break (``LOWER(TRIM(title))``,
+    ``title``, ``id``) so the top *limit* per board always covers the global
+    top *limit* after merging with projects and cron jobs.
+    """
+    from hermes_cli import kanban_db
+
+    out: list[dict] = []
+    for board, project_ids in readable_by_board.items():
+        if not project_ids:
+            continue
+        marks = ",".join("?" for _ in project_ids)
+        sql = (
+            "SELECT t.id, t.title, t.project_id, t.assignee, t.owner_user_id "
+            "FROM tasks t "
+            f"WHERE t.status = 'scheduled' AND t.project_id IN ({marks})"
+        )
+        params: list[Any] = list(project_ids)
+        if principal is not None and not getattr(principal, "is_owner", False):
+            sql += " AND (t.visibility = 'shared' OR t.visibility = ?)"
+            params.append(principal.private_visibility)
+        sql += " ORDER BY LOWER(TRIM(t.title)) ASC, t.title ASC, t.id ASC LIMIT ?"
+        params.append(limit)
+        try:
+            with kanban_db.connect_closing(board=board) as bconn:
+                for row in bconn.execute(sql, params).fetchall():
+                    out.append(dict(row))
         except Exception:
             logger.debug("activity: board %s unreadable", board, exc_info=True)
     return out
@@ -749,8 +787,10 @@ def scheduled_summary(
     picked = set(owners) if owners is not None else None
     reader, reader_enrolled = personal if personal else (None, ())
     reader_enrolled = set(reader_enrolled)
-    scheduled_cards = _scheduled_cards(principal)
+    card_counts = _scheduled_card_counts(principal)
     all_items: list[dict[str, Any]] = []
+    cards = 0
+    readable_cards_by_board: dict[str, list[str]] = {}
     with projects_db.connect_closing() as conn:
         scheduled_ids = {
             r["id"]
@@ -765,7 +805,7 @@ def scheduled_summary(
                 "SELECT cron_job_id FROM projects WHERE cron_job_id IS NOT NULL"
             ).fetchall()
         }
-        wanted = scheduled_ids | {pid for _b, pid in scheduled_cards}
+        wanted = scheduled_ids | {pid for _b, pid in card_counts}
         for pid in wanted:
             project = projects_db.get_project(conn, pid)
             if project is None or project.archived:
@@ -794,19 +834,23 @@ def scheduled_summary(
                     )
                 )
             # A card counts only on its project's own board.
-            for card in scheduled_cards.get(
-                (project.board_slug or kanban_db.DEFAULT_BOARD, project.id), ()
-            ):
-                all_items.append(
-                    _scheduled_item(
-                        "card",
-                        card["id"],
-                        card.get("title"),
-                        profile=card.get("assignee"),
-                        owner_user_id=card.get("owner_user_id"),
-                        project_id=project.id,
-                    )
-                )
+            board = project.board_slug or kanban_db.DEFAULT_BOARD
+            count = card_counts.get((board, project.id), 0)
+            if count:
+                cards += count
+                readable_cards_by_board.setdefault(board, []).append(project.id)
+
+    for card in _scheduled_cards_for_projects(principal, readable_cards_by_board):
+        all_items.append(
+            _scheduled_item(
+                "card",
+                card["id"],
+                card.get("title"),
+                profile=card.get("assignee"),
+                owner_user_id=card.get("owner_user_id"),
+                project_id=card["project_id"],
+            )
+        )
 
     if admin or mine:
         for profile, cron_dir in (cron_job_dirs() if job_dirs is None else job_dirs):
@@ -844,18 +888,18 @@ def scheduled_summary(
         )
     )
     projects = sum(1 for i in all_items if i["kind"] == "project")
-    cards = sum(1 for i in all_items if i["kind"] == "card")
     cron_jobs = sum(1 for i in all_items if i["kind"] == "job")
+    total = projects + cards + cron_jobs
     next_run_at = all_items[0]["next_run_at"] if all_items else None
 
     return {
-        "total": len(all_items),
+        "total": total,
         "projects": projects,
         "cards": cards,
         "cron_jobs": cron_jobs,
         "next_run_at": next_run_at,
         "items": all_items[:MAX_ITEMS],
-        "items_truncated": len(all_items) > MAX_ITEMS,
+        "items_truncated": total > MAX_ITEMS,
     }
 
 
