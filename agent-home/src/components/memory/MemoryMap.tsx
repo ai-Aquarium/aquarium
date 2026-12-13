@@ -98,9 +98,15 @@ function toViewBox(
 export function MemoryMap({
   projection,
   queryResult,
+  showLegendButton = false,
+  fullWidth = false,
 }: {
   projection: MemoryProjection;
   queryResult: MemoryQueryPlacement | null;
+  /** Render an inline Legend trigger (for embedded maps outside `/memory`). */
+  showLegendButton?: boolean;
+  /** Use full container width instead of 85% (for compact side panes). */
+  fullWidth?: boolean;
 }) {
   const [selected, setSelected] = useState<MemoryProjectionPoint | null>(null);
   const [legendOpen, setLegendOpen] = useState(false);
@@ -109,11 +115,12 @@ export function MemoryMap({
   // a sibling of this component) reads `openLegend` from the shared ref at
   // click time; this effect keeps it populated and resets to noop on unmount.
   useEffect(() => {
+    if (showLegendButton) return;
     memoryHeaderActionsRef.current.openLegend = () => setLegendOpen(true);
     return () => {
       memoryHeaderActionsRef.current.openLegend = () => {};
     };
-  }, []);
+  }, [showLegendButton]);
 
   // --- Empty / degenerate states (all of which occur) --------------------
   if (projection.algorithm == null || projection.points.length === 0) {
@@ -176,16 +183,28 @@ export function MemoryMap({
       {sampledBanner && (
         <p className="text-xs text-[var(--color-muted)]">{sampledBanner}</p>
       )}
-      <p className="text-xs text-[var(--color-muted)]">
-        A 2-D projection always distorts — positions are relative, not exact.
-      </p>
+      <div className="flex items-start justify-between gap-2">
+        <p className="text-xs text-[var(--color-muted)]">
+          A 2-D projection always distorts — positions are relative, not exact.
+        </p>
+        {showLegendButton ? (
+          <button
+            type="button"
+            data-component="MemoryMapLegendButton"
+            data-appmcp-hint="Show what the dots, squares, rings and colours mean on the memory map"
+            onClick={() => setLegendOpen(true)}
+            className="shrink-0 text-xs text-[var(--color-accent)] underline underline-offset-2"
+          >
+            Legend
+          </button>
+        ) : null}
+      </div>
 
-      {/* 85% of the column width: the plot is square, so trimming the width
-          is the only way to lose 15% of its height and still keep the
-          aspect ratio — which is what makes it fit a laptop viewport. */}
+      {/* 85% of the column width on the full Memory page so the square plot
+          fits a laptop viewport; full width in compact side panes. */}
       <svg
         viewBox={`0 0 ${VIEW_SIDE} ${VIEW_SIDE}`}
-        className="mx-auto w-[85%] touch-none rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg)]"
+        className={`mx-auto ${fullWidth ? "w-full" : "w-[85%]"} touch-none rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg)]`}
         style={{ aspectRatio: "1" }}
         preserveAspectRatio="xMidYMid meet"
       >

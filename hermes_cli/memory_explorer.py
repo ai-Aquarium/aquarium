@@ -713,11 +713,55 @@ async def _point_project_sql(conn, id_column: str, visibility_column: str) -> st
     )
 
 
-def _map_scope_sql(scope: str, point_project: str, next_index: int) -> tuple[str, list]:
+async def _project_linked_memory_ids(project_id: str, principal: Any) -> list[str]:
+    """Return memory IDs manually linked to ``project_id`` via ``project_links``.
+
+    Only returns links when the caller may read the project; fails closed
+    (``[]``) if ``projects.db`` is unavailable.
+    """
+    try:
+        from hermes_cli import projects_api, projects_db
+
+        if not projects_db.projects_db_path().exists():
+            return []
+        enrolled = await projects_api._enrolled_profiles(principal.user_id)
+        with projects_db.connect_closing() as pconn:
+            project = projects_db.get_project(pconn, project_id)
+            if project is None:
+                return []
+            ctx = projects_api._load_ctx_sync(project.slug, principal.user_id)
+            if (
+                ctx is None
+                or ctx[0].id != project.id
+                or not projects_api._can_read(
+                    ctx[0], ctx[1], principal, enrolled, ctx[2]
+                )
+            ):
+                return []
+            links = projects_db.get_project_links(pconn, project_id, kind="memory")
+        return [
+            str(ref)
+            for link in links
+            if (ref := (link.get("ref") if isinstance(link, dict) else getattr(link, "ref", None)))
+        ]
+    except Exception:  # noqa: BLE001 - links are additive; projection still works
+        logger.debug("memory explorer: project links unavailable", exc_info=True)
+        return []
+
+
+def _map_scope_sql(
+    scope: str,
+    point_project: str,
+    next_index: int,
+    *,
+    id_column: str = "",
+    linked_ids: list[str] | None = None,
+) -> tuple[str, list]:
     """FG-39: which part of the map to draw, as a predicate on ``point_project``.
 
     ``personal`` (the default) leaves project memory off, ``all`` draws every
-    point the caller may read, ``project:<id>`` only that project's.
+    point the caller may read, ``project:<id>`` draws that project's filed
+    points plus any memories explicitly linked via ``project_links``.
     """
     from hermes_cli.access import project_visibility
 
@@ -729,19 +773,32 @@ def _map_scope_sql(scope: str, point_project: str, next_index: int) -> tuple[str
             project_visibility(project_id)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail="invalid project scope") from exc
+        if linked_ids and id_column:
+            return (
+                f"({point_project} = ${next_index} "
+                f"OR {id_column}::text = ANY(${next_index + 1}::text[]))",
+                [project_id, linked_ids],
+            )
         return f"{point_project} = ${next_index}", [project_id]
     if scope in ("", "personal"):
         return f"{point_project} IS NULL", []
     raise HTTPException(status_code=400, detail="scope must be personal, all or project:<id>")
 
 
-def _record_in_scope(record: Any, scope: str) -> bool:
+def _record_in_scope(
+    record: Any,
+    scope: str,
+    *,
+    linked_ids: set[str] | None = None,
+) -> bool:
     """The map scope (FG-39) applied to one memory record, for the fallback."""
     project_id = getattr(record, "project_id", None)
     if scope == "all":
         return True
     if scope.startswith("project:"):
-        return project_id == scope[len("project:"):]
+        if project_id == scope[len("project:"):]:
+            return True
+        return bool(linked_ids) and str(getattr(record, "id", "")) in linked_ids
     return project_id is None and not str(getattr(record, "visibility", "")).startswith(
         "project:"
     )
@@ -843,8 +900,17 @@ async def get_projection(
         if not signals:
             where_sql = f"({where_sql}) AND {_not_signal('p.id', MEMORY_TABLE)}"
         point_project = await _point_project_sql(conn, "p.id", "p.visibility")
+        linked_ids = (
+            await _project_linked_memory_ids(scope[len("project:"):], principal)
+            if scope.startswith("project:")
+            else []
+        )
         scope_sql, scope_params = _map_scope_sql(
-            scope, point_project, len(where_params) + 1
+            scope,
+            point_project,
+            len(where_params) + 1,
+            id_column="p.id",
+            linked_ids=linked_ids,
         )
         if scope_sql:
             where_sql = f"({where_sql}) AND {scope_sql}"
@@ -1203,12 +1269,19 @@ async def post_projection_query(request: Request, mode: Optional[str] = None):
                     f"({where_sql}) AND "
                     f"{_not_signal(f'{PROJECTION_TABLE}.id', MEMORY_TABLE)}"
                 )
+            linked_ids = (
+                await _project_linked_memory_ids(scope[len("project:"):], principal)
+                if scope.startswith("project:")
+                else []
+            )
             scope_sql, scope_params = _map_scope_sql(
                 scope,
                 await _point_project_sql(
                     conn, f"{PROJECTION_TABLE}.id", f"{PROJECTION_TABLE}.visibility"
                 ),
                 len(where_params) + 1,
+                id_column=f"{PROJECTION_TABLE}.id",
+                linked_ids=linked_ids,
             )
             if scope_sql:
                 where_sql = f"({where_sql}) AND {scope_sql}"
@@ -1286,7 +1359,7 @@ async def post_projection_query(request: Request, mode: Optional[str] = None):
                     if r.score is not None
                     and (not owner_ids or getattr(r, "owner_user_id", None) in owner_ids)
                     and (signals or getattr(r, "kind", None) != "intent_signal")
-                    and _record_in_scope(r, scope)
+                    and _record_in_scope(r, scope, linked_ids=set(linked_ids))
                 ][:5]
             except Exception:
                 pass  # No basis, no semantic search — return empty nearest.
