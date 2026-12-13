@@ -260,7 +260,9 @@ export function runProgressFromBoard(
 ): RunProgressInfo {
   const all = boardTasks(board);
   const scoped = all.filter((t) => t.run_no === runNo);
-  const tasks = scoped.length > 0 ? scoped : fallbackToAll ? all : [];
+  const hasAnyRunTag = all.some((t) => t.run_no != null);
+  const tasks =
+    scoped.length > 0 ? scoped : fallbackToAll && !hasAnyRunTag ? all : [];
   const total = tasks.length;
   const done = tasks.filter((t) => t.status === "done").length;
   const runningCards = tasks.filter((t) => t.status === "running");
