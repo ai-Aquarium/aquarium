@@ -3,13 +3,25 @@
 import { ActionButton } from "@/components/projects/ActionButton";
 import { CARD, SECONDARY } from "@/components/projects/scope/ui";
 
-/** While the agent writes its questions: a status line and a skeleton. */
+/** While the agent writes its questions: a spinner, time estimate, and skeleton. */
 export function ScopeRunning() {
   return (
     <section data-component="ClarifyRunning" className={CARD} aria-busy="true">
-      <p role="status" className="text-sm">
-        The agent is reading the brief and inputs…
-      </p>
+      <div className="flex items-start gap-2.5">
+        <span
+          aria-hidden
+          data-component="WritingSpinner"
+          className="mt-0.5 inline-block h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-[var(--color-accent)] border-t-transparent"
+        />
+        <div className="min-w-0">
+          <p role="status" className="text-sm font-medium">
+            The agent is reading the brief and writing its questions…
+          </p>
+          <p className="mt-0.5 text-xs text-[var(--color-muted)]">
+            Usually takes 30–60 seconds. Questions appear here automatically.
+          </p>
+        </div>
+      </div>
       <div aria-hidden className="mt-3 flex animate-pulse flex-col gap-3">
         {[0, 1, 2].map((i) => (
           <div key={i} className="flex flex-col gap-2">

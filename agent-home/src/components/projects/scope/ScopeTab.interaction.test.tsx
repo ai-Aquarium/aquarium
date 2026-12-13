@@ -158,20 +158,20 @@ describe("asking and polling", () => {
     expect(posts(fetchMock)).toEqual([
       { url: `${BASE}/questions`, body: { focus: "the deadline" }, key: expect.any(String) },
     ]);
-    expect(screen.getByText("The agent is reading the brief and inputs…")).toBeTruthy();
+    expect(screen.getByText("The agent is reading the brief and writing its questions…")).toBeTruthy();
     expect(gets(fetchMock)).toBe(1);
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(2_000);
     });
     expect(gets(fetchMock)).toBe(2);
-    expect(screen.getByText("The agent is reading the brief and inputs…")).toBeTruthy();
+    expect(screen.getByText("The agent is reading the brief and writing its questions…")).toBeTruthy();
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(2_000);
     });
     expect(gets(fetchMock)).toBe(3);
-    expect(screen.queryByText("The agent is reading the brief and inputs…")).toBeNull();
+    expect(screen.queryByText("The agent is reading the brief and writing its questions…")).toBeNull();
     expect(screen.getByText("Who reads the MOUs?")).toBeTruthy();
 
     await act(async () => {
@@ -189,7 +189,7 @@ describe("asking and polling", () => {
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await flush();
     expect(posts(fetchMock).map((p) => p.url)).toEqual([`${BASE}/questions`]);
-    expect(screen.getByText("The agent is reading the brief and inputs…")).toBeTruthy();
+    expect(screen.getByText("The agent is reading the brief and writing its questions…")).toBeTruthy();
   });
 });
 
@@ -368,7 +368,7 @@ describe("the understanding", () => {
     fireEvent.click(screen.getByRole("button", { name: "Ask follow-up questions" }));
     await flush();
     expect(posts(fetchMock)[0]).toMatchObject({ url: `${BASE}/questions`, body: { focus: "signatories" } });
-    expect(screen.getByText("The agent is reading the brief and inputs…")).toBeTruthy();
+    expect(screen.getByText("The agent is reading the brief and writing its questions…")).toBeTruthy();
   });
 
   it("unsaved changed answers hold back confirming", async () => {
