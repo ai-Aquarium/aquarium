@@ -28,7 +28,8 @@
     "blocked": "受阻",
     "done": "已完成",
     "failed": "失敗",
-    "cancelled": "已取消"
+    "cancelled": "已取消",
+    "stoppedByYou": "已由你停止"
   },
   "table": {
     "heading": "執行紀錄",
@@ -77,7 +78,13 @@
     "stopTitle": "立即停止第 {n} 次執行？",
     "stopBody": "進行中的工作會就地終止 — 若想讓卡片跑完請改用「暫停」。",
     "stopConfirm": "立即停止",
+    "resume": "繼續執行",
+    "resuming": "正在繼續…",
+    "resumeRun": "繼續第 {n} 次執行",
+    "startOver": "重新開始",
+    "startingOver": "正在開始…",
     "approvalNeeded": "需要核准",
+    "stepBlocked": "步驟已受阻",
     "approve": "核准",
     "approving": "核准中…",
     "reject": "拒絕",
@@ -109,6 +116,14 @@
     "liveNowHint": "正在執行或等待你處理的輪次。受阻的輪次不佔名額。",
     "recent": "最近 · 最新優先",
     "maximizeHint": "最大化（‹）以完整檢視第 {n} 次執行。"
+  },
+  "stopped": {
+    "headlineSteps": "你已停止第 {n} 次執行 · 已完成 {done} / {total} 個步驟",
+    "headline": "你已停止第 {n} 次執行",
+    "whyAtStep": "進度不會遺失。「繼續執行」將從第 {next} 步接續；「重新開始」會從頭重跑每個步驟。",
+    "whyGeneric": "進度不會遺失。「繼續執行」將從中斷處接續；「重新開始」會從頭重跑每個步驟。",
+    "resumeEffect": "從第 {n} 次執行停止處繼續。",
+    "startOverEffect": "從第 1 步開始全新執行。"
   },
   "compare": {
     "heading": "比較第 {runs} 次執行",

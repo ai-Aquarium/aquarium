@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
+import { isUserStoppedRun } from "@/components/projects/dashboard/derive";
 import { ActionButton } from "@/components/projects/ActionButton";
 import { ActionError } from "@/components/projects/ActionError";
 import { ANSWER_MAX_LEN, unblockPath } from "@/components/projects/CardActions";
@@ -32,6 +33,7 @@ import type {
 import { useTimeLabel } from "@/components/projects/useTimeLabel";
 import { useConfirm } from "@/components/ui/useConfirm";
 import { useMarkFinishedSeen } from "@/lib/activity/useMarkFinishedSeen";
+import { useT } from "@/i18n";
 
 /**
  * One colour per run state, used for the badge, the progress bar and the
@@ -241,6 +243,7 @@ export function RunView({
   archived?: boolean;
 }) {
   const { ask, dialog } = useConfirm();
+  const tExec = useT("execution");
   const timeLabel = useTimeLabel();
   const router = useRouter();
   const [run, setRun] = useServerState(initial);
@@ -375,6 +378,7 @@ export function RunView({
 
   const deliveries = Array.isArray(run.deliveries) ? run.deliveries : [];
   const cards = run.cards ?? [];
+  const doneCards = cards.filter((c) => c.status === "done").length;
   const blockedTasks = run.blocked_tasks ?? [];
   const live =
     run.status === "running" ||
@@ -440,15 +444,31 @@ export function RunView({
       };
     }
     if (canResume) {
-      return hasActiveCard
-        ? {
-            tone: "attention",
-            text: 'This run is marked "Failed", but a card is still actively working — the board below is live and up to date. Tap Resume once it settles to formally reopen the run, or just watch it finish.',
-          }
-        : {
-            tone: "action",
-            text: "This run stopped before finishing. Tap Resume to continue from exactly where it left off — nothing already done gets redone. \u201cStart over\u201d instead runs the whole method again from scratch.",
-          };
+      if (hasActiveCard) {
+        return {
+          tone: "attention",
+          text: 'This run is marked "Failed", but a card is still actively working — the board below is live and up to date. Tap Resume once it settles to formally reopen the run, or just watch it finish.',
+        };
+      }
+      if (isUserStoppedRun(run)) {
+        const headline =
+          cards.length > 0
+            ? tExec("stopped.headlineSteps", { n: run.run_no, done: doneCards, total: cards.length })
+            : tExec("stopped.headline", { n: run.run_no });
+        const why =
+          cards.length > 0 && doneCards < cards.length
+            ? tExec("stopped.whyAtStep", { next: doneCards + 1 })
+            : tExec("stopped.whyGeneric");
+        return {
+          tone: "action",
+          text: headline,
+          detail: why,
+        };
+      }
+      return {
+        tone: "action",
+        text: "This run stopped before finishing. Tap Resume to continue from exactly where it left off — nothing already done gets redone. \u201cStart over\u201d instead runs the whole method again from scratch.",
+      };
     }
     const humanWait = live ? run.waiting_on_you?.[0] : undefined;
     if (humanWait) {

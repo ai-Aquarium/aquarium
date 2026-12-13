@@ -590,6 +590,7 @@ def _runs_brief(
             "outcome": r.get("outcome"),
             "summary": r.get("summary"),
             "error": r.get("error"),
+            "stopped_by": r.get("stopped_by"),
             "score_user": r.get("score_user"),
             "auto_approve": bool(r.get("auto_approve")),
             "batch_id": r.get("batch_id"),
@@ -5639,7 +5640,11 @@ async def cancel_run_route(request: Request, run_no: int) -> dict[str, Any]:
             with _board_conn(project) as bconn:
                 try:
                     result = projects_run.cancel_run(
-                        conn, bconn, project=project, run=run
+                        conn,
+                        bconn,
+                        project=project,
+                        run=run,
+                        stopped_by=principal.user_id,
                     )
                 except ValueError as exc:
                     raise HTTPException(status_code=409, detail=str(exc))
@@ -5898,7 +5903,11 @@ async def stop_run_route(request: Request, run_no: int) -> dict[str, Any]:
             with _board_conn(project) as bconn:
                 try:
                     result = projects_run.stop_run(
-                        conn, bconn, project=project, run=run
+                        conn,
+                        bconn,
+                        project=project,
+                        run=run,
+                        stopped_by=principal.user_id,
                     )
                 except ValueError as exc:
                     raise HTTPException(status_code=409, detail=str(exc))

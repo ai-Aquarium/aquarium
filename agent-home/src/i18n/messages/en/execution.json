@@ -28,7 +28,8 @@
     "blocked": "Blocked",
     "done": "Finished",
     "failed": "Failed",
-    "cancelled": "Cancelled"
+    "cancelled": "Cancelled",
+    "stoppedByYou": "Stopped by you"
   },
   "table": {
     "heading": "Runs",
@@ -77,7 +78,13 @@
     "stopTitle": "Stop run {n} now?",
     "stopBody": "Work in progress is terminated where it stands — Pause instead lets a running card finish.",
     "stopConfirm": "Stop now",
+    "resume": "Resume",
+    "resuming": "Resuming…",
+    "resumeRun": "Resume Run {n}",
+    "startOver": "Start over",
+    "startingOver": "Starting…",
     "approvalNeeded": "Approval needed",
+    "stepBlocked": "Step blocked",
     "approve": "Approve",
     "approving": "Approving…",
     "reject": "Reject",
@@ -109,6 +116,14 @@
     "liveNowHint": "Runs running or waiting for you. Blocked runs don't use a slot.",
     "recent": "Recent · newest first",
     "maximizeHint": "Maximize (‹) to open Run {n} in full."
+  },
+  "stopped": {
+    "headlineSteps": "You stopped Run {n} · {done} of {total} steps done",
+    "headline": "You stopped Run {n}",
+    "whyAtStep": "Nothing is lost. Resume continues at step {next}; Start over redoes every step.",
+    "whyGeneric": "Nothing is lost. Resume continues where it left off; Start over redoes every step.",
+    "resumeEffect": "Continues Run {n} from where it stopped.",
+    "startOverEffect": "Starts a new run from step 1."
   },
   "compare": {
     "heading": "Compare runs {runs}",

@@ -1582,14 +1582,45 @@ def resume_run(
     projects_db.check_active_run_room(pconn, project.id)
     projects_db.update_project_run(
         pconn, run["id"], status="running", outcome=None, error=None,
-        ended_at=None,
+        ended_at=None, stopped_by=None,
     )
     reopened = projects_db.get_project_run_by_id(pconn, run["id"])
 
-    for rc in projects_db.get_run_cards(pconn, reopened["id"]):
-        task = kanban_db.get_task(bconn, rc["task_id"])
-        if task is not None and task.status == "blocked":
+    run_cards = projects_db.get_run_cards(pconn, reopened["id"])
+    tasks_by_id = {
+        rc["task_id"]: kanban_db.get_task(bconn, rc["task_id"])
+        for rc in run_cards
+    }
+    # Step keys that already have a live (non-archived) card — e.g. from an
+    # earlier re-plan — must NOT have their superseded archived card restored.
+    live_step_keys = {
+        rc["step_key"]
+        for rc in run_cards
+        if rc.get("step_key")
+        and tasks_by_id.get(rc["task_id"]) is not None
+        and tasks_by_id[rc["task_id"]].status != "archived"
+    }
+    latest_archived_by_key: Dict[str, Any] = {}
+    archived_keyless: List[str] = []
+    for rc in run_cards:
+        task = tasks_by_id.get(rc["task_id"])
+        if task is None:
+            continue
+        if task.status == "blocked":
             kanban_db.unblock_task(bconn, rc["task_id"])
+        elif task.status == "archived":
+            key = rc.get("step_key")
+            if not key:
+                archived_keyless.append(task.id)
+            elif key not in live_step_keys:
+                prev = latest_archived_by_key.get(key)
+                if prev is None or (task.created_at or 0) >= (prev.created_at or 0):
+                    latest_archived_by_key[key] = task
+
+    for task in latest_archived_by_key.values():
+        kanban_db.restore_archived_task(bconn, task.id)
+    for task_id in archived_keyless:
+        kanban_db.restore_archived_task(bconn, task_id)
 
     playbook = projects_db.get_playbook(
         pconn, project.id, rev=reopened.get("playbook_rev")
@@ -2334,7 +2365,14 @@ def _latest_card_note(bconn, task_id: Optional[str]) -> Optional[str]:
         return None
 
 
-def cancel_run(pconn, bconn, *, project: projects_db.Project, run: dict) -> dict:
+def cancel_run(
+    pconn,
+    bconn,
+    *,
+    project: projects_db.Project,
+    run: dict,
+    stopped_by: Optional[str] = None,
+) -> dict:
     """Stop promoting; archive this run's un-started cards; NEVER kill a
     running worker (§12)."""
     if run["status"] in ("done", "failed", "cancelled"):
@@ -2357,11 +2395,18 @@ def cancel_run(pconn, bconn, *, project: projects_db.Project, run: dict) -> dict
     if left_running:
         outcome += f" ({len(left_running)} card(s) left running to finish)"
     return projects_db_close_and_fetch(
-        pconn, run, status="cancelled", outcome=outcome
+        pconn, run, status="cancelled", outcome=outcome, stopped_by=stopped_by
     )
 
 
-def stop_run(pconn, bconn, *, project: projects_db.Project, run: dict) -> dict:
+def stop_run(
+    pconn,
+    bconn,
+    *,
+    project: projects_db.Project,
+    run: dict,
+    stopped_by: Optional[str] = None,
+) -> dict:
     """Stop the run *now*: terminate every live worker, then close it.
 
     The louder sibling of :func:`cancel_run`. Cancel is the polite exit —
@@ -2371,9 +2416,10 @@ def stop_run(pconn, bconn, *, project: projects_db.Project, run: dict) -> dict:
     going and the person is told the run is cancelled.
 
     So this one reclaims each running card — which terminates the worker
-    process — and then blocks it, so the dispatcher does not simply
-    respawn what was just killed. Un-started cards are archived exactly as
-    cancel archives them. The outcome names both halves, because "stopped"
+    process — and then archives it, so the dispatcher does not simply
+    respawn what was just killed and the stop is never mistaken for a
+    blocked error card. Un-started cards are archived exactly as cancel
+    archives them. The outcome names both halves, because "stopped"
     without a count is the kind of sentence that gets believed.
 
     An *inline* run has no card to reclaim: the step runs inside the web
@@ -2393,19 +2439,21 @@ def stop_run(pconn, bconn, *, project: projects_db.Project, run: dict) -> dict:
         if row is None:
             continue
         if row["status"] == "running":
-            # Reclaim first so the live worker is signalled, then block so
-            # the dispatcher does not pick the card straight back up.
-            # ``reclaim_task`` returns False when the card finished between
-            # the read above and this line — a card that ended on its own
-            # is not a worker this stop terminated, and is not counted as
-            # one. It is still blocked, so nothing respawns it.
+            # Reclaim first so the live worker is signalled, then archive so
+            # the dispatcher does not pick the card straight back up and the
+            # user's own Stop never looks like a blocked error card.
             if kanban_db.reclaim_task(
-                bconn, task_id, reason="run stopped from agent-home"
+                bconn, task_id, reason="run stopped by user"
             ):
                 stopped.append(task_id)
-            kanban_db.block_task(
-                bconn, task_id, reason="run stopped from agent-home"
-            )
+                kanban_db.archive_task(bconn, task_id)
+            else:
+                # Re-check in case the worker finished 'done' in the gap.
+                after = bconn.execute(
+                    "SELECT status FROM tasks WHERE id = ?", (task_id,)
+                ).fetchone()
+                if after is not None and after["status"] != "done":
+                    kanban_db.archive_task(bconn, task_id)
             continue
         if row["status"] in ("triage", "todo", "ready"):
             kanban_db.archive_task(bconn, task_id)
@@ -2418,7 +2466,11 @@ def stop_run(pconn, bconn, *, project: projects_db.Project, run: dict) -> dict:
     if not stopped and not archived and run.get("session_id"):
         parts.append("the in-process step finishes on its own")
     return projects_db_close_and_fetch(
-        pconn, run, status="cancelled", outcome="; ".join(parts)
+        pconn,
+        run,
+        status="cancelled",
+        outcome="; ".join(parts),
+        stopped_by=stopped_by,
     )
 
 
@@ -2448,9 +2500,16 @@ def _run_card_subtree(pconn, bconn, run: dict) -> List[str]:
 
 
 def projects_db_close_and_fetch(
-    pconn, run: dict, *, status: str, outcome: str
+    pconn,
+    run: dict,
+    *,
+    status: str,
+    outcome: str,
+    stopped_by: Optional[str] = None,
 ) -> dict:
-    projects_db.close_project_run(pconn, run["id"], status=status, outcome=outcome)
+    projects_db.close_project_run(
+        pconn, run["id"], status=status, outcome=outcome, stopped_by=stopped_by
+    )
     return projects_db.get_project_run_by_id(pconn, run["id"])
 
 

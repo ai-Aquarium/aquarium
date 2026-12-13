@@ -6091,6 +6091,21 @@ def archive_task(conn: sqlite3.Connection, task_id: str) -> bool:
     return True
 
 
+def restore_archived_task(conn: sqlite3.Connection, task_id: str) -> bool:
+    """Return an archived task to ``triage`` so a resumed run can promote it."""
+    with write_txn(conn):
+        cur = conn.execute(
+            "UPDATE tasks SET status = 'triage', "
+            "    claim_lock = NULL, claim_expires = NULL, worker_pid = NULL "
+            "WHERE id = ? AND status = 'archived'",
+            (task_id,),
+        )
+        if cur.rowcount != 1:
+            return False
+        _append_event(conn, task_id, "restored", {"status": "triage"})
+    return True
+
+
 def delete_archived_task(conn: sqlite3.Connection, task_id: str) -> bool:
     """Permanently remove an already-archived task and its related rows.
 

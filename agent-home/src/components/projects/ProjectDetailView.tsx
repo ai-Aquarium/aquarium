@@ -197,6 +197,7 @@ export function ProjectDetailView({
       .filter((task) => task.status === "blocked").length ?? 0;
 
   const t = useT("projects");
+  const tExec = useT("execution");
   const [target] = useState(() => resolveTabParam(initialTab));
   const [leftTab, setLeftTab] = useState<ProjectLeftTab>(
     target.view === "plan" || target.view === "cards" ? target.view : "requirements",
@@ -444,6 +445,7 @@ export function ProjectDetailView({
     playbook,
     undefined,
     canLead,
+    tExec,
   );
 
   const meta = [

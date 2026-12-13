@@ -271,4 +271,37 @@ describe("RunsWorkspace", () => {
     expect(screen.getByText(/38% · 1 of 4 steps/)).toBeTruthy();
     expect(screen.getByText("Now: Create one-page PDF")).toBeTruthy();
   });
+
+  it("shows 'Stopped by you' with Resume and Start over (never 'Approval needed') on a user-stopped run", async () => {
+    const stoppedBrief = brief(5, { status: "cancelled", stopped_by: "user-1" });
+    detailOver = {
+      status: "cancelled",
+      stopped_by: "user-1",
+      cards: [
+        { task_id: "a1", step_key: "gather", status: "done", title: "Gather" },
+        { task_id: "a2", step_key: "draft", status: "archived", title: "Draft" },
+      ],
+    };
+    const fetchMock = setup([stoppedBrief]);
+    const detail_ = await screen.findByRole("region", { name: /R5/ });
+    expect(within(detail_).getByText("Stopped by you")).toBeTruthy();
+    expect(within(detail_).queryByText("Approval needed")).toBeNull();
+    fireEvent.click(within(detail_).getByRole("button", { name: "Resume" }));
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(([url, init]) =>
+          /\/runs\/5\/resume$/.test(String(url)) && (init as RequestInit)?.method === "POST",
+        ),
+      ).toBe(true),
+    );
+    fireEvent.click(within(detail_).getByRole("button", { name: "Start over" }));
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(([url, init]) =>
+          /\/api\/projects\/monday-digest\/runs$/.test(String(url)) &&
+            (init as RequestInit)?.method === "POST",
+        ),
+      ).toBe(true),
+    );
+  });
 });

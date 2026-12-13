@@ -939,9 +939,9 @@ def test_cancel_archives_unstarted_cards_and_never_kills_running(stores):
 
 
 def test_stop_terminates_the_running_card_and_archives_the_rest(stores):
-    """Stop is the verb cancel is not: the live card is reclaimed (which
-    signals its worker) and then blocked so the dispatcher cannot respawn
-    it, and the outcome counts both halves."""
+    """Stop reclaims the live card (signalling its worker) and archives it
+    rather than blocking it, so a user stop never renders as an error block,
+    and records ``stopped_by``."""
     project, _ = _make_project(autonomy="autonomous")
     steps = [{"key": "a", "title": "A"}, {"key": "b", "title": "B"}]
     _save_playbook(project.id, steps)
@@ -958,19 +958,68 @@ def test_stop_terminates_the_running_card_and_archives_the_rest(stores):
         with kanban_db.connect_closing() as bconn:
             fresh = projects_db.get_project(conn, project.id)
             closed = projects_run.stop_run(
-                conn, bconn, project=fresh, run=run
+                conn, bconn, project=fresh, run=run, stopped_by="user-1"
             )
     with kanban_db.connect_closing() as bconn:
         a = kanban_db.get_task(bconn, result["cards"]["a"])
         b = kanban_db.get_task(bconn, result["cards"]["b"])
     assert closed["status"] == "cancelled"
+    assert closed["stopped_by"] == "user-1"
     assert closed["ended_at"] is not None
-    # Reclaimed then blocked — NOT left running, and not left ready where
-    # the dispatcher would immediately claim it again.
-    assert a.status == "blocked"
+    # Reclaimed then archived — NOT blocked (not an error) and NOT ready.
+    assert a.status == "archived"
     assert b.status == "archived"
     assert "1 worker(s) terminated" in closed["outcome"]
     assert "1 card(s) archived" in closed["outcome"]
+
+
+def test_stop_then_resume_continues_from_first_unfinished_step(stores):
+    """Stopping a run mid-way and pressing Resume leaves finished steps done,
+    clears ``stopped_by``, and promotes the first unfinished step."""
+    project, _ = _make_project(autonomy="autonomous")
+    steps = [
+        {"key": "a", "title": "A"},
+        {"key": "b", "title": "B", "depends_on": ["a"]},
+        {"key": "c", "title": "C", "depends_on": ["b"]},
+    ]
+    _save_playbook(project.id, steps)
+    with projects_db.connect_closing() as conn:
+        projects_db.activate_playbook_rev(conn, project.id, 1)
+    result = _start(project.id)
+    run = result["run"]
+    with kanban_db.connect_closing() as bconn:
+        bconn.execute(
+            "UPDATE tasks SET status = 'done' WHERE id = ?",
+            (result["cards"]["a"],),
+        )
+        bconn.execute(
+            "UPDATE tasks SET status = 'running' WHERE id = ?",
+            (result["cards"]["b"],),
+        )
+    with projects_db.connect_closing() as conn:
+        with kanban_db.connect_closing() as bconn:
+            fresh = projects_db.get_project(conn, project.id)
+            stopped = projects_run.stop_run(
+                conn, bconn, project=fresh, run=run, stopped_by="user-42"
+            )
+    assert stopped["status"] == "cancelled"
+    assert stopped["stopped_by"] == "user-42"
+
+    with projects_db.connect_closing() as conn:
+        with kanban_db.connect_closing() as bconn:
+            fresh = projects_db.get_project(conn, project.id)
+            resumed = projects_run.resume_run(
+                conn, bconn, project=fresh, run=stopped
+            )
+    assert resumed["run"]["status"] == "running"
+    assert resumed["run"]["stopped_by"] is None
+    with kanban_db.connect_closing() as bconn:
+        a = kanban_db.get_task(bconn, result["cards"]["a"])
+        b = kanban_db.get_task(bconn, result["cards"]["b"])
+        c = kanban_db.get_task(bconn, result["cards"]["c"])
+    assert a.status == "done"
+    assert b.status == "ready"
+    assert c.status in ("todo", "triage")
 
 
 def test_stop_refuses_a_run_that_is_already_closed(stores):
