@@ -43,6 +43,7 @@ export function usePlanDraftState(
   const { refresh } = useRefresh();
   const seenRunningRef = useRef(false);
   const refreshedRevRef = useRef<number | null>(null);
+  const hasKnownRevs = knownRevs !== undefined;
   const knownRevsKey = knownRevs ? knownRevs.join(",") : "";
   const path = `/api/projects/${encodeURIComponent(slug)}/playbook/draft`;
 
@@ -51,7 +52,9 @@ export function usePlanDraftState(
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const doFetch = fetchImpl ?? fetch;
-    const knownSet = knownRevsKey ? new Set(knownRevsKey.split(",").map(Number)) : null;
+    const knownSet = hasKnownRevs
+      ? new Set(knownRevsKey ? knownRevsKey.split(",").map(Number) : [])
+      : null;
 
     const poll = async () => {
       try {
@@ -99,7 +102,7 @@ export function usePlanDraftState(
       cancelled = true;
       if (timer) clearTimeout(timer);
     };
-  }, [enabled, fetchImpl, knownRevsKey, path, pollMs, refresh, reloads, version]);
+  }, [enabled, fetchImpl, hasKnownRevs, knownRevsKey, path, pollMs, refresh, reloads, version]);
 
   const reload = useCallback(() => setReloads((n) => n + 1), []);
 

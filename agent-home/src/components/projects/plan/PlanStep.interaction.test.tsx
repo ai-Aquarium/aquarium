@@ -219,6 +219,7 @@ describe("PlanStep", () => {
   });
 
   it("refreshes when opening Plan after a background draft already finished with an unseen rev", async () => {
+    router.refresh.mockClear();
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL) => {
@@ -230,6 +231,22 @@ describe("PlanStep", () => {
       }),
     );
     render(<PlanStep {...props()} />);
+    await waitFor(() => expect(router.refresh).toHaveBeenCalledTimes(1));
+  });
+
+  it("refreshes when opening Plan after the first draft already finished off-tab (empty revisions)", async () => {
+    router.refresh.mockClear();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/playbook/draft")) {
+          return new Response(JSON.stringify({ status: "done", rev: 1 }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ changes: [], runs: [] }), { status: 200 });
+      }),
+    );
+    render(<PlanStep {...props({ playbook: { active: null, revisions: [] } })} />);
     await waitFor(() => expect(router.refresh).toHaveBeenCalledTimes(1));
   });
 });
