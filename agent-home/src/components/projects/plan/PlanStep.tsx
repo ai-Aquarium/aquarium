@@ -2,11 +2,13 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { ActionButton } from "@/components/projects/ActionButton";
 import { planDiff } from "@/components/projects/changes/planDiff";
 import { PlanDiffView } from "@/components/projects/changes/PlanDiffView";
 import { useChangesHistory } from "@/components/projects/iterations/useChangesHistory";
 import { ActivateRevision, PlanPanel } from "@/components/projects/panels/PlanPanel";
 import { usePlanDraftState } from "@/components/projects/plan/usePlanDraftState";
+import { useProjectAction } from "@/components/projects/useProjectAction";
 import { revisionState } from "@/components/projects/playbook/revisions";
 import {
   VersionRail,
@@ -132,6 +134,11 @@ export function PlanStep({
   const role =
     project.members.find((m) => m.user_id === callerUserId)?.role ?? null;
   const canEdit = canLead && !project.archived;
+  const firstRunApprove =
+    !active &&
+    pending != null &&
+    project.runs.length === 0 &&
+    (project.status === "planning" || project.status === "active");
 
   return (
     <div
@@ -194,7 +201,9 @@ export function PlanStep({
               <p className="text-xs text-[var(--color-muted)]">
                 {active
                   ? t("planStep.proposalBody", { active: active.rev })
-                  : t("planStep.proposalBodyNoActive")}
+                  : firstRunApprove
+                    ? t("planStep.proposalBodyFirstRun")
+                    : t("planStep.proposalBodyNoActive")}
                 {canEdit ? "" : ` ${t("planStep.proposalLeadOnly")}`}
               </p>
             </div>
@@ -207,12 +216,20 @@ export function PlanStep({
               {t("planStep.proposalReview")}
             </button>
             {canEdit ? (
-              <ActivateRevision
-                slug={project.slug}
-                rev={pending.rev}
-                note=""
-                onActivated={() => setEditOpen(false)}
-              />
+              firstRunApprove ? (
+                <ApproveAndStartFirstRun
+                  slug={project.slug}
+                  rev={pending.rev}
+                  onStarted={() => setEditOpen(false)}
+                />
+              ) : (
+                <ActivateRevision
+                  slug={project.slug}
+                  rev={pending.rev}
+                  note=""
+                  onActivated={() => setEditOpen(false)}
+                />
+              )
             ) : null}
           </div>
         ) : null}
@@ -425,4 +442,40 @@ function provenance(
 
 function personName<T extends string | null>(userId: T, people?: Record<string, string>): T | string {
   return userId ? (people?.[userId] ?? userId) : userId;
+}
+
+function ApproveAndStartFirstRun({
+  slug,
+  rev,
+  onStarted,
+}: {
+  slug: string;
+  rev: number;
+  onStarted: () => void;
+}) {
+  const t = useT("projects");
+  const action = useProjectAction<{ run?: { run_no?: number } }>();
+  return (
+    <span className="inline-flex flex-col items-end gap-1">
+      <ActionButton
+        busy={action.busy}
+        pendingLabel={t("planStep.approvingAndStarting")}
+        data-action="approve-plan-and-start-run1"
+        onClick={() =>
+          void action.run(`/api/projects/${encodeURIComponent(slug)}/playbook/${rev}/first-run`, {
+            body: {},
+            onSuccess: onStarted,
+          })
+        }
+        className="rounded-[var(--radius-md)] bg-[var(--color-accent)] px-3 py-1.5 text-xs font-semibold text-[var(--color-accent-fg)] disabled:opacity-50"
+      >
+        {t("planStep.approveAndStartRun1")}
+      </ActionButton>
+      {action.error ? (
+        <span role="alert" className="text-[11px] text-[var(--color-danger)]">
+          {action.error}
+        </span>
+      ) : null}
+    </span>
+  );
 }

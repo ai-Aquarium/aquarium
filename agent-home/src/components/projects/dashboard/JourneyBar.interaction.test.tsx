@@ -88,12 +88,12 @@ describe("JourneyBar", () => {
     ]);
     const primary = document.getElementById("journey-primary")!;
     expect(primary.querySelectorAll("button, a")).toHaveLength(1);
-    expect(primary.textContent).toBe("Start iteration 1");
+    expect(primary.textContent).toBe("Start run");
   });
 
   it("never lets optional inputs take the primary button when the project is ready", () => {
     render(<Bar p={project({ links: {} })} />);
-    expect(document.getElementById("journey-primary")!.textContent).toBe("Start iteration 1");
+    expect(document.getElementById("journey-primary")!.textContent).toBe("Start run");
     expect(screen.queryByRole("button", { name: "Add inputs" })).toBeNull();
   });
 
@@ -127,27 +127,30 @@ describe("JourneyBar", () => {
     expect(bar.getAttribute("aria-valuenow")).toBe("38");
   });
 
-  it("Activate: double click sends one PATCH, confirms, and the bar advances keeping the line", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(json(200, { status: "active" }));
+  it("Approve plan & start Run 1: double click sends one first-run POST, confirms, and advances", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(json(200, { rev: 3, run: { run_no: 1 }, started: true }));
     vi.stubGlobal("fetch", fetchMock);
     const readiness = [ITEM("outputs", true), ITEM("status", false)];
     const planning = project({ status: "planning" });
     const r = render(<Bar p={planning} readiness={readiness} />);
     expect(current()).toBe("Plan");
-    const button = screen.getByRole("button", { name: "Activate" });
+    const button = screen.getByRole("button", { name: "Approve plan & start Run 1" });
     fireEvent.click(button);
     fireEvent.click(button);
-    expect(await screen.findByRole("status", {}, { timeout: 5000 })).toHaveProperty("textContent", "Project is active.");
+    expect(await screen.findByRole("status", {}, { timeout: 5000 })).toHaveProperty(
+      "textContent",
+      "Plan approved and Run 1 started.",
+    );
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
-    expect([url, init.method, JSON.parse(String(init.body))]).toEqual(["/api/projects/mou-set", "PATCH", { status: "active" }]);
+    expect([url, init.method]).toEqual(["/api/projects/mou-set/playbook/3/first-run", "POST"]);
     await waitFor(() => expect(router.refresh).toHaveBeenCalled());
 
     // The refreshed page: active and runnable. The stop moves to Run 1, the line stays.
     r.rerender(<Bar p={project()} readiness={[ITEM("outputs", true), ITEM("status", true)]} />);
     expect(current()).toBe("Run 1");
-    expect(screen.getByRole("button", { name: "Start iteration 1" })).toBeTruthy();
-    expect(screen.getByRole("status").textContent).toBe("Project is active.");
+    expect(screen.getByRole("button", { name: "Start run" })).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe("Plan approved and Run 1 started.");
   });
 
   it("Mark done shows in the bar when it is the next step", async () => {
@@ -200,11 +203,25 @@ describe("JourneyBar", () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
     render(<Bar p={project()} canLead={false} canAct={false} />);
-    const button = screen.getByRole("button", { name: "Start iteration 1" }) as HTMLButtonElement;
+    const button = screen.getByRole("button", { name: "Start run" }) as HTMLButtonElement;
     expect(button.disabled).toBe(true);
     expect(screen.getByText(/Viewers can't do this step/)).toBeTruthy();
     fireEvent.click(button);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("enforces lead-only permission on Approve plan & start Run 1", () => {
+    render(
+      <Bar
+        p={project({ status: "planning" })}
+        readiness={[ITEM("outputs", true), ITEM("status", false)]}
+        canLead={false}
+        canAct
+      />,
+    );
+    const button = screen.getByRole("button", { name: "Approve plan & start Run 1" }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    expect(screen.getByText(/Only the project owner or a lead can do this step/)).toBeTruthy();
   });
 
   it("first-run hint: shown once after the wizard, gone for good when dismissed", () => {
