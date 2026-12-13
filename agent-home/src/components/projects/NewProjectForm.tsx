@@ -3,14 +3,23 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
-import { InfoTip } from "@/components/ui/InfoTip";
-import { useT } from "@/i18n";
 import { ActionButton } from "@/components/projects/ActionButton";
 import { CategoryPicker, findCategory } from "@/components/projects/categories/CategoryPicker";
 import { useProjectCategories } from "@/components/projects/categories/useProjectCategories";
+import { markJourneyHintPending } from "@/components/projects/dashboard/journeyHint";
 import { friendlyError } from "@/components/projects/errors";
 import { FileDropZone } from "@/components/projects/inputs/FileDropZone";
 import { FileQueueList } from "@/components/projects/inputs/FileQueueList";
+import {
+  CADENCE_PRESETS,
+  NAME_MAX_CHARS,
+  cadenceForPreset,
+  goalSentenceFromText,
+  inferCadenceFromGoal,
+  inferNameFromGoal,
+  inferOutputFromGoal,
+  type CadencePresetId,
+} from "@/components/projects/inputs/inferFromGoal";
 import {
   FILE_ROLES,
   memoryLink,
@@ -22,75 +31,23 @@ import { LinkNoteInput } from "@/components/projects/inputs/LinkNoteInput";
 import { MemoryPicker } from "@/components/projects/inputs/MemoryPicker";
 import type { UploadFn } from "@/components/projects/inputs/uploadProjectFile";
 import { useUploadQueue } from "@/components/projects/inputs/useUploadQueue";
-import {
-  DEFAULT_PLAN_CHOICE,
-  PLAN_CHOICES,
-  WIZARD_STEPS,
-  canLeaveInputs,
-  hasAnyInput,
-  inputsSummary,
-  planChoice,
-  planLanding,
-  stepLabel,
-  type PlanChoice,
-  type WizardStep,
-} from "@/components/projects/inputs/wizard";
+import { hasAnyInput, inputsSummary } from "@/components/projects/inputs/wizard";
 import {
   newIdempotencyKey,
   sendProjectAction,
   useProjectAction,
 } from "@/components/projects/useProjectAction";
-import { markJourneyHintPending } from "@/components/projects/dashboard/journeyHint";
 import { BusyRegion } from "@/components/ui/BusyRegion";
+import { InfoTip } from "@/components/ui/InfoTip";
 import { useConfirm } from "@/components/ui/useConfirm";
+import { useT } from "@/i18n";
 import { useAction } from "@/lib/use-action";
-import type { MemoryRow, ProjectAutonomy, ProjectCadence } from "@/types";
+import type { MemoryRow, ProjectAutonomy } from "@/types";
 
 /** The §2.2 mandatory fields a 422's `missing` list can name. */
 type MandatoryField = "goal" | "description" | "outputs" | "host_profile";
 
-/** Each choice says what the user will see happen, not what the enum means. */
-export const CADENCES: { value: ProjectCadence; label: string; explain: string }[] = [
-  {
-    value: "one_off",
-    label: "One-off — finish it once",
-    explain:
-      "You start each run yourself. Once every required output is accepted the project offers to close.",
-  },
-  {
-    value: "repeatable",
-    label: "Repeatable — runs on a schedule",
-    explain:
-      "Runs fire on a schedule you set in Settings after creating (nothing fires until you do); each run delivers the outputs again.",
-  },
-  {
-    value: "standing",
-    label: "Standing — an ongoing duty",
-    explain:
-      "Never “done”: cards keep arriving and progress is measured by recent deliveries, not a finish line.",
-  },
-];
-
-export const AUTONOMIES: { value: ProjectAutonomy; label: string; explain: string }[] = [
-  {
-    value: "manual",
-    label: "Manual — never runs itself",
-    explain:
-      "Nothing happens without you: every step waits in triage until you make it ready, a schedule never fires, and only Run now starts a run.",
-  },
-  {
-    value: "supervised",
-    label: "Supervised — runs, then reports",
-    explain:
-      "The agent works through the plan and pauses at checkpoints for you; you accept the outputs.",
-  },
-  {
-    value: "autonomous",
-    label: "Autonomous — runs and decides",
-    explain:
-      "The agent promotes its own steps and runs to the end without stopping; irreversible acts still ask for approval and you still accept the outputs.",
-  },
-];
+const AUTONOMY_ORDER: readonly ProjectAutonomy[] = ["supervised", "manual", "autonomous"];
 
 type PointerStatus = "waiting" | "sending" | "done" | "failed";
 
@@ -103,23 +60,16 @@ interface PendingPointer {
 }
 
 /**
- * The four-step create form (§13):
+ * One-screen New project form:
  *
- * 1. **What** — goal, description and at least one output (mandatory).
- * 2. **Inputs** — files (each a template to match or a reference to read),
- *    memories and links/notes; must be answered — add something or skip.
- * 3. **How it runs** — cadence and autonomy (defaults pre-selected).
- * 4. **Review & plan** — a summary, the plan choice, and Create.
- *
- * Nothing is created before step 4. Create then runs once: the project is
- * POSTed (with a lock and a fixed key), each file is uploaded once to
- * `/files/upload`, each memory/link is linked once, and only then does the
- * agent ask its scope questions (the default) or draft the plan. If an
- * input fails the project still exists: the failures show with Retry (create is never repeated, finished uploads are
- * never re-sent), or the user can go on to the project and add it there.
- *
- * A refusal maps onto the field that is blank — never a toast — and what
- * was typed survives it: the inputs are state, so a 422 costs nothing.
+ * - One goal box ("What should get done?").
+ * - Name, cadence ("How often") and output are worked out live from the goal
+ *   text and shown as editable fields; editing a field stops auto-updating it.
+ * - "Who checks the work" sets autonomy (`supervised` by default).
+ * - Files, memories and links sit behind an optional inline toggle.
+ * - Create POSTs once (with an Idempotency-Key), attaches any inputs, asks
+ *   the agent for clarifying questions (always the default), and lands on
+ *   `?tab=scope`.
  */
 export function NewProjectForm({
   servingProfile,
@@ -134,25 +84,29 @@ export function NewProjectForm({
 }) {
   const router = useRouter();
   const tp = useT("projects");
-  const [step, setStep] = useState<WizardStep>(1);
-  const [goal, setGoal] = useState("");
-  const [description, setDescription] = useState("");
+
+  const [goalText, setGoalText] = useState("");
   const [name, setName] = useState("");
+  const [nameEdited, setNameEdited] = useState(false);
+  const [outputs, setOutputs] = useState<string[]>([""]);
+  const [outputEdited, setOutputEdited] = useState(false);
+  const [cadencePreset, setCadencePreset] = useState<CadencePresetId>("one_off");
+  const [cadenceTime, setCadenceTime] = useState("9:00");
+  const [cadenceInferred, setCadenceInferred] = useState(false);
+  const [cadenceEdited, setCadenceEdited] = useState(false);
+  const [autonomy, setAutonomy] = useState<ProjectAutonomy>("supervised");
   const [categoryId, setCategoryId] = useState<string | null>(null);
   const categories = useProjectCategories();
   const chosenCategory = findCategory(categories.categories, categoryId);
-  const [outputs, setOutputs] = useState<string[]>([""]);
-  const [cadence, setCadence] = useState<ProjectCadence>("one_off");
-  const [autonomy, setAutonomy] = useState<ProjectAutonomy>("supervised");
-  const [plan, setPlan] = useState<PlanChoice>(DEFAULT_PLAN_CHOICE);
+
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<MandatoryField, string>>>({});
 
-  // ── Inputs (held locally until the project exists) ──
+  // ── Optional inputs (collapsed until toggled, held locally until create) ──
+  const [inputsOpen, setInputsOpen] = useState(false);
   const queue = useUploadQueue({ upload });
   const [memories, setMemories] = useState<Map<string, MemoryRow>>(() => new Map());
   const [entries, setEntries] = useState<(LinkEntry & { id: string })[]>([]);
-  const [skipped, setSkipped] = useState(false);
   const [pointerStatus, setPointerStatus] = useState<Record<string, PointerStatus>>({});
   const pointerKeys = useRef(new Map<string, string>());
 
@@ -162,36 +116,49 @@ export function NewProjectForm({
   const [submitting, setSubmitting] = useState(false);
   const [createdSlug, setCreatedSlug] = useState<string | null>(null);
   const [partial, setPartial] = useState(false);
-  // The scope questions are asked once per created project, with one key.
   const clarifyKey = useRef<string | null>(null);
   const clarifyAsked = useRef(false);
 
   const tally = { files: queue.items.length, memories: memories.size, links: entries.length };
-  const inputsAnswered = canLeaveInputs(tally, skipped);
+  const summaryText = inputsSummary(tally);
 
   const pointers: PendingPointer[] = [
     ...Array.from(memories.values()).map((row) => ({
       id: `memory:${row.id}`,
       title: memoryTitle(row),
-      kindLabel: "Memory",
+      kindLabel: tp("newForm.pointerMemory"),
       payload: memoryLink(row),
     })),
     ...entries.map((entry) => ({
       id: entry.id,
       title: entry.label,
-      kindLabel: entry.kind === "url" ? "Link" : "Note",
+      kindLabel: entry.kind === "url" ? tp("newForm.pointerLink") : tp("newForm.pointerNote"),
       payload: { kind: entry.kind, ref: entry.ref, label: entry.label },
     })),
   ];
 
-  const validateStep1 = (): boolean => {
-    const next: Partial<Record<MandatoryField, string>> = {};
-    if (!goal.trim()) next.goal = "A project needs a goal sentence.";
-    if (!description.trim()) {
-      next.description = "A project needs a description.";
+  const handleGoalChange = (value: string) => {
+    setGoalText(value);
+    if (!cadenceEdited) {
+      const parsed = inferCadenceFromGoal(value);
+      setCadencePreset(parsed.preset);
+      setCadenceTime(parsed.time);
+      setCadenceInferred(parsed.inferred);
     }
+    if (!nameEdited) {
+      setName(inferNameFromGoal(value));
+    }
+    if (!outputEdited) {
+      const inferred = inferOutputFromGoal(value);
+      setOutputs((prev) => [inferred, ...prev.slice(1)]);
+    }
+  };
+
+  const validate = (): boolean => {
+    const next: Partial<Record<MandatoryField, string>> = {};
+    if (!goalText.trim()) next.goal = tp("newForm.goalRequired");
     if (!outputs.some((title) => title.trim())) {
-      next.outputs = "A project declares at least one output.";
+      next.outputs = tp("newForm.outputRequired");
     }
     setFieldErrors(next);
     return Object.keys(next).length === 0;
@@ -220,55 +187,65 @@ export function NewProjectForm({
     return results.every(Boolean);
   };
 
-  /** Start the scope questions or the agent draft (if chosen) and land on the project page. */
+  /** Start the agent's clarifying questions and land on the project's Scope tab. */
   const finish = async (slug: string) => {
-    // The project exists but cannot run until a plan is active. Always land
-    // on its page: the Scope tab when the agent asks first, else the Plan
-    // tab. Either server-side job starts after the inputs are attached, so
-    // the agent reads them. A refused job is not a failed create — the
-    // project exists either way, and its Scope/Plan tab can start it again.
-    if (plan === "scope") {
-      if (!clarifyAsked.current) {
-        clarifyAsked.current = true;
-        clarifyKey.current ??= newIdempotencyKey();
-        await sendProjectAction(
-          `/api/projects/${encodeURIComponent(slug)}/clarify/questions`,
-          clarifyKey.current,
-          { method: "POST", body: {} },
-        );
-      }
-    } else if (plan === "agent") {
-      await fetch(`/api/projects/${encodeURIComponent(slug)}/playbook/draft`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: "{}",
-      }).catch(() => undefined);
+    if (!clarifyAsked.current) {
+      clarifyAsked.current = true;
+      clarifyKey.current ??= newIdempotencyKey();
+      await sendProjectAction(
+        `/api/projects/${encodeURIComponent(slug)}/clarify/questions`,
+        clarifyKey.current,
+        { method: "POST", body: {} },
+      );
     }
     markJourneyHintPending(slug);
-    router.push(planLanding(slug, plan));
+    router.push(`/projects/${encodeURIComponent(slug)}?tab=scope`);
+  };
+
+  const showRefusal = (status: number, data: CreateAnswer | null, fallback: string | null) => {
+    if (status === 0) {
+      setError(tp("newForm.offlineError"));
+      return;
+    }
+    const missing = Array.isArray(data?.missing) ? (data.missing as MandatoryField[]) : null;
+    if (missing && missing.length > 0) {
+      const next: Partial<Record<MandatoryField, string>> = {};
+      for (const field of missing) {
+        const mapped: MandatoryField = field === "description" ? "goal" : field;
+        next[mapped] = tp("newForm.mandatoryField");
+      }
+      setFieldErrors(next);
+      setError(typeof data?.detail === "string" && data.detail ? data.detail : null);
+      return;
+    }
+    setError(
+      friendlyError({ status, detail: data?.detail }, fallback ?? tp("newForm.genericError")),
+    );
   };
 
   const submit = async () => {
     if (submitLock.current) return;
+    setError(null);
+    if (!createdSlug && !validate()) return;
     submitLock.current = true;
     setSubmitting(true);
-    setError(null);
     try {
       let slug = createdSlug;
       if (!slug) {
         setFieldErrors({});
+        const trimmedGoal = goalText.trim();
         const res = await create.run("/api/projects", {
           skipRefresh: true,
           body: {
-            goal: goal.trim(),
-            description: description.trim(),
+            goal: goalSentenceFromText(trimmedGoal),
+            description: trimmedGoal,
             name: name.trim() || undefined,
             host_profile: servingProfile,
             outputs: outputs
               .map((title) => title.trim())
               .filter(Boolean)
               .map((title) => ({ title })),
-            cadence,
+            cadence: cadenceForPreset(cadencePreset),
             autonomy,
             ...(chosenCategory ? { category_id: chosenCategory.id } : {}),
           },
@@ -287,6 +264,7 @@ export function NewProjectForm({
       ]);
       if (!filesOk || !pointersOk) {
         setPartial(true);
+        setInputsOpen(true);
         return;
       }
       await finish(slug);
@@ -296,51 +274,9 @@ export function NewProjectForm({
     }
   };
 
-  const showRefusal = (status: number, data: CreateAnswer | null, fallback: string | null) => {
-    if (status === 0) {
-      setError("Could not reach the server.");
-      return;
-    }
-    // The 422 names the blank field(s) — the BFF pre-check and the widened
-    // bridge both carry the `missing` list at the top level beside the
-    // string `detail` (U3) — map it onto the form.
-    const missing = Array.isArray(data?.missing) ? (data.missing as MandatoryField[]) : null;
-    if (missing && missing.length > 0) {
-      const next: Partial<Record<MandatoryField, string>> = {};
-      for (const field of missing) {
-        next[field] = "This field is mandatory.";
-      }
-      setFieldErrors(next);
-      setError(typeof data?.detail === "string" && data.detail ? data.detail : null);
-      if (missing.includes("goal") || missing.includes("description") || missing.includes("outputs")) {
-        setStep(1);
-      }
-      return;
-    }
-    setError(
-      friendlyError(
-        { status, detail: data?.detail },
-        fallback ?? "That didn't go through — check the fields and try again.",
-      ),
-    );
-  };
-
-  const goNext = () => {
-    setError(null);
-    if (step === 1) {
-      if (validateStep1()) setStep(2);
-    } else if (step === 2) {
-      if (inputsAnswered) setStep(3);
-    } else if (step === 3) {
-      setStep(4);
-    } else {
-      void submit();
-    }
-  };
-
   const inputClass = (invalid: boolean) =>
     `w-full rounded-xl border bg-[var(--color-surface)] px-3 py-2 text-sm outline-none focus:border-[var(--color-accent)] ${
-      invalid ? "border-red-400" : "border-[var(--color-border)]"
+      invalid ? "border-[var(--color-danger)]" : "border-[var(--color-border)]"
     }`;
 
   const busy = submitting || create.busy;
@@ -348,502 +284,363 @@ export function NewProjectForm({
   const dirty =
     !created &&
     !busy &&
-    (step > 1 ||
-      [goal, description, name, ...outputs].some((value) => value.trim() !== "") ||
-      hasAnyInput(tally));
+    ([goalText, name, ...outputs].some((value) => value.trim() !== "") || hasAnyInput(tally));
+
   const discard = useConfirm();
   const askDiscard = discard.ask;
-  useUnsavedGuard(dirty, () =>
+  const confirmDiscard = () =>
     askDiscard({
       title: tp("wizard.discardTitle"),
       body: tp("wizard.discardBody"),
       confirmLabel: tp("wizard.discardConfirm"),
       cancelLabel: tp("wizard.discardKeep"),
       tone: "danger",
-    }),
-  );
+    });
 
-  const primaryLabel =
-    step === 1
-      ? "Next: inputs"
-      : step === 2
-        ? inputsAnswered
-          ? "Next: how it runs"
-          : "Add something or skip"
-        : step === 3
-          ? "Next: review"
-          : partial
-            ? "Retry failed inputs"
-            : planChoice(plan).create;
+  useUnsavedGuard(dirty, confirmDiscard);
 
-  const pendingLabel = created ? "Attaching inputs…" : "Creating the project…";
+  const handleCancel = () => {
+    if (!dirty) {
+      router.push("/projects");
+      return;
+    }
+    void confirmDiscard().then((ok) => {
+      if (ok) router.push("/projects");
+    });
+  };
 
   const { run: finishOnce, pending: finishing } = useAction(finish);
+  const pendingLabel = created ? tp("newForm.attachingInputs") : tp("newForm.creating");
+  const primaryLabel = partial ? tp("newForm.retryFailedInputs") : tp("newForm.create");
 
   return (
     <BusyRegion busy={busy} label={pendingLabel}>
       <form
         data-component="NewProjectForm"
-        data-step={step}
-        className="flex flex-col gap-4 rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4"
+        className="flex flex-col gap-5 rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4 sm:p-6"
         onSubmit={(e) => {
           e.preventDefault();
-          goNext();
+          void submit();
         }}
       >
-        <header data-component="WizardStepHeader" className="flex flex-col gap-2">
-          <p className="text-xs uppercase tracking-wide text-[var(--color-muted)]">
-            Step {step} of 4 · {stepLabel(step)}
-          </p>
-          {/* Phone: four progress segments under the step line. */}
-          <div aria-hidden className="grid grid-cols-4 gap-1 sm:hidden">
-            {WIZARD_STEPS.map((s) => (
-              <span
-                key={s.step}
-                className={`h-1 rounded-[var(--radius-full)] ${
-                  s.step <= step ? "bg-[var(--color-accent)]" : "bg-[var(--color-surface-2)]"
-                }`}
-              />
-            ))}
-          </div>
-          {/* Numbered steps; a finished one is a button back to it. */}
-          <ol className="hidden flex-wrap items-center gap-2 text-xs sm:flex">
-            {WIZARD_STEPS.map((s) => {
-              const current = s.step === step;
-              const done = s.step < step;
-              const body = (
-                <>
-                  <span
-                    aria-hidden
-                    className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-[var(--radius-full)] border text-[11px] font-semibold ${
-                      current
-                        ? "border-[var(--color-accent)] text-[var(--color-accent)]"
-                        : done
-                          ? "border-[var(--color-accent)] bg-[var(--color-accent)] text-[var(--color-accent-fg)]"
-                          : "border-[var(--color-border)] text-[var(--color-muted)]"
-                    }`}
-                  >
-                    {s.step}
-                  </span>
-                  <span>{s.label}</span>
-                </>
-              );
-              return (
-                <li
-                  key={s.step}
-                  aria-current={current ? "step" : undefined}
-                  className={`flex items-center gap-2 rounded-[var(--radius-full)] px-2 py-1 ${
-                    current
-                      ? "border border-[var(--color-accent)] font-semibold text-[var(--color-accent)]"
-                      : done
-                        ? "text-[var(--color-text)]"
-                        : "text-[var(--color-muted)]"
-                  }`}
+        <div className="flex flex-col gap-1.5 text-sm">
+          <label htmlFor="new-project-goal" className="font-medium text-[var(--color-text)]">
+            {tp("newForm.goalLabel")}
+          </label>
+          <textarea
+            id="new-project-goal"
+            data-appmcp-hint="Describe what this project should get done"
+            value={goalText}
+            onChange={(e) => handleGoalChange(e.target.value)}
+            rows={3}
+            disabled={created}
+            placeholder={tp("newForm.goalPlaceholder")}
+            className={inputClass(Boolean(fieldErrors.goal))}
+          />
+          {fieldErrors.goal ? (
+            <span role="alert" className="text-xs text-[var(--color-danger)]">
+              {fieldErrors.goal}
+            </span>
+          ) : null}
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <label className="flex flex-col gap-1.5 text-sm">
+            <span className="flex flex-wrap items-center gap-1.5 text-[var(--color-muted)]">
+              <span>{tp("newForm.howOften")}</span>
+              {cadenceInferred && !cadenceEdited ? (
+                <span
+                  data-component="CadenceInferredBadge"
+                  className="text-xs font-medium text-[var(--color-success)]"
                 >
-                  {done && !busy && !created ? (
-                    <button
-                      type="button"
-                      data-action="wizard-go-to-step"
-                      data-step={s.step}
-                      onClick={() => {
-                        setError(null);
-                        setStep(s.step);
-                      }}
-                      className="flex items-center gap-2 hover:underline"
-                    >
-                      {body}
-                    </button>
-                  ) : (
-                    body
-                  )}
-                </li>
-              );
-            })}
-          </ol>
-        </header>
-
-        {step === 1 ? (
-          <>
-            <label className="flex flex-col gap-1 text-sm">
-              <span>Goal — what success means *</span>
-              <input
-                value={goal}
-                onChange={(e) => setGoal(e.target.value)}
-                placeholder="Ship the Monday digest to every subscriber"
-                className={inputClass(Boolean(fieldErrors.goal))}
-              />
-              {fieldErrors.goal ? (
-                <span role="alert" className="text-xs text-[var(--color-danger)]">
-                  {fieldErrors.goal}
+                  · {tp("newForm.pickedFromText")}
                 </span>
               ) : null}
-            </label>
-
-            <label className="flex flex-col gap-1 text-sm">
-              <span>Description — the brief the agent works from *</span>
-              <textarea
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                rows={5}
-                placeholder="A weekly digest compiled from arrivals and emailed each Monday…"
-                className={inputClass(Boolean(fieldErrors.description))}
-              />
-              {fieldErrors.description ? (
-                <span role="alert" className="text-xs text-[var(--color-danger)]">
-                  {fieldErrors.description}
-                </span>
-              ) : null}
-            </label>
-
-            <label className="flex flex-col gap-1 text-sm">
-              <span>
-                Name <span className="text-[var(--color-muted)]">(optional — derived from the goal)</span>
-              </span>
-              <input
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="Monday digest"
-                className={inputClass(false)}
-              />
-            </label>
-
-            <CategoryPicker
-              id="new-project-category"
-              label="Category (optional)"
-              categories={categories.categories}
-              value={categoryId}
-              onChange={setCategoryId}
-              disabled={categories.loading && categories.categories.length === 0}
-            />
-
-            <div className="flex flex-col gap-1 text-sm">
-              <span className="flex items-center gap-1">
-                Outputs — what it delivers *
-                <InfoTip label={tp("wizard.outputsInfoLabel")}>{tp("wizard.outputsInfo")}</InfoTip>
-              </span>
-              {outputs.map((title, index) => (
-                <div key={index} className="flex gap-2">
-                  <input
-                    value={title}
-                    onChange={(e) =>
-                      setOutputs((prev) =>
-                        prev.map((t, i) => (i === index ? e.target.value : t)),
-                      )
-                    }
-                    placeholder="The Monday digest email"
-                    className={inputClass(Boolean(fieldErrors.outputs))}
-                  />
-                  {outputs.length > 1 ? (
-                    <button
-                      type="button"
-                      aria-label={`Remove output ${index + 1}`}
-                      onClick={() =>
-                        setOutputs((prev) => prev.filter((_t, i) => i !== index))
-                      }
-                      className="rounded-xl border border-[var(--color-border)] px-3 text-sm text-[var(--color-muted)]"
-                    >
-                      ×
-                    </button>
-                  ) : null}
-                </div>
+            </span>
+            <select
+              data-appmcp-hint="Choose how often this project runs"
+              value={cadencePreset}
+              disabled={created}
+              onChange={(e) => {
+                setCadencePreset(e.target.value as CadencePresetId);
+                setCadenceEdited(true);
+              }}
+              className={inputClass(false)}
+            >
+              {CADENCE_PRESETS.map((preset) => (
+                <option key={preset.id} value={preset.id}>
+                  {tp(`newForm.cadencePresets.${preset.id}`, { time: cadenceTime })}
+                </option>
               ))}
-              {fieldErrors.outputs ? (
-                <span role="alert" className="text-xs text-[var(--color-danger)]">
-                  {fieldErrors.outputs}
-                </span>
-              ) : null}
+            </select>
+          </label>
+
+          <label className="flex flex-col gap-1.5 text-sm">
+            <span className="text-[var(--color-muted)]">{tp("newForm.whoChecks")}</span>
+            <select
+              data-appmcp-hint="Choose who checks the work before it finishes"
+              value={autonomy}
+              disabled={created}
+              onChange={(e) => setAutonomy(e.target.value as ProjectAutonomy)}
+              className={inputClass(false)}
+            >
+              {AUTONOMY_ORDER.map((value) => (
+                <option key={value} value={value}>
+                  {tp(`newForm.autonomyChoices.${value}`)}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <label className="flex flex-col gap-1.5 text-sm">
+            <span className="flex min-h-8 items-center text-[var(--color-muted)]">
+              {tp("newForm.nameLabel")}
+            </span>
+            <input
+              data-appmcp-hint="Edit the inferred project name"
+              value={name}
+              maxLength={NAME_MAX_CHARS}
+              disabled={created}
+              onChange={(e) => {
+                setName(e.target.value);
+                setNameEdited(true);
+              }}
+              placeholder={tp("newForm.namePlaceholder")}
+              className={inputClass(false)}
+            />
+          </label>
+
+          <div className="flex flex-col gap-1.5 text-sm">
+            <span className="flex items-center gap-1 text-[var(--color-muted)]">
+              {tp("newForm.outputLabel")}
+              <InfoTip label={tp("wizard.outputsInfoLabel")}>{tp("wizard.outputsInfo")}</InfoTip>
+            </span>
+            {outputs.map((title, index) => (
+              <div key={index} className="flex gap-2">
+                <input
+                  data-appmcp-hint="Edit an inferred deliverable output"
+                  aria-label={
+                    index === 0 ? tp("newForm.outputLabel") : `${tp("newForm.outputLabel")} ${index + 1}`
+                  }
+                  value={title}
+                  disabled={created}
+                  onChange={(e) => {
+                    const value = e.target.value;
+                    if (index === 0) setOutputEdited(true);
+                    setOutputs((prev) => prev.map((t, i) => (i === index ? value : t)));
+                  }}
+                  placeholder={tp("newForm.outputPlaceholder")}
+                  className={inputClass(Boolean(fieldErrors.outputs))}
+                />
+                {outputs.length > 1 && !created ? (
+                  <button
+                    data-appmcp-hint="Remove this project output"
+                    type="button"
+                    aria-label={tp("newForm.removeOutput", { index: index + 1 })}
+                    onClick={() => setOutputs((prev) => prev.filter((_t, i) => i !== index))}
+                    className="rounded-xl border border-[var(--color-border)] px-3 text-sm text-[var(--color-muted)]"
+                  >
+                    ×
+                  </button>
+                ) : null}
+              </div>
+            ))}
+            {fieldErrors.outputs ? (
+              <span role="alert" className="text-xs text-[var(--color-danger)]">
+                {fieldErrors.outputs}
+              </span>
+            ) : null}
+            {!created ? (
               <button
+                data-appmcp-hint="Add another project output"
                 type="button"
                 onClick={() => setOutputs((prev) => [...prev, ""])}
-                className="self-start rounded-xl border border-[var(--color-border)] px-3 py-1.5 text-xs"
+                className="self-start text-xs text-[var(--color-muted)] hover:text-[var(--color-text)]"
               >
-                Add another output
+                {tp("newForm.addOutput")}
               </button>
-            </div>
-          </>
-        ) : null}
+            ) : null}
+          </div>
+        </div>
 
-        {step === 2 ? (
-          <div data-component="WizardInputsStep" className="flex flex-col gap-4">
-            <div>
-              <h2 className="text-base font-semibold">
-                Do you have anything the agent should use?
-              </h2>
-              <p className="text-xs text-[var(--color-muted)]">
-                Projects with source material get it right first time. Add
-                templates, earlier agreements, notes, or things you&rsquo;ve
-                told the agent before.
-              </p>
-            </div>
+        <CategoryPicker
+          id="new-project-category"
+          label={tp("newForm.categoryLabel")}
+          categories={categories.categories}
+          value={categoryId}
+          onChange={setCategoryId}
+          disabled={created || (categories.loading && categories.categories.length === 0)}
+        />
 
-            <section className="flex flex-col gap-2">
-              <h3 className="text-sm font-medium">📎 Files</h3>
-              <FileDropZone
-                hint="Drop files here"
-                onFiles={(picked) => {
-                  queue.add(picked);
-                  setSkipped(false);
-                }}
-              />
-              <p className="text-xs text-[var(--color-muted)]">
-                For each file, say whether it is a{" "}
-                {FILE_ROLES.map((r) => r.label.toLowerCase()).join(" or a ")}.
-              </p>
-              <FileQueueList
-                items={queue.items}
-                onRole={queue.setRole}
-                onRemove={queue.remove}
-                waitingCopy="Uploads when you create the project"
-              />
-            </section>
+        <div data-component="OptionalInputsSection" className="flex flex-col gap-3">
+          <button
+            data-appmcp-hint="Show or hide optional files, memories and links"
+            type="button"
+            aria-expanded={inputsOpen}
+            onClick={() => setInputsOpen((open) => !open)}
+            className="self-start rounded-xl border border-dashed border-[var(--color-border)] px-3.5 py-2 text-left text-xs text-[var(--color-muted)] transition-colors hover:border-[var(--color-accent)] hover:text-[var(--color-text)]"
+          >
+            {inputsOpen
+              ? tp("newForm.hideInputs")
+              : summaryText
+                ? `${tp("newForm.addInputs")} · ${summaryText}`
+                : tp("newForm.addInputs")}
+          </button>
 
-            <section className="flex flex-col gap-2">
-              <h3 className="text-sm font-medium">🧠 Memory</h3>
-              <p className="-mt-1 text-xs text-[var(--color-muted)]">Things the agent already knows</p>
-              <MemoryPicker
-                suggestFrom={suggestionQuery(goal, description)}
-                selected={memories}
-                fetchImpl={memoryFetch}
-                onToggle={(row, checked) => {
-                  setMemories((prev) => {
-                    const next = new Map(prev);
-                    if (checked) next.set(row.id, row);
-                    else next.delete(row.id);
-                    return next;
-                  });
-                  if (checked) setSkipped(false);
-                }}
-              />
-            </section>
+          {inputsOpen ? (
+            <div
+              data-component="OptionalInputsPanel"
+              className="flex flex-col gap-4 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-2)]/40 p-4"
+            >
+              <section className="flex flex-col gap-2">
+                <h3 className="text-sm font-medium">{tp("newForm.filesHeading")}</h3>
+                {!created ? (
+                  <FileDropZone
+                    hint={tp("newForm.dropFilesHint")}
+                    onFiles={(picked) => queue.add(picked)}
+                  />
+                ) : null}
+                <p className="text-xs text-[var(--color-muted)]">
+                  {tp("newForm.filesRoleHelp", {
+                    roles: FILE_ROLES.map((r) => r.label.toLowerCase()).join(" or a "),
+                  })}
+                </p>
+                <FileQueueList
+                  items={queue.items}
+                  onRole={!created ? queue.setRole : undefined}
+                  onRemove={!created ? queue.remove : undefined}
+                  onRetry={createdSlug ? (id) => void queue.retry(id, createdSlug) : undefined}
+                  waitingCopy={tp("newForm.uploadWhenCreated")}
+                />
+              </section>
 
-            <section className="flex flex-col gap-2">
-              <h3 className="text-sm font-medium">🔗 Links &amp; notes</h3>
-              {entries.length > 0 ? (
-                <ul className="flex flex-col gap-1.5">
-                  {entries.map((entry) => (
-                    <li
-                      key={entry.id}
-                      className="flex items-center gap-2 rounded-xl border border-[var(--color-border)] px-3 py-2 text-sm"
-                    >
-                      <span aria-hidden>{entry.kind === "url" ? "🔗" : "✎"}</span>
-                      <span className="min-w-0 flex-1 truncate">{entry.label}</span>
-                      <button
-                        type="button"
-                        aria-label={`Remove ${entry.label}`}
-                        onClick={() => setEntries((prev) => prev.filter((e) => e.id !== entry.id))}
-                        className="text-[var(--color-muted)]"
-                      >
-                        ✕
-                      </button>
-                    </li>
-                  ))}
+              <section className="flex flex-col gap-2">
+                <h3 className="text-sm font-medium">{tp("newForm.memoryHeading")}</h3>
+                <p className="-mt-1 text-xs text-[var(--color-muted)]">{tp("newForm.memoryHelp")}</p>
+                {!created ? (
+                  <MemoryPicker
+                    suggestFrom={suggestionQuery(goalText, goalText)}
+                    selected={memories}
+                    fetchImpl={memoryFetch}
+                    onToggle={(row, checked) => {
+                      setMemories((prev) => {
+                        const next = new Map(prev);
+                        if (checked) next.set(row.id, row);
+                        else next.delete(row.id);
+                        return next;
+                      });
+                    }}
+                  />
+                ) : null}
+              </section>
+
+              <section className="flex flex-col gap-2">
+                <h3 className="text-sm font-medium">{tp("newForm.linksHeading")}</h3>
+                {entries.length > 0 ? (
+                  <ul className="flex flex-col gap-1.5">
+                    {entries.map((entry) => {
+                      const status = pointerStatus[entry.id] ?? "waiting";
+                      return (
+                        <li
+                          key={entry.id}
+                          data-status={status}
+                          className="flex items-center gap-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm"
+                        >
+                          <span className="min-w-0 flex-1 truncate">{entry.label}</span>
+                          {status === "done" ? (
+                            <span className="text-xs text-[var(--color-success)]">✓</span>
+                          ) : status === "failed" ? (
+                            <span className="text-xs text-[var(--color-danger)]">
+                              ✗ {tp("newForm.pointerFailed")}
+                            </span>
+                          ) : status === "sending" ? (
+                            <span className="text-xs text-[var(--color-muted)]">
+                              {tp("newForm.pointerSending")}
+                            </span>
+                          ) : null}
+                          {!created ? (
+                            <button
+                              data-appmcp-hint="Remove this link or note"
+                              type="button"
+                              aria-label={tp("newForm.removeEntry", { label: entry.label })}
+                              onClick={() =>
+                                setEntries((prev) => prev.filter((e) => e.id !== entry.id))
+                              }
+                              className="text-[var(--color-muted)]"
+                            >
+                              ×
+                            </button>
+                          ) : null}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ) : null}
+                {!created ? (
+                  <LinkNoteInput
+                    onAdd={(entry) => {
+                      setEntries((prev) =>
+                        prev.some((e) => e.kind === entry.kind && e.ref === entry.ref)
+                          ? prev
+                          : [...prev, { ...entry, id: newIdempotencyKey() }],
+                      );
+                    }}
+                  />
+                ) : null}
+              </section>
+
+              {created && memories.size > 0 ? (
+                <ul className="flex flex-col gap-1">
+                  {pointers
+                    .filter((p) => p.id.startsWith("memory:"))
+                    .map((p) => {
+                      const status = pointerStatus[p.id] ?? "waiting";
+                      return (
+                        <li key={p.id} data-status={status} className="text-xs">
+                          <span className="text-[var(--color-muted)]">{p.kindLabel}:</span>{" "}
+                          {p.title}
+                          {status === "done" ? (
+                            <span className="text-[var(--color-success)]"> ✓</span>
+                          ) : status === "failed" ? (
+                            <span className="text-[var(--color-danger)]">
+                              {" "}
+                              ✗ {tp("newForm.pointerFailed")}
+                            </span>
+                          ) : status === "sending" ? (
+                            <span className="text-[var(--color-muted)]">
+                              {" "}
+                              {tp("newForm.pointerSending")}
+                            </span>
+                          ) : null}
+                        </li>
+                      );
+                    })}
                 </ul>
               ) : null}
-              <LinkNoteInput
-                onAdd={(entry) => {
-                  setEntries((prev) =>
-                    prev.some((e) => e.kind === entry.kind && e.ref === entry.ref)
-                      ? prev
-                      : [...prev, { ...entry, id: newIdempotencyKey() }],
-                  );
-                  setSkipped(false);
-                }}
-              />
-            </section>
+            </div>
+          ) : null}
+        </div>
+
+        {partial && createdSlug ? (
+          <div
+            role="alert"
+            data-component="WizardPartialInputs"
+            className="flex flex-col gap-2 rounded-xl border border-[var(--color-danger)]/50 p-3 text-sm"
+          >
+            <p>{tp("newForm.partialInputsBody")}</p>
+            <ActionButton
+              data-appmcp-hint="Continue to the created project without failed inputs"
+              busy={finishing}
+              pendingLabel={tp("newForm.opening")}
+              disabled={busy}
+              onClick={() => void finishOnce(createdSlug)}
+              className="self-start text-xs underline disabled:opacity-50"
+            >
+              {tp("newForm.goWithoutInputs")}
+            </ActionButton>
           </div>
-        ) : null}
-
-        {step === 3 ? (
-          <>
-            <label className="flex flex-col gap-1 text-sm">
-              <span>Cadence</span>
-              <select
-                value={cadence}
-                onChange={(e) => setCadence(e.target.value as ProjectCadence)}
-                aria-describedby="new-project-cadence-help"
-                className={inputClass(false)}
-              >
-                {CADENCES.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-              <span
-                id="new-project-cadence-help"
-                className="text-xs text-[var(--color-muted)]"
-              >
-                {CADENCES.find((option) => option.value === cadence)?.explain}
-              </span>
-            </label>
-
-            <label className="flex flex-col gap-1 text-sm">
-              <span>Autonomy</span>
-              <select
-                value={autonomy}
-                onChange={(e) => setAutonomy(e.target.value as ProjectAutonomy)}
-                aria-describedby="new-project-autonomy-help"
-                className={inputClass(false)}
-              >
-                {AUTONOMIES.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-              <span
-                id="new-project-autonomy-help"
-                className="text-xs text-[var(--color-muted)]"
-              >
-                {AUTONOMIES.find((option) => option.value === autonomy)?.explain}
-              </span>
-            </label>
-
-            <label className="flex flex-col gap-1 text-sm">
-              <span>Host profile</span>
-              <input
-                value={servingProfile}
-                readOnly
-                aria-readonly="true"
-                className="w-full cursor-default rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-2)] px-3 py-2 text-sm text-[var(--color-muted)]"
-              />
-              <span className="text-xs text-[var(--color-muted)]">
-                Fixed to the profile serving this page — the record lives
-                where you can see it.
-              </span>
-            </label>
-          </>
-        ) : null}
-
-        {step === 4 ? (
-          <>
-            <p className="-mt-2 text-xs text-[var(--color-muted)]">
-              Nothing is created until you press the button at the bottom;
-              afterwards you land on the project&rsquo;s own page.
-            </p>
-            <dl data-component="WizardSummary" className="flex flex-col gap-2 text-sm">
-              <div>
-                <dt className="text-xs text-[var(--color-muted)]">Goal</dt>
-                <dd>{goal.trim()}</dd>
-              </div>
-              <div>
-                <dt className="text-xs text-[var(--color-muted)]">Outputs</dt>
-                <dd>
-                  <ul className="list-disc pl-5">
-                    {outputs
-                      .map((t) => t.trim())
-                      .filter(Boolean)
-                      .map((t, i) => (
-                        <li key={i}>{t}</li>
-                      ))}
-                  </ul>
-                </dd>
-              </div>
-              <div>
-                <dt className="text-xs text-[var(--color-muted)]">How it runs</dt>
-                <dd>
-                  {CADENCES.find((c) => c.value === cadence)?.label} ·{" "}
-                  {AUTONOMIES.find((a) => a.value === autonomy)?.label}
-                </dd>
-              </div>
-              {chosenCategory ? (
-                <div>
-                  <dt className="text-xs text-[var(--color-muted)]">Category</dt>
-                  <dd>{chosenCategory.name}</dd>
-                </div>
-              ) : null}
-              <div data-component="WizardInputsSummary">
-                <dt className="text-xs text-[var(--color-muted)]">Inputs</dt>
-                <dd className="flex flex-col gap-1.5">
-                  {hasAnyInput(tally) ? (
-                    <>
-                      <span>{inputsSummary(tally)}</span>
-                      <FileQueueList
-                        items={queue.items}
-                        onRetry={createdSlug ? (id) => void queue.retry(id, createdSlug) : undefined}
-                        waitingCopy="Uploads when you create the project"
-                      />
-                      {pointers.length > 0 ? (
-                        <ul className="flex flex-col gap-1">
-                          {pointers.map((p) => {
-                            const status = pointerStatus[p.id] ?? "waiting";
-                            return (
-                              <li key={p.id} data-status={status} className="text-xs">
-                                <span className="text-[var(--color-muted)]">{p.kindLabel}:</span>{" "}
-                                {p.title}
-                                {status === "done" ? (
-                                  <span className="text-emerald-500"> ✓</span>
-                                ) : status === "failed" ? (
-                                  <span className="text-[var(--color-danger)]"> ✗ not attached</span>
-                                ) : status === "sending" ? (
-                                  <span className="text-[var(--color-muted)]"> attaching…</span>
-                                ) : null}
-                              </li>
-                            );
-                          })}
-                        </ul>
-                      ) : null}
-                    </>
-                  ) : (
-                    <span className="text-[var(--color-muted)]">
-                      No inputs — you can add files and memories from the
-                      project&rsquo;s Inputs tab later.
-                    </span>
-                  )}
-                </dd>
-              </div>
-            </dl>
-
-            {created ? null : (
-              <fieldset
-                data-component="PlanChoice"
-                className="flex flex-col gap-2 rounded-xl border border-[var(--color-border)] p-3 text-sm"
-              >
-                <legend className="px-1 text-sm">Plan — a run needs one</legend>
-                {PLAN_CHOICES.map((choice) => (
-                  <label key={choice.value} className="flex items-start gap-2">
-                    <input
-                      type="radio"
-                      name="plan"
-                      value={choice.value}
-                      checked={plan === choice.value}
-                      onChange={() => setPlan(choice.value)}
-                      className="mt-1"
-                    />
-                    <span>
-                      {choice.label}
-                      <span className="block text-xs text-[var(--color-muted)]">
-                        {choice.explain}
-                      </span>
-                    </span>
-                  </label>
-                ))}
-              </fieldset>
-            )}
-
-            {partial && createdSlug ? (
-              <div
-                role="alert"
-                data-component="WizardPartialInputs"
-                className="flex flex-col gap-2 rounded-xl border border-red-400/50 p-3 text-sm"
-              >
-                <p>
-                  The project was created, but some inputs didn&rsquo;t attach.
-                  Retry them, or go to the project and add them from its
-                  Inputs tab.
-                </p>
-                <ActionButton
-                  busy={finishing}
-                  pendingLabel="Opening…"
-                  disabled={busy}
-                  onClick={() => void finishOnce(createdSlug)}
-                  className="self-start text-xs underline disabled:opacity-50"
-                >
-                  Go to the project without them
-                </ActionButton>
-              </div>
-            ) : null}
-          </>
         ) : null}
 
         {error ? (
@@ -855,46 +652,28 @@ export function NewProjectForm({
         {/* Sticky footer: stays above the floating launcher on phones. */}
         <div
           data-component="WizardFooter"
-          className="sticky bottom-[calc(var(--coral-clearance)+var(--safe-bottom))] z-10 -mx-4 -mb-4 flex flex-wrap items-center justify-between gap-2 rounded-b-2xl border-t border-[var(--color-border)] bg-[var(--color-surface)] px-4 py-3 lg:bottom-0"
+          className="sticky bottom-[calc(var(--coral-clearance)+var(--safe-bottom))] z-10 -mx-4 -mb-4 flex flex-wrap items-center justify-end gap-2 rounded-b-2xl border-t border-[var(--color-border)] bg-[var(--color-surface)] px-4 py-3 sm:-mx-6 sm:-mb-6 sm:px-6 lg:bottom-0"
         >
-          {step > 1 && !created ? (
+          {!created ? (
             <button
+              data-appmcp-hint="Cancel creating a project and return to Projects"
               type="button"
               disabled={busy}
-              onClick={() => {
-                setError(null);
-                setStep((s) => (s - 1) as WizardStep);
-              }}
+              onClick={handleCancel}
               className="rounded-xl border border-[var(--color-border)] px-4 py-2 text-sm disabled:opacity-50"
             >
-              Back
+              {tp("newForm.cancel")}
             </button>
-          ) : (
-            <span />
-          )}
-          <div className="flex flex-wrap items-center gap-2">
-            {step === 2 && !hasAnyInput(tally) ? (
-              <button
-                type="button"
-                onClick={() => {
-                  setSkipped(true);
-                  setStep(3);
-                }}
-                className="rounded-xl border border-[var(--color-border)] px-4 py-2 text-sm"
-              >
-                I have no inputs — skip
-              </button>
-            ) : null}
-            <ActionButton
-              type="submit"
-              busy={busy}
-              pendingLabel={pendingLabel}
-              disabled={step === 2 && !inputsAnswered}
-              className="rounded-xl bg-[var(--color-accent)] px-4 py-2 text-sm font-medium text-[var(--color-accent-fg)] disabled:opacity-50"
-            >
-              {primaryLabel}
-            </ActionButton>
-          </div>
+          ) : null}
+          <ActionButton
+            data-appmcp-hint="Create the project and start clarifying questions"
+            type="submit"
+            busy={busy}
+            pendingLabel={pendingLabel}
+            className="rounded-xl bg-[var(--color-accent)] px-4 py-2 text-sm font-medium text-[var(--color-accent-fg)] disabled:opacity-50"
+          >
+            {primaryLabel}
+          </ActionButton>
         </div>
       </form>
       {discard.dialog}
@@ -903,7 +682,7 @@ export function NewProjectForm({
 }
 
 /**
- * While the wizard holds unsaved answers: in-app links ask before leaving
+ * While the form holds unsaved answers: in-app links ask before leaving
  * (the shell Back, breadcrumbs, the top bar) and a reload or tab close gets
  * the browser's own prompt.
  */

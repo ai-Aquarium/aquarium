@@ -38,22 +38,11 @@ async function createWith(pick: string | null) {
   const select = utils.getByLabelText("Category (optional)") as HTMLSelectElement;
   await waitFor(() => expect(select.options).toHaveLength(3));
   if (pick) fireEvent.change(select, { target: { value: pick } });
-  fireEvent.change(utils.getByPlaceholderText("Ship the Monday digest to every subscriber"), {
+  fireEvent.change(utils.getByLabelText("What should get done?"), {
     target: { value: "The team starts Monday briefed" },
   });
-  fireEvent.change(
-    utils.getByPlaceholderText("A weekly digest compiled from arrivals and emailed each Monday…"),
-    { target: { value: "A weekly digest." } },
-  );
-  fireEvent.change(utils.getByPlaceholderText("The Monday digest email"), {
-    target: { value: "The Monday digest email" },
-  });
-  fireEvent.click(utils.getByText("Next: inputs"));
-  fireEvent.click(utils.getByText("I have no inputs — skip"));
-  fireEvent.click(utils.getByText("Next: review"));
-  if (pick) expect(utils.getByText(LIST.find((c) => c.id === pick)!.name)).toBeTruthy();
   await act(async () => {
-    fireEvent.click(utils.getByText("Create project and answer a few questions"));
+    fireEvent.click(utils.getByText("Create — the agent asks a few questions next"));
   });
   await waitFor(() => expect(router.push).toHaveBeenCalledTimes(1));
   const creates = server.calls.filter((c) => c.url === "/api/projects");
