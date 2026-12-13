@@ -8,6 +8,7 @@ import {
   cardState,
   compareRows,
   currentRunNo,
+  isApprovalBlock,
   mergeRunHistory,
   scoreTrend,
   toggleCompare,
@@ -58,6 +59,31 @@ describe("cardState", () => {
     for (const status of ["triage", "todo", "scheduled", "ready", null]) {
       expect(cardState(card({ status }), {})).toBe("todo");
     }
+  });
+
+  it("never marks a blocked card on a user-stopped (cancelled) run as needs-you", () => {
+    expect(cardState(card({ status: "blocked" }), { status: "cancelled" })).toBe("todo");
+    expect(cardState(card({ status: "blocked" }), { status: "failed" })).toBe("needs");
+  });
+});
+
+describe("isApprovalBlock", () => {
+  it("is true only for real approvals, reviews, or checkpoints", () => {
+    expect(
+      isApprovalBlock(
+        card({ status: "blocked" }),
+        { id: "t1", pending_approvals: [{ key: "k", label: "Send", requested_at: 1 }] } as never,
+        {},
+      ),
+    ).toBe(true);
+    expect(isApprovalBlock(card({ status: "review" }), undefined, {})).toBe(true);
+    expect(
+      isApprovalBlock(
+        card({ status: "blocked" }),
+        { id: "t1", pending_approvals: [] } as never,
+        {},
+      ),
+    ).toBe(false);
   });
 });
 

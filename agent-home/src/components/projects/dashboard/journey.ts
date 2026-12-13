@@ -31,6 +31,7 @@ export function journeyPhase(
     action.state === "waiting" ||
     action.state === "stalled" ||
     action.state === "failed" ||
+    action.state === "stopped" ||
     action.state === "working"
   ) {
     return "running";

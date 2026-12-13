@@ -392,6 +392,7 @@ CREATE TABLE IF NOT EXISTS project_runs (
     scored_at     INTEGER,
     error         TEXT,
     auto_approve  INTEGER NOT NULL DEFAULT 0,  -- Task mode: Start approved every card
+    stopped_by    TEXT,              -- user id who stopped/cancelled the run; NULL otherwise
     UNIQUE (project_id, run_no)
 );
 CREATE INDEX IF NOT EXISTS idx_project_runs_recent
@@ -738,6 +739,7 @@ _RUN_COLUMN_MIGRATIONS: tuple[tuple[str, str], ...] = (
     ("auto_approve", "auto_approve INTEGER NOT NULL DEFAULT 0"),
     ("batch_id", "batch_id TEXT"),
     ("note", "note TEXT"),
+    ("stopped_by", "stopped_by TEXT"),
 )
 
 
@@ -4509,7 +4511,7 @@ def latest_waiting_run(
 _RUN_PATCH_FIELDS = {
     "status", "session_id", "trace_id", "outcome", "summary", "retro",
     "retro_at", "score_self", "score_user", "score_note", "scored_by",
-    "scored_at", "error", "ended_at",
+    "scored_at", "error", "ended_at", "stopped_by",
 }
 
 
@@ -4559,6 +4561,7 @@ def close_project_run(
     outcome: Optional[str] = None,
     summary: Optional[str] = None,
     error: Optional[str] = None,
+    stopped_by: Optional[str] = None,
 ) -> bool:
     """Close a run: terminal status + machine-set outcome (§6.1)."""
     if status not in ("done", "failed", "cancelled", "blocked"):
@@ -4570,6 +4573,7 @@ def close_project_run(
         outcome=outcome,
         summary=summary,
         error=error,
+        stopped_by=stopped_by,
         ended_at=_now(),
     )
     if closed:

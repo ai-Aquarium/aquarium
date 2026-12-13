@@ -457,3 +457,91 @@ describe("nextAction invariants", () => {
     },
   );
 });
+
+describe("stopped by you vs real failures", () => {
+  const fourStepPlaybook: ProjectPlaybookResponse = {
+    ...PB,
+    active: {
+      ...PB.active!,
+      steps: [
+        { key: "s1", title: "Step 1" },
+        { key: "s2", title: "Step 2" },
+        { key: "s3", title: "Step 3" },
+        { key: "s4", title: "Step 4" },
+      ],
+    },
+  };
+
+  it("renders a user-stopped run as 'You stopped Run N · X of Y steps done' with Resume and Start over", () => {
+    const p = project({
+      runs: [run({ run_no: 1, status: "cancelled", stopped_by: "user-1" })],
+    });
+    const b = board(
+      card({ id: "c1", run_no: 1, status: "done", title: "Step 1" }),
+      card({ id: "c2", run_no: 1, status: "archived", title: "Step 2" }),
+    );
+    const h = nextAction(p, b, [], fourStepPlaybook, NOW);
+    expect(h.state).toBe("stopped");
+    expect(h.tone).toBe("info");
+    expect(h.headline).toBe("You stopped Run 1 · 1 of 4 steps done");
+    expect(h.why).toContain("step 2");
+    expect(h.primary.label).toBe("Resume Run 1");
+    expect(h.primary.intent).toEqual({ kind: "resume_run", runNo: 1 });
+    expect(h.secondary?.label).toBe("Start over");
+    expect(h.secondary?.intent).toEqual({ kind: "start_run" });
+    expect(h.headline).not.toMatch(/blocked|error|failed/i);
+  });
+
+  it("filters legacy 'run stopped from agent-home' blocked cards so they never show as error blocks", () => {
+    const p = project({
+      runs: [run({ run_no: 1, status: "cancelled", stopped_by: null })],
+    });
+    const b = board(
+      card({ id: "c1", run_no: 1, status: "done", title: "Step 1" }),
+      card({
+        id: "c2",
+        run_no: 1,
+        status: "blocked",
+        title: "Step 2",
+        block_reason: "run stopped from agent-home",
+      }),
+    );
+    const items = needsYouItems({
+      project: p,
+      board: b,
+      readiness: [],
+      playbook: fourStepPlaybook,
+      now: NOW,
+    });
+    expect(items.some((i) => i.group === "blocked")).toBe(false);
+    const h = nextAction(p, b, [], fourStepPlaybook, NOW);
+    expect(h.state).toBe("stopped");
+    expect(h.headline).toBe("You stopped Run 1 · 1 of 4 steps done");
+  });
+
+  it("keeps error / Retry wording for real failures and real error blocks", () => {
+    const pFailed = project({
+      cadence: "one_off",
+      runs: [run({ run_no: 2, status: "failed", outcome: "HTTP 500" })],
+    });
+    const hFailed = nextAction(pFailed, board(), [], fourStepPlaybook, NOW);
+    expect(hFailed.state).toBe("failed");
+    expect(hFailed.tone).toBe("danger");
+    expect(hFailed.primary.label).toBe("Retry");
+
+    const pBlocked = project({ runs: [run({ run_no: 2, status: "done" })] });
+    const bBlocked = board(
+      card({
+        id: "c9",
+        run_no: 2,
+        status: "blocked",
+        title: "Fetch RSS",
+        block_reason: "HTTP 500 from upstream",
+      }),
+    );
+    const hBlocked = nextAction(pBlocked, bBlocked, [], fourStepPlaybook, NOW);
+    expect(hBlocked.headline).toContain("is blocked");
+    expect(hBlocked.why).toContain("It stopped on an error");
+    expect(hBlocked.primary.label).toBe("Retry");
+  });
+});

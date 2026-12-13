@@ -598,9 +598,10 @@ def test_stop_kills_the_live_card_and_is_refused_twice(env):
     )
     assert resp.status_code == 200, resp.text
     assert resp.json()["status"] == "cancelled"
+    assert resp.json()["stopped_by"] is not None
     assert "worker(s) terminated" in resp.json()["outcome"]
     with kanban_db.connect_closing() as bconn:
-        assert kanban_db.get_task(bconn, first).status == "blocked"
+        assert kanban_db.get_task(bconn, first).status == "archived"
 
     resp = client.post(
         f"/api/registry/projects/{project['slug']}/runs/1/stop", json={}
@@ -645,8 +646,8 @@ def test_stop_covers_cards_a_worker_spawned_under_the_run(env):
     assert resp.status_code == 200, resp.text
     assert "2 worker(s) terminated" in resp.json()["outcome"]
     with kanban_db.connect_closing() as bconn:
-        assert kanban_db.get_task(bconn, first).status == "blocked"
-        assert kanban_db.get_task(bconn, running_child).status == "blocked"
+        assert kanban_db.get_task(bconn, first).status == "archived"
+        assert kanban_db.get_task(bconn, running_child).status == "archived"
         assert kanban_db.get_task(bconn, queued_grandchild).status == "archived"
         assert kanban_db.get_task(bconn, other_project).status != "archived"
 

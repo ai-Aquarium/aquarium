@@ -11,6 +11,7 @@ import {
   sendFailure,
   type OutboundDecisionKind,
 } from "@/components/projects/CardApprovals";
+import { isUserStoppedRun } from "@/components/projects/dashboard/derive";
 import { ComparePanel } from "@/components/projects/execution/ComparePanel";
 import { RunReport } from "@/components/projects/execution/RunReport";
 import {
@@ -24,6 +25,7 @@ import {
   cardSeconds,
   cardState,
   currentRunNo,
+  isApprovalBlock,
   mergeRunHistory,
   toggleCompare,
 } from "@/components/projects/execution/runStats";
@@ -329,7 +331,7 @@ function RunListRail({
                           aria-hidden
                           className={`h-1.5 w-1.5 rounded-full ${STATUS_DOT[run.status]}`}
                         />
-                        {t(`status.${run.status}`)}
+                        {isUserStoppedRun(run) ? t("status.stoppedByYou") : t(`status.${run.status}`)}
                       </Pill>
                       {run.score_user != null ? (
                         <span className="ml-auto inline-flex items-center gap-0.5 text-xs font-semibold text-[var(--color-warn-text)]">
@@ -492,7 +494,7 @@ function SelectedRun({
             aria-hidden
             className={`h-1.5 w-1.5 rounded-full ${STATUS_DOT[status]}`}
           />
-          {t(`status.${status}`)}
+          {isUserStoppedRun(run ?? brief) ? t("status.stoppedByYou") : t(`status.${status}`)}
         </Pill>
         <span className="min-w-0 flex-1 truncate text-xs text-[var(--color-muted)]">
           {rev != null ? `${t("workspace.plan")} ${versionLabel(rev)} · ` : ""}
@@ -504,7 +506,13 @@ function SelectedRun({
             : ""}
         </span>
         {!archived ? (
-          <RunActions slug={slug} runNo={brief.run_no} run={run} status={status} />
+          <RunActions
+            slug={slug}
+            runNo={brief.run_no}
+            run={run}
+            brief={brief}
+            status={status}
+          />
         ) : null}
       </div>
 
@@ -664,29 +672,68 @@ function RunSteps({
   );
 }
 
-/** Continue / Pause / Stop for the selected run (mirrors `RunRowActions`). */
+/** Continue / Pause / Stop for live runs; Resume / Start over for user-stopped runs. */
 function RunActions({
   slug,
   runNo,
   run,
+  brief,
   status,
 }: {
   slug: string;
   runNo: number;
   run: ProjectRun | null;
+  brief: ProjectRunBrief;
   status: ProjectRunStatus;
 }) {
   const t = useT("execution");
   const { ask, dialog } = useConfirm();
   const action = useProjectAction();
   const [which, setWhich] = useState<string | null>(null);
-  if (!isLiveRun(status)) return null;
-  const fire = (name: "continue" | "cancel" | "stop") => {
+  const stopped = !isLiveRun(status) && isUserStoppedRun(run ?? brief);
+  if (!isLiveRun(status) && !stopped) return null;
+  const fire = (name: "continue" | "cancel" | "stop" | "resume") => {
     if (action.busy) return;
     setWhich(name);
     void action.run(runActionPath(slug, runNo, name));
   };
+  const startOver = () => {
+    if (action.busy) return;
+    setWhich("start_over");
+    const rev = run?.playbook_rev ?? brief.playbook_rev;
+    void action.run(`/api/projects/${encodeURIComponent(slug)}/runs`, {
+      body: rev != null ? { playbook_rev: rev } : {},
+    });
+  };
   const pending = (name: string) => action.busy && which === name;
+  if (stopped) {
+    return (
+      <div className="flex items-center gap-1.5">
+        <button
+          type="button"
+          data-appmcp-hint="Resumes this stopped run from where it left off"
+          onClick={() => fire("resume")}
+          disabled={action.busy}
+          className={PRIMARY_BTN}
+        >
+          {pending("resume") ? t("workspace.resuming") : t("workspace.resume")}
+        </button>
+        <button
+          type="button"
+          data-appmcp-hint="Starts a new run from step 1"
+          onClick={startOver}
+          disabled={action.busy}
+          className={TOOL_BTN}
+        >
+          {pending("start_over") ? t("workspace.startingOver") : t("workspace.startOver")}
+        </button>
+        <ActionError
+          action={action}
+          className="flex flex-wrap items-center gap-2 text-xs text-[var(--color-danger)]"
+        />
+      </div>
+    );
+  }
   const canContinue = status === "waiting" || run?.awaiting_continue === true;
   return (
     <div className="flex items-center gap-1.5">
@@ -765,7 +812,11 @@ function InlineApproval({
       data-component="InlineApproval"
       className="mx-3 mb-3 rounded-lg border border-[var(--color-warn)]/45 bg-[var(--color-warn)]/5 p-3"
     >
-      <p className="text-xs font-semibold">{t("workspace.approvalNeeded")}</p>
+      <p className="text-xs font-semibold">
+        {isApprovalBlock(card, boardTask, run)
+          ? t("workspace.approvalNeeded")
+          : t("workspace.stepBlocked")}
+      </p>
       {reason ? <p className="mt-1 text-sm">{reason}</p> : null}
       {approvals.map((approval) => (
         <InlineApprovalRow

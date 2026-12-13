@@ -37,6 +37,55 @@ export function latestRun(project: ProjectDetail): ProjectRunBrief | null {
   return runsNewestFirst(project)[0] ?? null;
 }
 
+/** True when a run was stopped or cancelled by a user (never a real failure). */
+export function isUserStoppedRun(
+  run: Pick<ProjectRunBrief, "status" | "stopped_by"> | null | undefined,
+): boolean {
+  if (!run || run.status !== "cancelled") return false;
+  return Boolean(run.stopped_by) || run.status === "cancelled";
+}
+
+const USER_STOP_BLOCK_REASONS = new Set([
+  "run stopped from agent-home",
+  "run stopped by user",
+]);
+
+/**
+ * Legacy stops (before stop_run archived the reclaimed card) left a blocked
+ * card with `block_reason: "run stopped from agent-home"` on a cancelled run.
+ * Filter those out so they never render as error blocks.
+ */
+export function isUserStoppedBlockCard(
+  card: ProjectBoardTask,
+  project: ProjectDetail,
+): boolean {
+  const reason = card.block_reason?.trim().toLowerCase();
+  if (!reason || !USER_STOP_BLOCK_REASONS.has(reason)) return false;
+  if (card.run_no == null) return true;
+  const run = project.runs.find((r) => r.run_no === card.run_no);
+  return run == null || isUserStoppedRun(run);
+}
+
+/** Done and total step counts for a stopped run from the board and playbook. */
+export function stoppedRunStepCounts(
+  run: ProjectRunBrief,
+  board: ProjectBoardView | null,
+  playbook: ProjectPlaybookResponse | null,
+): { done: number; total: number } {
+  const tasks = boardTasks(board);
+  const forRun = tasks.filter((t) => t.run_no === run.run_no);
+  const done = forRun.filter((t) => t.status === "done").length;
+  const rev =
+    run.playbook_rev != null
+      ? playbook?.active?.rev === run.playbook_rev
+        ? playbook.active
+        : playbook?.revisions?.find((r) => r.rev === run.playbook_rev)
+      : playbook?.active;
+  const playbookSteps = rev?.steps?.length ?? 0;
+  const total = Math.max(playbookSteps, forRun.length);
+  return { done, total };
+}
+
 /** The run still holding the project's one open slot (running or waiting). */
 export function openRun(project: ProjectDetail): ProjectRunBrief | null {
   return (

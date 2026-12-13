@@ -252,7 +252,7 @@ def test_now_stops_the_open_run_and_keeps_finished_work(cenv, model):
     assert run["status"] == "cancelled"
     with kanban_db.connect_closing() as bconn:
         assert kanban_db.get_task(bconn, done_card).status == "done"
-        assert kanban_db.get_task(bconn, running_card).status == "blocked"
+        assert kanban_db.get_task(bconn, running_card).status == "archived"
     with projects_db.connect_closing() as conn:
         assert len(projects_db.get_output_deliveries(conn, project_id=project["id"])) == 1
     assert _wait_draft(client, project)["status"] == "done"

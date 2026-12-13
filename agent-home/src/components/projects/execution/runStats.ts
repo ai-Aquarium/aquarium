@@ -1,4 +1,4 @@
-import type { ProjectRun, ProjectRunBrief, ProjectRunCard } from "@/types";
+import type { ProjectBoardTask, ProjectRun, ProjectRunBrief, ProjectRunCard } from "@/types";
 
 /** What a card shows in the compact current run (and in a compare row). */
 export type CardState = "done" | "running" | "needs" | "todo" | "skipped";
@@ -6,20 +6,36 @@ export type CardState = "done" | "running" | "needs" | "todo" | "skipped";
 /**
  * A card's state from the human's point of view: anything that waits on a
  * person (a block, a review, a held checkpoint) is "needs you", whatever the
- * board column says.
+ * board column says. On a user-stopped (`cancelled`) run, a legacy blocked
+ * card is never "needs you" — it is simply unfinished (`todo`).
  */
 export function cardState(
   card: ProjectRunCard,
-  run: Pick<ProjectRun, "waiting_on_you" | "checkpoint_wait">,
+  run: Pick<ProjectRun, "waiting_on_you" | "checkpoint_wait"> & { status?: ProjectRun["status"] },
 ): CardState {
   const waits = new Set((run.waiting_on_you ?? []).map((w) => w.task_id));
   const checkpoint = run.checkpoint_wait?.checkpoint_task_id;
   if (card.status === "done") return "done";
   if (card.status === "archived") return "skipped";
+  if (run.status === "cancelled" && card.status === "blocked") return "todo";
   if (waits.has(card.task_id) || (checkpoint && checkpoint === card.task_id)) return "needs";
   if (card.status === "blocked" || card.status === "review") return "needs";
   if (card.status === "running") return "running";
   return "todo";
+}
+
+/** True only when a waiting card actually needs a human approval (not an error block). */
+export function isApprovalBlock(
+  card: ProjectRunCard,
+  boardTask: ProjectBoardTask | undefined,
+  run: Pick<ProjectRun, "checkpoint_wait" | "waiting_on_you">,
+): boolean {
+  if ((boardTask?.pending_approvals ?? []).length > 0) return true;
+  if (card.status === "review") return true;
+  if (run.checkpoint_wait?.checkpoint_task_id === card.task_id) return true;
+  const wait = (run.waiting_on_you ?? []).find((w) => w.task_id === card.task_id);
+  if (wait && (wait.pending_approvals ?? 0) > 0) return true;
+  return false;
 }
 
 /** How long a card's work took, or `null` when it never finished. */

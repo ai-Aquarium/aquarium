@@ -2918,6 +2918,8 @@ export interface ProjectRunBrief {
   summary?: string | null;
   report?: ProjectRunReport | null;
   error?: string | null;
+  /** User id who stopped or cancelled the run; null/absent otherwise. */
+  stopped_by?: string | null;
   score_user: number | null;
   /** The playbook version the run executed (the list returns full rows). */
   playbook_rev?: number | null;
@@ -3064,6 +3066,8 @@ export interface ProjectRun {
   scored_by: string | null;
   scored_at: number | null;
   error: string | null;
+  /** User id who stopped or cancelled the run; null/absent otherwise. */
+  stopped_by?: string | null;
   /** One-off instruction the starter wrote at run start ("Note for this
       run"); never a standing directive. NULL when none was given. */
   note?: string | null;

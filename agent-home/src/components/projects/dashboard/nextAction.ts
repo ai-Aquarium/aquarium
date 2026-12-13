@@ -7,6 +7,8 @@ import {
   blockedCards,
   clarifyOf,
   firstUnmet,
+  isUserStoppedBlockCard,
+  isUserStoppedRun,
   latestRun,
   nowSeconds,
   openRun,
@@ -16,11 +18,14 @@ import {
   runStalled,
   runsNewestFirst,
   spanLabel,
+  stoppedRunStepCounts,
   suggestScopeFirst,
   type RunProgressInfo,
 } from "@/components/projects/dashboard/derive";
 import { durationLabel } from "@/components/projects/format";
 import { awaitingByRun, outputsNoun, outputsPhrase } from "@/components/projects/live/runLabels";
+import enExecution from "@/i18n/messages/en/execution.json";
+import { createTranslator, type Translator } from "@/i18n/translate";
 import type {
   PlaybookStep,
   ProjectBoardTask,
@@ -107,6 +112,7 @@ export type NextActionState =
   | "waiting"
   | "stalled"
   | "failed"
+  | "stopped"
   | "needs_you"
   | "working"
   | "idle"
@@ -137,7 +143,11 @@ export interface DashboardInput {
   canLead?: boolean;
   /** Epoch seconds; injectable for tests. */
   now?: number;
+  /** Optional `execution` translator for localised stopped-run copy. */
+  tExecution?: Translator;
 }
+
+const defaultExecutionT = createTranslator({ execution: enExecution }, "execution");
 
 const CHANGE: DashAction = {
   label: "Tell the agent what to change",
@@ -302,6 +312,7 @@ export function needsYouItems({
   playbook,
   canLead = true,
   now = nowSeconds(),
+  tExecution = defaultExecutionT,
 }: DashboardInput): NeedsYouItem[] {
   if (project.archived) return [];
   const items: NeedsYouItem[] = [];
@@ -367,6 +378,35 @@ export function needsYouItems({
             },
       secondary: openRunAction(latest.run_no, "See what went wrong"),
     });
+  } else if (!open && latest && isUserStoppedRun(latest)) {
+    const { done, total } = stoppedRunStepCounts(latest, board, playbook);
+    const title =
+      total > 0
+        ? tExecution("stopped.headlineSteps", { n: latest.run_no, done, total })
+        : tExecution("stopped.headline", { n: latest.run_no });
+    const detail =
+      total > 0 && done < total
+        ? tExecution("stopped.whyAtStep", { next: done + 1 })
+        : tExecution("stopped.whyGeneric");
+    items.push({
+      key: `run:stopped:${latest.run_no}`,
+      group: "run",
+      tone: "info",
+      title,
+      detail,
+      action: {
+        label: tExecution("workspace.resumeRun", { n: latest.run_no }),
+        pendingLabel: tExecution("workspace.resuming"),
+        effect: tExecution("stopped.resumeEffect", { n: latest.run_no }),
+        intent: { kind: "resume_run", runNo: latest.run_no },
+      },
+      secondary: {
+        label: tExecution("workspace.startOver"),
+        pendingLabel: tExecution("workspace.startingOver"),
+        effect: tExecution("stopped.startOverEffect"),
+        intent: { kind: "start_run" },
+      },
+    });
   }
 
   // (b) the agent's triage cards
@@ -409,7 +449,11 @@ export function needsYouItems({
 
   // (c) blocked cards — the open run's own cards first; an old board-level
   // block must not outrank the ask that is actually stalling this run.
-  const blocked = blockedCards(board);
+  // Legacy user-stopped cards (blocked with "run stopped from agent-home")
+  // are excluded so a user stop is never shown as an error block.
+  const blocked = blockedCards(board).filter(
+    (card) => !isUserStoppedBlockCard(card, project),
+  );
   const inOpenRun = (card: ProjectBoardTask) =>
     open != null && card.run_no === open.run_no;
   for (const card of [...blocked.filter(inOpenRun), ...blocked.filter((c) => !inOpenRun(c))])
@@ -582,6 +626,7 @@ export function nextAction(
   playbook: ProjectPlaybookResponse | null,
   now: number = nowSeconds(),
   canLead: boolean = true,
+  tExecution?: Translator,
 ): NextAction {
   if (project.archived) {
     return {
@@ -600,7 +645,7 @@ export function nextAction(
     };
   }
 
-  const items = needsYouItems({ project, board, readiness, playbook, canLead, now });
+  const items = needsYouItems({ project, board, readiness, playbook, canLead, now, tExecution });
   const top = items[0];
   if (top) {
     if (top.key.startsWith("run:stalled:")) {
@@ -617,6 +662,7 @@ export function nextAction(
     }
     if (top.key.startsWith("run:waiting:")) return heroFromItem(top, "waiting");
     if (top.key.startsWith("run:failed:")) return heroFromItem(top, "failed");
+    if (top.key.startsWith("run:stopped:")) return heroFromItem(top, "stopped");
     return heroFromItem(top, "needs_you");
   }
 

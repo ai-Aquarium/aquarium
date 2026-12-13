@@ -15,6 +15,7 @@ import {
   journeyHintPending,
 } from "@/components/projects/dashboard/journeyHint";
 import type { DashAction, NextAction } from "@/components/projects/dashboard/nextAction";
+import { latestRun } from "@/components/projects/dashboard/derive";
 import { TONE_DOT } from "@/components/projects/dashboard/tone";
 import { RunBadge } from "@/components/projects/live/RunBadge";
 import { RunsStrip } from "@/components/projects/live/RunLines";
@@ -84,7 +85,11 @@ export function JourneyBar({
   const blocked = primaryBlockedReason(action.primary.intent, { canLead, canAct });
   const delivered = awaitingByRun(project);
   const stepRun =
-    phase === "running" ? openRunNo(project) : phase === "review" ? (delivered?.[0]?.runNo ?? null) : null;
+    phase === "running"
+      ? (openRunNo(project) ?? (action.state === "stopped" ? (latestRun(project)?.run_no ?? null) : null))
+      : phase === "review"
+        ? (delivered?.[0]?.runNo ?? null)
+        : null;
   // Outputs to accept: an older run's sit in the slim line under the open
   // run's card; a single run's become that run's card here.
   const outputsHero = showRuns && action.key === "outputs";
@@ -273,11 +278,9 @@ export function JourneyBar({
           {action.secondary ? (
             <span
               className={
-                compact
-                  ? "hidden sm:inline-flex"
-                  : action.secondary.intent.kind === "start_run"
-                    ? "inline-flex"
-                    : "hidden sm:inline-flex"
+                action.state === "stopped" || (!compact && action.secondary.intent.kind === "start_run")
+                  ? "inline-flex"
+                  : "hidden sm:inline-flex"
               }
             >
               <DashActionButton
