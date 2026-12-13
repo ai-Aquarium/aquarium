@@ -92,6 +92,7 @@ export function ProjectChatPanel({
   needsYou,
   playbook,
   embedded = false,
+  headerAction,
 }: {
   slug: string;
   projectId?: string;
@@ -111,6 +112,8 @@ export function ProjectChatPanel({
   playbook?: ProjectPlaybookResponse | null;
   /** Render directly inside the three-panel centre column (no side dock chrome). */
   embedded?: boolean;
+  /** Shown at the right of the embedded header (the centre size control). */
+  headerAction?: ReactNode;
 }) {
   const t = useT("projects");
   const [profile, setProfile] = useState(chat?.profile ?? "default");
@@ -278,6 +281,7 @@ export function ProjectChatPanel({
               </p>
             )}
           </div>
+          {headerAction}
         </header>
         <div className="flex min-h-0 flex-1 flex-col p-2">
           {chat && timeline ? (

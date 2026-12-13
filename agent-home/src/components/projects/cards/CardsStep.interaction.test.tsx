@@ -143,9 +143,52 @@ describe("CardsStep", () => {
     render(<CardsStep {...props()} />);
     fireEvent.click(screen.getByRole("tab", { name: "Graph" }));
     const graph = screen.getByTestId("cards-graph");
-    expect(graph.querySelectorAll("line").length).toBe(1);
+    expect(graph.querySelectorAll("[data-node]").length).toBe(3);
+    expect(graph.querySelector('[data-edge="t1->t2"]')?.getAttribute("marker-end")).toMatch(
+      /^url\(#card-graph-arrow-/,
+    );
+    expect(graph.querySelectorAll("[data-edge]").length).toBe(1);
     fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
     await waitFor(() => expect(screen.getByText("110%")).toBeTruthy());
+  });
+
+  it("draws nodes and arrows from run cards when cards carry no current_step_key", () => {
+    stubFetch();
+    const runCard = (id: string, run_no: number | null, step: string | null, created_at: number) =>
+      task({
+        id,
+        ref: id.toUpperCase(),
+        title: `Card ${id}`,
+        status: "done",
+        current_step_key: null,
+        run_no,
+        run_step_key: step,
+        created_at,
+      });
+    const board: ProjectBoardView = {
+      columns: [
+        {
+          name: "done",
+          tasks: [
+            runCard("a1", 1, "pull", 1),
+            runCard("a2", 1, "mail", 2),
+            runCard("b1", 2, "pull", 3),
+            runCard("b2", 2, "mail", 4),
+            runCard("x", null, null, 5),
+          ],
+        },
+      ],
+    };
+    render(<CardsStep {...props({ board })} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Graph" }));
+    const graph = screen.getByTestId("cards-graph");
+    expect(graph.querySelectorAll("[data-node]").length).toBe(5);
+    const edges = [...graph.querySelectorAll("[data-edge]")].map((e) =>
+      e.getAttribute("data-edge"),
+    );
+    expect(edges.sort()).toEqual(["a1->a2", "b1->b2"]);
+    const rows = [...graph.querySelectorAll("[data-graph-row]")].map((r) => r.textContent);
+    expect(rows).toEqual(["Run 2", "Run 1", "Not in a run"]);
   });
 
   it("creates a card via the add-card form", async () => {

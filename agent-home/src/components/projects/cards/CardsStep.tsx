@@ -1,14 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 
 import {
   boardTasks,
   groupIntoLanes,
   type LaneKey,
 } from "@/components/projects/board/model";
-import { stepDeps } from "@/components/projects/cards/stepCards";
+import { stepDeps, stepLevels } from "@/components/projects/cards/stepCards";
 import type { ProjectTabProps } from "@/components/projects/tabs/types";
 import { useProjectAction } from "@/components/projects/useProjectAction";
 import { ActionError } from "@/components/projects/ActionError";
@@ -466,11 +466,106 @@ function CardTile({
   );
 }
 
-/** Cards laid out left→right by plan-step dependency level, edges = depends_on. */
+const GRAPH_NODE_W = 150;
+const GRAPH_NODE_H = 68;
+const GRAPH_GAP_X = 56;
+const GRAPH_GAP_Y = 16;
+const GRAPH_ROW_LABEL = 22;
+const GRAPH_PAD = 20;
+
+export interface CardGraphNode {
+  task: ProjectBoardTask;
+  x: number;
+  y: number;
+}
+
+export interface CardGraphLayout {
+  nodes: CardGraphNode[];
+  edges: { from: string; to: string }[];
+  rows: { runNo: number | null; y: number }[];
+  width: number;
+  height: number;
+}
+
+/**
+ * Cards laid out left→right by their plan step's dependency level, one row
+ * per run (newest first, cards outside any run last), with an edge for every
+ * `depends_on` between two cards of the same run. A card's step is its
+ * `current_step_key`, else the step its run made it for (`run_step_key`) —
+ * run cards usually leave `current_step_key` empty.
+ */
+export function cardGraphLayout(
+  tasks: ProjectBoardTask[],
+  steps: PlaybookStep[],
+): CardGraphLayout {
+  const stepOf = (task: ProjectBoardTask) =>
+    task.current_step_key ?? task.run_step_key ?? null;
+  const runOf = (task: ProjectBoardTask) => task.run_no ?? null;
+  const levels = stepLevels(steps);
+  const order = new Map(steps.map((s, i) => [s.key, i]));
+  const byKey = new Map(steps.map((s) => [s.key, s]));
+
+  const rowKeys = [...new Set(tasks.map(runOf))].sort((a, b) =>
+    a == null ? 1 : b == null ? -1 : b - a,
+  );
+  const labelled = rowKeys.length > 1 || rowKeys[0] != null;
+  const nodes: CardGraphNode[] = [];
+  const edges: { from: string; to: string }[] = [];
+  const rows: { runNo: number | null; y: number }[] = [];
+  let y = GRAPH_PAD;
+  let maxLevel = 0;
+  for (const runNo of rowKeys) {
+    const rowTasks = tasks
+      .filter((task) => runOf(task) === runNo)
+      .sort((a, b) => {
+        const ka = stepOf(a);
+        const kb = stepOf(b);
+        return (
+          (ka != null ? (order.get(ka) ?? 999) : 999) -
+            (kb != null ? (order.get(kb) ?? 999) : 999) || a.created_at - b.created_at
+        );
+      });
+    rows.push({ runNo, y });
+    const top = y + (labelled ? GRAPH_ROW_LABEL : 0);
+    const perLevel = new Map<number, number>();
+    const cardOfStep = new Map<string, ProjectBoardTask>();
+    for (const task of rowTasks) {
+      const key = stepOf(task);
+      const level = key != null ? (levels.get(key) ?? 0) : 0;
+      maxLevel = Math.max(maxLevel, level);
+      const slot = perLevel.get(level) ?? 0;
+      perLevel.set(level, slot + 1);
+      nodes.push({
+        task,
+        x: GRAPH_PAD + level * (GRAPH_NODE_W + GRAPH_GAP_X),
+        y: top + slot * (GRAPH_NODE_H + GRAPH_GAP_Y),
+      });
+      if (key != null) cardOfStep.set(key, task);
+    }
+    for (const task of rowTasks) {
+      const step = byKey.get(stepOf(task) ?? "");
+      if (!step) continue;
+      for (const dep of stepDeps(step)) {
+        const src = cardOfStep.get(dep);
+        if (src && src.id !== task.id) edges.push({ from: src.id, to: task.id });
+      }
+    }
+    const tallest = Math.max(1, ...perLevel.values());
+    y = top + tallest * (GRAPH_NODE_H + GRAPH_GAP_Y);
+  }
+  return {
+    nodes,
+    edges,
+    rows: labelled ? rows : [],
+    width: Math.max(320, GRAPH_PAD * 2 + (maxLevel + 1) * GRAPH_NODE_W + maxLevel * GRAPH_GAP_X),
+    height: Math.max(160, y - GRAPH_GAP_Y + GRAPH_PAD),
+  };
+}
+
+/** The cards as a dependency graph: nodes, connecting lines and arrows. */
 function Graph({
   tasks,
   steps,
-  stepIndex,
   selectedId,
   onSelect,
   t,
@@ -480,73 +575,16 @@ function Graph({
   stepIndex: Map<string, number>;
   selectedId: string | null;
   onSelect: (id: string) => void;
-  t: (k: string) => string;
+  t: (k: string, p?: Record<string, string | number>) => string;
 }) {
   const [zoom, setZoom] = useState(1);
-  const W = 190;
-  const H = 92;
-
-  // Level of each step = longest dependency chain length.
-  const levelOfStep = useMemo(() => {
-    const deps = new Map(steps.map((s) => [s.key, stepDeps(s)]));
-    const memo = new Map<string, number>();
-    const level = (key: string, seen: Set<string>): number => {
-      if (memo.has(key)) return memo.get(key)!;
-      if (seen.has(key)) return 0;
-      seen.add(key);
-      const d = deps.get(key) ?? [];
-      const lv =
-        d.length === 0 ? 0 : 1 + Math.max(...d.map((p) => level(p, seen)));
-      memo.set(key, lv);
-      return lv;
-    };
-    for (const key of deps.keys()) level(key, new Set());
-    return memo;
-  }, [steps]);
-
-  const { nodes, edges } = useMemo(() => {
-    const byStep = new Map<string, ProjectBoardTask>();
-    for (const task of tasks) {
-      if (task.current_step_key) byStep.set(task.current_step_key, task);
-    }
-    const order = [...tasks].sort((a, b) => {
-      const ai =
-        a.current_step_key != null
-          ? (stepIndex.get(a.current_step_key) ?? 999)
-          : 999;
-      const bi =
-        b.current_step_key != null
-          ? (stepIndex.get(b.current_step_key) ?? 999)
-          : 999;
-      return ai - bi;
-    });
-    const levelCount = new Map<number, number>();
-    const nodes = order.map((task) => {
-      const lv =
-        task.current_step_key != null
-          ? (levelOfStep.get(task.current_step_key) ?? 0)
-          : 0;
-      const y = levelCount.get(lv) ?? 0;
-      levelCount.set(lv, y + 1);
-      return { task, x: 20 + lv * W, y: 20 + y * H };
-    });
-    const pos = new Map(nodes.map((n) => [n.task.id, n]));
-    const edges: { from: { x: number; y: number }; to: { x: number; y: number } }[] = [];
-    for (const task of tasks) {
-      const step = steps.find((s) => s.key === task.current_step_key);
-      if (!step) continue;
-      for (const dep of stepDeps(step)) {
-        const src = byStep.get(dep);
-        const to = pos.get(task.id);
-        const from = src ? pos.get(src.id) : null;
-        if (from && to) edges.push({ from, to });
-      }
-    }
-    return { nodes, edges };
-  }, [tasks, steps, stepIndex, levelOfStep]);
-
-  const height = Math.max(160, ...nodes.map((n) => n.y + H));
-  const width = Math.max(320, ...nodes.map((n) => n.x + W));
+  const markerId = `card-graph-arrow-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
+  const { nodes, edges, rows, width, height } = useMemo(
+    () => cardGraphLayout(tasks, steps),
+    [tasks, steps],
+  );
+  const pos = new Map(nodes.map((n) => [n.task.id, n]));
+  const mid = GRAPH_NODE_H / 2;
 
   return (
     <div className="flex flex-col gap-2" data-testid="cards-graph">
@@ -558,40 +596,66 @@ function Graph({
           role="img"
           aria-label={t("cardsStep.graph")}
         >
-          {edges.map((e, i) => (
-            <line
-              key={i}
-              x1={e.from.x + 150}
-              y1={e.from.y + 34}
-              x2={e.to.x}
-              y2={e.to.y + 34}
-              stroke="var(--color-muted)"
-              strokeWidth="1.5"
-              markerEnd="url(#arrow)"
-            />
-          ))}
           <defs>
             <marker
-              id="arrow"
+              id={markerId}
+              viewBox="0 0 10 10"
               markerWidth="8"
               markerHeight="8"
-              refX="7"
-              refY="4"
+              refX="9"
+              refY="5"
               orient="auto"
             >
-              <path d="M0,0 L8,4 L0,8" fill="none" stroke="var(--color-muted)" strokeWidth="1.5" />
+              <path d="M0,0 L10,5 L0,10 z" fill="var(--color-muted)" />
             </marker>
           </defs>
+          {rows.map((row) => (
+            <text
+              key={row.runNo ?? "none"}
+              data-graph-row={row.runNo ?? "none"}
+              x={GRAPH_PAD}
+              y={row.y + 12}
+              fontSize="11"
+              fontWeight="600"
+              fill="var(--color-muted)"
+            >
+              {row.runNo != null
+                ? t("cardsStep.graphRun", { n: row.runNo })
+                : t("cardsStep.graphNoRun")}
+            </text>
+          ))}
+          {edges.map((e) => {
+            const from = pos.get(e.from)!;
+            const to = pos.get(e.to)!;
+            const x1 = from.x + GRAPH_NODE_W;
+            const y1 = from.y + mid;
+            const x2 = to.x - 2;
+            const y2 = to.y + mid;
+            const bend = Math.max(24, (x2 - x1) / 2);
+            return (
+              <path
+                key={`${e.from}->${e.to}`}
+                data-edge={`${e.from}->${e.to}`}
+                d={`M${x1},${y1} C${x1 + bend},${y1} ${x2 - bend},${y2} ${x2},${y2}`}
+                fill="none"
+                stroke="var(--color-muted)"
+                strokeWidth="1.5"
+                markerEnd={`url(#${markerId})`}
+              />
+            );
+          })}
           {nodes.map(({ task, x, y }) => (
             <g
               key={task.id}
+              data-node={task.id}
               transform={`translate(${x},${y})`}
               onClick={() => onSelect(task.id)}
               style={{ cursor: "pointer" }}
             >
+              <title>{task.title}</title>
               <rect
-                width="150"
-                height="68"
+                width={GRAPH_NODE_W}
+                height={GRAPH_NODE_H}
                 rx="8"
                 fill="var(--color-surface)"
                 stroke={
@@ -603,14 +667,7 @@ function Graph({
                 }
                 strokeWidth="1.5"
               />
-              <circle
-                cx="12"
-                cy="14"
-                r="5"
-                fill={
-                  laneDot(groupIntoLanes([task]))
-                }
-              />
+              <circle cx="12" cy="14" r="5" fill={laneDot(groupIntoLanes([task]))} />
               <text x="22" y="18" fontSize="10" fill="var(--color-muted)">
                 {task.ref ?? ""}
               </text>

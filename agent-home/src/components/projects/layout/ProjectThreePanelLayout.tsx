@@ -4,6 +4,7 @@ import { useEffect, useRef, type ReactNode } from "react";
 
 import {
   CenterRail,
+  CenterSizeControl,
   PanelRail,
   PanelSizeControl,
   resolveThreePanelGrid,
@@ -102,6 +103,28 @@ export function ProjectLeftTabs({
   );
 }
 
+/** Desktop `‹ •• ›` pill that maximizes / restores the middle Project chat. */
+export function ProjectChatSizeControl({
+  maximized,
+  onMaximizedChange,
+}: {
+  maximized: boolean;
+  onMaximizedChange: (next: boolean) => void;
+}) {
+  const t = useT("projects");
+  return (
+    <CenterSizeControl
+      maximized={maximized}
+      controls="project-center-panel"
+      groupLabel={t("panels.sizeControl")}
+      maximizeLabel={t("panels.maximizeChat")}
+      restoreLabel={t("panels.restoreChat")}
+      onMaximizedChange={onMaximizedChange}
+      actions={{ maximize: "maximize-project-chat", restore: "restore-project-chat" }}
+    />
+  );
+}
+
 /**
  * Full-screen slide-over drawer for phone viewports (matching Home's ChatsDrawer).
  */
@@ -189,7 +212,8 @@ function ProjectDrawer({
 /**
  * Three-panel desktop workspace + phone drawers for `/projects/[slug]`:
  * - Left panel: Requirements / Plan / Cards tabs (280px normal, 48px rail, ≈90% maximized)
- * - Middle panel: shared Project chat (full height; 48px rail when a side panel is maximized)
+ * - Middle panel: shared Project chat (full height; 48px rail when a side panel is maximized,
+ *   or maximized itself with both side panels as rails)
  * - Right panel: Runs (320px normal, 48px rail, ≈90% maximized)
  * - Phone (`< lg`): drawer trigger bar over Project chat, with full-screen drawers for
  *   Project steps and Runs.
@@ -204,6 +228,7 @@ export function ProjectThreePanelLayout({
   leftBadgeUrgent = false,
   rightSize: rawRightSize,
   onRightSizeChange,
+  centerMaximized: rawCenterMaximized = false,
   runsCount,
   onRestoreLayout,
   phoneDrawer,
@@ -221,6 +246,8 @@ export function ProjectThreePanelLayout({
   leftBadgeUrgent?: boolean;
   rightSize: PanelSize;
   onRightSizeChange: (next: PanelSize) => void;
+  /** The Project chat is maximized (its `ProjectChatSizeControl` sets this). */
+  centerMaximized?: boolean;
   runsCount: number;
   onRestoreLayout: () => void;
   phoneDrawer: ProjectPhoneDrawer;
@@ -237,6 +264,7 @@ export function ProjectThreePanelLayout({
     leftMaximized,
     rightMaximized,
     anyMaximized,
+    centerMaximized,
     leftMinimized,
     rightMinimized,
     leftSize,
@@ -247,7 +275,9 @@ export function ProjectThreePanelLayout({
     hasRight: true,
     leftRawSize: rawLeftSize,
     rightRawSize: rawRightSize,
+    centerRawMaximized: rawCenterMaximized,
   });
+  const restoreFromRail = anyMaximized || centerMaximized;
 
   return (
     <div data-component="ProjectThreePanelLayout" className="flex min-w-0 flex-col gap-3">
@@ -288,7 +318,9 @@ export function ProjectThreePanelLayout({
         data-component="ProjectPanelsGrid"
         data-left-size={leftSize}
         data-right-size={rightSize}
-        data-maximized={leftMaximized ? "left" : rightMaximized ? "right" : undefined}
+        data-maximized={
+          leftMaximized ? "left" : rightMaximized ? "right" : centerMaximized ? "center" : undefined
+        }
         style={{ gridTemplateColumns: columns }}
         className="flex min-h-[480px] min-w-0 flex-col overflow-hidden rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] max-lg:h-[calc(100dvh-16rem)] lg:grid lg:h-[calc(100dvh-13rem)] lg:min-h-[540px] motion-safe:lg:transition-[grid-template-columns] motion-safe:lg:duration-200"
       >
@@ -301,7 +333,7 @@ export function ProjectThreePanelLayout({
               label={t("panels.stepsRail")}
               title={t("panels.expandSteps")}
               controls="project-left-panel"
-              onExpand={anyMaximized ? onRestoreLayout : () => onLeftSizeChange("normal")}
+              onExpand={restoreFromRail ? onRestoreLayout : () => onLeftSizeChange("normal")}
               badge={leftBadge}
               badgeUrgent={leftBadgeUrgent}
             />
@@ -379,7 +411,7 @@ export function ProjectThreePanelLayout({
               label={t("panels.runsRail")}
               title={t("panels.expandRuns")}
               controls="project-right-panel"
-              onExpand={anyMaximized ? onRestoreLayout : () => onRightSizeChange("normal")}
+              onExpand={restoreFromRail ? onRestoreLayout : () => onRightSizeChange("normal")}
               badge={runsCount > 0 ? runsCount : null}
               badgeLabel={t("panels.runsCount", { count: runsCount })}
             />

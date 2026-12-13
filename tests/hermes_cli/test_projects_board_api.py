@@ -618,7 +618,7 @@ def test_board_names_the_run_of_every_card_not_only_blocked(env):
     slug = project["slug"]
     run = _open_run(project)
     run_card = _card(env, slug, "Draft the digest")
-    _link(run, run_card)
+    _link(run, run_card, "draft")
     loose = _card(env, slug, "A loose card")
     _set_status(run_card, "running")
     resp = client.get(f"{PREFIX}/{slug}/board")
@@ -629,4 +629,6 @@ def test_board_names_the_run_of_every_card_not_only_blocked(env):
         for task in column["tasks"]
     }
     assert tasks[run_card]["run_no"] == run["run_no"]
+    assert tasks[run_card]["run_step_key"] == "draft"
     assert tasks[loose]["run_no"] is None
+    assert tasks[loose]["run_step_key"] is None
