@@ -5,7 +5,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { planDiff } from "@/components/projects/changes/planDiff";
 import { PlanDiffView } from "@/components/projects/changes/PlanDiffView";
 import { useChangesHistory } from "@/components/projects/iterations/useChangesHistory";
-import { PlanPanel } from "@/components/projects/panels/PlanPanel";
+import { ActivateRevision, PlanPanel } from "@/components/projects/panels/PlanPanel";
+import { revisionState } from "@/components/projects/playbook/revisions";
 import {
   VersionRail,
   type VersionRow,
@@ -54,7 +55,16 @@ export function PlanStep({
   }, [editOpen]);
 
   const active = playbook?.active ?? null;
-  const steps = active?.steps ?? [];
+  // The newest proposal waiting for Make active. With no active plan it is
+  // what the steps list shows, so a drafted plan never reads as "no plan".
+  const pending = useMemo<PlaybookRev | null>(() => {
+    const proposed = (playbook?.revisions ?? []).filter(
+      (r) => revisionState(r, active?.rev) === "proposed",
+    );
+    return proposed.length ? proposed.reduce((a, b) => (b.rev > a.rev ? b : a)) : null;
+  }, [playbook, active]);
+  const shown = active ?? pending;
+  const steps = shown?.steps ?? [];
   const previous = useMemo<PlaybookRev | null>(() => {
     if (!active) return null;
     const older = (playbook?.revisions ?? [])
@@ -159,11 +169,53 @@ export function PlanStep({
           </div>
         ) : null}
 
+        {pending ? (
+          <div
+            data-testid="plan-proposal-banner"
+            className="flex flex-wrap items-center gap-2 rounded-[var(--radius-lg)] border border-[var(--color-accent)] bg-[var(--color-accent)]/10 px-3 py-2"
+          >
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-semibold">
+                {active
+                  ? t("planStep.proposalTitle", { rev: pending.rev })
+                  : t("planStep.proposalTitleNoActive", { rev: pending.rev })}
+              </p>
+              <p className="text-xs text-[var(--color-muted)]">
+                {active
+                  ? t("planStep.proposalBody", { active: active.rev })
+                  : t("planStep.proposalBodyNoActive")}
+                {canEdit ? "" : ` ${t("planStep.proposalLeadOnly")}`}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setEditOpen(true)}
+              data-appmcp-hint={`Review plan v${pending.rev}`}
+              className="rounded-[var(--radius-md)] border border-[var(--color-border)] px-3 py-1.5 text-xs font-semibold"
+            >
+              {t("planStep.proposalReview")}
+            </button>
+            {canEdit ? (
+              <ActivateRevision
+                slug={project.slug}
+                rev={pending.rev}
+                note=""
+                onActivated={() => setEditOpen(false)}
+              />
+            ) : null}
+          </div>
+        ) : null}
+
         <div className="flex flex-col gap-3 rounded-[var(--radius-lg)] border border-[var(--color-border)] bg-[var(--color-surface)] p-4">
           {/* Toolbar */}
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-sm font-semibold">{t("planStep.title")}</h2>
             {active ? <Pill tone="accent">v{active.rev}</Pill> : null}
+            {!active && pending ? (
+              <Pill tone="muted">
+                v{pending.rev} · {t("planStep.proposedPill")}
+              </Pill>
+            ) : null}
             {active ? (
               <span className="text-xs text-[var(--color-muted)]">
                 {provenance(active, timeLabel, t, people)}
