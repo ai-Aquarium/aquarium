@@ -823,7 +823,7 @@ describe("ProjectDetailView", () => {
     expect(bar(html)).toContain('data-phase="setup"');
     expect(bar(html)).toContain('data-step="plan" data-step-state="current"');
     expect(bar(html)).not.toContain("of 4 ready");
-    expect(bar(html)).toMatch(/<button[^>]*>Activate<\/button>/);
+    expect(bar(html)).toMatch(/<button[^>]*>Approve plan &amp; start Run 1<\/button>/);
     expect(bar(html)).not.toContain("Run now");
   });
 

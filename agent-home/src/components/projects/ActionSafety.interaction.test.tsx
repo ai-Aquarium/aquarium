@@ -335,7 +335,7 @@ interface Scenario {
 
 const SCENARIOS: Scenario[] = [
   {
-    name: "ProjectDetailView · JourneyBar Start iteration (was header Run now)",
+    name: "ProjectDetailView · JourneyBar Start run (was header Run now)",
     ui: () => (
       <ProjectDetailView
         project={{ ...PROJECT, ...WITH_INPUT, outputs: [OUTPUT] }}
@@ -348,7 +348,7 @@ const SCENARIOS: Scenario[] = [
         initialTab="execution"
       />
     ),
-    control: (r) => journeyPrimary(r, "Start iteration 1"),
+    control: (r) => journeyPrimary(r, "Start run"),
     pending: "Starting…",
     method: "POST",
     path: `${BASE}/runs`,
@@ -362,7 +362,7 @@ const SCENARIOS: Scenario[] = [
     retryName: "Try again",
   },
   {
-    name: "ProjectDetailView · JourneyBar Activate (was header Activate)",
+    name: "ProjectDetailView · JourneyBar Approve plan & start Run 1",
     ui: () => (
       <ProjectDetailView
         project={{ ...PROJECT, ...WITH_INPUT, status: "planning", outputs: [OUTPUT] }}
@@ -375,12 +375,12 @@ const SCENARIOS: Scenario[] = [
         initialTab="execution"
       />
     ),
-    control: (r) => journeyPrimary(r, "Activate"),
-    pending: "Activating…",
-    method: "PATCH",
-    path: BASE,
-    body: { status: "active" },
-    success: { ...PROJECT, status: "active" },
+    control: (r) => journeyPrimary(r, "Approve plan & start Run 1"),
+    pending: "Starting Run 1…",
+    method: "POST",
+    path: `${BASE}/playbook/1/first-run`,
+    body: {},
+    success: { rev: 1, run: { run_no: 1, status: "running" }, started: true },
     confirmed: () => expect(router.refresh).toHaveBeenCalled(),
     alertText: "The upstream hiccupped Try again",
     retryName: "Try again",

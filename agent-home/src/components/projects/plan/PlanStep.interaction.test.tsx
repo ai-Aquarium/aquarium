@@ -143,6 +143,37 @@ describe("PlanStep", () => {
     await waitFor(() => expect(calls.some((u) => u.endsWith("/api/projects/digest/playbook/1/activate"))).toBe(true));
   });
 
+  it("offers Approve plan & start Run 1 on a first drafted plan when the project has never run", async () => {
+    const calls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (init?.method === "POST") calls.push(url);
+        if (url.endsWith("/changes")) return new Response(JSON.stringify({ changes: [], runs: [] }), { status: 200 });
+        if (url.endsWith("/playbook/draft")) return new Response(JSON.stringify({ status: "idle" }), { status: 200 });
+        return new Response(JSON.stringify({ rev: 1, run: { run_no: 1 }, started: true }), { status: 200 });
+      }),
+    );
+    const draft = rev(1, { active: 0, activated_at: null, base_rev: 0, note: "drafted by the agent" });
+    const base = props();
+    render(
+      <PlanStep
+        {...props({
+          project: { ...base.project, status: "planning", runs: [] },
+          playbook: { active: null, revisions: [draft] },
+        })}
+      />,
+    );
+    const banner = screen.getByTestId("plan-proposal-banner");
+    expect(banner.textContent).toMatch(/Plan v1 is drafted but not active yet/);
+    expect(screen.queryByRole("button", { name: /Make active/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Approve plan & start Run 1" }));
+    await waitFor(() =>
+      expect(calls.some((u) => u.endsWith("/api/projects/digest/playbook/1/first-run"))).toBe(true),
+    );
+  });
+
   it("shows a non-lead the drafted plan without Make active", () => {
     stubChanges();
     const draft = rev(1, { active: 0, activated_at: null });
