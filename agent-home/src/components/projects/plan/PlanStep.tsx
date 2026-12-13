@@ -461,6 +461,7 @@ function ApproveAndStartFirstRun({
         busy={action.busy}
         pendingLabel={t("planStep.approvingAndStarting")}
         data-action="approve-plan-and-start-run1"
+        data-appmcp-hint="Approve plan and start Run 1"
         onClick={() =>
           void action.run(`/api/projects/${encodeURIComponent(slug)}/playbook/${rev}/first-run`, {
             body: {},
