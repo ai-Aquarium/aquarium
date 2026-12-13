@@ -539,6 +539,7 @@ def test_scheduled_route_counts_nothing_without_the_multi_user_datastore(route, 
     assert res.status_code == 200
     assert res.json() == {
         "total": 0, "projects": 0, "cards": 0, "cron_jobs": 0, "next_run_at": None,
+        "items": [], "items_truncated": False,
     }
 
 
@@ -807,3 +808,225 @@ def test_scheduled_route_gives_the_owner_the_box_s_unowned_jobs(route, monkeypat
                                      private_visibility="private:ann")
     client.get("/api/activity/scheduled")
     assert seen == [("leo", True), ("ann", False)]
+
+
+# ---------------------------------------------------------------------------
+# Scheduled items contract (GET /api/activity/scheduled items / items_truncated)
+# ---------------------------------------------------------------------------
+
+_SCHEDULED_ITEM_KEYS = {
+    "kind",
+    "id",
+    "name",
+    "schedule",
+    "next_run_at",
+    "profile",
+    "owner_user_id",
+    "owner_name",
+    "project_id",
+    "last_run_at",
+    "last_status",
+}
+
+
+def test_scheduled_items_match_counts_and_carry_contract_fields(env, tmp_path):
+    project = _create(env, body={"goal": "Weekly team digest", "visibility": "shared"})
+    _activate(env, project)
+    with projects_db.connect_closing() as conn:
+        conn.execute(
+            "UPDATE projects SET cron_job_id = ?, schedule = ?, next_run_at = ? WHERE id = ?",
+            ("job-proj", "every Monday at 09:00", 1_800_000_500, project["id"]),
+        )
+        conn.commit()
+    card_id = _scheduled_card(
+        project["id"], "Draft intro", assignee="writer", owner_user_id="ada",
+    )
+    cron_dir = tmp_path / "cron-work"
+    _jobs_file(cron_dir, [
+        {
+            "id": "job-proj", "name": "Linked project job", "enabled": True,
+            "schedule_display": "every Monday at 09:00",
+            "next_run_at": "2027-02-01T09:00:00+00:00",
+        },
+        {
+            "id": "job-1", "name": "Nightly backup", "enabled": True,
+            "schedule_display": "daily 02:00",
+            "next_run_at": "2027-02-01T02:00:00+00:00",
+            "last_run_at": "2027-01-31T02:00:00+00:00",
+            "last_status": "ok",
+            "owner_user_id": "leo",
+        },
+        {
+            "id": "job-noname", "enabled": True,
+            "schedule": {"display": "every 6h"},
+            "last_status": "skipped",
+        },
+    ])
+
+    summary = act.scheduled_summary(OWNER, set(), job_dirs=[("work", cron_dir)])
+    assert _counts(summary) == (1, 1, 2, 4)
+    assert summary["items_truncated"] is False
+    assert len(summary["items"]) == summary["total"]
+    for item in summary["items"]:
+        assert set(item.keys()) == _SCHEDULED_ITEM_KEYS
+
+    by_key = {(i["kind"], i["id"]): i for i in summary["items"]}
+    assert ("job", "job-proj") not in by_key  # linked job is under project, not duplicated
+
+    proj_item = by_key[("project", project["id"])]
+    assert proj_item["name"] == project["name"]
+    assert proj_item["schedule"] == "every Monday at 09:00"
+    assert proj_item["next_run_at"] == 1_800_000_500
+    assert proj_item["profile"] == "default"
+    assert proj_item["project_id"] == project["id"]
+    assert proj_item["last_run_at"] is None and proj_item["last_status"] is None
+
+    card_item = by_key[("card", card_id)]
+    assert card_item["name"] == "Draft intro"
+    assert card_item["schedule"] is None
+    assert card_item["next_run_at"] is None
+    assert card_item["profile"] == "writer"
+    assert card_item["owner_user_id"] == "ada"
+    assert card_item["project_id"] == project["id"]
+
+    job_item = by_key[("job", "job-1")]
+    assert job_item["name"] == "Nightly backup"
+    assert job_item["schedule"] == "daily 02:00"
+    assert job_item["next_run_at"] == int(
+        datetime.fromisoformat("2027-02-01T02:00:00+00:00").timestamp()
+    )
+    assert job_item["last_run_at"] == int(
+        datetime.fromisoformat("2027-01-31T02:00:00+00:00").timestamp()
+    )
+    assert job_item["last_status"] == "ok"
+    assert job_item["profile"] == "work"
+    assert job_item["owner_user_id"] == "leo"
+    assert job_item["project_id"] is None
+
+    fallback_job = by_key[("job", "job-noname")]
+    assert fallback_job["name"] == "job-noname"
+    assert fallback_job["schedule"] == "every 6h"
+    assert fallback_job["last_status"] is None
+
+
+def test_scheduled_items_scoping_never_leaks_other_users_schedules(env, tmp_path):
+    shared_proj = _create(env, body={"goal": "Team sync", "visibility": "shared"})
+    private_proj = _create(env, body={"goal": "Secret exec plan", "visibility": "private"})
+    for p in (shared_proj, private_proj):
+        _activate(env, p)
+    _schedule(shared_proj["id"], "job-shared", 1_800_000_200)
+    _schedule(private_proj["id"], "job-secret", 1_800_000_100)
+    _scheduled_card(shared_proj["id"], "Shared card")
+    _scheduled_card(
+        shared_proj["id"], "Mallory's secret card",
+        owner_user_id="mallory", visibility="private:mallory",
+    )
+    cron_dir = tmp_path / "cron"
+    _jobs_file(cron_dir, [
+        {"id": "job-leo", "name": "Leo's private cron", "enabled": True, "owner_user_id": "leo"},
+        {"id": "job-ada", "name": "Ada's cron", "enabled": True, "owner_user_id": "ada"},
+        {"id": "job-sam", "name": "Sam's cron", "enabled": True, "owner_user_id": "sam"},
+    ])
+    dirs = [("default", cron_dir)]
+
+    _member(shared_proj["id"], "ada", "member")
+    member = act.scheduled_summary(MEMBER_P, set(), job_dirs=dirs)
+    member_names = {i["name"] for i in member["items"]}
+    assert len(member["items"]) == member["total"] == 2
+    assert shared_proj["name"] in member_names
+    assert "Shared card" in member_names
+    assert private_proj["name"] not in member_names
+    assert "Mallory's secret card" not in member_names
+    assert "Leo's private cron" not in member_names
+    assert "Sam's cron" not in member_names
+
+    # Widened "Whose data" for owner with picked={ada}: Leo's + Ada's jobs, never Sam's.
+    widened = act.scheduled_summary(
+        OWNER, set(), job_dirs=dirs, mine="leo", owners={"ada"},
+    )
+    widened_job_ids = {i["id"] for i in widened["items"] if i["kind"] == "job"}
+    assert widened_job_ids == {"job-leo", "job-ada"}
+    assert len(widened["items"]) == widened["total"]
+
+
+def test_scheduled_items_sort_soonest_first_nulls_last_then_name(env, tmp_path):
+    cron_dir = tmp_path / "cron"
+    _jobs_file(cron_dir, [
+        {"id": "j-null-z", "name": "Zebra no time", "enabled": True},
+        {"id": "j-late", "name": "Alpha late", "enabled": True,
+         "next_run_at": "2027-02-02T10:00:00+00:00"},
+        {"id": "j-tie-b", "name": "Beta tie", "enabled": True,
+         "next_run_at": "2027-02-01T10:00:00+00:00"},
+        {"id": "j-tie-a", "name": "Alpha tie", "enabled": True,
+         "next_run_at": "2027-02-01T10:00:00+00:00"},
+        {"id": "j-null-a", "name": "Alpha no time", "enabled": True},
+    ])
+    summary = act.scheduled_summary(OWNER, set(), job_dirs=[("default", cron_dir)])
+    assert [i["id"] for i in summary["items"]] == [
+        "j-tie-a",
+        "j-tie-b",
+        "j-late",
+        "j-null-a",
+        "j-null-z",
+    ]
+    assert summary["next_run_at"] == summary["items"][0]["next_run_at"]
+
+
+def test_scheduled_items_truncate_at_50_keeping_soonest(env, tmp_path):
+    cron_dir = tmp_path / "cron"
+    base = 1_800_000_000
+    jobs_50 = [
+        {"id": f"job-{n:02d}", "name": f"Job {n:02d}", "enabled": True,
+         "next_run_at": datetime.fromtimestamp(base + n * 60).isoformat() + "+00:00"}
+        for n in range(50)
+    ]
+    _jobs_file(cron_dir, jobs_50)
+    exact = act.scheduled_summary(OWNER, set(), job_dirs=[("default", cron_dir)])
+    assert exact["total"] == 50
+    assert exact["items_truncated"] is False
+    assert len(exact["items"]) == 50
+
+    jobs_55 = jobs_50 + [
+        {"id": f"job-{n:02d}", "name": f"Job {n:02d}", "enabled": True,
+         "next_run_at": datetime.fromtimestamp(base + n * 60).isoformat() + "+00:00"}
+        for n in range(50, 53)
+    ] + [
+        {"id": "job-null-1", "name": "Unscheduled 1", "enabled": True},
+        {"id": "job-null-2", "name": "Unscheduled 2", "enabled": True},
+    ]
+    _jobs_file(cron_dir, list(reversed(jobs_55)))
+    over = act.scheduled_summary(OWNER, set(), job_dirs=[("default", cron_dir)])
+    assert over["total"] == 55
+    assert over["cron_jobs"] == 55
+    assert over["items_truncated"] is True
+    assert len(over["items"]) == 50
+    assert [i["id"] for i in over["items"]] == [f"job-{n:02d}" for n in range(50)]
+
+
+def test_unowned_jobs_carry_install_owner_id_only_for_owner(env, tmp_path):
+    from hermes_cli.access import personal_view
+
+    cron_dir = tmp_path / "cron"
+    _jobs_file(cron_dir, [
+        {"id": "job-unowned", "name": "Box heartbeat", "enabled": True},
+    ])
+    dirs = [("default", cron_dir)]
+
+    owner_view = act.scheduled_summary(
+        personal_view(OWNER), set(), job_dirs=dirs, mine=OWNER.user_id, owns_unowned=True,
+    )
+    assert len(owner_view["items"]) == 1
+    assert owner_view["items"][0]["id"] == "job-unowned"
+    assert owner_view["items"][0]["owner_user_id"] == OWNER.user_id
+
+    admin_view = act.scheduled_summary(
+        personal_view(ADMIN), set(), job_dirs=dirs, mine=ADMIN.user_id, owns_unowned=False,
+    )
+    assert admin_view["items"] == []
+    assert admin_view["total"] == 0
+
+    member_view = act.scheduled_summary(
+        personal_view(MEMBER_P), set(), job_dirs=dirs, mine=MEMBER_P.user_id, owns_unowned=False,
+    )
+    assert member_view["items"] == []
+    assert member_view["total"] == 0
