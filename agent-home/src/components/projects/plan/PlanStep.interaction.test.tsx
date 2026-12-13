@@ -121,4 +121,33 @@ describe("PlanStep", () => {
     // USED BY groups runs by pinned rev
     await waitFor(() => expect(screen.getByText(/R6, R7 used v3/)).toBeTruthy());
   });
+
+  it("offers Make active on a drafted plan when none is active", async () => {
+    const calls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (init?.method === "POST") calls.push(url);
+        if (url.endsWith("/changes")) return new Response(JSON.stringify({ changes: [], runs: [] }), { status: 200 });
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }),
+    );
+    const draft = rev(1, { active: 0, activated_at: null, base_rev: 0, note: "drafted by the agent" });
+    render(<PlanStep {...props({ playbook: { active: null, revisions: [draft] } })} />);
+    const banner = screen.getByTestId("plan-proposal-banner");
+    expect(banner.textContent).toMatch(/Plan v1 is drafted but not active yet/);
+    expect(screen.getByText("Pull the sales")).toBeTruthy();
+    expect(screen.queryByText(/No plan yet/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Make active/ }));
+    await waitFor(() => expect(calls.some((u) => u.endsWith("/api/projects/digest/playbook/1/activate"))).toBe(true));
+  });
+
+  it("shows a non-lead the drafted plan without Make active", () => {
+    stubChanges();
+    const draft = rev(1, { active: 0, activated_at: null });
+    render(<PlanStep {...props({ canLead: false, playbook: { active: null, revisions: [draft] } })} />);
+    expect(screen.getByTestId("plan-proposal-banner").textContent).toMatch(/A project lead makes it active/);
+    expect(screen.queryByRole("button", { name: /Make active/ })).toBeNull();
+  });
 });

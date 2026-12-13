@@ -1139,7 +1139,7 @@ function DiscardRevision({ slug, rev }: { slug: string; rev: number }) {
  * A lead's Make active on one revision — its own lock, so activating
  * never leaves another control looking idle mid-write.
  */
-function ActivateRevision({
+export function ActivateRevision({
   slug,
   rev,
   note,
