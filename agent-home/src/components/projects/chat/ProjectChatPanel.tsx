@@ -333,8 +333,14 @@ export function ProjectChatPanel({
           ) : null}
           <div className="flex min-h-0 min-w-0 flex-1 flex-col p-2">
             {clarifyOverlay ? (
-              clarifyOverlay
-            ) : chat && timeline ? (
+              <div
+                data-component="ProjectChatClarifyRegion"
+                className="mb-2 flex max-h-[62%] min-h-0 flex-col border-b border-[var(--color-border)] pb-2"
+              >
+                {clarifyOverlay}
+              </div>
+            ) : null}
+            {chat && timeline ? (
               <ComposerPrefillContext.Provider value={prefill}>
                 <ProjectChatPane
                   key={profile}

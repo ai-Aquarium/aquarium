@@ -131,13 +131,14 @@ export function ChatQuestionsCard({
                   className={SECONDARY}
                   disabled={disabled}
                   data-appmcp-hint="Skip all remaining unanswered questions"
-                  onClick={() =>
+                  onClick={() => {
+                    actions.save.clearError();
                     setDrafts((prev) => {
                       const next = { ...prev };
                       for (const q of unanswered) next[q.id] = { answer: "", skip: true };
                       return next;
-                    })
-                  }
+                    });
+                  }}
                 >
                   {t("scopeChat.skipRest")}
                 </button>
@@ -205,7 +206,10 @@ export function ChatQuestionsCard({
               draft={effectiveDraft(q, drafts)}
               readOnly={readOnly}
               disabled={disabled}
-              onChange={(draft) => setDrafts((prev) => ({ ...prev, [q.id]: draft }))}
+              onChange={(draft) => {
+                actions.save.clearError();
+                setDrafts((prev) => ({ ...prev, [q.id]: draft }));
+              }}
             />
           ))}
         </ol>

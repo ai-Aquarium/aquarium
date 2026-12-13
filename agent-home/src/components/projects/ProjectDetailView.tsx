@@ -370,7 +370,6 @@ export function ProjectDetailView({
       openChat,
     },
   };
-  const hasPlan = Boolean(playbook?.active || (playbook?.revisions?.length ?? 0) > 0);
   const planUnderstanding =
     (clarifyHandle.state ? agreedUnderstanding(clarifyHandle.state) : null) ??
     project.clarify?.understanding ??
@@ -384,12 +383,37 @@ export function ProjectDetailView({
         onNavigate={selectTab}
       />
     ) : null;
+  const showUnderstanding = !clarifyOverlay && leftTab === "plan" && Boolean(planUnderstanding);
   const clarifySummary =
-    !clarifyOverlay && hasPlan && leftTab === "plan" && planUnderstanding ? (
-      <ChatUnderstandingCard
-        understanding={planUnderstanding}
-        onSuggestEdit={!project.archived ? discussInChat : undefined}
-      />
+    scopeActions.draftRefusal || showUnderstanding ? (
+      <div className="flex flex-col gap-2">
+        {scopeActions.draftRefusal ? (
+          <div
+            role="alert"
+            data-component="ChatDraftRefusal"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-200"
+          >
+            <span>{t("scopeChat.draftRefused", { detail: scopeActions.draftRefusal })}</span>
+            <button
+              type="button"
+              className="underline"
+              data-appmcp-hint="Open the project plan tab"
+              onClick={() => {
+                scopeActions.clearDraftRefusal();
+                selectTab("plan");
+              }}
+            >
+              {t("scopeChat.openPlan")}
+            </button>
+          </div>
+        ) : null}
+        {showUnderstanding && planUnderstanding ? (
+          <ChatUnderstandingCard
+            understanding={planUnderstanding}
+            onSuggestEdit={!project.archived ? discussInChat : undefined}
+          />
+        ) : null}
+      </div>
     ) : null;
   const inputGroups = groupInputLinks(project.links);
   const cardCount =

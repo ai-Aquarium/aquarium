@@ -102,9 +102,10 @@ describe("ProjectDetailView — scope questions in middle Project chat", () => {
     );
     await flush();
 
-    // Questions live inside the middle ProjectChatPanel
+    // Questions live inside the middle ProjectChatPanel without unmounting the chat pane
     const chatPanel = container.querySelector('[data-component="ProjectChatEmbedded"]') as HTMLElement;
     expect(chatPanel).not.toBeNull();
+    expect(chatPanel.querySelector('[data-component="ProjectChatClarifyRegion"]')).not.toBeNull();
     const chatQuestions = within(chatPanel).getByText("Answer the agent's 3 questions");
     expect(chatQuestions).toBeTruthy();
 
@@ -175,5 +176,77 @@ describe("ProjectDetailView — scope questions in middle Project chat", () => {
     expect(within(card).getByText("Four MOUs for legal, in Word and PDF.")).toBeTruthy();
     expect(within(card).queryByRole("button", { name: /Confirm/ })).toBeNull();
     expect(screen.queryByText("Here’s what I understood")).toBeNull();
+  });
+
+  it("shows the agent's understanding on the Plan tab even before the first draft finishes populating playbook", async () => {
+    stubWorkspaceFetch(confirmedState());
+
+    const { container } = render(
+      <ProjectDetailView
+        project={project({
+          clarify: {
+            status: "confirmed",
+            round: 1,
+            open_count: 0,
+            answered_count: 2,
+            understanding: "Four MOUs for legal, in Word and PDF.",
+            confirmed_at: 1713400000,
+          },
+        })}
+        board={board()}
+        playbook={null}
+        directives={null}
+        callerUserId="yan"
+        isInstanceAdmin={false}
+        initialTab="plan"
+      />,
+    );
+    await flush();
+
+    const chatPanel = container.querySelector('[data-component="ProjectChatEmbedded"]') as HTMLElement;
+    const card = chatPanel.querySelector('[data-component="ChatUnderstandingCard"]') as HTMLElement;
+    expect(card).not.toBeNull();
+    expect(within(card).getByText("Four MOUs for legal, in Word and PDF.")).toBeTruthy();
+  });
+
+  it("keeps a refused draft alert visible in Project chat after questions unmount", async () => {
+    stubWorkspaceFetch(answeredState(), (url) => {
+      if (url.endsWith("/confirm")) {
+        return json(200, {
+          state: confirmedState(),
+          plan_draft: { status: "refused", detail: "Add at least one output first." },
+        });
+      }
+      return json(200, {});
+    });
+
+    const { container } = render(
+      <ProjectDetailView
+        project={project({
+          clarify: {
+            status: "answered",
+            round: 1,
+            open_count: 0,
+            answered_count: 2,
+            understanding: "Four MOUs, one per partner, for legal sign-off.",
+            confirmed_at: null,
+          },
+        })}
+        board={board()}
+        playbook={null}
+        directives={null}
+        callerUserId="yan"
+        isInstanceAdmin={false}
+      />,
+    );
+    await flush();
+
+    const chatPanel = container.querySelector('[data-component="ProjectChatEmbedded"]') as HTMLElement;
+    fireEvent.click(within(chatPanel).getByRole("button", { name: "Done — draft the plan" }));
+    await flush();
+
+    const refusal = chatPanel.querySelector('[data-component="ChatDraftRefusal"]') as HTMLElement;
+    expect(refusal).not.toBeNull();
+    expect(refusal.textContent).toContain("Add at least one output first.");
   });
 });

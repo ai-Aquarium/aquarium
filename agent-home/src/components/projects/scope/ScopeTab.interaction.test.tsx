@@ -331,6 +331,32 @@ describe("an open round (one-button save & draft)", () => {
     expect(p.onNavigate).toHaveBeenCalledWith("plan");
   });
 
+  it("editing an answer after a save failure clears the stale Retry alert so the new edit is submitted", async () => {
+    const fetchMock = server([openState()]);
+    let answerCalls = 0;
+    fetchMock.mockImplementation((url: string, init?: RequestInit) => {
+      if (!init?.method) return Promise.resolve(json(200, openState()));
+      if (url.endsWith("/answers")) {
+        answerCalls += 1;
+        return Promise.resolve(answerCalls === 1 ? json(500, { detail: "boom" }) : json(200, answeredState()));
+      }
+      return Promise.resolve(json(200, { state: confirmedState(), plan_draft: { status: "drafting" } }));
+    });
+    render(<ScopeTab {...props()} />);
+    await flush();
+    fireEvent.change(card("q3").getByRole("textbox"), { target: { value: "End of May" } });
+    fireEvent.click(screen.getByRole("button", { name: "Done — draft the plan" }));
+    await flush();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+
+    fireEvent.change(card("q3").getByRole("textbox"), { target: { value: "Mid June" } });
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Done — draft the plan" }));
+    await flush();
+    const answerPosts = posts(fetchMock).filter((p) => p.url.endsWith("/answers"));
+    expect(answerPosts[1].body).toEqual({ answers: [{ id: "q3", answer: "Mid June" }] });
+  });
+
   it("a refused draft stays on Scope and explains why", async () => {
     server([answeredState()], () =>
       json(200, {
