@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
@@ -193,6 +194,48 @@ describe("MessageBubble", () => {
     expect(html).toContain("report.pdf");
     // A document ref is never rendered as an <img> (would show broken).
     expect(html).not.toContain("<img");
+  });
+
+  it("lists uploaded files beside the bubble, not inside it", () => {
+    const html = renderToStaticMarkup(
+      <MessageBubble
+        message={{
+          role: "user",
+          content:
+            "Summarise these\n\n[report.pdf](/api/chat/media?path=u1%2Freport.pdf)\n![chart.png](/api/chat/media?path=u1%2Fchart.png)",
+        }}
+      />,
+    );
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    const bubble = doc.querySelector("[data-bubble]");
+    const rail = doc.querySelector('[data-component="UploadedFiles"]');
+    expect(bubble?.querySelector("span")?.textContent).toBe("Summarise these");
+    expect(bubble?.querySelector('[data-component="ChatFile"]')).toBeNull();
+    expect(bubble?.querySelector('[data-component="ChatMedia"]')).not.toBeNull();
+    expect(rail?.parentElement).toBe(bubble?.parentElement);
+    expect(bubble?.nextElementSibling).toBe(rail);
+    expect([...(rail?.querySelectorAll("li") ?? [])].map((li) => li.textContent)).toEqual([
+      expect.stringContaining("report.pdf"),
+      expect.stringContaining("chart.png"),
+    ]);
+  });
+
+  it("shows only the uploaded-files column for a files-only turn", () => {
+    const html = renderToStaticMarkup(
+      <MessageBubble
+        message={{ role: "user", content: "[data.csv](/api/chat/media?path=u1%2Fdata.csv)" }}
+      />,
+    );
+    expect(html).not.toContain("data-bubble");
+    expect(html).toContain('data-component="UploadedFiles"');
+    expect(html).toContain("data.csv");
+  });
+
+  it("has no uploaded-files column without uploads", () => {
+    const html = renderToStaticMarkup(
+      <MessageBubble message={{ role: "user", content: "look ![shot](https://cdn.test/a.png)" }} />,
+    );
+    expect(html).not.toContain('data-component="UploadedFiles"');
   });
 
   it("leaves a plain (non-media) link as literal text", () => {

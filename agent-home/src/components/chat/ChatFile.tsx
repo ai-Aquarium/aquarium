@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 
 import { useT } from "@/i18n";
 import { useMediaProject } from "@/components/chat/MediaProject";
+import { fileBadge } from "@/components/chat/UploadChips";
 import { mediaDownloadRef, mediaFileName, mediaRef } from "@/lib/chat/media-ref";
 import { inlineTypeForName } from "@/lib/http/file-headers";
 import { newTabRel } from "@/lib/http/link-rel";
@@ -18,8 +19,19 @@ import type { ChatMediaUrlResponse } from "@/types";
  * Types a browser shows safely (PDF, images, text) open in a new tab with a
  * separate Download link; everything else downloads straight away, named
  * after the file rather than its storage key.
+ *
+ * `compact`: one full-width chip led by the file-type badge, with no separate
+ * Download link (the uploaded-files column beside a user bubble).
  */
-export function ChatFile({ path, name }: { path: string; name: string }) {
+export function ChatFile({
+  path,
+  name,
+  compact = false,
+}: {
+  path: string;
+  name: string;
+  compact?: boolean;
+}) {
   const project = useMediaProject();
   const t = useT("fileViewer");
   const [resolved, setResolved] = useState<{
@@ -51,16 +63,26 @@ export function ChatFile({ path, name }: { path: string; name: string }) {
     };
   }, [path, project]);
 
-  const chip =
-    "mt-1 inline-flex max-w-full items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-2)] px-2 py-1 text-xs";
+  const chip = `${compact ? "flex w-full" : "mt-1 inline-flex max-w-full"} items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-2)] px-2 py-1 text-xs`;
+  const icon = compact ? (
+    <span aria-hidden="true" className="shrink-0 rounded bg-[var(--color-surface)] px-1 text-[10px] font-semibold text-[var(--color-muted)]">
+      {fileBadge(name)}
+    </span>
+  ) : (
+    <span aria-hidden="true">📎</span>
+  );
 
   if (url) {
     const fileName = mediaFileName(path);
     const opensInline = inlineTypeForName(fileName) !== null;
     const downloadUrl = mediaDownloadRef(path, project);
     return (
-      <span data-component="ChatFile" className="inline-flex max-w-full flex-wrap items-center gap-2 align-middle">
+      <span
+        data-component="ChatFile"
+        className={compact ? "block w-full" : "inline-flex max-w-full flex-wrap items-center gap-2 align-middle"}
+      >
         <a
+          title={name}
           data-action={opensInline ? "open" : "download"}
           href={opensInline ? url : downloadUrl}
           target="_blank"
@@ -68,10 +90,10 @@ export function ChatFile({ path, name }: { path: string; name: string }) {
           download={opensInline ? undefined : fileName}
           className={`${chip} underline underline-offset-2`}
         >
-          <span aria-hidden="true">📎</span>
+          {icon}
           <span className="truncate">{name}</span>
         </a>
-        {opensInline && (
+        {opensInline && !compact && (
           <a
             data-action="download"
             href={downloadUrl}
@@ -86,8 +108,8 @@ export function ChatFile({ path, name }: { path: string; name: string }) {
     );
   }
   return (
-    <span data-component="ChatFile" className={`${chip} text-[var(--color-muted)]`}>
-      <span aria-hidden="true">📎</span>
+    <span data-component="ChatFile" title={name} className={`${chip} text-[var(--color-muted)]`}>
+      {icon}
       <span className="truncate">
         {failed ? `${name} — unavailable` : `${name}`}
       </span>

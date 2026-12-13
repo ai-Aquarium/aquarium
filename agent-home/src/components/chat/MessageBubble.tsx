@@ -65,16 +65,15 @@ function segmentWith(content: string, pattern: RegExp): Segment[] {
 }
 
 /**
- * A user turn: literal text plus any inline media they sent — images preview
- * via `![alt](ref)`, other files (PDF/DOC/XLS/…) render as `[name](ref)`
- * download chips.
+ * A user turn's bubble: literal text plus image previews. File attachments
+ * are left out here; {@link UploadedFiles} lists them beside the bubble.
  */
 function UserContent({
-  content,
+  segments,
   highlightTerm,
   remoteImages = true,
 }: {
-  content: string;
+  segments: Segment[];
   highlightTerm?: string;
   /** Off for another person's message: an outside image becomes a link, so
    * opening the chat never calls a host they chose. */
@@ -82,16 +81,9 @@ function UserContent({
 }) {
   return (
     <>
-      {segment(content).map((s, i) => {
+      {segments.map((s, i) => {
         if (s.kind === "text") return <span key={i}>{highlightText(s.value, highlightTerm ?? "")}</span>;
-        if (s.kind === "file") {
-          const filePath = mediaRefPath(s.value);
-          return filePath ? (
-            <ChatFile key={i} path={filePath} name={s.alt || "attachment"} />
-          ) : (
-            <span key={i}>{s.alt || s.value}</span>
-          );
-        }
+        if (s.kind === "file") return null;
         const path = mediaRefPath(s.value);
         if (!path && !remoteImages) {
           return (
@@ -113,6 +105,59 @@ function UserContent({
         );
       })}
     </>
+  );
+}
+
+/** The files and images a user uploaded with a turn (not outside images). */
+function uploadedFiles(segments: Segment[]): { path: string; name: string }[] {
+  return segments.flatMap((s) => {
+    if (s.kind === "text") return [];
+    const path = mediaRefPath(s.value);
+    return path ? [{ path, name: s.alt || "attachment" }] : [];
+  });
+}
+
+/**
+ * The bubble's own segments: file links removed, and the blank lines around
+ * them and around image previews (block-level) trimmed.
+ */
+function bubbleSegments(segments: Segment[]): Segment[] {
+  const merged: Segment[] = [];
+  for (const s of segments) {
+    if (s.kind === "file") continue;
+    const prev = merged[merged.length - 1];
+    if (s.kind === "text" && prev?.kind === "text") {
+      merged[merged.length - 1] = { ...prev, value: prev.value + s.value };
+    } else {
+      merged.push(s);
+    }
+  }
+  return merged.flatMap((s, i) => {
+    if (s.kind !== "text") return [s];
+    let value = s.value;
+    if (i === 0 || merged[i - 1].kind !== "text") value = value.replace(/^\s*\n/, "");
+    if (i === merged.length - 1 || merged[i + 1].kind !== "text") value = value.trimEnd();
+    return value.trim() === "" ? [] : [{ ...s, value }];
+  });
+}
+
+/**
+ * The uploaded-files column on the right of a user bubble: one chip per file,
+ * each opening the file. Sticky, so a long prompt keeps it in view.
+ */
+function UploadedFiles({ files }: { files: { path: string; name: string }[] }) {
+  return (
+    <ul
+      data-component="UploadedFiles"
+      aria-label="Uploaded files"
+      className="sticky top-2 flex w-28 shrink-0 flex-col gap-1 self-start sm:w-44"
+    >
+      {files.map((f, i) => (
+        <li key={`${f.path}-${i}`} className="min-w-0">
+          <ChatFile path={f.path} name={f.name} compact />
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -224,7 +269,7 @@ export const MessageBubble = memo(function MessageBubble({
     </>
   );
 
-  const bubbleClass = `max-w-[85%] break-words rounded-2xl px-3 py-2 text-sm ${
+  const bubbleClass = `${isUser ? "min-w-0" : "max-w-[85%]"} break-words rounded-2xl px-3 py-2 text-sm ${
     isUser && fromOther
       ? "whitespace-pre-wrap border border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-fg)]"
       : isUser
@@ -233,6 +278,10 @@ export const MessageBubble = memo(function MessageBubble({
   }`;
 
   if (isUser) {
+    const segments = segment(content);
+    const files = uploadedFiles(segments);
+    const inBubble = bubbleSegments(segments);
+    const showBubble = inBubble.length > 0 || message.sentWhileWorking;
     return (
       <>
         {split.hadCompaction ? <CompactionDivider /> : null}
@@ -245,11 +294,16 @@ export const MessageBubble = memo(function MessageBubble({
           style={ROW_STYLE}
           className={`group flex gap-1 ${fromOther ? "justify-start" : "justify-end"}`}
         >
-          <div data-bubble="" className={bubbleClass}>
-            {message.sentWhileWorking ? (
-              <div className="mb-0.5 text-[11px] font-medium opacity-80">Sent while working</div>
+          <div className="flex min-w-0 max-w-[85%] items-start gap-2">
+            {showBubble ? (
+              <div data-bubble="" className={bubbleClass}>
+                {message.sentWhileWorking ? (
+                  <div className="mb-0.5 text-[11px] font-medium opacity-80">Sent while working</div>
+                ) : null}
+                <UserContent segments={inBubble} highlightTerm={highlightTerm} remoteImages={!fromOther} />
+              </div>
             ) : null}
-            <UserContent content={content} highlightTerm={highlightTerm} remoteImages={!fromOther} />
+            {files.length > 0 ? <UploadedFiles files={files} /> : null}
           </div>
         </div>
       </>

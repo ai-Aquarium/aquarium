@@ -24,7 +24,7 @@
   "src/components/chat/ApprovalCard.tsx": 1,
   "src/components/chat/ApprovalModal.tsx": 1,
   "src/components/chat/ArchivedModal.tsx": 2,
-  "src/components/chat/ChatFile.tsx": 2,
+  "src/components/chat/ChatFile.tsx": 1,
   "src/components/chat/ChatHeaderActions.tsx": 1,
   "src/components/chat/ChatMedia.tsx": 2,
   "src/components/chat/ChatPane.tsx": 1,
