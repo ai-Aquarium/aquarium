@@ -96,7 +96,6 @@
   "src/components/projects/CardApprovals.tsx": 5,
   "src/components/projects/CardEditor.tsx": 4,
   "src/components/projects/EditBriefSheet.tsx": 6,
-  "src/components/projects/NewProjectForm.tsx": 5,
   "src/components/projects/ProjectDetailView.tsx": 4,
   "src/components/projects/ProjectRow.tsx": 1,
   "src/components/projects/ProjectsBulkBar.tsx": 3,

@@ -11,26 +11,24 @@ vi.mock("next/navigation", () => ({
 import { NewProjectForm } from "@/components/projects/NewProjectForm";
 
 describe("NewProjectForm", () => {
-  it("step 1 asks for exactly the mandatory what-fields", () => {
+  it("renders the one-screen layout with no 4-step wizard or plan-mode choice", () => {
     const html = renderToStaticMarkup(<NewProjectForm servingProfile="default" />);
-    expect(html).toContain("Step 1 of 4");
-    expect(html).toContain("Goal — what success means");
-    expect(html).toContain("Description — the brief the agent works from");
-    expect(html).toContain("Outputs — what it delivers");
-    expect(html).toContain("Add another output");
-    // Later steps are not pre-rendered — one step at a time.
-    expect(html).not.toContain("Do you have anything the agent should use?");
-    expect(html).not.toContain("Host profile");
-    // Step 1 advances, it does not create.
-    expect(html).toContain("Next: inputs");
-    expect(html).not.toContain("Create project");
-  });
+    expect(html).toContain("What should get done?");
+    expect(html).toContain("How often");
+    expect(html).toContain("Who checks the work");
+    expect(html).toContain("Me, before anything is sent");
+    expect(html).toContain("Name");
+    expect(html).toContain("Output");
+    expect(html).toContain("+ Add files, memories or links");
+    expect(html).toContain("Cancel");
+    expect(html).toContain("Create — the agent asks a few questions next");
 
-  it("the step header names all four steps and marks the current one", () => {
-    const html = renderToStaticMarkup(<NewProjectForm servingProfile="default" />);
-    for (const label of ["What", "Inputs", "How it runs", "Review &amp; plan"]) {
-      expect(html).toContain(`<span>${label}</span>`);
-    }
-    expect(html).toMatch(/aria-current="step"[^>]*><span[^>]*>1<\/span><span>What<\/span>/);
+    // No 4-step wizard chrome and no 3-way plan choice.
+    expect(html).not.toContain("Step 1 of 4");
+    expect(html).not.toContain("Next: inputs");
+    expect(html).not.toContain("Let the agent draft the plan right away");
+    expect(html).not.toContain("I’ll write it myself");
+    // Inputs panel starts collapsed.
+    expect(html).not.toContain("Drop files here");
   });
 });

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
- * Leaving the wizard with unsaved answers asks first: Keep editing stays,
- * Discard navigates. A pristine wizard leaves without a question.
+ * Leaving the form with unsaved answers asks first: Keep editing stays,
+ * Discard navigates. A pristine form leaves without a question.
  */
 import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -32,7 +32,7 @@ afterEach(() => {
   router.push.mockClear();
 });
 
-function renderWizard() {
+function renderForm() {
   return render(
     <>
       {/* A plain anchor stands in for the shell Back link (next/link needs the app router). */}
@@ -45,9 +45,9 @@ function renderWizard() {
 
 describe("NewProjectForm — discard changes", () => {
   it("asks before leaving with unsaved answers", async () => {
-    const utils = renderWizard();
-    fireEvent.change(utils.getByPlaceholderText("Ship the Monday digest to every subscriber"), {
-      target: { value: "Brief the team" },
+    const utils = renderForm();
+    fireEvent.change(utils.getByLabelText("What should get done?"), {
+      target: { value: "Brief the team every Monday" },
     });
 
     fireEvent.click(utils.getByText("Projects"));
@@ -65,18 +65,21 @@ describe("NewProjectForm — discard changes", () => {
     await waitFor(() => expect(router.push).toHaveBeenCalledWith("/projects"));
   });
 
-  it("leaves a pristine wizard without asking", () => {
-    const utils = renderWizard();
+  it("leaves a pristine form without asking (both link and Cancel button)", () => {
+    const utils = renderForm();
     const event = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
     utils.getByText("Projects").dispatchEvent(event);
     expect(utils.queryByText("Discard this new project?")).toBeNull();
     expect(event.defaultPrevented).toBe(false);
+
+    fireEvent.click(utils.getByText("Cancel"));
+    expect(router.push).toHaveBeenCalledWith("/projects");
   });
 
-  it("keeps the step buttons in a sticky footer", () => {
-    const utils = renderWizard();
+  it("keeps the action buttons in a sticky footer", () => {
+    const utils = renderForm();
     const footer = utils.container.querySelector('[data-component="WizardFooter"]');
     expect(footer?.className).toContain("sticky");
-    expect(footer?.textContent).toContain("Next: inputs");
+    expect(footer?.textContent).toContain("Create — the agent asks a few questions next");
   });
 });

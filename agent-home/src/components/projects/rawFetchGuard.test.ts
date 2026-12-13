@@ -16,8 +16,6 @@ const ROOT = path.dirname(fileURLToPath(import.meta.url));
  * entry is a place where a double click can act twice.
  */
 const ALLOW_LIST: Record<string, string> = {
-  // Owned by parallel redesign workstreams, migrating their own writes.
-  "NewProjectForm.tsx": "not in the safety workstream — project creation flow",
   // FormData upload with progress, which the JSON hook does not send. It still
   // sends an Idempotency-Key and its callers hold a useProjectAction-style lock.
   "inputs/uploadProjectFile.ts": "FormData upload fallback when XHR is unavailable",

@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
 /**
- * Handler-level tests for the four-step create form: step gating, Back
- * keeping state, the explicit skip, and the create sequence — the project
- * is created once, each file uploaded once (a second drop is ignored), a
- * failed upload retried with the same key without re-creating anything,
- * memory and links attached after create, and a 422's `missing` list mapped
- * onto the blank field with what was typed surviving the refusal.
+ * Handler-level tests for the one-screen New project form:
+ * - Goal text live-infers editable name, cadence ("picked from your text"),
+ *   and output; manual edits stop auto-updating that field.
+ * - Optional inputs stay collapsed until toggled.
+ * - Create runs once with Idempotency-Key, uploads files and attaches links,
+ *   asks scope questions by default (no plan-mode choice), and lands on `?tab=scope`.
+ * - Failed uploads retry with the same key without re-creating or re-uploading.
+ * - 422 `missing` maps onto the blank field while preserving typed state.
  */
 import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -23,7 +25,8 @@ import type { MemoryRow } from "@/types";
 
 type Utils = ReturnType<typeof render>;
 
-const GOAL = "The team starts Monday already briefed";
+const MOCKUP_GOAL =
+  "Every Monday, check the prices of our 5 main competitors' flagship products and email a one-page comparison to the sales team.";
 
 function jsonResponse(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), {
@@ -82,21 +85,19 @@ function okUpload(): ReturnType<typeof vi.fn<UploadFn>> {
   return vi.fn<UploadFn>(async (req: UploadRequest) => ({
     ok: true,
     status: 200,
-    data: { kind: req.kind, ref: `leo/monday-digest/${req.file.name}`, profile: "default", label: req.file.name },
+    data: {
+      kind: req.kind,
+      ref: `leo/monday-digest/${req.file.name}`,
+      profile: "default",
+      label: req.file.name,
+    },
     error: null,
   }));
 }
 
-function fillStep1({ getByPlaceholderText }: Utils) {
-  fireEvent.change(getByPlaceholderText("Ship the Monday digest to every subscriber"), {
-    target: { value: GOAL },
-  });
-  fireEvent.change(
-    getByPlaceholderText("A weekly digest compiled from arrivals and emailed each Monday…"),
-    { target: { value: "A weekly digest compiled each Monday." } },
-  );
-  fireEvent.change(getByPlaceholderText("The Monday digest email"), {
-    target: { value: "The Monday digest email" },
+function fillGoal(utils: Utils, text = MOCKUP_GOAL) {
+  fireEvent.change(utils.getByLabelText("What should get done?"), {
+    target: { value: text },
   });
 }
 
@@ -106,13 +107,6 @@ function file(name: string, size = 10): File {
 
 function pickFiles(utils: Utils, files: File[]) {
   fireEvent.change(utils.getByTestId("file-input"), { target: { files } });
-}
-
-/** Fill step 1 and skip inputs: lands on step 3. */
-function toStep3(utils: Utils) {
-  fillStep1(utils);
-  fireEvent.click(utils.getByText("Next: inputs"));
-  fireEvent.click(utils.getByText("I have no inputs — skip"));
 }
 
 beforeEach(() => {
@@ -127,106 +121,64 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe("NewProjectForm — steps", () => {
-  it("step 1 refuses to advance with blank mandatory fields", () => {
+describe("NewProjectForm — live inference on one screen", () => {
+  it("infers cadence, name, and output from the goal text and lets each be edited", () => {
     vi.stubGlobal("fetch", routedFetch());
     const utils = render(<NewProjectForm servingProfile="default" />);
-    fireEvent.click(utils.getByText("Next: inputs"));
-    expect(utils.getByText("A project needs a goal sentence.")).toBeTruthy();
-    expect(utils.getByText(/Step 1 of 4/)).toBeTruthy();
-    expect(utils.queryByText("Do you have anything the agent should use?")).toBeNull();
+
+    expect(utils.queryByText(/picked from your text/)).toBeNull();
+    fillGoal(utils, MOCKUP_GOAL);
+
+    expect(utils.getByText(/picked from your text/)).toBeTruthy();
+    const howOften = utils.getByLabelText(/How often/) as HTMLSelectElement;
+    expect(howOften.value).toBe("weekly_mon");
+    expect(howOften.selectedOptions[0]?.textContent).toBe("Weekly · Mondays 9:00");
+
+    const nameInput = utils.getByLabelText("Name") as HTMLInputElement;
+    expect(nameInput.value).toContain("Check the prices");
+    expect(nameInput.value).not.toMatch(/^every monday/i);
+
+    const outputInput = utils.getByLabelText("Output") as HTMLInputElement;
+    expect(outputInput.value).toBe("One-page comparison to the sales team");
+
+    // Manual edits stick even if the goal text changes afterwards.
+    fireEvent.change(nameInput, { target: { value: "Weekly Competitor Watch" } });
+    fireEvent.change(outputInput, { target: { value: "Competitor pricing brief" } });
+    fireEvent.change(howOften, { target: { value: "daily" } });
+    expect(utils.queryByText(/picked from your text/)).toBeNull();
+
+    fillGoal(utils, "Every Friday, compile a sales summary.");
+    expect(nameInput.value).toBe("Weekly Competitor Watch");
+    expect(outputInput.value).toBe("Competitor pricing brief");
+    expect(howOften.value).toBe("daily");
   });
 
-  it("step 2 must be answered: Next is not offered until something is added or skipped", () => {
-    vi.stubGlobal("fetch", routedFetch());
+  it("refuses to submit with a blank goal and shows inline alerts", () => {
+    const fetchMock = routedFetch();
+    vi.stubGlobal("fetch", fetchMock);
     const utils = render(<NewProjectForm servingProfile="default" />);
-    fillStep1(utils);
-    fireEvent.click(utils.getByText("Next: inputs"));
 
-    expect(utils.getByText(/Step 2 of 4/)).toBeTruthy();
-    expect(utils.getByText("Do you have anything the agent should use?")).toBeTruthy();
-    const gated = utils.getByText("Add something or skip").closest("button")!;
-    expect(gated.disabled).toBe(true);
-    expect(utils.queryByText("Next: how it runs")).toBeNull();
-    // Pressing Enter (form submit) does not slip past the gate either.
-    fireEvent.submit(gated.closest("form")!);
-    expect(utils.getByText(/Step 2 of 4/)).toBeTruthy();
-
-    // Adding a note answers the step.
-    fireEvent.change(utils.getByLabelText("Link or note"), {
-      target: { value: "Use the 2025 pricing" },
-    });
-    fireEvent.click(utils.getByText("Add"));
-    expect(utils.getByText("Use the 2025 pricing")).toBeTruthy();
-    expect(utils.queryByText("I have no inputs — skip")).toBeNull();
-    const next = utils.getByText("Next: how it runs").closest("button")!;
-    expect(next.disabled).toBe(false);
-    fireEvent.click(next);
-    expect(utils.getByText(/Step 3 of 4/)).toBeTruthy();
-  });
-
-  it("skip is explicit, and Back keeps everything that was entered", () => {
-    vi.stubGlobal("fetch", routedFetch());
-    const utils = render(<NewProjectForm servingProfile="default" />);
-    toStep3(utils);
-    expect(utils.getByText(/Step 3 of 4/)).toBeTruthy();
-    fireEvent.change(utils.getByDisplayValue("Supervised — runs, then reports"), {
-      target: { value: "manual" },
-    });
-    fireEvent.click(utils.getByText("Next: review"));
-    expect(utils.getByText(/Step 4 of 4/)).toBeTruthy();
-    expect(utils.getByText(/No inputs/)).toBeTruthy();
-
-    fireEvent.click(utils.getByText("Back"));
-    expect((utils.getByDisplayValue("Manual — never runs itself") as HTMLSelectElement).value).toBe(
-      "manual",
-    );
-    fireEvent.click(utils.getByText("Back"));
-    // Skipped once: step 2 now offers plain Next.
-    expect(utils.getByText("Next: how it runs").closest("button")!.disabled).toBe(false);
-    fireEvent.click(utils.getByText("Back"));
-    expect(
-      (utils.getByPlaceholderText("Ship the Monday digest to every subscriber") as HTMLInputElement)
-        .value,
-    ).toBe(GOAL);
-  });
-
-  it("Back from step 3 keeps the files, roles and notes picked in step 2", () => {
-    vi.stubGlobal("fetch", routedFetch());
-    const utils = render(<NewProjectForm servingProfile="default" upload={okUpload()} />);
-    fillStep1(utils);
-    fireEvent.click(utils.getByText("Next: inputs"));
-    pickFiles(utils, [file("MOU_template.docx")]);
-    fireEvent.change(utils.getByLabelText("Use MOU_template.docx as"), {
-      target: { value: "template" },
-    });
-    fireEvent.change(utils.getByLabelText("Link or note"), {
-      target: { value: "drive.google.com/agreements" },
-    });
-    fireEvent.click(utils.getByText("Add"));
-    fireEvent.click(utils.getByText("Next: how it runs"));
-    fireEvent.click(utils.getByText("Back"));
-
-    expect(utils.getByText("MOU_template.docx")).toBeTruthy();
-    expect((utils.getByLabelText("Use MOU_template.docx as") as HTMLSelectElement).value).toBe(
-      "template",
-    );
-    expect(utils.getByText("drive.google.com/agreements")).toBeTruthy();
+    fireEvent.click(utils.getByText("Create — the agent asks a few questions next"));
+    expect(utils.getByText("Tell the agent what should get done.")).toBeTruthy();
+    expect(utils.getByText("Add at least one output.")).toBeTruthy();
+    expect(calls(fetchMock, (u) => u === "/api/projects")).toHaveLength(0);
   });
 });
 
 describe("NewProjectForm — create sequence", () => {
-  it("submits and redirects to the created project (inputs skipped)", async () => {
+  it("submits inferred fields, asks clarifying questions by default, and lands on ?tab=scope", async () => {
     const fetchMock = routedFetch();
     vi.stubGlobal("fetch", fetchMock);
     const utils = render(<NewProjectForm servingProfile="default" />);
-    toStep3(utils);
-    fireEvent.click(utils.getByText("Next: review"));
-    fireEvent.click(utils.getByText("I’ll write it myself"));
-    fireEvent.click(utils.getByText("Create project"));
+
+    fillGoal(utils, MOCKUP_GOAL);
+    fireEvent.change(utils.getByLabelText("Who checks the work"), {
+      target: { value: "manual" },
+    });
+    fireEvent.click(utils.getByText("Create — the agent asks a few questions next"));
 
     await waitFor(() =>
-      expect(router.push).toHaveBeenCalledWith("/projects/monday-digest#panel-plan"),
+      expect(router.push).toHaveBeenCalledWith("/projects/monday-digest?tab=scope"),
     );
     const creates = calls(fetchMock, (u) => u === "/api/projects");
     expect(creates).toHaveLength(1);
@@ -234,55 +186,37 @@ describe("NewProjectForm — create sequence", () => {
     expect((init.headers as Record<string, string>)["Idempotency-Key"]).toBeTruthy();
     const body = JSON.parse(init.body as string) as {
       goal: string;
+      description: string;
+      name?: string;
       host_profile: string;
+      cadence: string;
+      autonomy: string;
       outputs: { title: string }[];
     };
-    expect(body.goal).toBe(GOAL);
+    expect(body.goal).toBe(MOCKUP_GOAL);
+    expect(body.description).toBe(MOCKUP_GOAL);
     expect(body.host_profile).toBe("default");
-    expect(body.outputs).toEqual([{ title: "The Monday digest email" }]);
-    // The user wrote the plan: no draft, no scope questions.
+    expect(body.cadence).toBe("repeatable");
+    expect(body.autonomy).toBe("manual");
+    expect(body.outputs).toEqual([{ title: "One-page comparison to the sales team" }]);
+    expect(calls(fetchMock, (u) => u === "/api/projects/monday-digest/clarify/questions")).toHaveLength(1);
     expect(calls(fetchMock, (u) => u.endsWith("/playbook/draft"))).toHaveLength(0);
-    expect(calls(fetchMock, (u) => u.endsWith("/clarify/questions"))).toHaveLength(0);
   });
 
-  it("creates, starts the agent draft server-side and lands on the plan (draft right away)", async () => {
-    const fetchMock = routedFetch();
-    vi.stubGlobal("fetch", fetchMock);
-    const utils = render(<NewProjectForm servingProfile="default" />);
-    toStep3(utils);
-    // Each cadence/autonomy choice explains itself in user terms.
-    expect(utils.getByText(/You start each run yourself/)).toBeTruthy();
-    fireEvent.change(utils.getByDisplayValue("Supervised — runs, then reports"), {
-      target: { value: "supervised" },
-    });
-    expect(utils.getByText(/pauses at checkpoints/)).toBeTruthy();
-    fireEvent.click(utils.getByText("Next: review"));
-    expect(utils.getByText(/Nothing is created until/)).toBeTruthy();
-    fireEvent.click(utils.getByText("Let the agent draft the plan right away"));
-    expect(utils.getByText(/proposes steps in the background/)).toBeTruthy();
-    fireEvent.click(utils.getByText("Create project and draft the plan"));
-
-    await waitFor(() => expect(router.push).toHaveBeenCalled());
-    const draft = calls(fetchMock, (u) => u === "/api/projects/monday-digest/playbook/draft");
-    expect(draft).toHaveLength(1);
-    expect((draft[0][1] as RequestInit).method).toBe("POST");
-    expect(calls(fetchMock, (u) => u.endsWith("/clarify/questions"))).toHaveLength(0);
-    expect(router.push).toHaveBeenCalledWith("/projects/monday-digest#panel-plan");
-    expect(router.push).toHaveBeenCalledTimes(1);
-  });
-
-  it("creates once, uploads each file once with its role's link kind, then links memory and notes", async () => {
+  it("expands optional inputs, uploads files once with roles, attaches memories & notes, then asks questions", async () => {
     const fetchMock = routedFetch({ memories: [memory("mem_1", "ConnectAR Ltd company details")] });
     vi.stubGlobal("fetch", fetchMock);
     const upload = okUpload();
     const utils = render(<NewProjectForm servingProfile="default" upload={upload} />);
-    fillStep1(utils);
-    fireEvent.click(utils.getByText("Next: inputs"));
+
+    fillGoal(utils, MOCKUP_GOAL);
+    expect(utils.container.querySelector('[data-component="OptionalInputsPanel"]')).toBeNull();
+    fireEvent.click(utils.getByText(/\+ Add files, memories or links/));
+    expect(utils.container.querySelector('[data-component="OptionalInputsPanel"]')).toBeTruthy();
 
     const template = file("MOU_template.docx", 20);
     const terms = file("Licensing_terms.pdf", 30);
     pickFiles(utils, [template, terms]);
-    // The same files dropped again are ignored — no duplicate rows.
     fireEvent.drop(utils.container.querySelector('[data-component="FileDropZone"]')!, {
       dataTransfer: { files: [template, terms] },
     });
@@ -291,9 +225,7 @@ describe("NewProjectForm — create sequence", () => {
       target: { value: "template" },
     });
 
-    // The goal seeds a memory suggestion; tick it.
     const box = await utils.findByLabelText("ConnectAR Ltd company details");
-    expect(utils.getByText(/Suggested from your goal/)).toBeTruthy();
     fireEvent.click(box);
 
     fireEvent.change(utils.getByLabelText("Link or note"), {
@@ -301,20 +233,16 @@ describe("NewProjectForm — create sequence", () => {
     });
     fireEvent.click(utils.getByText("Add"));
 
-    fireEvent.click(utils.getByText("Next: how it runs"));
-    fireEvent.click(utils.getByText("Next: review"));
-    expect(utils.getByText("2 files · 1 memory · 1 link or note")).toBeTruthy();
-
-    const create = utils.getByText("Create project and answer a few questions").closest("button")!;
-    fireEvent.click(create);
-    fireEvent.click(create);
+    const createBtn = utils
+      .getByText("Create — the agent asks a few questions next")
+      .closest("button")!;
+    fireEvent.click(createBtn);
+    fireEvent.click(createBtn);
     await waitFor(() => expect(router.push).toHaveBeenCalledTimes(1));
 
     expect(calls(fetchMock, (u) => u === "/api/projects")).toHaveLength(1);
     expect(upload).toHaveBeenCalledTimes(2);
-    const byName = Object.fromEntries(
-      upload.mock.calls.map(([req]) => [req.file.name, req]),
-    );
+    const byName = Object.fromEntries(upload.mock.calls.map(([req]) => [req.file.name, req]));
     expect(byName["MOU_template.docx"].kind).toBe("sample");
     expect(byName["Licensing_terms.pdf"].kind).toBe("reference");
     expect(byName["MOU_template.docx"].slug).toBe("monday-digest");
@@ -329,10 +257,7 @@ describe("NewProjectForm — create sequence", () => {
       ]),
     );
     expect(linkBodies).toHaveLength(2);
-    // The agent is asked for scope questions once, only after inputs are
-    // attached (so it reads them), and nothing drafts a plan yet.
-    expect(calls(fetchMock, (u) => u === "/api/projects/monday-digest/clarify/questions")).toHaveLength(1);
-    expect(calls(fetchMock, (u) => u.endsWith("/playbook/draft"))).toHaveLength(0);
+
     const order = fetchMock.mock.calls.map(([u]) => String(u));
     expect(order.indexOf("/api/projects/monday-digest/clarify/questions")).toBeGreaterThan(
       order.lastIndexOf("/api/projects/monday-digest/links"),
@@ -340,7 +265,7 @@ describe("NewProjectForm — create sequence", () => {
     expect(router.push).toHaveBeenCalledWith("/projects/monday-digest?tab=scope");
   });
 
-  it("a failed upload is shown and retried with the same key — never re-creating or re-uploading the rest", async () => {
+  it("retries a failed upload with the same key without re-creating or re-uploading finished files", async () => {
     const fetchMock = routedFetch();
     vi.stubGlobal("fetch", fetchMock);
     let failNext = true;
@@ -352,41 +277,42 @@ describe("NewProjectForm — create sequence", () => {
       return {
         ok: true,
         status: 200,
-        data: { kind: req.kind, ref: `p/${req.file.name}`, profile: "default", label: req.file.name },
+        data: {
+          kind: req.kind,
+          ref: `p/${req.file.name}`,
+          profile: "default",
+          label: req.file.name,
+        },
         error: null,
       };
     });
     const utils = render(<NewProjectForm servingProfile="default" upload={upload} />);
-    fillStep1(utils);
-    fireEvent.click(utils.getByText("Next: inputs"));
+    fillGoal(utils, MOCKUP_GOAL);
+    fireEvent.click(utils.getByText(/\+ Add files, memories or links/));
     pickFiles(utils, [file("good.pdf"), file("broken.pdf")]);
-    fireEvent.click(utils.getByText("Next: how it runs"));
-    fireEvent.click(utils.getByText("Next: review"));
-    fireEvent.click(utils.getByText("Create project and answer a few questions"));
+    fireEvent.click(utils.getByText("Create — the agent asks a few questions next"));
 
-    await utils.findByText(/some inputs didn’t attach/);
+    await utils.findByText(/some inputs didn't attach/);
     expect(utils.getByText("✗ Storage is down.")).toBeTruthy();
     expect(utils.getByText("✓ Attached")).toBeTruthy();
     expect(router.push).not.toHaveBeenCalled();
-    // Questions wait until every input is attached.
     expect(calls(fetchMock, (u) => u.endsWith("/clarify/questions"))).toHaveLength(0);
-    // The project exists now: no Back, no plan choice to change.
-    expect(utils.queryByText("Back")).toBeNull();
+    expect(utils.queryByText("Cancel")).toBeNull();
 
     const firstKey = upload.mock.calls.find(([r]) => r.file.name === "broken.pdf")![0].idempotencyKey;
     fireEvent.click(utils.getByText("Retry failed inputs"));
-    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/projects/monday-digest?tab=scope"));
+    await waitFor(() =>
+      expect(router.push).toHaveBeenCalledWith("/projects/monday-digest?tab=scope"),
+    );
     expect(calls(fetchMock, (u) => u === "/api/projects/monday-digest/clarify/questions")).toHaveLength(1);
-
     expect(calls(fetchMock, (u) => u === "/api/projects")).toHaveLength(1);
-    const goodCalls = upload.mock.calls.filter(([r]) => r.file.name === "good.pdf");
+    expect(upload.mock.calls.filter(([r]) => r.file.name === "good.pdf")).toHaveLength(1);
     const brokenCalls = upload.mock.calls.filter(([r]) => r.file.name === "broken.pdf");
-    expect(goodCalls).toHaveLength(1);
     expect(brokenCalls).toHaveLength(2);
     expect(brokenCalls[1][0].idempotencyKey).toBe(firstKey);
   });
 
-  it("a failed upload can be retried from its own row, and the project page is reachable without it", async () => {
+  it("lets the user continue to the project without failed inputs", async () => {
     const fetchMock = routedFetch();
     vi.stubGlobal("fetch", fetchMock);
     const upload = vi.fn<UploadFn>(async () => ({
@@ -395,27 +321,20 @@ describe("NewProjectForm — create sequence", () => {
       data: null,
       error: "Storage is down.",
     }));
-    const utils = render(
-      <NewProjectForm servingProfile="default" upload={upload} />,
-    );
-    fillStep1(utils);
-    fireEvent.click(utils.getByText("Next: inputs"));
+    const utils = render(<NewProjectForm servingProfile="default" upload={upload} />);
+    fillGoal(utils, MOCKUP_GOAL);
+    fireEvent.click(utils.getByText(/\+ Add files, memories or links/));
     pickFiles(utils, [file("broken.pdf")]);
-    fireEvent.click(utils.getByText("Next: how it runs"));
-    fireEvent.click(utils.getByText("Next: review"));
-    fireEvent.click(utils.getByText("I’ll write it myself"));
-    fireEvent.click(utils.getByText("Create project"));
-    await utils.findByText(/some inputs didn’t attach/);
-
-    fireEvent.click(utils.getByText("Retry"));
-    await waitFor(() => expect(upload).toHaveBeenCalledTimes(2));
-    expect(calls(fetchMock, (u) => u === "/api/projects")).toHaveLength(1);
+    fireEvent.click(utils.getByText("Create — the agent asks a few questions next"));
+    await utils.findByText(/some inputs didn't attach/);
 
     fireEvent.click(utils.getByText("Go to the project without them"));
-    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/projects/monday-digest#panel-plan"));
+    await waitFor(() =>
+      expect(router.push).toHaveBeenCalledWith("/projects/monday-digest?tab=scope"),
+    );
   });
 
-  it("maps a 422's missing list onto the blank field and keeps what was typed", async () => {
+  it("maps a 422 missing list onto the blank field and keeps what was typed", async () => {
     const fetchMock = routedFetch({
       create: () =>
         jsonResponse(422, {
@@ -427,142 +346,32 @@ describe("NewProjectForm — create sequence", () => {
     vi.stubGlobal("fetch", fetchMock);
     const upload = okUpload();
     const utils = render(<NewProjectForm servingProfile="default" upload={upload} />);
-    toStep3(utils);
-    fireEvent.click(utils.getByText("Next: review"));
-    fireEvent.click(utils.getByText("Create project and answer a few questions"));
+    fillGoal(utils, MOCKUP_GOAL);
+    fireEvent.click(utils.getByText("Create — the agent asks a few questions next"));
 
-    // The refusal names the field — never a bare toast…
     await utils.findByText("This field is mandatory.");
     expect(
       utils.getByText("A project needs its mandatory fields before it can start."),
     ).toBeTruthy();
-    // …sends the writer back to step 1…
-    expect(utils.getByText(/Step 1 of 4/)).toBeTruthy();
-    // …and what was typed survives the refusal; nothing was uploaded.
-    expect(
-      (utils.getByPlaceholderText("Ship the Monday digest to every subscriber") as HTMLInputElement)
-        .value,
-    ).toBe(GOAL);
+    expect((utils.getByLabelText("What should get done?") as HTMLTextAreaElement).value).toBe(
+      MOCKUP_GOAL,
+    );
     expect(upload).not.toHaveBeenCalled();
     expect(calls(fetchMock, (u) => u.endsWith("/clarify/questions"))).toHaveLength(0);
   });
 
-  it("an unreachable server says so and keeps the form", async () => {
+  it("reports an unreachable server and keeps the form", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       if (String(input) === "/api/projects") throw new TypeError("offline");
       return jsonResponse(200, { rows: [] });
     });
     vi.stubGlobal("fetch", fetchMock);
     const utils = render(<NewProjectForm servingProfile="default" />);
-    toStep3(utils);
-    fireEvent.click(utils.getByText("Next: review"));
+    fillGoal(utils, MOCKUP_GOAL);
     await act(async () => {
-      fireEvent.click(utils.getByText("Create project and answer a few questions"));
+      fireEvent.click(utils.getByText("Create — the agent asks a few questions next"));
     });
     expect(await utils.findByText("Could not reach the server.")).toBeTruthy();
-    expect(utils.getByText(/Step 4 of 4/)).toBeTruthy();
     expect(router.push).not.toHaveBeenCalled();
-  });
-});
-
-describe("NewProjectForm — plan choice", () => {
-  function toReview(utils: Utils) {
-    toStep3(utils);
-    fireEvent.click(utils.getByText("Next: review"));
-  }
-
-  it("defaults to letting the agent ask about scope first, with all three choices offered", () => {
-    vi.stubGlobal("fetch", routedFetch());
-    const utils = render(<NewProjectForm servingProfile="default" />);
-    toReview(utils);
-    const radios = Array.from(
-      utils.container.querySelectorAll<HTMLInputElement>('input[type="radio"][name="plan"]'),
-    );
-    expect(radios.map((r) => r.value)).toEqual(["scope", "agent", "self"]);
-    expect(radios.find((r) => r.checked)?.value).toBe("scope");
-    expect(utils.getByText("Answer a few questions first, then the agent drafts the plan")).toBeTruthy();
-    expect(utils.getByText("Let the agent draft the plan right away")).toBeTruthy();
-    expect(utils.getByText("I’ll write it myself")).toBeTruthy();
-    expect(utils.getByText(/asks 3–7 questions/)).toBeTruthy();
-    expect(utils.getByText("Create project and answer a few questions")).toBeTruthy();
-
-    // The button names what the chosen path does.
-    fireEvent.click(utils.getByText("Let the agent draft the plan right away"));
-    expect(utils.getByText("Create project and draft the plan")).toBeTruthy();
-    fireEvent.click(utils.getByText("I’ll write it myself"));
-    expect(utils.getByText("Create project")).toBeTruthy();
-    expect(utils.queryByText("Create project and answer a few questions")).toBeNull();
-  });
-
-  it("(a) asks for scope questions exactly once, even on a double submit, and lands on Scope", async () => {
-    const fetchMock = routedFetch();
-    vi.stubGlobal("fetch", fetchMock);
-    const utils = render(<NewProjectForm servingProfile="default" />);
-    toReview(utils);
-    const create = utils.getByText("Create project and answer a few questions").closest("button")!;
-    fireEvent.click(create);
-    fireEvent.click(create);
-    fireEvent.submit(create.closest("form")!);
-    await waitFor(() => expect(router.push).toHaveBeenCalledTimes(1));
-
-    expect(router.push).toHaveBeenCalledWith("/projects/monday-digest?tab=scope");
-    expect(calls(fetchMock, (u) => u === "/api/projects")).toHaveLength(1);
-    const asks = calls(fetchMock, (u) => u === "/api/projects/monday-digest/clarify/questions");
-    expect(asks).toHaveLength(1);
-    const init = asks[0][1] as RequestInit;
-    expect(init.method).toBe("POST");
-    expect((init.headers as Record<string, string>)["Idempotency-Key"]).toBeTruthy();
-    expect(JSON.parse(String(init.body))).toEqual({});
-    // Nothing drafts a plan or runs yet.
-    expect(calls(fetchMock, (u) => u.endsWith("/playbook/draft"))).toHaveLength(0);
-    expect(calls(fetchMock, (u) => u.endsWith("/run") || u.includes("/runs"))).toHaveLength(0);
-  });
-
-  it("(a) a refused question job still lands on Scope — the project exists and Scope can ask again", async () => {
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
-      if (url === "/api/projects") return jsonResponse(200, { slug: "monday-digest" });
-      if (url.endsWith("/clarify/questions")) {
-        return jsonResponse(409, { error: "conflict", detail: "A question job is already running." });
-      }
-      return jsonResponse(200, { rows: [], total: 0, limit: 6, offset: 0 });
-    });
-    vi.stubGlobal("fetch", fetchMock);
-    const utils = render(<NewProjectForm servingProfile="default" />);
-    toReview(utils);
-    fireEvent.click(utils.getByText("Create project and answer a few questions"));
-    await waitFor(() =>
-      expect(router.push).toHaveBeenCalledWith("/projects/monday-digest?tab=scope"),
-    );
-    expect(
-      fetchMock.mock.calls.filter(([u]) => String(u).endsWith("/clarify/questions")),
-    ).toHaveLength(1);
-  });
-
-  it("(b) drafting right away keeps the old draft call, once, on a double submit", async () => {
-    const fetchMock = routedFetch();
-    vi.stubGlobal("fetch", fetchMock);
-    const utils = render(<NewProjectForm servingProfile="default" />);
-    toReview(utils);
-    fireEvent.click(utils.getByText("Let the agent draft the plan right away"));
-    const create = utils.getByText("Create project and draft the plan").closest("button")!;
-    fireEvent.click(create);
-    fireEvent.click(create);
-    await waitFor(() => expect(router.push).toHaveBeenCalledTimes(1));
-    expect(router.push).toHaveBeenCalledWith("/projects/monday-digest#panel-plan");
-    expect(calls(fetchMock, (u) => u === "/api/projects/monday-digest/playbook/draft")).toHaveLength(1);
-    expect(calls(fetchMock, (u) => u.endsWith("/clarify/questions"))).toHaveLength(0);
-  });
-
-  it("(c) writing it myself makes no draft or question call", async () => {
-    const fetchMock = routedFetch();
-    vi.stubGlobal("fetch", fetchMock);
-    const utils = render(<NewProjectForm servingProfile="default" />);
-    toReview(utils);
-    fireEvent.click(utils.getByText("I’ll write it myself"));
-    fireEvent.click(utils.getByText("Create project"));
-    await waitFor(() => expect(router.push).toHaveBeenCalledTimes(1));
-    expect(router.push).toHaveBeenCalledWith("/projects/monday-digest#panel-plan");
-    expect(fetchMock.mock.calls.map(([u]) => String(u)).filter((u) => u !== "/api/projects" && !u.startsWith("/api/memory") && u !== "/api/project-categories")).toEqual([]);
   });
 });
