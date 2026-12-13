@@ -186,4 +186,19 @@ describe("PlanStep", () => {
       vi.useRealTimers();
     }
   });
+
+  it("refreshes when opening Plan after a background draft already finished with an unseen rev", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/playbook/draft")) {
+          return new Response(JSON.stringify({ status: "done", rev: 9 }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ changes: [], runs: [] }), { status: 200 });
+      }),
+    );
+    render(<PlanStep {...props()} />);
+    await waitFor(() => expect(router.refresh).toHaveBeenCalledTimes(1));
+  });
 });

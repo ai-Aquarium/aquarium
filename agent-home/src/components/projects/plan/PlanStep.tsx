@@ -56,9 +56,14 @@ export function PlanStep({
   }, [editOpen]);
 
   const active = playbook?.active ?? null;
+  const knownRevs = useMemo(
+    () => (playbook?.revisions ?? []).map((r) => r.rev),
+    [playbook],
+  );
   const draftJob = usePlanDraftState(project.slug, {
     enabled: !project.archived && playbook != null,
-    version: playbook,
+    version: `${knownRevs.length}:${editOpen ? 1 : 0}`,
+    knownRevs,
   });
   const drafting = draftJob.status === "running";
   // The newest proposal waiting for Make active. With no active plan it is
