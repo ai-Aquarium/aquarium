@@ -374,4 +374,40 @@ describe("NewProjectForm — create sequence", () => {
     expect(await utils.findByText("Could not reach the server.")).toBeTruthy();
     expect(router.push).not.toHaveBeenCalled();
   });
+
+  it("keeps a manually added second output when the inferred first output is removed", () => {
+    const utils = render(<NewProjectForm servingProfile="default" />);
+    fillGoal(utils, MOCKUP_GOAL);
+    fireEvent.click(utils.getByText("+ Add output"));
+    const second = utils.getByLabelText("Output 2") as HTMLInputElement;
+    fireEvent.change(second, { target: { value: "Board deck PDF" } });
+    fireEvent.click(utils.getByLabelText("Remove output 1"));
+
+    fillGoal(utils, "Every Tuesday, audit vendor invoices and write a memo");
+    expect((utils.getByLabelText("Output") as HTMLInputElement).value).toBe("Board deck PDF");
+  });
+
+  it("preserves unfinished note drafts when hiding and reopening optional inputs", () => {
+    const utils = render(<NewProjectForm servingProfile="default" />);
+    const toggle = utils.getByText(/\+ Add files, memories or links/);
+    fireEvent.click(toggle);
+    const noteBox = utils.getByLabelText("Link or note") as HTMLInputElement;
+    fireEvent.change(noteBox, { target: { value: "Work-in-progress note" } });
+
+    fireEvent.click(toggle);
+    fireEvent.click(toggle);
+    expect((utils.getByLabelText("Link or note") as HTMLInputElement).value).toBe(
+      "Work-in-progress note",
+    );
+  });
+
+  it("does not submit the form when pressing Enter inside the form", () => {
+    const fetchMock = routedFetch();
+    vi.stubGlobal("fetch", fetchMock);
+    const utils = render(<NewProjectForm servingProfile="default" />);
+    fillGoal(utils, MOCKUP_GOAL);
+    const form = utils.container.querySelector("form")!;
+    fireEvent.submit(form);
+    expect(calls(fetchMock, (u) => u === "/api/projects")).toHaveLength(0);
+  });
 });

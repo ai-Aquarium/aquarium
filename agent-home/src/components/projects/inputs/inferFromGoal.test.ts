@@ -97,6 +97,20 @@ describe("inferCadenceFromGoal", () => {
     });
   });
 
+  it("keeps singular 'on <weekday>' as one_off while plural 'on <weekdays>' is weekly", () => {
+    expect(inferCadenceFromGoal("On Friday, prepare the handover")).toEqual({
+      preset: "one_off",
+      cadence: "one_off",
+      time: "9:00",
+      inferred: false,
+    });
+    expect(inferCadenceFromGoal("On Fridays, send the team digest")).toMatchObject({
+      preset: "weekly_fri",
+      cadence: "repeatable",
+      inferred: true,
+    });
+  });
+
   it("maps every preset back to a valid ProjectCadence", () => {
     expect(cadenceForPreset("one_off")).toBe("one_off");
     expect(cadenceForPreset("weekly_mon")).toBe("repeatable");
@@ -130,6 +144,11 @@ describe("inferOutputFromGoal", () => {
     );
   });
 
+  it("does not strip leading letters from words starting with an article prefix", () => {
+    expect(inferOutputFromGoal("Prepare annual accounts")).toBe("Annual accounts");
+    expect(inferOutputFromGoal("Draft thematic summary")).toBe("Thematic summary");
+  });
+
   it("falls back to the inferred name when no deliverable verb appears", () => {
     expect(inferOutputFromGoal("Every Monday, competitor price audit")).toBe(
       "Competitor price audit",
@@ -147,5 +166,17 @@ describe("goalSentenceFromText", () => {
     const goal = goalSentenceFromText(long);
     expect(goal.length).toBeLessThanOrEqual(GOAL_MAX_CHARS);
     expect(goal).toBe("Check all vendor pricing across five regional spreadsheets.");
+  });
+
+  it("never splits a multi-code-unit emoji when truncating", () => {
+    const emojis = "🚀".repeat(80);
+    const name = inferNameFromGoal(emojis);
+    expect(Array.from(name).length).toBeLessThanOrEqual(NAME_MAX_CHARS);
+    expect(/[\uD800-\uDFFF]/.test(name.replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g, ""))).toBe(false);
+
+    const longGoal = "🔥".repeat(200);
+    const goal = goalSentenceFromText(longGoal);
+    expect(Array.from(goal).length).toBeLessThanOrEqual(GOAL_MAX_CHARS);
+    expect(/[\uD800-\uDFFF]/.test(goal.replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g, ""))).toBe(false);
   });
 });
