@@ -10,6 +10,7 @@
   "POST /api/activity/finished/seen": "signed-in",
   "POST /api/activity/finished/dismiss": "signed-in",
   "POST /api/activity/finished/clear": "signed-in",
+  "GET /api/cron/jobs/[id]/runs": "admin",
   "GET /api/aquarium": "signed-in",
   "GET /api/aquarium/settings": "signed-in",
   "PUT /api/aquarium/settings": "admin",

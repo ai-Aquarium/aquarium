@@ -23,8 +23,11 @@ export function Sheet({
   full = false,
   mobileFull = false,
   component = "Sheet",
+  label,
 }: {
   title: ReactNode;
+  /** The dialog's name when `title` is not plain text. */
+  label?: string;
   onClose(): void;
   children: ReactNode;
   footer?: ReactNode;
@@ -118,7 +121,7 @@ export function Sheet({
       data-component={component}
       role="dialog"
       aria-modal="true"
-      aria-label={typeof title === "string" ? title : undefined}
+      aria-label={label ?? (typeof title === "string" ? title : undefined)}
       className={`fixed inset-0 z-[70] flex items-end justify-center bg-black/60 p-0 ${frame}`}
       onClick={onClose}
     >

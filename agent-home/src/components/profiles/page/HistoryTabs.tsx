@@ -4,7 +4,9 @@ import Link from "next/link";
 import { useState } from "react";
 
 import { Section, ListBox, EmptyNote } from "@/components/profiles/page/Section";
+import { fmtNextRun, toEpochSeconds } from "@/components/landing/topbar/scheduledItems";
 import { Pill } from "@/components/ui/Pill";
+import { useT } from "@/i18n";
 import { timeAgo } from "@/lib/skills/versions";
 import type { SkillUsageRow } from "@/lib/skills/usage";
 import type { CronJob, Project, SessionSummary } from "@/types";
@@ -127,37 +129,41 @@ function ProjectsTab({ projects }: { projects: Project[] }) {
   );
 }
 
-/** "in 5 min" / "in 3h" / a date for a next-run timestamp; "now" when due. */
-function inFuture(when: number, now = Date.now()): string {
-  const secs = Math.round(when - now / 1000);
-  if (secs <= 0) return "now";
-  if (secs < 3600) return `in ${Math.max(1, Math.floor(secs / 60))} min`;
-  if (secs < 86_400) return `in ${Math.floor(secs / 3600)}h`;
-  const date = new Date(when * 1000);
-  return date.toLocaleDateString(undefined, { day: "numeric", month: "short" });
-}
-
-function CronTab({ jobs }: { jobs: CronJob[] }) {
+/** Profiles › name › Scheduled jobs: each job, its next run and how often. */
+export function CronTab({ jobs }: { jobs: CronJob[] }) {
+  const t = useT("landing");
+  const [now] = useState(() => Date.now());
   if (!jobs.length) {
-    return <EmptyNote>No scheduled jobs — it only works when you ask.</EmptyNote>;
+    return <EmptyNote>{t("scheduled.tab.empty")}</EmptyNote>;
   }
   return (
     <ListBox>
-      {jobs.map((j, i) => (
-        <li key={j.id ?? j.name ?? i} className="flex items-center gap-2 px-3 py-2">
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-sm font-medium">{j.name || j.id || "Scheduled job"}</p>
-            {typeof j.next_run_at === "number" && j.next_run_at ? (
-              <p className="text-xs text-[var(--color-muted)]">
-                next run {inFuture(j.next_run_at)}
-              </p>
+      {jobs.map((j, i) => {
+        const next = toEpochSeconds(j.next_run_at);
+        const schedule = typeof j.schedule_display === "string" && j.schedule_display ? j.schedule_display : null;
+        return (
+          <li key={j.id ?? j.name ?? i} data-job={j.id ?? j.name ?? i} className="flex items-center gap-2 px-3 py-2">
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-medium">{j.name || j.id || t("scheduled.tab.fallbackName")}</p>
+              {next !== null || schedule ? (
+                <p className="truncate text-xs text-[var(--color-muted)]">
+                  {schedule ? <span data-field="schedule">{schedule}</span> : null}
+                  {next !== null && schedule ? <span aria-hidden="true"> · </span> : null}
+                  {next !== null ? <span data-field="next-run">{t("scheduled.tab.nextRun", { when: fmtNextRun(next, now, t) })}</span> : null}
+                </p>
+              ) : null}
+            </div>
+            {j.last_status === "error" ? (
+              <Pill small tone="danger">
+                {t("scheduled.tab.lastRunError")}
+              </Pill>
             ) : null}
-          </div>
-          <Pill tone={j.enabled === false ? "muted" : "success"}>
-            {j.enabled === false ? "off" : "on"}
-          </Pill>
-        </li>
-      ))}
+            <Pill small tone={j.enabled === false ? "muted" : "success"}>
+              {j.enabled === false ? t("scheduled.tab.off") : t("scheduled.tab.on")}
+            </Pill>
+          </li>
+        );
+      })}
     </ListBox>
   );
 }

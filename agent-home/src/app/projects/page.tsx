@@ -15,6 +15,7 @@ import {
   filtersToParams,
 } from "@/components/projects/filters";
 import { apiClientForRequest, requirePrincipal } from "@/lib/auth/principal";
+import { canAdminister } from "@/lib/auth/roles";
 import { readSession } from "@/lib/auth/session";
 import type { ProjectsFilterState } from "@/components/projects/filters";
 import type { ProjectCategory, ProjectsResponse, ViewDevice } from "@/types";
@@ -126,6 +127,7 @@ export default async function Page({
             initialFilters={phoneDefaultsToList(state, params, device)}
             rememberLayout={device === "phone"}
             layoutInUrl={params.has("layout")}
+            canSeeJobRuns={canAdminister(principal)}
           />
         </div>
       )}

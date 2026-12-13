@@ -214,6 +214,7 @@ import type {
   SessionTag,
   SessionsResponse,
   CronJob,
+  CronJobRun,
   McpOAuthFlowState,
   McpServersResponse,
   McpServerTestResult,
@@ -810,6 +811,12 @@ export class HermesApiClient {
    * profile's jobs; a bound client sees its own profile's set. */
   async cronJobs(): Promise<CronJob[]> {
     return this.request("/api/cron/jobs");
+  }
+
+  /** A cron job's run sessions, newest first (owner/admin upstream). Bind
+   * the client to the job's profile so the run history is read there. */
+  async cronJobRuns(jobId: string, limit = 20): Promise<{ runs: CronJobRun[]; limit: number }> {
+    return this.request(`/api/cron/jobs/${encodeURIComponent(jobId)}/runs?limit=${limit}`);
   }
 
   /** Configured MCP servers for the bound profile. */

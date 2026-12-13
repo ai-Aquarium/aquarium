@@ -4004,7 +4004,11 @@ export interface CronJob {
   id?: string;
   name?: string;
   enabled?: boolean;
+  /** ISO-8601 from the cron API; tolerate epoch seconds too. */
   next_run_at?: string | number | null;
+  /** "every day at 09:00". */
+  schedule_display?: string | null;
+  last_status?: string | null;
   [extra: string]: unknown;
 }
 
@@ -4211,6 +4215,45 @@ export interface ScheduledSummary {
   cron_jobs: number;
   /** Unix seconds of the soonest start, or null when nothing has one. */
   next_run_at: number | null;
+  /** Exactly the counted schedules, soonest first; absent on older APIs. */
+  items?: ScheduledItem[];
+  /** More than 50 matched: `items` holds the 50 soonest. */
+  items_truncated?: boolean;
+}
+
+/** One schedule behind the Scheduled count (`GET /api/activity/scheduled` `items`). */
+export interface ScheduledItem {
+  kind: "project" | "card" | "job";
+  /** Project id, kanban task id or cron job id. */
+  id: string;
+  name: string;
+  /** Human schedule ("every day at 09:00"); null when there is none. */
+  schedule: string | null;
+  /** Unix seconds. */
+  next_run_at: number | null;
+  profile: string | null;
+  owner_user_id: string | null;
+  owner_name: string | null;
+  /** The card's project, or the project's own id. */
+  project_id: string | null;
+  /** Jobs: Unix seconds of the last run. */
+  last_run_at: number | null;
+  last_status: "ok" | "error" | null;
+}
+
+/** `GET /api/cron/jobs/{id}/runs` row: one run session, newest first. */
+export interface CronJobRun {
+  id: string;
+  /** Unix seconds. */
+  started_at: number;
+  ended_at?: number | null;
+  end_reason?: string | null;
+  is_active?: boolean;
+  title?: string | null;
+  preview?: string | null;
+  message_count?: number;
+  profile?: string;
+  [extra: string]: unknown;
 }
 
 export interface ActivityRunning {
