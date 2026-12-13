@@ -48,19 +48,19 @@ export function ScheduledRow({
       className="flex items-start gap-3 rounded-[var(--radius-md)] px-2 py-2 hover:bg-[var(--color-surface-2)]"
     >
       <div className="min-w-0 flex-1">
-        <div className="flex min-w-0 items-baseline gap-2">
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
           {href ? (
             <Link
               href={href}
               onClick={onNavigate}
               title={t(OPEN_KEY[item.kind], { name: item.name })}
               aria-label={t(OPEN_KEY[item.kind], { name: item.name })}
-              className="min-w-0 truncate text-sm font-medium text-[var(--color-fg)] hover:text-[var(--color-accent)]"
+              className="min-w-0 max-w-full truncate text-sm font-medium text-[var(--color-fg)] hover:text-[var(--color-accent)]"
             >
               {item.name}
             </Link>
           ) : (
-            <span className="min-w-0 truncate text-sm font-medium text-[var(--color-fg)]">{item.name}</span>
+            <span className="min-w-0 max-w-full truncate text-sm font-medium text-[var(--color-fg)]">{item.name}</span>
           )}
           <span
             data-testid="scheduled-next"

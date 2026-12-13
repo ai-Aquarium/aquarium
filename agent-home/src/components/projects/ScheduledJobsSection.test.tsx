@@ -68,8 +68,8 @@ describe("ScheduledJobsSection", () => {
     expect(rows.map((r) => r.getAttribute("data-id"))).toEqual(["soon", "later"]);
     expect(rows[1].textContent).toContain("every day at 09:00");
     expect(rows[1].textContent).toContain("last run 10m ago");
-    expect(rows[1].textContent).toContain("last run failed");
-    expect(rows[0].textContent).toContain("last run ok");
+    expect(rows[1].textContent).toContain("failed");
+    expect(rows[0].textContent).toContain("ok");
   });
 
   it("offers last runs only to owners and admins", () => {

@@ -103,8 +103,8 @@
       "error": "Couldn't load the scheduled jobs. It retries in a few seconds.",
       "countsOnly": "{count} scheduled jobs; this server doesn't list them yet.",
       "lastRun": "last run {time} ago",
-      "statusOk": "last run ok",
-      "statusError": "last run failed",
+      "statusOk": "ok",
+      "statusError": "failed",
       "truncated": "Only the 50 soonest schedules are listed; some jobs may be missing."
     },
     "runs": {

@@ -125,7 +125,7 @@ function JobLastRun({ job, now }: { job: ScheduledItem; now: number }) {
   const t = useT("landing");
   if (job.last_run_at === null && job.last_status === null) return null;
   return (
-    <span className="inline-flex items-center gap-1.5">
+    <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
       {job.last_run_at !== null ? (
         <span>
           <span aria-hidden="true">· </span>

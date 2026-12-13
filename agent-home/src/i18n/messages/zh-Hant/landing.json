@@ -103,8 +103,8 @@
       "error": "無法載入排程工作，數秒後會再試。",
       "countsOnly": "{count} 個排程工作；此伺服器尚未列出它們。",
       "lastRun": "上次運行於 {time}前",
-      "statusOk": "上次運行成功",
-      "statusError": "上次運行失敗",
+      "statusOk": "成功",
+      "statusError": "失敗",
       "truncated": "只列出最快的 50 項排程，部分工作可能未顯示。"
     },
     "runs": {
