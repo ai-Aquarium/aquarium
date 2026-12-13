@@ -687,6 +687,7 @@ _PROJECT_COLUMN_MIGRATIONS: tuple[tuple[str, str], ...] = (
     ("status", "status TEXT NOT NULL DEFAULT 'active'"),
     ("cadence", "cadence TEXT NOT NULL DEFAULT 'one_off'"),
     ("schedule", "schedule TEXT"),
+    ("pending_schedule", "pending_schedule TEXT"),
     ("review_every", "review_every TEXT"),
     ("autonomy", "autonomy TEXT NOT NULL DEFAULT 'supervised'"),
     ("max_in_progress", "max_in_progress INTEGER NOT NULL DEFAULT 1"),
@@ -989,6 +990,7 @@ class Project:
     status: str = "active"
     cadence: str = "one_off"
     schedule: Optional[str] = None
+    pending_schedule: Optional[str] = None
     review_every: Optional[str] = None
     autonomy: str = "supervised"
     max_in_progress: int = 1
@@ -1033,6 +1035,7 @@ class Project:
             "status": self.status,
             "cadence": self.cadence,
             "schedule": self.schedule,
+            "pending_schedule": self.pending_schedule,
             "review_every": self.review_every,
             "autonomy": self.autonomy,
             "max_in_progress": self.max_in_progress,
@@ -1082,6 +1085,7 @@ def _project_from_row(row: sqlite3.Row) -> Project:
         status=_row_get(row, "status", "active") or "active",
         cadence=_row_get(row, "cadence", "one_off") or "one_off",
         schedule=_row_get(row, "schedule"),
+        pending_schedule=_row_get(row, "pending_schedule"),
         review_every=_row_get(row, "review_every"),
         autonomy=_row_get(row, "autonomy", "supervised") or "supervised",
         max_in_progress=int(_row_get(row, "max_in_progress", 1) or 1),
@@ -1249,6 +1253,7 @@ def create_full_project(
     cadence: str = "one_off",
     autonomy: str = "supervised",
     category_id: Optional[str] = None,
+    pending_schedule: Optional[str] = None,
 ) -> str:
     """Create a project under the full §2.2 contract and return its id.
 
@@ -1287,11 +1292,12 @@ def create_full_project(
         owner_user_id=owner_user_id,
         category_id=category_id,
     )
+    cleaned_pending = str(pending_schedule).strip() if pending_schedule else None
     with write_txn(conn):
         conn.execute(
-            "UPDATE projects SET status = 'planning', cadence = ?, autonomy = ? "
-            "WHERE id = ?",
-            (cadence, autonomy, pid),
+            "UPDATE projects SET status = 'planning', cadence = ?, autonomy = ?, "
+            "pending_schedule = ? WHERE id = ?",
+            (cadence, autonomy, cleaned_pending or None, pid),
         )
     return pid
 
@@ -1407,6 +1413,7 @@ def update_project_fields(
         # id in the host profile's store, and the ``next_run_at`` display
         # cache refreshed on read).
         "schedule": _opt_str,
+        "pending_schedule": _opt_str,
         "cron_job_id": _opt_str,
         "next_run_at": _opt_int,
     }

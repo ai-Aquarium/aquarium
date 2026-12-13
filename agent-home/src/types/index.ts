@@ -2678,6 +2678,8 @@ export interface Project {
   cadence: ProjectCadence;
   /** §3.2 schedule text ("every 60m" / cron expression); cron store is authoritative. */
   schedule: string | null;
+  /** Schedule captured at creation, applied automatically once a plan is active. */
+  pending_schedule?: string | null;
   /** Standing projects: review period like "30d" / "2w" / "1m". */
   review_every: string | null;
   autonomy: ProjectAutonomy;

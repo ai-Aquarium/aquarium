@@ -14,6 +14,7 @@ import {
   CADENCE_PRESETS,
   NAME_MAX_CHARS,
   cadenceForPreset,
+  cronScheduleForPreset,
   goalSentenceFromText,
   inferCadenceFromGoal,
   inferNameFromGoal,
@@ -235,6 +236,7 @@ export function NewProjectForm({
       if (!slug) {
         setFieldErrors({});
         const trimmedGoal = goalText.trim();
+        const pendingSchedule = cronScheduleForPreset(cadencePreset, cadenceTime);
         const res = await create.run("/api/projects", {
           skipRefresh: true,
           body: {
@@ -247,6 +249,7 @@ export function NewProjectForm({
               .filter(Boolean)
               .map((title) => ({ title })),
             cadence: cadenceForPreset(cadencePreset),
+            ...(pendingSchedule ? { schedule: pendingSchedule } : {}),
             autonomy,
             ...(chosenCategory ? { category_id: chosenCategory.id } : {}),
           },

@@ -4,6 +4,7 @@ import {
   GOAL_MAX_CHARS,
   NAME_MAX_CHARS,
   cadenceForPreset,
+  cronScheduleForPreset,
   goalSentenceFromText,
   inferCadenceFromGoal,
   inferNameFromGoal,
@@ -116,6 +117,16 @@ describe("inferCadenceFromGoal", () => {
     expect(cadenceForPreset("weekly_mon")).toBe("repeatable");
     expect(cadenceForPreset("monthly")).toBe("repeatable");
     expect(cadenceForPreset("standing")).toBe("standing");
+  });
+
+  it("converts repeatable presets and times into 5-field cron schedules", () => {
+    expect(cronScheduleForPreset("weekly_mon", "9:00")).toBe("0 9 * * 1");
+    expect(cronScheduleForPreset("weekly_fri", "16:30")).toBe("30 16 * * 5");
+    expect(cronScheduleForPreset("daily", "8:15")).toBe("15 8 * * *");
+    expect(cronScheduleForPreset("weekdays", "9:00")).toBe("0 9 * * 1-5");
+    expect(cronScheduleForPreset("monthly", "9:00")).toBe("0 9 1 * *");
+    expect(cronScheduleForPreset("one_off", "9:00")).toBeNull();
+    expect(cronScheduleForPreset("standing", "9:00")).toBeNull();
   });
 });
 

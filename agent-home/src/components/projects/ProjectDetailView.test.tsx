@@ -866,6 +866,30 @@ describe("ProjectDetailView", () => {
     expect(html).toContain('data-component="AutonomyControl"');
   });
 
+  it("shows pending_schedule in header metadata and SettingsPanel before activation", () => {
+    const html = renderToStaticMarkup(
+      <ProjectDetailView
+        project={{
+          ...PROJECT,
+          status: "planning",
+          schedule: null,
+          pending_schedule: "0 9 * * 1",
+          next_run_at: null,
+        }}
+        board={null}
+        playbook={{ active: null, revisions: [] }}
+        directives={null}
+        callerUserId="leo"
+        isInstanceAdmin={false}
+        initialTab="settings"
+      />,
+    );
+    expect(html).toContain("pending 0 9 * * 1");
+    expect(html).toContain(
+      "Pending schedule: 0 9 * * 1 — starts automatically once a plan is active.",
+    );
+  });
+
   it("hides the checklist once every precondition holds", () => {
     const html = renderToStaticMarkup(
       <ProjectDetailView

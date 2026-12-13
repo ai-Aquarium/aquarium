@@ -152,6 +152,24 @@ def resolve_cron_job(project, profiles: List[dict]) -> Optional[dict]:
 # ---------------------------------------------------------------------------
 
 
+def validate_recurring_schedule(schedule: str) -> str:
+    """Validate a recurring schedule string (cron or interval) and return
+    its trimmed text. Raises ``ValueError`` (mapped to API 422) on empty,
+    unparseable, or one-shot schedules."""
+    text = str(schedule or "").strip()
+    if not text:
+        raise ValueError("schedule must not be empty")
+    from cron import jobs as cron_jobs
+
+    parsed = cron_jobs.parse_schedule(text)
+    if parsed.get("kind") == "once":
+        raise ValueError(
+            "a repeatable project needs a recurring schedule (cron "
+            "expression or 'every 30m'), not a one-shot"
+        )
+    return text
+
+
 def set_project_schedule(
     conn: sqlite3.Connection,
     *,
@@ -200,17 +218,10 @@ def set_project_schedule(
             "method first (§3.1)"
         )
 
-    text = str(schedule or "").strip()
-    if not text:
-        raise ValueError("schedule must not be empty")
+    text = validate_recurring_schedule(schedule)
     from cron import jobs as cron_jobs
 
     parsed = cron_jobs.parse_schedule(text)  # ValueError → API 422
-    if parsed.get("kind") == "once":
-        raise ValueError(
-            "a repeatable project needs a recurring schedule (cron "
-            "expression or 'every 30m'), not a one-shot"
-        )
 
     prompt = f"hermes projects run {project.slug} --trigger schedule"
     origin = {
@@ -253,6 +264,7 @@ def set_project_schedule(
 
     fields: dict[str, Any] = {
         "schedule": text,
+        "pending_schedule": None,
         "cron_job_id": job_id,
         "next_run_at": next_run_at,
     }
@@ -287,15 +299,61 @@ def clear_project_schedule(
                 "projects: could not remove cron job %s", project.cron_job_id,
                 exc_info=True,
             )
+    had_pending = bool(getattr(project, "pending_schedule", None))
     projects_db.update_project_fields(
         conn,
         project.id,
         {
-            "schedule": None, "cron_job_id": None, "next_run_at": None,
+            "schedule": None, "pending_schedule": None,
+            "cron_job_id": None, "next_run_at": None,
             "schedule_pending_at": None,
         },
     )
-    return removed
+    return removed or had_pending
+
+
+def apply_pending_schedule(
+    conn: sqlite3.Connection,
+    *,
+    project,
+    changed_by: Optional[str] = None,
+) -> Optional[dict]:
+    """Wire a project's ``pending_schedule`` once a playbook is active.
+
+    Called from plan-activation paths (``POST /playbook/{rev}/activate``,
+    ``POST /playbook/{rev}/first-run``, and task launch). Never fails
+    activation if a cron precondition (e.g. principal eligibility) refuses —
+    leaves ``pending_schedule`` intact and logs a warning instead.
+    """
+    fresh = projects_db.get_project(conn, project.id)
+    if fresh is None:
+        return None
+    pending = (getattr(fresh, "pending_schedule", None) or "").strip()
+    if not pending or fresh.cadence != "repeatable" or fresh.cron_job_id:
+        return None
+    profiles = projects_db.get_project_profiles(conn, fresh.id)
+    try:
+        result = set_project_schedule(
+            conn,
+            project=fresh,
+            schedule=pending,
+            profiles=profiles,
+            changed_by=changed_by,
+        )
+    except (SchedulePreconditionError, ValueError) as exc:
+        logger.warning(
+            "projects: could not apply pending schedule %r for %s: %s",
+            pending, fresh.slug, exc,
+        )
+        return None
+    projects_db.record_project_activity(
+        conn,
+        fresh.id,
+        "schedule_set",
+        actor=changed_by,
+        detail={"schedule": result["schedule"], "from_pending": True},
+    )
+    return result
 
 
 def scheduled_run_refusal(conn: sqlite3.Connection, project) -> Optional[str]:
@@ -343,7 +401,10 @@ def detach_project_schedule(
             )
     projects_db.update_project_fields(
         conn, project.id,
-        {"cron_job_id": None, "next_run_at": None, "schedule_pending_at": None},
+        {
+            "pending_schedule": None,
+            "cron_job_id": None, "next_run_at": None, "schedule_pending_at": None,
+        },
     )
     if changed_by:
         try:

@@ -72,7 +72,8 @@ export function ProjectCardBody({
       ? `due ${dayDistance(project.due_at)}`
       : project.next_run_at != null
         ? `next ${dayDistance(project.next_run_at)}`
-        : project.schedule || null;
+        : project.schedule ||
+          (project.pending_schedule ? `pending ${project.pending_schedule}` : null);
   // The outputs line repeats the headline when the outputs rung won.
   const outputs =
     project.progress.rung === "outputs" ? null : outputsLabel(project.output_rollup);

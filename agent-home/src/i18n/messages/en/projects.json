@@ -121,6 +121,8 @@
   },
   "scheduledCardsOne": "1 card scheduled",
   "scheduledCardsMany": "{count} cards scheduled",
+  "pendingScheduleBadge": "pending {schedule}",
+  "pendingScheduleStartsOnActivate": "Pending schedule: {schedule} — starts automatically once a plan is active.",
   "skillsTab": {
     "title": "Skills used in this project",
     "window": "Time window",
