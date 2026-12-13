@@ -14,6 +14,7 @@ import { InlineAlert } from "@/components/ui/InlineAlert";
 import { useT } from "@/i18n";
 import { ProjectsBulkBar } from "@/components/projects/ProjectsBulkBar";
 import { ProjectsFilters } from "@/components/projects/ProjectsFilters";
+import { ScheduledJobsSection } from "@/components/projects/ScheduledJobsSection";
 import { parseRef, refHref } from "@/lib/refs";
 import {
   DEFAULT_PAGE_SIZE,
@@ -70,6 +71,7 @@ export function ProjectsList({
   initialFilters,
   rememberLayout = false,
   layoutInUrl = false,
+  canSeeJobRuns = false,
 }: {
   initial: ProjectsResponse;
   /** The board's columns, in any order (the board sorts by `position`). */
@@ -80,6 +82,8 @@ export function ProjectsList({
   rememberLayout?: boolean;
   /** The URL names a layout, which beats the remembered one. */
   layoutInUrl?: boolean;
+  /** Owner/admin: Projects › Scheduled offers each job's last runs. */
+  canSeeJobRuns?: boolean;
 }) {
   const [items, setItems] = useState<ProjectListItem[]>(initial.items);
   const [cursor, setCursor] = useState<string | null>(initial.next_cursor);
@@ -506,6 +510,8 @@ export function ProjectsList({
           ) : null}
         </div>
       )}
+
+      {filters.view === "scheduled" ? <ScheduledJobsSection canSeeRuns={canSeeJobRuns} /> : null}
     </div>
   );
 }

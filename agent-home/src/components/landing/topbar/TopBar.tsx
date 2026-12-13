@@ -102,7 +102,7 @@ export function TopBarView({
         </div>
         {scheduled ? (
           <div className="hidden shrink-0 lg:flex">
-            <ScheduledButton summary={scheduled} now={activity.now} />
+            <ScheduledButton summary={scheduled} now={activity.now} loaded={activity.loaded} stale={activity.stale} />
           </div>
         ) : null}
         <div aria-hidden className="flex-1" />
@@ -121,7 +121,7 @@ export function TopBarView({
         <ViewingChip compact={compact} />
         <div className="flex shrink-0 items-center gap-1.5 sm:gap-2 lg:hidden">
           {compact ? <ActivityPill items={runningItems} now={activity.now} stale={activity.stale} /> : null}
-          {scheduled ? <ScheduledButton compact summary={scheduled} now={activity.now} /> : null}
+          {scheduled ? <ScheduledButton compact summary={scheduled} now={activity.now} loaded={activity.loaded} stale={activity.stale} /> : null}
           <HealthPill variant="compact" status={status} activity={activity} />
           <NeedsYouBadge compact count={needsYou.count} stale={needsYou.stale} onOpen={onOpenNeedsYou} />
           {compact ? <CoralMenuButton /> : null}
