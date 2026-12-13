@@ -3,12 +3,13 @@
 import { useEffect, useRef } from "react";
 
 import { Sheet } from "@/components/ui/Sheet";
-import { ClockIcon, XIcon } from "@/components/ui/icons";
+import { ChevronUpIcon, ClockIcon, XIcon } from "@/components/ui/icons";
 import { fmtElapsed } from "@/components/ui/useActivityRunning";
 import { useT, type Translator } from "@/i18n";
 import type { ScheduledSummary } from "@/types";
 
 import { ScheduledPanelBody, ScheduledPanelFooter } from "./ScheduledPanel";
+import { CountBadge } from "./ScheduledRow";
 import { usePopover } from "./usePopover";
 
 export { SCHEDULED_HREF } from "./scheduledItems";
@@ -42,6 +43,7 @@ export function ScheduledButton({
   compact = false,
   loaded = true,
   stale = false,
+  onRetry,
   className = "",
 }: {
   summary: ScheduledSummary;
@@ -51,6 +53,8 @@ export function ScheduledButton({
   loaded?: boolean;
   /** The latest read failed; the list is the last good one. */
   stale?: boolean;
+  /** Read again after a failed read. */
+  onRetry?: () => void;
   className?: string;
 }) {
   const t = useT("landing");
@@ -78,11 +82,14 @@ export function ScheduledButton({
       loaded={loaded}
       stale={stale}
       onNavigate={close}
+      onRetry={onRetry}
       countsLine={tooltip}
     />
   );
-  const footer = <ScheduledPanelFooter summary={summary} onNavigate={close} />;
+  const footer = <ScheduledPanelFooter onNavigate={close} />;
   const panelId = compact ? "scheduled-sheet" : "scheduled-panel";
+  const countBadge = <CountBadge>{loaded || summary.total ? total : "…"}</CountBadge>;
+  const ring = open ? "border-[var(--color-accent)]" : "border-[var(--color-border)]";
 
   return (
     <div ref={ref} className="relative shrink-0">
@@ -99,8 +106,8 @@ export function ScheduledButton({
         onClick={() => setOpen((v) => !v)}
         className={
           compact
-            ? `inline-flex h-8 shrink-0 items-center justify-center gap-1 rounded-[var(--radius-full)] border border-[var(--color-border)] bg-[var(--color-surface)] px-2 text-xs font-medium text-[var(--color-fg)] hover:bg-[var(--color-surface-2)] ${className}`
-            : `inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[var(--radius-full)] border border-[var(--color-border)] bg-[var(--color-surface)] px-3 text-[13px] font-medium text-[var(--color-fg)] hover:bg-[var(--color-surface-2)] ${className}`
+            ? `inline-flex h-8 shrink-0 items-center justify-center gap-1 rounded-[var(--radius-full)] border ${ring} bg-[var(--color-surface)] px-2 text-xs font-medium text-[var(--color-fg)] hover:bg-[var(--color-surface-2)] ${className}`
+            : `inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[var(--radius-full)] border ${ring} bg-[var(--color-surface)] px-3 text-[13px] font-medium text-[var(--color-fg)] hover:bg-[var(--color-surface-2)] ${className}`
         }
       >
         <ClockIcon size={compact ? 14 : 16} className="text-[var(--color-muted)]" />
@@ -108,10 +115,21 @@ export function ScheduledButton({
         <span aria-hidden="true" data-testid="scheduled-count" className="font-semibold tabular-nums">
           {total}
         </span>
+        {open && !compact ? <ChevronUpIcon size={12} className="text-[var(--color-muted)]" /> : null}
       </button>
       {open && compact ? (
-        <Sheet title={t("scheduled.panelTitle")} onClose={close} footer={footer} component="ScheduledSheet">
-          <div id={panelId} aria-label={t("scheduled.panelLabel")}>
+        <Sheet
+          title={
+            <span className="inline-flex items-center gap-2">
+              {t("scheduled.panelTitle")} {countBadge}
+            </span>
+          }
+          label={t("scheduled.panelLabel")}
+          onClose={close}
+          footer={footer}
+          component="ScheduledSheet"
+        >
+          <div id={panelId} className="-mx-4 -my-3">
             {body}
           </div>
         </Sheet>
@@ -124,11 +142,12 @@ export function ScheduledButton({
           aria-label={t("scheduled.panelLabel")}
           tabIndex={-1}
           data-component="ScheduledPanel"
-          className="absolute left-0 top-full z-[65] mt-2 flex max-h-[min(32rem,calc(100vh-5rem))] w-[26rem] max-w-[calc(100vw-2rem)] flex-col rounded-[var(--radius-lg)] border border-[var(--color-border)] bg-[var(--color-bg)] text-sm shadow-xl outline-none"
+          className="absolute left-1/2 top-full z-[65] mt-2 flex max-h-[min(34rem,calc(100vh-5rem))] w-[27.5rem] -translate-x-1/2 max-w-[calc(100vw-2rem)] flex-col rounded-[var(--radius-lg)] border border-[var(--color-border)] bg-[var(--color-bg)] text-sm shadow-xl outline-none overflow-hidden"
         >
-          <div className="flex items-center gap-2 border-b border-[var(--color-border)] px-3 py-2">
-            <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">
-              {t("scheduled.panelTitle")} <span className="tabular-nums text-[var(--color-muted)]">{total}</span>
+          <div className="flex items-center gap-2 border-b border-[var(--color-border)] px-3 py-2.5">
+            <h2 className="flex min-w-0 flex-1 items-center gap-2 truncate text-sm font-semibold">
+              {t("scheduled.panelTitle")} {countBadge}
+              <span className="truncate text-xs font-normal text-[var(--color-muted)]">· {t("scheduled.soonestFirst")}</span>
             </h2>
             <button
               type="button"
@@ -140,8 +159,8 @@ export function ScheduledButton({
               <XIcon size={14} />
             </button>
           </div>
-          <div className="min-h-0 flex-1 overflow-y-auto p-1.5">{body}</div>
-          <div className="border-t border-[var(--color-border)] px-1.5 py-1.5">{footer}</div>
+          <div className="min-h-0 flex-1 overflow-y-auto">{body}</div>
+          <div className="border-t border-[var(--color-border)] bg-[var(--color-surface)] px-1.5 py-1.5">{footer}</div>
         </div>
       ) : null}
     </div>

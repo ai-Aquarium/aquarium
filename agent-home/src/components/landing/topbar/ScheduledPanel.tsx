@@ -2,12 +2,23 @@
 
 import Link from "next/link";
 
-import { InlineAlert } from "@/components/ui/InlineAlert";
+import { secondaryButtonClass } from "@/components/ui/Sheet";
+import { AlertIcon, ArrowRightIcon, ClockIcon, InfoIcon, LoaderIcon } from "@/components/ui/icons";
 import { useT } from "@/i18n";
 import type { ScheduledSummary } from "@/types";
 
-import { ScheduledRow } from "./ScheduledRow";
+import { CountBadge, ScheduledRow } from "./ScheduledRow";
 import { groupScheduled, SCHEDULED_HREF, SCHEDULED_JOBS_HREF } from "./scheduledItems";
+
+/** What the panel shows: before the first read, a failed read, or the list. */
+export function scheduledPanelState(
+  summary: ScheduledSummary | null,
+  loaded: boolean,
+): "loading" | "error" | "counts" | "empty" | "list" {
+  if (!summary) return loaded ? "error" : "loading";
+  if (summary.items === undefined) return "counts";
+  return summary.items.length ? "list" : "empty";
+}
 
 /**
  * What the Scheduled count is made of, grouped Projects / Cards / Jobs and
@@ -20,6 +31,7 @@ export function ScheduledPanelBody({
   loaded = true,
   stale = false,
   onNavigate,
+  onRetry,
   countsLine,
 }: {
   summary: ScheduledSummary | null;
@@ -27,48 +39,85 @@ export function ScheduledPanelBody({
   loaded?: boolean;
   stale?: boolean;
   onNavigate?: () => void;
+  onRetry?: () => void;
   /** "3 projects · 2 cards · …" — shown when the API sends no items. */
   countsLine: string;
 }) {
   const t = useT("landing");
-  if (!loaded && !summary) {
+  const state = scheduledPanelState(summary, loaded);
+  if (state === "loading") {
     return (
-      <p data-state="loading" role="status" className="px-2 py-4 text-sm text-[var(--color-muted)]">
-        {t("scheduled.loading")}
-      </p>
-    );
-  }
-  if (!summary) {
-    return (
-      <div data-state="error" className="p-2">
-        <InlineAlert tone="danger">{t("scheduled.error")}</InlineAlert>
+      <div data-state="loading" className="flex flex-col gap-2 p-3">
+        <p
+          role="status"
+          className="inline-flex w-fit items-center gap-2 rounded-full border border-[var(--color-accent)]/60 bg-[var(--color-accent)]/10 px-3 py-1 text-xs text-[var(--color-accent)]"
+        >
+          <LoaderIcon size={12} className="animate-spin" />
+          {t("scheduled.loading")}
+        </p>
+        {[0, 1, 2].map((i) => (
+          <div key={i} aria-hidden="true" className="h-10 animate-pulse rounded-[var(--radius-md)] bg-[var(--color-surface-2)]" />
+        ))}
       </div>
     );
   }
-  const items = summary.items;
-  const groups = items ? groupScheduled(items) : [];
-  return (
-    <div data-state={items === undefined ? "counts" : groups.length ? "list" : "empty"} className="flex flex-col gap-2">
-      {stale ? (
-        <div className="px-2">
-          <InlineAlert tone="warn">{t("scheduled.stale")}</InlineAlert>
+  if (state === "error") {
+    return (
+        <div data-state="error" role="alert" className="flex flex-col items-center gap-2 px-6 py-6 text-center">
+          <AlertIcon size={22} className="text-[var(--color-warn-text)]" />
+          <p className="text-sm font-semibold text-[var(--color-fg)]">{t("scheduled.errorTitle")}</p>
+          <p className="text-xs text-[var(--color-muted)]">{t("scheduled.errorBody")}</p>
+          {onRetry ? (
+            <button
+              type="button"
+              data-appmcp-hint="Reads what is scheduled again"
+              onClick={onRetry}
+              className={`${secondaryButtonClass} mt-1`}
+            >
+              {t("scheduled.retry")}
+            </button>
+          ) : null}
         </div>
+    );
+  }
+  if (!summary) return null;
+  const items = summary.items;
+  return (
+    <div data-state={state} className="flex flex-col">
+      {stale ? (
+        <p role="status" className="flex items-center gap-2 bg-[var(--color-attention-bg)] px-3 py-1.5 text-xs text-[var(--color-warn-text)]">
+          <AlertIcon size={12} />
+          {t("scheduled.stale")}
+        </p>
       ) : null}
-      {items === undefined ? (
-        <div className="flex flex-col gap-1 px-2 py-2 text-sm">
+      {summary.items_truncated && items ? (
+        <p
+          data-testid="scheduled-truncated"
+          className="flex items-center gap-2 bg-[var(--color-accent)]/10 px-3 py-1.5 text-xs text-[var(--color-fg)]"
+        >
+          <InfoIcon size={12} className="text-[var(--color-accent)]" />
+          {t("scheduled.truncated", { shown: items.length, total: Math.max(summary.total, items.length) })}
+        </p>
+      ) : null}
+      {state === "counts" ? (
+        <div className="flex flex-col gap-1 px-3 py-3 text-sm">
           <p className="text-[var(--color-fg)]">{countsLine}</p>
           <p className="text-xs text-[var(--color-muted)]">{t("scheduled.countsOnly")}</p>
         </div>
-      ) : groups.length === 0 ? (
-        <p className="px-2 py-4 text-sm text-[var(--color-muted)]">{t("scheduled.empty")}</p>
+      ) : state === "empty" ? (
+        <div className="flex flex-col items-center gap-2 px-6 py-6 text-center">
+          <ClockIcon size={22} className="text-[var(--color-muted)]" />
+          <p className="text-sm font-semibold text-[var(--color-fg)]">{t("scheduled.emptyTitle")}</p>
+          <p className="text-xs text-[var(--color-muted)]">{t("scheduled.emptyBody")}</p>
+        </div>
       ) : (
-        groups.map((g) => (
+        groupScheduled(items ?? []).map((g) => (
           <section key={g.kind} data-group={g.kind} aria-labelledby={`scheduled-group-${g.kind}`}>
             <h3
               id={`scheduled-group-${g.kind}`}
-              className="px-2 pb-1 pt-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--color-muted)]"
+              className="flex items-center gap-1.5 border-y border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--color-muted)]"
             >
-              {t(g.labelKey)} <span className="tabular-nums">{g.items.length}</span>
+              {t(g.labelKey)} <CountBadge>{g.items.length}</CountBadge>
             </h3>
             <ul className="flex flex-col">
               {g.items.map((item) => (
@@ -78,38 +127,36 @@ export function ScheduledPanelBody({
           </section>
         ))
       )}
-      {summary.items_truncated && items ? (
-        <p data-testid="scheduled-truncated" className="px-2 text-xs text-[var(--color-muted)]">
-          {t("scheduled.truncated", { count: items.length })}
-        </p>
-      ) : null}
     </div>
   );
 }
 
-/** "Projects › Scheduled" and, when jobs count, "All jobs →". */
-export function ScheduledPanelFooter({
-  summary,
-  onNavigate,
-}: {
-  summary: ScheduledSummary | null;
-  onNavigate?: () => void;
-}) {
+/** "Projects › Scheduled" and "All jobs →". */
+export function ScheduledPanelFooter({ onNavigate }: { onNavigate?: () => void }) {
   const t = useT("landing");
   const linkClass =
-    "inline-flex min-h-8 items-center rounded-[var(--radius-sm)] px-2 text-[13px] font-medium text-[var(--color-accent)] hover:bg-[var(--color-surface-2)]";
+    "inline-flex min-h-8 items-center gap-1 rounded-[var(--radius-sm)] px-2 text-xs font-medium text-[var(--color-accent)] hover:bg-[var(--color-surface-2)]";
   return (
     <div className="flex w-full items-center justify-between gap-2">
-      <Link href={SCHEDULED_HREF} onClick={onNavigate} data-action="scheduled-projects"
-        data-appmcp-hint="Opens Projects filtered to the scheduled ones, with the standalone jobs below" className={linkClass}>
+      <Link
+        href={SCHEDULED_HREF}
+        onClick={onNavigate}
+        data-action="scheduled-projects"
+        data-appmcp-hint="Opens Projects filtered to the scheduled ones, with the standalone jobs below"
+        className={linkClass}
+      >
         {t("scheduled.footerProjects")}
       </Link>
-      {summary && summary.cron_jobs > 0 ? (
-        <Link href={SCHEDULED_JOBS_HREF} onClick={onNavigate} data-action="scheduled-jobs"
-          data-appmcp-hint="Opens the list of scheduled jobs that are not in a project" className={linkClass}>
-          {t("scheduled.footerJobs")}
-        </Link>
-      ) : null}
+      <Link
+        href={SCHEDULED_JOBS_HREF}
+        onClick={onNavigate}
+        data-action="scheduled-jobs"
+        data-appmcp-hint="Opens the list of scheduled jobs that are not in a project"
+        className={linkClass}
+      >
+        {t("scheduled.footerJobs")}
+        <ArrowRightIcon size={12} />
+      </Link>
     </div>
   );
 }

@@ -80,6 +80,8 @@ export interface ActivityRunningState {
   stale: boolean;
   /** Local clock, ticking every second while something runs. */
   now: number;
+  /** Read again now (e.g. "Try again"). */
+  refresh?: () => void;
 }
 
 /**
@@ -161,5 +163,7 @@ export function useActivityRunning(): ActivityRunningState {
     return () => clearInterval(t);
   }, [hasItems]);
 
-  return { items, scheduled, loaded, stale, now };
+  const refresh = useCallback(() => void tick(), [tick]);
+
+  return { items, scheduled, loaded, stale, now, refresh };
 }

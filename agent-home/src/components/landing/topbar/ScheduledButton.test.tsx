@@ -124,14 +124,14 @@ describe("ScheduledButton", () => {
     expect(weekly.textContent).toContain("in 2h 00m");
     expect(weekly.textContent).toContain("every Monday at 09:00");
     expect(weekly.textContent).toContain("writer");
-    expect(weekly.textContent).toContain("owner Yan");
+    expect(weekly.textContent).toContain("every Monday at 09:00 · writer · Yan");
     expect(within(panel).getByRole("link", { name: "Open card Draft post" }).getAttribute("href")).toBe(
       "/projects/p_blog/cards/t_1",
     );
     expect(within(panel).getByRole("link", { name: "Projects › Scheduled" }).getAttribute("href")).toBe(
       "/projects?schedule=set",
     );
-    expect(within(panel).getByRole("link", { name: "All jobs →" }).getAttribute("href")).toBe(
+    expect(within(panel).getByRole("link", { name: "All jobs" }).getAttribute("href")).toBe(
       "/projects?schedule=set#scheduled-jobs",
     );
     expect(screen.queryByTestId("scheduled-truncated")).toBeNull();
@@ -164,7 +164,7 @@ describe("ScheduledButton", () => {
     render(<ScheduledButton summary={{ ...WITH_ITEMS, total: 80, items_truncated: true }} now={MOCK_NOW} />);
     fireEvent.click(screen.getByRole("button", { name: /^Scheduled: 80/ }));
     expect(screen.getByTestId("scheduled-truncated").textContent).toBe(
-      "Showing the 6 soonest. Projects › Scheduled has the rest.",
+      "Showing 6 of 80 soonest scheduled items",
     );
   });
 
@@ -179,7 +179,7 @@ describe("ScheduledButton", () => {
     render(<ScheduledButton summary={{ ...WITH_ITEMS, items: [] }} now={MOCK_NOW} />);
     fireEvent.click(screen.getByRole("button", { name: /^Scheduled: 6/ }));
     expect(screen.getByRole("dialog").querySelector('[data-state="empty"]')?.textContent).toBe(
-      "Nothing scheduled right now.",
+      "Nothing scheduledProjects, cards, and standalone jobs with a schedule appear here.",
     );
   });
 

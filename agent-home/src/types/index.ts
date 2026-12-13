@@ -4008,6 +4008,7 @@ export interface CronJob {
   next_run_at?: string | number | null;
   /** "every day at 09:00". */
   schedule_display?: string | null;
+  last_status?: string | null;
   [extra: string]: unknown;
 }
 

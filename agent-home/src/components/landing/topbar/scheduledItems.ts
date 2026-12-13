@@ -45,20 +45,58 @@ export function scheduledHref(item: ScheduledItem): string | null {
   return SCHEDULED_JOBS_HREF;
 }
 
-/** "13:00" today, "14 Dec 13:00" on another day (local time). */
-export function fmtClock(epochSeconds: number, now: number): string {
-  const when = new Date(epochSeconds * 1000);
-  const time = when.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hour12: false });
-  if (when.toDateString() === new Date(now).toDateString()) return time;
-  return `${when.toLocaleDateString(undefined, { day: "numeric", month: "short" })} ${time}`;
+const DAY_MS = 86_400_000;
+
+function dayOffset(epochSeconds: number, now: number): number {
+  const a = new Date(epochSeconds * 1000);
+  const b = new Date(now);
+  const da = Date.UTC(a.getFullYear(), a.getMonth(), a.getDate());
+  const db = Date.UTC(b.getFullYear(), b.getMonth(), b.getDate());
+  return Math.round((da - db) / DAY_MS);
 }
 
-/** "in 1m · 13:00"; "due · 13:00" once the time has passed; "no next run" without one. */
-export function fmtNextRun(nextRunAt: number | null, now: number, t: Translator): string {
+/** "13:00" (local, 24h). */
+export function fmtTime(epochSeconds: number): string {
+  return new Date(epochSeconds * 1000).toLocaleTimeString(undefined, {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+}
+
+/**
+ * "in 4m · 08:52" today, "tomorrow · 09:30", "in 3d · Sun 02:00" later;
+ * "due · 13:00" once the time has passed; "no next run" without one.
+ * `short` drops the clock: "in 4m", "tomorrow", "in 3d".
+ */
+export function fmtNextRun(nextRunAt: number | null, now: number, t: Translator, short = false): string {
   if (nextRunAt === null) return t("scheduled.noNextRun");
-  const at = fmtClock(nextRunAt, now);
+  const at = fmtTime(nextRunAt);
   const ms = nextRunAt * 1000 - now;
-  return ms > 0 ? t("scheduled.nextRun", { time: fmtElapsed(ms), at }) : t("scheduled.due", { at });
+  if (ms <= 0) return t("scheduled.due", { at });
+  const days = dayOffset(nextRunAt, now);
+  if (days <= 0) return short ? t("scheduled.nextShort", { time: fmtElapsed(ms) }) : t("scheduled.nextRun", { time: fmtElapsed(ms), at });
+  if (days === 1) return short ? t("scheduled.tomorrowShort") : t("scheduled.tomorrow", { at });
+  const day = new Date(nextRunAt * 1000).toLocaleDateString(undefined, { weekday: "short" });
+  return short ? t("scheduled.nextDaysShort", { days }) : t("scheduled.nextDays", { days, day, at });
+}
+
+/** "11m ago" today, "yesterday", "4d ago". */
+export function fmtAgo(epochSeconds: number, now: number, t: Translator): string {
+  const days = -dayOffset(epochSeconds, now);
+  if (days <= 0) return t("scheduled.ago", { time: fmtElapsed(now - epochSeconds * 1000) });
+  if (days === 1) return t("scheduled.yesterday");
+  return t("scheduled.daysAgo", { days });
+}
+
+/** "Today · 09:05", "Yesterday · 09:05", "11 Dec · 09:05". */
+export function fmtRunDay(epochSeconds: number, now: number, t: Translator): string {
+  const at = fmtTime(epochSeconds);
+  const days = -dayOffset(epochSeconds, now);
+  if (days === 0) return t("scheduled.runs.today", { at });
+  if (days === 1) return t("scheduled.runs.yesterday", { at });
+  const day = new Date(epochSeconds * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+  return t("scheduled.runs.day", { day, at });
 }
 
 /**

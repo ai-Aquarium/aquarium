@@ -129,7 +129,6 @@ function ProjectsTab({ projects }: { projects: Project[] }) {
   );
 }
 
-/** "in 5 min" / "in 3h" / a date for a next-run timestamp; "now" when due. */
 /** Profiles › name › Scheduled jobs: each job, its next run and how often. */
 export function CronTab({ jobs }: { jobs: CronJob[] }) {
   const t = useT("landing");
@@ -148,13 +147,18 @@ export function CronTab({ jobs }: { jobs: CronJob[] }) {
               <p className="truncate text-sm font-medium">{j.name || j.id || t("scheduled.tab.fallbackName")}</p>
               {next !== null || schedule ? (
                 <p className="truncate text-xs text-[var(--color-muted)]">
-                  {next !== null ? <span data-field="next-run">{t("scheduled.tab.nextRun", { when: fmtNextRun(next, now, t) })}</span> : null}
-                  {next !== null && schedule ? <span aria-hidden="true"> · </span> : null}
                   {schedule ? <span data-field="schedule">{schedule}</span> : null}
+                  {next !== null && schedule ? <span aria-hidden="true"> · </span> : null}
+                  {next !== null ? <span data-field="next-run">{t("scheduled.tab.nextRun", { when: fmtNextRun(next, now, t) })}</span> : null}
                 </p>
               ) : null}
             </div>
-            <Pill tone={j.enabled === false ? "muted" : "success"}>
+            {j.last_status === "error" ? (
+              <Pill small tone="danger">
+                {t("scheduled.tab.lastRunError")}
+              </Pill>
+            ) : null}
+            <Pill small tone={j.enabled === false ? "muted" : "success"}>
               {j.enabled === false ? t("scheduled.tab.off") : t("scheduled.tab.on")}
             </Pill>
           </li>

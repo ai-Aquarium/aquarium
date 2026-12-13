@@ -3,6 +3,8 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 
+import { ClockIcon, FolderIcon, GridIcon } from "@/components/ui/icons";
+import { Pill } from "@/components/ui/Pill";
 import { useT } from "@/i18n";
 import type { ScheduledItem } from "@/types";
 
@@ -14,74 +16,87 @@ const OPEN_KEY: Record<ScheduledItem["kind"], string> = {
   job: "scheduled.openJob",
 };
 
+const KIND_ICON: Record<ScheduledItem["kind"], typeof ClockIcon> = {
+  project: FolderIcon,
+  card: GridIcon,
+  job: ClockIcon,
+};
+
+const KIND_TONE: Record<ScheduledItem["kind"], string> = {
+  project: "text-[var(--color-accent)]",
+  card: "text-[var(--color-warn-text)]",
+  job: "text-[var(--color-muted)]",
+};
+
+/** The small grey count next to a heading: "Scheduled [9]". */
+export function CountBadge({ children }: { children: ReactNode }) {
+  return (
+    <span className="inline-flex min-w-5 items-center justify-center rounded-full bg-[var(--color-surface-2)] px-1.5 text-[11px] font-medium leading-[18px] tabular-nums text-[var(--color-muted)]">
+      {children}
+    </span>
+  );
+}
+
+/** "every 15 min · default · Leo": how often, the profile, and the owner when named. */
+export function scheduledDetails(item: ScheduledItem): string[] {
+  return [item.schedule, item.profile, item.owner_name].filter((d): d is string => Boolean(d));
+}
+
 /**
- * One schedule: name, next run ("in 1m · 13:00"), how often, profile and —
- * when the API names one — the owner. `actions` sits at the row's end.
- * `linked` makes the name a link to the project, card or job row.
+ * One schedule in the top bar's list: kind icon, name (an "error" tag when
+ * the job's last run failed), how often · profile · owner, and the next run
+ * ("in 4m · 08:52"). The name links to the project, card or jobs list.
  */
 export function ScheduledRow({
   item,
   now,
-  linked = true,
   onNavigate,
-  actions,
-  meta,
 }: {
   item: ScheduledItem;
   now: number;
-  linked?: boolean;
   onNavigate?: () => void;
-  actions?: ReactNode;
-  /** Extra detail after the profile (e.g. the job's last run). */
-  meta?: ReactNode;
 }) {
   const t = useT("landing");
-  const href = linked ? scheduledHref(item) : null;
-  const next = fmtNextRun(item.next_run_at, now, t);
-  const details = [item.schedule, item.profile, item.owner_name ? t("scheduled.owner", { name: item.owner_name }) : null]
-    .filter((d): d is string => Boolean(d));
+  const href = scheduledHref(item);
+  const Icon = KIND_ICON[item.kind];
+  const nameClass = "min-w-0 truncate text-[13px] font-medium text-[var(--color-fg)]";
   return (
     <li
       data-component="ScheduledRow"
       data-kind={item.kind}
       data-id={item.id}
-      className="flex items-start gap-3 rounded-[var(--radius-md)] px-2 py-2 hover:bg-[var(--color-surface-2)]"
+      className="flex items-center gap-2.5 border-t border-[var(--color-border)] px-3 py-2 first:border-t-0 hover:bg-[var(--color-surface-2)]"
     >
+      <Icon size={14} className={`shrink-0 ${KIND_TONE[item.kind]}`} />
       <div className="min-w-0 flex-1">
-        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+        <div className="flex min-w-0 items-center gap-1.5">
           {href ? (
             <Link
               href={href}
               onClick={onNavigate}
               title={t(OPEN_KEY[item.kind], { name: item.name })}
               aria-label={t(OPEN_KEY[item.kind], { name: item.name })}
-              className="min-w-0 max-w-full truncate text-sm font-medium text-[var(--color-fg)] hover:text-[var(--color-accent)]"
+              className={`${nameClass} hover:text-[var(--color-accent)]`}
             >
               {item.name}
             </Link>
           ) : (
-            <span className="min-w-0 max-w-full truncate text-sm font-medium text-[var(--color-fg)]">{item.name}</span>
+            <span className={nameClass}>{item.name}</span>
           )}
-          <span
-            data-testid="scheduled-next"
-            className="ml-auto shrink-0 text-xs tabular-nums text-[var(--color-fg)]"
-          >
-            {next}
-          </span>
+          {item.last_status === "error" ? (
+            <Pill small tone="danger">
+              {t("scheduled.statusError")}
+            </Pill>
+          ) : null}
         </div>
-        {details.length || meta ? (
-          <p className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1.5 text-xs text-[var(--color-muted)]">
-            {details.map((d, i) => (
-              <span key={i} className="min-w-0 truncate">
-                {i > 0 ? <span aria-hidden="true">· </span> : null}
-                {d}
-              </span>
-            ))}
-            {meta}
-          </p>
-        ) : null}
+        <p className="truncate text-xs text-[var(--color-muted)]">{scheduledDetails(item).join(" · ")}</p>
       </div>
-      {actions ? <div className="flex shrink-0 items-center">{actions}</div> : null}
+      <span
+        data-testid="scheduled-next"
+        className="shrink-0 text-xs font-medium tabular-nums text-[var(--color-fg)]"
+      >
+        {fmtNextRun(item.next_run_at, now, t)}
+      </span>
     </li>
   );
 }

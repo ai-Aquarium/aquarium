@@ -16,7 +16,7 @@ vi.mock("@/components/ui/useActivityRunning", async (orig) => ({
 }));
 
 const { ScheduledJobsSection } = await import("./ScheduledJobsSection");
-const { jobRunsUrl } = await import("./JobRunsSheet");
+const { jobRunsUrl } = await import("./JobRuns");
 
 function job(id: string, over: Partial<ScheduledItem> = {}): ScheduledItem {
   return {
@@ -64,20 +64,22 @@ describe("ScheduledJobsSection", () => {
     const section = document.getElementById("scheduled-jobs")!;
     expect(section.getAttribute("data-component")).toBe("ScheduledJobsSection");
     expect(within(section).getByRole("heading", { name: /Jobs not in a project/ })).toBeTruthy();
-    const rows = [...section.querySelectorAll('[data-component="ScheduledRow"]')];
+    const rows = [...section.querySelectorAll('[data-component="ScheduledJobRow"]')];
     expect(rows.map((r) => r.getAttribute("data-id"))).toEqual(["soon", "later"]);
     expect(rows[1].textContent).toContain("every day at 09:00");
-    expect(rows[1].textContent).toContain("last run 10m ago");
-    expect(rows[1].textContent).toContain("failed");
-    expect(rows[0].textContent).toContain("ok");
+    expect(rows[1].textContent).toContain("writer");
+    const last = rows[1].querySelector('[data-testid="job-last-run"]')!;
+    expect(last.textContent).toBe("error10m ago");
+    expect(rows[0].querySelector('[data-testid="job-last-run"]')?.textContent).toBe("ok");
   });
 
-  it("offers last runs only to owners and admins", () => {
+  it("offers runs only to owners and admins", () => {
     const { unmount } = render(<ScheduledJobsSection />);
-    expect(screen.queryByRole("button", { name: /Show the last runs/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /recent runs/ })).toBeNull();
+    expect(screen.queryByRole("columnheader", { name: "Recent runs" })).toBeNull();
     unmount();
     render(<ScheduledJobsSection canSeeRuns />);
-    expect(screen.getAllByRole("button", { name: /Show the last runs/ })).toHaveLength(2);
+    expect(screen.getAllByRole("button", { name: /Show the recent runs/ })).toHaveLength(2);
   });
 
   it("shows loading, error, empty and counts-only states", () => {
@@ -97,13 +99,13 @@ describe("ScheduledJobsSection", () => {
     );
   });
 
-  it("opens a job's last runs with time, result and duration from the job's profile", async () => {
+  it("opens a job's recent runs under its row: when, ok/error, how long and a note", async () => {
     const start = NOW / 1000 - 3600;
     const fetchMock = vi.fn(async () =>
       new Response(
         JSON.stringify({
           runs: [
-            { id: "s1", started_at: start, ended_at: start + 90, end_reason: "cron_complete" },
+            { id: "s1", started_at: start, ended_at: start + 90, end_reason: "cron_complete", title: "Sent summary to #sales-sg" },
             { id: "s2", started_at: start - 86400, ended_at: start - 86400 + 5, end_reason: "error" },
             { id: "s3", started_at: start - 2 * 86400, ended_at: null },
           ],
@@ -114,20 +116,28 @@ describe("ScheduledJobsSection", () => {
     );
     vi.stubGlobal("fetch", fetchMock);
     render(<ScheduledJobsSection canSeeRuns />);
-    fireEvent.click(screen.getByRole("button", { name: "Show the last runs of Weekly report" }));
+    const toggle = screen.getByRole("button", { name: "Show the recent runs of Weekly report" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(toggle);
     expect(fetchMock).toHaveBeenCalledWith("/api/cron/jobs/later/runs?limit=20&agent=writer", expect.anything());
-    const sheet = await waitFor(() => {
-      const el = document.querySelector('[data-component="JobRunsSheet"]');
-      if (!el?.querySelector('[data-state="list"]')) throw new Error("not loaded");
-      return el as HTMLElement;
+    const hide = screen.getByRole("button", { name: "Hide the recent runs of Weekly report" });
+    expect(hide.getAttribute("aria-expanded")).toBe("true");
+    const panel = document.getElementById(hide.getAttribute("aria-controls")!)!;
+    expect(panel.textContent).toContain("Recent runs");
+    expect(panel.textContent).toContain("profile: writer · owner/admin only");
+    const rows = await waitFor(() => {
+      const els = [...panel.querySelectorAll('[data-component="JobRun"]')];
+      if (!els.length) throw new Error("not loaded");
+      return els;
     });
-    const rows = [...sheet.querySelectorAll("tbody tr")];
-    expect(rows).toHaveLength(3);
-    expect(rows[0].textContent).toContain("finished");
+    expect(rows.map((r) => r.getAttribute("data-status"))).toEqual(["ok", "error", "error"]);
     expect(rows[0].textContent).toContain("1m 30s");
-    expect(rows[1].textContent).toContain("stopped (error)");
-    expect(rows[2].textContent).toContain("didn't finish");
+    expect(rows[0].querySelector('[data-testid="job-run-note"]')?.textContent).toBe("Sent summary to #sales-sg");
+    expect(rows[1].querySelector('[data-testid="job-run-note"]')?.textContent).toBe("error");
+    expect(rows[2].querySelector('[data-testid="job-run-note"]')?.textContent).toBe("didn't finish");
     expect(rows[2].textContent).toContain("—");
+    fireEvent.click(hide);
+    expect(document.querySelector('[data-component="JobRuns"]')).toBeNull();
   });
 
   it("shows the error with a retry when the runs read fails", async () => {
@@ -136,7 +146,7 @@ describe("ScheduledJobsSection", () => {
       vi.fn(async () => new Response(JSON.stringify({ detail: "forbidden" }), { status: 403 })),
     );
     render(<ScheduledJobsSection canSeeRuns />);
-    fireEvent.click(screen.getByRole("button", { name: "Show the last runs of Inbox sweep" }));
+    fireEvent.click(screen.getByRole("button", { name: "Show the recent runs of Inbox sweep" }));
     await waitFor(() => expect(screen.getByText("Couldn't load the runs (forbidden).")).toBeTruthy());
     expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
   });
