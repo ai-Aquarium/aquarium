@@ -821,8 +821,8 @@ describe("ProjectDetailView", () => {
       />,
     );
     expect(bar(html)).toContain('data-phase="setup"');
-    expect(bar(html)).toContain("3 of 4 ready — next: activate the project");
-    // Inputs outrank activation in nextAction; the guide line still activates.
+    expect(bar(html)).toContain('data-step="plan" data-step-state="current"');
+    expect(bar(html)).not.toContain("of 4 ready");
     expect(bar(html)).toMatch(/<button[^>]*>Activate<\/button>/);
     expect(bar(html)).not.toContain("Run now");
   });
@@ -855,8 +855,10 @@ describe("ProjectDetailView", () => {
     expect(html).toContain('href="?tab=plan"');
     expect(html).toContain("The cron job is gone.");
     expect(html).not.toContain("no plan");
-    // The bar guides through the gaps, first one first.
-    expect(bar(html)).toContain("2 of 4 ready — next: declare an output");
+    // The 5-stop track replaces "N of 4 ready", and Start run is hidden until a plan exists.
+    expect(bar(html)).toContain('data-step="run" data-step-state="current"');
+    expect(bar(html)).not.toContain("of 4 ready");
+    expect(html).not.toContain('data-action="start-run"');
     // Lead-only edit + settings panel are present.
     expect(html).toContain(">Edit<");
     expect(html).toContain('data-component="SettingsPanel"');

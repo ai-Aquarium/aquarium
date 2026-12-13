@@ -78,10 +78,14 @@ function Bar({
 const current = () => document.querySelector('[aria-current="step"] > span')?.textContent;
 
 describe("JourneyBar", () => {
-  it("highlights the current step and offers exactly one primary button", () => {
+  it("highlights the current stop on the 5-stop track and offers exactly one primary button", () => {
     render(<Bar p={project()} />);
-    expect(current()).toBe("Ready");
-    expect(screen.getAllByText(/^✓ /).map((n) => n.textContent)).toEqual(["✓ Set up"]);
+    expect(current()).toBe("Run 1");
+    expect(screen.getAllByText(/^✓ /).map((n) => n.textContent)).toEqual([
+      "✓ Brief",
+      "✓ Questions",
+      "✓ Plan",
+    ]);
     const primary = document.getElementById("journey-primary")!;
     expect(primary.querySelectorAll("button, a")).toHaveLength(1);
     expect(primary.textContent).toBe("Start iteration 1");
@@ -129,7 +133,7 @@ describe("JourneyBar", () => {
     const readiness = [ITEM("outputs", true), ITEM("status", false)];
     const planning = project({ status: "planning" });
     const r = render(<Bar p={planning} readiness={readiness} />);
-    expect(current()).toBe("Set up");
+    expect(current()).toBe("Plan");
     const button = screen.getByRole("button", { name: "Activate" });
     fireEvent.click(button);
     fireEvent.click(button);
@@ -139,9 +143,9 @@ describe("JourneyBar", () => {
     expect([url, init.method, JSON.parse(String(init.body))]).toEqual(["/api/projects/mou-set", "PATCH", { status: "active" }]);
     await waitFor(() => expect(router.refresh).toHaveBeenCalled());
 
-    // The refreshed page: active and runnable. The step moves on, the line stays.
+    // The refreshed page: active and runnable. The stop moves to Run 1, the line stays.
     r.rerender(<Bar p={project()} readiness={[ITEM("outputs", true), ITEM("status", true)]} />);
-    expect(current()).toBe("Ready");
+    expect(current()).toBe("Run 1");
     expect(screen.getByRole("button", { name: "Start iteration 1" })).toBeTruthy();
     expect(screen.getByRole("status").textContent).toBe("Project is active.");
   });
@@ -156,7 +160,7 @@ describe("JourneyBar", () => {
     expect((fetchMock.mock.calls[0] as [string, RequestInit])[1].body).toBe(JSON.stringify({ status: "done" }));
   });
 
-  it("guided readiness: the line and the button both reveal the field that fixes the gap", () => {
+  it("guided readiness: the primary button reveals the field and the 5-stop track replaces N of 4 ready", () => {
     const onReveal = vi.fn();
     const onNavigate = vi.fn();
     const readiness = [
@@ -166,11 +170,30 @@ describe("JourneyBar", () => {
       ITEM("status", false),
     ];
     render(<Bar p={project({ outputs: [], status: "planning" })} readiness={readiness} onReveal={onReveal} onNavigate={onNavigate} />);
-    fireEvent.click(screen.getByRole("button", { name: "2 of 4 ready — next: declare an output →" }));
-    expect(onReveal).toHaveBeenLastCalledWith(readiness[0]);
+    expect(current()).toBe("Brief");
+    expect(screen.queryByText(/of 4 ready/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Add an output" }));
-    expect(onReveal).toHaveBeenCalledTimes(2);
+    expect(onReveal).toHaveBeenCalledWith(readiness[0]);
     expect(onNavigate).not.toHaveBeenCalled();
+  });
+
+  it("shows a spinner and time estimate in the bar while the agent writes", () => {
+    render(
+      <JourneyBar
+        project={project()}
+        action={nextAction(project(), board(), [], playbook(), NOW, true)}
+        readiness={[]}
+        canLead
+        canAct
+        onNavigate={vi.fn()}
+        onReveal={vi.fn()}
+        onChangeRequest={vi.fn()}
+        agentWriting="plan"
+      />,
+    );
+    expect(screen.getByRole("status").textContent).toContain("writing the plan");
+    expect(screen.getByRole("status").textContent).toContain("30–60s");
+    expect(document.querySelector('[data-component="WritingSpinner"]')).toBeTruthy();
   });
 
   it("shows why the button is disabled instead of failing with a 403", () => {

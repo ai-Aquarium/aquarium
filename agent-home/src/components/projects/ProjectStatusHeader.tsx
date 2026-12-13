@@ -35,6 +35,7 @@ export interface ProjectStatusHeaderProps {
   onNavigate: (tab: ProjectTab) => void;
   onReveal: (item: ReadinessItem) => void;
   onChangeRequest: (initialText?: string) => void;
+  agentWriting?: "questions" | "plan" | null;
 }
 
 /**
@@ -56,6 +57,7 @@ export function ProjectStatusHeader({
   onNavigate,
   onReveal,
   onChangeRequest,
+  agentWriting = null,
 }: ProjectStatusHeaderProps) {
   const t = useT("projects");
   const detailsId = useId();
@@ -70,7 +72,6 @@ export function ProjectStatusHeader({
   const showReadiness = !project.archived && (!runnable || findings.length > 0);
   const hasOlderOutputs =
     olderAwaiting(project).length > 0 && openRunNo(project) != null;
-  const readyCount = readiness.filter((item) => item.ok).length;
 
   const gridCols =
     showReadiness && hasOlderOutputs
@@ -123,6 +124,7 @@ export function ProjectStatusHeader({
           compact
           showRuns={false}
           trailing={toggleButton}
+          agentWriting={agentWriting}
         />
       </div>
 
@@ -156,7 +158,7 @@ export function ProjectStatusHeader({
               className="min-w-0 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)]/40 p-3"
             >
               <p className="text-xs font-semibold text-[var(--color-fg)]">
-                Before it can run · {readyCount} of {readiness.length} ready
+                {t("beforeItCanRun")}
               </p>
               <ReadinessChecklist
                 items={readiness}
