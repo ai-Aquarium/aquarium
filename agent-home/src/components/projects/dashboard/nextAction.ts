@@ -203,13 +203,14 @@ function scopeItem(
     };
   }
   if (clarify.status === "answered") {
+    if (playbook && (playbook.active || playbook.revisions.length > 0)) return null;
     return {
       key: "scope:answered",
       group: "scope",
       tone: "accent",
-      title: "Confirm the agent's understanding",
-      detail: "Every question is answered or skipped. Check its summary of the goal and scope.",
-      action: { ...OPEN_SCOPE, label: "Review and confirm" },
+      title: "Answers saved — draft the plan",
+      detail: "Your answers are ready. Draft the plan from what you said.",
+      action: { ...OPEN_SCOPE, label: "Draft the plan" },
     };
   }
   if (canLead && suggestScopeFirst(project, playbook)) {

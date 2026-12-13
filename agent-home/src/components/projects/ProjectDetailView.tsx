@@ -55,6 +55,16 @@ import { DashboardTab } from "@/components/projects/tabs/DashboardTab";
 import { RunsWorkspace } from "@/components/projects/execution/RunsWorkspace";
 import { InputsTab } from "@/components/projects/tabs/InputsTab";
 import { ScopeTab } from "@/components/projects/tabs/ScopeTab";
+import { ChatQuestionsCard } from "@/components/projects/scope/ChatQuestionsCard";
+import { ChatUnderstandingCard } from "@/components/projects/scope/ChatUnderstandingCard";
+import {
+  agreedUnderstanding,
+  emptyClarifyState,
+  latestRound,
+  scopeView,
+} from "@/components/projects/scope/clarify";
+import { useClarifyState } from "@/components/projects/scope/useClarifyState";
+import { useScopeActions } from "@/components/projects/scope/useScopeActions";
 import { IterationsTab } from "@/components/projects/tabs/IterationsTab";
 import { RequirementsDoc } from "@/components/projects/requirements/RequirementsDoc";
 import { OutputsTab } from "@/components/projects/tabs/OutputsTab";
@@ -78,6 +88,7 @@ import {
   type ProjectTabProps,
 } from "@/components/projects/tabs/types";
 import type {
+  ClarifyState,
   ProjectBoardView,
   ProjectDetail,
   ProjectDirectivesResponse,
@@ -235,11 +246,40 @@ export function ProjectDetailView({
     if (desktop) setRightSize("maximized");
     else setPhoneDrawer("runs");
   }, [desktop, setRightSize, setPhoneDrawer]);
+  const [initialClarify] = useState<ClarifyState | null>(() =>
+    project.clarify?.status === "not_started" ? emptyClarifyState(project.clarify) : null,
+  );
+  const clarifyHandle = useClarifyState(project.slug, {
+    initial: initialClarify,
+    version: project,
+  });
+  const scopeActions = useScopeActions(project.slug, clarifyHandle.apply);
+  const clarifyView = clarifyHandle.state ? scopeView(clarifyHandle.state) : null;
+  const questionsInChat = Boolean(
+    clarifyHandle.state &&
+      clarifyHandle.state.job.status !== "running" &&
+      (clarifyView === "open" || clarifyView === "answered") &&
+      latestRound(clarifyHandle.state),
+  );
+  const openChat = useCallback(() => {
+    unmaximize();
+    setPhoneDrawer(null);
+  }, [unmaximize, setPhoneDrawer]);
   // An old tab name (a readiness link, a dashboard card): open its panel
   // and scroll to it, or open the ⋯ sheet on Skills / Settings / Log.
   const leftMinimized = panels.leftSize === "minimized";
   const selectTab = useCallback(
     (next: ProjectTab) => {
+      if (
+        next === "scope" &&
+        (questionsInChat ||
+          project.clarify?.status === "open" ||
+          project.clarify?.status === "answered")
+      ) {
+        openChat();
+        writeTabParam("scope");
+        return;
+      }
       const to = resolveTabParam(next);
       if (to.sheet) {
         setSheetPart(to.sheet);
@@ -259,7 +299,16 @@ export function ProjectDetailView({
       writeTabParam(to.part ?? to.view);
       if (to.part) scrollTo(to.part);
     },
-    [desktop, leftMinimized, setLeftSize, showRuns, unmaximize],
+    [
+      desktop,
+      leftMinimized,
+      openChat,
+      project.clarify?.status,
+      questionsInChat,
+      setLeftSize,
+      showRuns,
+      unmaximize,
+    ],
   );
   // Open the tab that fixes a readiness gap, then scroll to and ring its field.
   const reveal = useCallback(
@@ -313,7 +362,35 @@ export function ProjectDetailView({
     onNavigate: selectTab,
     onChangeRequest: openChange,
     onDiscussInChat: discussInChat,
+    clarify: {
+      state: clarifyHandle.state,
+      loadError: clarifyHandle.loadError,
+      reload: clarifyHandle.reload,
+      actions: scopeActions,
+      openChat,
+    },
   };
+  const hasPlan = Boolean(playbook?.active || (playbook?.revisions?.length ?? 0) > 0);
+  const planUnderstanding =
+    (clarifyHandle.state ? agreedUnderstanding(clarifyHandle.state) : null) ??
+    project.clarify?.understanding ??
+    null;
+  const clarifyOverlay =
+    questionsInChat && clarifyHandle.state ? (
+      <ChatQuestionsCard
+        state={clarifyHandle.state}
+        actions={scopeActions}
+        readOnly={!canLead || project.archived}
+        onNavigate={selectTab}
+      />
+    ) : null;
+  const clarifySummary =
+    !clarifyOverlay && hasPlan && leftTab === "plan" && planUnderstanding ? (
+      <ChatUnderstandingCard
+        understanding={planUnderstanding}
+        onSuggestEdit={!project.archived ? discussInChat : undefined}
+      />
+    ) : null;
   const inputGroups = groupInputLinks(project.links);
   const cardCount =
     board?.columns.reduce((n, column) => n + column.tasks.length, 0) ??
@@ -643,6 +720,8 @@ export function ProjectDetailView({
             context={coAuthorContext}
             needsYou={coAuthorNeedsYou}
             playbook={playbook}
+            clarifyOverlay={clarifyOverlay}
+            clarifySummary={clarifySummary}
           />
         }
         renderRight={({ maximized }) => (

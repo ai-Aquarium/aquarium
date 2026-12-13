@@ -98,6 +98,8 @@ export function ProjectChatPanel({
   playbook,
   embedded = false,
   headerAction,
+  clarifyOverlay,
+  clarifySummary,
 }: {
   slug: string;
   projectId?: string;
@@ -119,6 +121,10 @@ export function ProjectChatPanel({
   embedded?: boolean;
   /** Shown at the right of the embedded header (the centre size control). */
   headerAction?: ReactNode;
+  /** Active scope questions rendered in the wide middle panel. */
+  clarifyOverlay?: ReactNode;
+  /** Agent's "What I understood" summary shown next to a drafted plan. */
+  clarifySummary?: ReactNode;
 }) {
   const t = useT("projects");
   const [profile, setProfile] = useState(chat?.profile ?? "default");
@@ -326,7 +332,9 @@ export function ProjectChatPanel({
             </aside>
           ) : null}
           <div className="flex min-h-0 min-w-0 flex-1 flex-col p-2">
-            {chat && timeline ? (
+            {clarifyOverlay ? (
+              clarifyOverlay
+            ) : chat && timeline ? (
               <ComposerPrefillContext.Provider value={prefill}>
                 <ProjectChatPane
                   key={profile}
@@ -345,10 +353,14 @@ export function ProjectChatPanel({
                   onAskAgent={setAskAgent}
                   context={context}
                   playbook={playbook}
+                  clarifySummary={clarifySummary}
                 />
               </ComposerPrefillContext.Provider>
             ) : (
-              <p className="p-3 text-sm text-[var(--color-muted)]">{t("dock.unavailable")}</p>
+              <>
+                {clarifySummary}
+                <p className="p-3 text-sm text-[var(--color-muted)]">{t("dock.unavailable")}</p>
+              </>
             )}
           </div>
         </div>
@@ -459,11 +471,13 @@ function ProjectChatPane({
   onAskAgent,
   context,
   playbook,
+  clarifySummary,
 }: {
   askAgent: boolean;
   onAskAgent: (on: boolean) => void;
   context?: CoAuthorContext;
   playbook?: ProjectPlaybookResponse | null;
+  clarifySummary?: ReactNode;
   slug: string;
   profile: string;
   timeline: ProjectChatTimeline;
@@ -689,6 +703,7 @@ function ProjectChatPane({
           <span>{t("dock.chat.seesItems", { count: context.seesCount })}</span>
         </p>
       ) : null}
+      {clarifySummary ? <div className="pt-2">{clarifySummary}</div> : null}
       <ChatConversationView
         conv={convView}
         readOnly={

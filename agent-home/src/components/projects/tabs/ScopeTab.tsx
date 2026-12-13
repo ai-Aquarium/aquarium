@@ -4,18 +4,18 @@ import { useState } from "react";
 
 import { ActionButton } from "@/components/projects/ActionButton";
 import { ActionError } from "@/components/projects/ActionError";
+import { ChatQuestionsCard } from "@/components/projects/scope/ChatQuestionsCard";
 import {
   agreedUnderstanding,
-  answersPayload,
+  answerProgress,
   emptyClarifyState,
   formatWhen,
   latestRound,
+  progressLine,
   roundQuestions,
   scopeView,
-  type AnswerDrafts,
 } from "@/components/projects/scope/clarify";
 import { FocusInput } from "@/components/projects/scope/FocusInput";
-import { QuestionsForm } from "@/components/projects/scope/QuestionsForm";
 import { ScopeHistory } from "@/components/projects/scope/ScopeHistory";
 import {
   ScopeJobFailed,
@@ -23,21 +23,49 @@ import {
   ScopeLoading,
   ScopeRunning,
 } from "@/components/projects/scope/ScopeStatus";
-import { UnderstandingCard } from "@/components/projects/scope/UnderstandingCard";
 import { CARD, LINK, PRIMARY, SECONDARY } from "@/components/projects/scope/ui";
 import { useClarifyState } from "@/components/projects/scope/useClarifyState";
 import { useScopeActions, type ScopeActions } from "@/components/projects/scope/useScopeActions";
 import type { ProjectTab, ProjectTabProps } from "@/components/projects/tabs/types";
+import { useT } from "@/i18n";
 import type { ClarifyState } from "@/types";
 import { useTimeLabel } from "@/components/projects/useTimeLabel";
 
 /**
  * Scope — before implementation the agent reads the brief, goal, outputs and
- * inputs and asks the owner a few clarifying questions, then writes down its
- * understanding for the owner to confirm. A soft gate: the owner can skip
- * straight to the plan at any point.
+ * inputs and asks the owner a few clarifying questions. Questions are answered
+ * in the middle Project chat panel with one button that saves answers and
+ * drafts the plan (no separate "Here's what I understood" confirm step).
  */
-export function ScopeTab({ project, canLead, onNavigate }: ProjectTabProps) {
+export function ScopeTab({ project, canLead, onNavigate, clarify }: ProjectTabProps) {
+  if (clarify) {
+    return (
+      <ScopeTabView
+        state={clarify.state}
+        loadError={clarify.loadError}
+        reload={clarify.reload}
+        actions={clarify.actions}
+        canEdit={canLead && !project.archived}
+        archived={project.archived}
+        onNavigate={onNavigate}
+        onOpenChat={clarify.openChat}
+      />
+    );
+  }
+  return (
+    <StandaloneScopeTab
+      project={project}
+      canLead={canLead}
+      onNavigate={onNavigate}
+    />
+  );
+}
+
+function StandaloneScopeTab({
+  project,
+  canLead,
+  onNavigate,
+}: Pick<ProjectTabProps, "project" | "canLead" | "onNavigate">) {
   const summary = project.clarify;
   const [initial] = useState<ClarifyState | null>(() =>
     summary?.status === "not_started" ? emptyClarifyState(summary) : null,
@@ -47,8 +75,39 @@ export function ScopeTab({ project, canLead, onNavigate }: ProjectTabProps) {
     version: project,
   });
   const actions = useScopeActions(project.slug, apply);
-  const canEdit = canLead && !project.archived;
 
+  return (
+    <ScopeTabView
+      state={state}
+      loadError={loadError}
+      reload={reload}
+      actions={actions}
+      canEdit={canLead && !project.archived}
+      archived={project.archived}
+      onNavigate={onNavigate}
+    />
+  );
+}
+
+function ScopeTabView({
+  state,
+  loadError,
+  reload,
+  actions,
+  canEdit,
+  archived,
+  onNavigate,
+  onOpenChat,
+}: {
+  state: ClarifyState | null;
+  loadError: string | null;
+  reload: () => void;
+  actions: ScopeActions;
+  canEdit: boolean;
+  archived: boolean;
+  onNavigate: (tab: ProjectTab) => void;
+  onOpenChat?: () => void;
+}) {
   return (
     <div data-component="ScopeTab" className="flex flex-col gap-4">
       {state ? (
@@ -56,8 +115,9 @@ export function ScopeTab({ project, canLead, onNavigate }: ProjectTabProps) {
           state={state}
           actions={actions}
           canEdit={canEdit}
-          archived={project.archived}
+          archived={archived}
           onNavigate={onNavigate}
+          onOpenChat={onOpenChat}
         />
       ) : loadError ? (
         <ScopeLoadFailed message={loadError} onRetry={reload} />
@@ -74,18 +134,18 @@ function ScopeBody({
   canEdit,
   archived,
   onNavigate,
+  onOpenChat,
 }: {
   state: ClarifyState;
   actions: ScopeActions;
   canEdit: boolean;
   archived: boolean;
   onNavigate: (tab: ProjectTab) => void;
+  onOpenChat?: () => void;
 }) {
+  const t = useT("projects");
   const timeLabel = useTimeLabel();
-  const [drafts, setDrafts] = useState<AnswerDrafts>({});
-  const [edit, setEdit] = useState<{ round: number; text: string } | null>(null);
   const [focus, setFocus] = useState("");
-  const [refusal, setRefusal] = useState<string | null>(null);
 
   const round = latestRound(state);
   const questions = round ? roundQuestions(state, round.round_no) : [];
@@ -95,33 +155,17 @@ function ScopeBody({
   const disabled = actions.anyBusy;
 
   const ask = () => {
-    setRefusal(null);
     actions.askQuestions(focus);
   };
 
-  const understanding =
-    round && edit?.round === round.round_no ? edit.text : (round?.understanding ?? "");
-  const unsaved = answersPayload(questions, drafts).length > 0;
-
-  const confirm = (draftPlan: boolean) => {
-    if (!round) return;
-    const text = understanding.trim();
-    const edited = text && text !== (round.understanding ?? "").trim() ? text : undefined;
-    setRefusal(null);
-    actions.confirmScope(edited, draftPlan, (result) => {
-      setEdit(null);
-      setDrafts({});
-      if (!draftPlan) return;
-      if (result.plan_draft?.status === "refused") {
-        setRefusal(result.plan_draft.detail || "The plan couldn't be drafted yet.");
-      } else {
-        onNavigate("plan");
-      }
-    });
-  };
-
   const toPlan = (label: string) => (
-    <button type="button" className={LINK} disabled={disabled} onClick={() => onNavigate("plan")}>
+    <button
+      type="button"
+      className={LINK}
+      disabled={disabled}
+      data-appmcp-hint="Open the Plan tab"
+      onClick={() => onNavigate("plan")}
+    >
       {label}
     </button>
   );
@@ -135,17 +179,6 @@ function ScopeBody({
           busy={actions.ask.busy}
           onRetry={ask}
         />
-      ) : null}
-      {refusal ? (
-        <section
-          data-component="ClarifyDraftRefused"
-          className="flex flex-wrap items-center gap-2 rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4 text-sm text-[var(--color-warn-text)]"
-        >
-          <span role="alert" className="min-w-0 flex-1">
-            Scope confirmed, but the plan wasn&rsquo;t drafted: {refusal}
-          </span>
-          {toPlan("Open the plan")}
-        </section>
       ) : null}
 
       {running ? (
@@ -196,62 +229,54 @@ function ScopeBody({
             </>
           )}
         </section>
-      ) : view === "open" && round ? (
+      ) : (view === "open" || view === "answered") && round ? (
         <>
-          <section data-component="ClarifyRoundHeader" className={CARD}>
-            <h2 className="text-base font-semibold">
-              {round.round_no > 1 ? "A few follow-up questions" : "A few questions before planning"}
-            </h2>
-            <p className="mt-1 text-sm text-[var(--color-muted)]">
-              {readOnly
-                ? "The agent asked the owner these questions."
-                : "Answer what you can and skip the rest. You can change answers until you confirm."}
-              {round.focus ? ` Focus: ${round.focus}.` : ""}
-            </p>
-            {readOnly ? null : <div className="mt-2">{toPlan("Skip the questions — go to the plan")}</div>}
-          </section>
-          <QuestionsForm
-            questions={questions}
-            drafts={drafts}
-            setDrafts={setDrafts}
-            actions={actions}
-            readOnly={readOnly}
-          />
-          <ScopeHistory state={state} excludeRound={round.round_no} title="Earlier rounds" />
-        </>
-      ) : view === "answered" && round ? (
-        <>
-          <UnderstandingCard
-            round={round}
-            text={understanding}
-            onText={(text) => setEdit({ round: round.round_no, text })}
-            focus={focus}
-            onFocus={setFocus}
-            actions={actions}
-            readOnly={readOnly}
-            confirmBlocked={unsaved ? "Save your changed answers first." : null}
-            onConfirm={confirm}
-          />
-          {questions.length > 0 ? (
-            <details data-component="ClarifyReviewAnswers" className={CARD}>
-              <summary className="cursor-pointer text-sm font-semibold">
-                {readOnly ? "Questions and answers" : "Review or change your answers"}
-              </summary>
-              <div className="mt-3">
-                <QuestionsForm
-                  questions={questions}
-                  drafts={drafts}
-                  setDrafts={setDrafts}
-                  actions={actions}
-                  readOnly={readOnly}
-                />
+          {onOpenChat ? (
+            <section data-component="ClarifyInChat" className={CARD}>
+              <h2 className="text-sm font-semibold">{t("scopeChat.inChatHeading")}</h2>
+              {questions.length > 0 ? (
+                <p className="mt-1 text-xs text-[var(--color-muted)]">
+                  {progressLine(answerProgress(questions, {}))}
+                </p>
+              ) : null}
+              <p className="mt-1 text-xs text-[var(--color-muted)]">
+                {t("scopeChat.inChatBody")}
+              </p>
+              <div className="mt-3 flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  className={PRIMARY}
+                  disabled={disabled}
+                  data-appmcp-hint="Focus Project chat to answer the agent's scope questions"
+                  onClick={onOpenChat}
+                >
+                  {t("scopeChat.answerInChat")}
+                </button>
               </div>
-            </details>
-          ) : null}
+            </section>
+          ) : (
+            <ChatQuestionsCard
+              state={state}
+              actions={actions}
+              readOnly={readOnly}
+              onNavigate={onNavigate}
+            />
+          )}
           <ScopeHistory state={state} excludeRound={round.round_no} title="Earlier rounds" />
         </>
       ) : (
         <>
+          {actions.draftRefusal ? (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-200"
+            >
+              <span>{t("scopeChat.draftRefused", { detail: actions.draftRefusal })}</span>
+              <button type="button" className={LINK} onClick={() => onNavigate("plan")}>
+                {t("scopeChat.openPlan")}
+              </button>
+            </div>
+          ) : null}
           <section data-component="ClarifyConfirmed" className={CARD}>
             <div className="flex items-center gap-2">
               <h2 className="text-base font-semibold">Agreed scope</h2>
