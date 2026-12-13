@@ -31,6 +31,7 @@
   "statusHideDetails": "Hide details",
   "statusDetailsAria": "Show status details",
   "statusHideDetailsAria": "Hide status details",
+  "beforeItCanRun": "Before it can run",
   "needsYou": "{count} need you",
   "needsYouOne": "1 needs you",
   "wizard": {
@@ -419,6 +420,9 @@
     "edit": "Edit",
     "makeCards": "Make cards",
     "empty": "No plan yet — ask the agent to draft one.",
+    "draftingTitle": "The agent is writing the plan…",
+    "draftingEta": "Usually takes 30–60 seconds. The plan will appear here automatically.",
+    "draftFailed": "The agent couldn't write a plan.",
     "proposalTitleNoActive": "Plan v{rev} is drafted but not active yet",
     "proposalTitle": "Plan v{rev} is proposed",
     "proposalBodyNoActive": "Runs only use an active plan. Check its steps below, then make it active.",

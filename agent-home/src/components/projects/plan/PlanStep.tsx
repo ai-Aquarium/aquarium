@@ -6,6 +6,7 @@ import { planDiff } from "@/components/projects/changes/planDiff";
 import { PlanDiffView } from "@/components/projects/changes/PlanDiffView";
 import { useChangesHistory } from "@/components/projects/iterations/useChangesHistory";
 import { ActivateRevision, PlanPanel } from "@/components/projects/panels/PlanPanel";
+import { usePlanDraftState } from "@/components/projects/plan/usePlanDraftState";
 import { revisionState } from "@/components/projects/playbook/revisions";
 import {
   VersionRail,
@@ -55,6 +56,11 @@ export function PlanStep({
   }, [editOpen]);
 
   const active = playbook?.active ?? null;
+  const draftJob = usePlanDraftState(project.slug, {
+    enabled: !project.archived && playbook != null,
+    version: playbook,
+  });
+  const drafting = draftJob.status === "running";
   // The newest proposal waiting for Make active. With no active plan it is
   // what the steps list shows, so a drafted plan never reads as "no plan".
   const pending = useMemo<PlaybookRev | null>(() => {
@@ -274,6 +280,32 @@ export function PlanStep({
           </div>
 
           {/* Body */}
+          {drafting ? (
+            <div
+              data-component="PlanDrafting"
+              aria-busy="true"
+              className="flex items-start gap-2.5 rounded-[var(--radius-md)] border border-[var(--color-accent)]/40 bg-[var(--color-accent)]/5 p-3"
+            >
+              <span
+                aria-hidden
+                data-component="WritingSpinner"
+                className="mt-0.5 inline-block h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-[var(--color-accent)] border-t-transparent"
+              />
+              <div className="min-w-0">
+                <p role="status" className="text-sm font-medium">
+                  {t("planStep.draftingTitle")}
+                </p>
+                <p className="mt-0.5 text-xs text-[var(--color-muted)]">
+                  {t("planStep.draftingEta")}
+                </p>
+              </div>
+            </div>
+          ) : null}
+          {draftJob.status === "failed" ? (
+            <p role="alert" className="text-xs text-[var(--color-danger)]">
+              {draftJob.detail || t("planStep.draftFailed")}
+            </p>
+          ) : null}
           {mode === "diff" && diff ? (
             <PlanDiffView diff={diff} />
           ) : steps.length ? (
@@ -282,7 +314,7 @@ export function PlanStep({
                 <PlanStepRow key={s.key || i} step={s} n={i + 1} />
               ))}
             </ol>
-          ) : (
+          ) : drafting ? null : (
             <p className="text-sm text-[var(--color-muted)]">
               {t("planStep.empty")}
             </p>
