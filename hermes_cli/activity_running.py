@@ -815,7 +815,7 @@ def scheduled_summary(
                     continue
                 owner = job.get("owner_user_id") or (mine if owns_unowned else None)
                 if picked is not None:
-                    if owner != mine and owner not in picked:
+                    if owner != mine and not (admin and owner in picked):
                         continue
                 elif not admin and owner != mine:
                     continue

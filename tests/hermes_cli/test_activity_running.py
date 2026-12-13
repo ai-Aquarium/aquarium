@@ -940,6 +940,15 @@ def test_scheduled_items_scoping_never_leaks_other_users_schedules(env, tmp_path
     assert "Leo's private cron" not in member_names
     assert "Sam's cron" not in member_names
 
+    # Widened "Whose data" for a non-admin member (e.g. role_reads picking a viewer):
+    # members must still never see another user's standalone cron jobs.
+    member_widened = act.scheduled_summary(
+        MEMBER_P, set(), job_dirs=dirs, mine="ada", owners={"sam"},
+    )
+    member_widened_job_ids = {i["id"] for i in member_widened["items"] if i["kind"] == "job"}
+    assert member_widened_job_ids == {"job-ada"}
+    assert "Sam's cron" not in {i["name"] for i in member_widened["items"]}
+
     # Widened "Whose data" for owner with picked={ada}: Leo's + Ada's jobs, never Sam's.
     widened = act.scheduled_summary(
         OWNER, set(), job_dirs=dirs, mine="leo", owners={"ada"},
