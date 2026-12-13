@@ -14,6 +14,82 @@ export const JOURNEY_STEPS: { phase: JourneyPhase; label: string }[] = [
   { phase: "done", label: "Done" },
 ];
 
+/** The five-stop track shown in the status bar: Brief → Questions → Plan → Run N → Review. */
+export type TrackStop = "brief" | "questions" | "plan" | "run" | "review";
+
+export const TRACK_STOPS: { stop: TrackStop; label: string }[] = [
+  { stop: "brief", label: "Brief" },
+  { stop: "questions", label: "Questions" },
+  { stop: "plan", label: "Plan" },
+  { stop: "run", label: "Run 1" },
+  { stop: "review", label: "Review" },
+];
+
+/** Which run number the "Run N" track stop refers to (1 before any run). */
+export function trackRunNo(project: ProjectDetail): number {
+  return openRun(project)?.run_no ?? latestRun(project)?.run_no ?? 1;
+}
+
+/**
+ * Where the project stands on Brief → Questions → Plan → Run N → Review.
+ * Returns `allDone: true` once the project itself is done or archived so all
+ * five stops render checked off.
+ */
+export function trackStop(
+  project: ProjectDetail,
+  readiness: ReadinessItem[],
+  action: NextAction,
+): { stop: TrackStop; allDone: boolean } {
+  if (action.state === "archived" || action.state === "done" || project.status === "done") {
+    return { stop: "review", allDone: true };
+  }
+  if (
+    action.state === "waiting" ||
+    action.state === "stalled" ||
+    action.state === "failed" ||
+    action.state === "stopped" ||
+    action.state === "working"
+  ) {
+    return { stop: "run", allDone: false };
+  }
+  if (action.state === "ready") {
+    return { stop: "run", allDone: false };
+  }
+  if (action.state === "idle") {
+    if (
+      action.key === "mark_done" ||
+      project.outputs.some((o) => o.status === "delivered" || o.status === "accepted")
+    ) {
+      return { stop: "review", allDone: false };
+    }
+    return { stop: "run", allDone: false };
+  }
+  // needs_you
+  if (action.key === "outputs") {
+    return { stop: openRun(project) ? "run" : "review", allDone: false };
+  }
+  if (action.key === "triage" || action.key.startsWith("blocked:")) {
+    return { stop: "run", allDone: false };
+  }
+  if (action.key.startsWith("scope:")) {
+    return { stop: "questions", allDone: false };
+  }
+  if (
+    project.status === "needs_completion" ||
+    action.key === "readiness:outputs" ||
+    action.key === "readiness:profile"
+  ) {
+    return { stop: "brief", allDone: false };
+  }
+  if (action.key === "readiness:plan" || action.key === "readiness:status") {
+    return { stop: "plan", allDone: false };
+  }
+  const runnable = readiness.every((item) => item.ok);
+  const everRan = latestRun(project) !== null || project.card_rollup.done > 0;
+  if (everRan || runnable) return { stop: "run", allDone: false };
+  return { stop: "plan", allDone: false };
+}
+
 /**
  * Where the project stands on Set up → Ready → Running → Review → Done,
  * read off the same `nextAction()` the bar's button comes from, so the
