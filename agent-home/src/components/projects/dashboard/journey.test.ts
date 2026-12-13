@@ -119,8 +119,8 @@ const CASES: { name: string; state: NextActionState; phase: JourneyPhase; run: (
     run: () => phaseOf(project({ runs: [run()], outputs: [output({ status: "delivered" })] })),
   },
   {
-    name: "needs you: no inputs yet, otherwise ready",
-    state: "needs_you",
+    name: "no inputs yet, otherwise ready",
+    state: "ready",
     phase: "ready",
     run: () => phaseOf(project({ links: {} })),
   },

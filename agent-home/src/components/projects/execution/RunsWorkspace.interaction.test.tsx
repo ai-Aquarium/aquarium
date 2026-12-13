@@ -237,4 +237,38 @@ describe("RunsWorkspace", () => {
       ).toBe(true),
     );
   });
+
+  it("shows live progress bar, % and current step on the normal-size run card", async () => {
+    const liveRun = brief(1, { status: "running", ended_at: null, started_at: 1_700_000_000 });
+    setup([liveRun], {
+      compact: true,
+      board: {
+        columns: [
+          {
+            name: "done",
+            tasks: [
+              { id: "t1", title: "Capture prices", status: "done", run_no: 1, assignee: null, priority: 1, body: null, created_at: 1_700_000_000, started_at: 1_700_000_000, completed_at: 1_700_000_120, tenant: null, project_id: "p1", result: null, current_step_key: "s1" },
+            ],
+          },
+          {
+            name: "running",
+            tasks: [
+              { id: "t2", title: "Create one-page PDF", status: "running", run_no: 1, assignee: null, priority: 1, body: null, created_at: 1_700_000_000, started_at: 1_700_000_120, completed_at: null, tenant: null, project_id: "p1", result: null, current_step_key: "s2" },
+            ],
+          },
+          {
+            name: "ready",
+            tasks: [
+              { id: "t3", title: "Schedule run", status: "ready", run_no: 1, assignee: null, priority: 1, body: null, created_at: 1_700_000_000, started_at: null, completed_at: null, tenant: null, project_id: "p1", result: null, current_step_key: "s3" },
+              { id: "t4", title: "Email PDF", status: "todo", run_no: 1, assignee: null, priority: 1, body: null, created_at: 1_700_000_000, started_at: null, completed_at: null, tenant: null, project_id: "p1", result: null, current_step_key: "s4" },
+            ],
+          },
+        ],
+      },
+    });
+    const bar = await screen.findByRole("progressbar", { name: "Run 1 progress" });
+    expect(bar.getAttribute("aria-valuenow")).toBe("38");
+    expect(screen.getByText(/38% · 1 of 4 steps/)).toBeTruthy();
+    expect(screen.getByText("Now: Create one-page PDF")).toBeTruthy();
+  });
 });

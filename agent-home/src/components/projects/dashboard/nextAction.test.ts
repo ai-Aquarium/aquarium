@@ -267,18 +267,41 @@ describe("nextAction priority", () => {
     expect(hero(p).headline).toBe("2 delivered outputs aren't accepted yet");
   });
 
-  it("(e) no inputs attached: go to Inputs", () => {
-    const p = project({ runs: [run()], links: { url: [link({ kind: "url" })] } });
-    const h = hero(p);
-    expect(h.key).toBe("inputs");
-    expect(h.primary.intent).toEqual({ kind: "navigate", tab: "inputs" });
-  });
+  it("(e) optional inputs never take the primary action — during a run or before one", () => {
+    // During an open run without inputs, progress is shown instead of Add inputs.
+    const runningNoInputs = project({ runs: [RUNNING], links: {} });
+    const runningHero = hero(
+      runningNoInputs,
+      board(
+        card({ id: "d1", status: "done", run_no: 2, title: "Capture prices" }),
+        card({ id: "r1", status: "running", run_no: 2, title: "Build PDF" }),
+        card({ id: "u1", status: "ready", run_no: 2, title: "Schedule" }),
+        card({ id: "u2", status: "todo", run_no: 2, title: "Email" }),
+      ),
+    );
+    expect(runningHero.state).toBe("working");
+    expect(runningHero.primary.label).not.toBe("Add inputs");
+    expect(runningHero.headline).toBe("Run 2 · 38% · 1 of 4 steps done");
+    expect(runningHero.why).toContain("Now: Build PDF");
+    expect(runningHero.progress).toEqual({
+      runNo: 2,
+      done: 1,
+      running: 1,
+      total: 4,
+      percent: 38,
+      currentStep: "Build PDF",
+      etaSeconds: null,
+    });
 
-  it("(e) no inputs on a runnable project still offers starting a run", () => {
-    const p = project({ status: "active", runs: [], links: {} });
-    const h = hero(p);
-    expect(h.key).toBe("inputs");
-    expect(h.secondary?.intent).toEqual({ kind: "start_run" });
+    // Runnable project without inputs leads directly with Start, not Add inputs.
+    const readyNoInputs = project({ status: "active", runs: [], links: {} });
+    const readyHero = hero(readyNoInputs);
+    expect(readyHero.state).toBe("ready");
+    expect(readyHero.primary.intent).toEqual({ kind: "start_run" });
+
+    // Unmet readiness without inputs leads with the readiness fix, not Add inputs.
+    const planningNoInputs = project({ status: "planning", runs: [], links: {} });
+    expect(hero(planningNoInputs, board(), [UNMET("status")]).primary.intent).toEqual({ kind: "activate" });
   });
 
   it("(e) memory, reference and sample links all count as inputs", () => {
@@ -308,9 +331,12 @@ describe("nextAction priority", () => {
     expect(h.primary.label).toBe("Review the plan");
   });
 
-  it("(g) a healthy working run: nothing needed, plus the next checkpoint", () => {
+  it("(g) a healthy working run: progress %, steps done, current step, ETA and next checkpoint", () => {
     const p = project({ runs: [RUNNING] });
-    const b = board(card({ id: "r", status: "running" }), card({ id: "d", status: "done" }));
+    const b = board(
+      card({ id: "r", status: "running", title: "Draft MOU" }),
+      card({ id: "d", status: "done", title: "Gather facts", started_at: NOW - 300, completed_at: NOW - 60 }),
+    );
     const pb = playbook([
       { key: "a", title: "Draft" },
       { key: "b", title: "Review drafts", checkpoint: true },
@@ -318,10 +344,12 @@ describe("nextAction priority", () => {
     const h = hero(p, b, [], pb);
     expect(h.state).toBe("working");
     expect(h.needsPerson).toBe(false);
-    expect(h.headline).toBe("Nothing needed from you right now");
-    expect(h.why).toContain("1 task running");
-    expect(h.why).toContain("1 of 2 cards done");
+    expect(h.headline).toBe("Run 2 · 75% · 1 of 2 steps done");
+    expect(h.why).toContain("Now: Draft MOU");
+    expect(h.why).toContain("about 4m left");
     expect(h.why).toContain("review at “Review drafts” (step 2 of 2)");
+    expect(h.progress?.percent).toBe(75);
+    expect(h.progress?.etaSeconds).toBe(240);
     expect(h.primary.intent).toEqual({ kind: "open_run", runNo: 2 });
   });
 
@@ -375,8 +403,8 @@ describe("needsYouItems", () => {
     now: NOW,
   });
 
-  it("lists every category (a)–(f), ranked", () => {
-    expect(items.map((i) => i.group)).toEqual(["run", "triage", "blocked", "outputs", "inputs", "readiness"]);
+  it("lists every category (a)–(e), ranked without optional inputs", () => {
+    expect(items.map((i) => i.group)).toEqual(["run", "triage", "blocked", "outputs", "readiness"]);
     const ranks = items.map((i) => NEEDS_YOU_ORDER.indexOf(i.group));
     expect([...ranks].sort((x, y) => x - y)).toEqual(ranks);
   });

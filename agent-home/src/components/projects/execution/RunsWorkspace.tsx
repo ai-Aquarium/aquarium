@@ -34,6 +34,7 @@ import {
   StateIcon,
   versionLabel,
 } from "@/components/projects/execution/runUi";
+import { runProgressFromBoard } from "@/components/projects/dashboard/derive";
 import { durationLabel } from "@/components/projects/format";
 import { activeRunLimit } from "@/components/projects/live/liveState";
 import { downloadHref } from "@/components/projects/outputs/OpenArtifact";
@@ -51,6 +52,7 @@ import { useT } from "@/i18n";
 import type {
   ProjectArtifact,
   ProjectBoardTask,
+  ProjectBoardView,
   ProjectCardApproval,
   ProjectOutputWithDeliveries,
   ProjectRun,
@@ -151,6 +153,7 @@ export function RunsWorkspace({
         <RunListRail
           slug={project.slug}
           runs={runs}
+          board={board}
           liveLimit={activeRunLimit(project)}
           selected={selectedNo}
           ticked={ticked}
@@ -176,6 +179,7 @@ export function RunsWorkspace({
         <RunListRail
           slug={project.slug}
           runs={runs}
+          board={board}
           liveLimit={activeRunLimit(project)}
           selected={selectedNo}
           ticked={ticked}
@@ -218,6 +222,7 @@ export function RunsWorkspace({
 function RunListRail({
   slug,
   runs,
+  board,
   liveLimit,
   selected,
   ticked,
@@ -229,6 +234,7 @@ function RunListRail({
 }: {
   slug: string;
   runs: ProjectRunBrief[];
+  board: ProjectBoardView | null;
   liveLimit: number;
   selected: number | null;
   ticked: number[];
@@ -240,6 +246,7 @@ function RunListRail({
 }) {
   const t = useT("execution");
   const timeLabel = useTimeLabel();
+  const liveRunCount = runs.filter((r) => isLiveRun(r.status)).length;
   return (
     <aside
       data-component="RunListRail"
@@ -285,6 +292,10 @@ function RunListRail({
           runs.map((run) => {
             const on = run.run_no === selected;
             const checked = ticked.includes(run.run_no);
+            const live = isLiveRun(run.status);
+            const progress = live
+              ? runProgressFromBoard(run.run_no, board, liveRunCount === 1)
+              : null;
             return (
               <li key={run.run_no}>
                 <div
@@ -327,16 +338,48 @@ function RunListRail({
                         </span>
                       ) : null}
                     </span>
-                    <span className="mt-0.5 block truncate text-[11px] text-[var(--color-muted)]">
-                      {run.playbook_rev != null
-                        ? `${t("workspace.plan")} ${versionLabel(run.playbook_rev)} · `
-                        : ""}
-                      {run.trigger}
-                      {run.batch_title ? ` · ${run.batch_title}` : ""} ·{" "}
-                      {isLiveRun(run.status)
-                        ? timeLabel(run.started_at, "ago")
-                        : durationLabel(run.duration_seconds)}
-                    </span>
+                    {progress ? (
+                      <>
+                        <span
+                          data-component="RunCardProgress"
+                          role="progressbar"
+                          aria-label={t("workspace.runProgressAria", { n: run.run_no })}
+                          aria-valuemin={0}
+                          aria-valuemax={100}
+                          aria-valuenow={progress.percent}
+                          className="mt-1.5 block h-1.5 w-full overflow-hidden rounded-full bg-[var(--color-surface-2)]"
+                        >
+                          <span
+                            className="block h-full rounded-full bg-[var(--color-accent)] transition-[width]"
+                            style={{ width: `${progress.percent}%` }}
+                          />
+                        </span>
+                        <span className="mt-1 block truncate text-[11px] text-[var(--color-muted)] tabular-nums">
+                          {progress.percent}%
+                          {progress.total > 0
+                            ? ` · ${t("workspace.stepsProgress", { done: progress.done, total: progress.total })}`
+                            : ""}
+                          {` · ${t("workspace.started", { time: timeLabel(run.started_at, "ago") })}`}
+                          {progress.etaSeconds != null
+                            ? ` · ${t("workspace.eta", { time: durationLabel(progress.etaSeconds) })}`
+                            : ""}
+                        </span>
+                        {progress.currentStep ? (
+                          <span className="mt-0.5 block truncate text-[11px] text-[var(--color-fg)]">
+                            {t("workspace.currentStep", { step: progress.currentStep })}
+                          </span>
+                        ) : null}
+                      </>
+                    ) : (
+                      <span className="mt-0.5 block truncate text-[11px] text-[var(--color-muted)]">
+                        {run.playbook_rev != null
+                          ? `${t("workspace.plan")} ${versionLabel(run.playbook_rev)} · `
+                          : ""}
+                        {run.trigger}
+                        {run.batch_title ? ` · ${run.batch_title}` : ""} ·{" "}
+                        {durationLabel(run.duration_seconds)}
+                      </span>
+                    )}
                     <RunReport report={run.report} compact />
                   </button>
                 </div>

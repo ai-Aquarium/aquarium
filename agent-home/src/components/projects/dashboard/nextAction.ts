@@ -5,20 +5,21 @@ import {
   allOutputsAccepted,
   awaitingAcceptance,
   blockedCards,
-  boardTasks,
   clarifyOf,
   firstUnmet,
-  hasInputs,
   latestRun,
   nowSeconds,
   openRun,
   plural,
   quoteTitles,
+  runProgressFromBoard,
   runStalled,
   runsNewestFirst,
   spanLabel,
   suggestScopeFirst,
+  type RunProgressInfo,
 } from "@/components/projects/dashboard/derive";
+import { durationLabel } from "@/components/projects/format";
 import { awaitingByRun, outputsNoun, outputsPhrase } from "@/components/projects/live/runLabels";
 import type {
   PlaybookStep,
@@ -78,17 +79,15 @@ export type NeedsYouGroup =
   | "scope"
   | "blocked"
   | "outputs"
-  | "inputs"
   | "readiness";
 
-/** Rank order of the groups — the brief's (a) → (f), scope after triage. */
+/** Rank order of the groups — optional inputs never take the primary action. */
 export const NEEDS_YOU_ORDER: NeedsYouGroup[] = [
   "run",
   "triage",
   "scope",
   "blocked",
   "outputs",
-  "inputs",
   "readiness",
 ];
 
@@ -125,6 +124,8 @@ export interface NextAction {
   secondary: DashAction | null;
   /** True whenever a person has to do something for work to move. */
   needsPerson: boolean;
+  /** Present during a live working run so the status bar can render progress. */
+  progress?: RunProgressInfo;
 }
 
 export interface DashboardInput {
@@ -418,27 +419,7 @@ export function needsYouItems({
     const awaiting = awaitingAcceptance(project);
     if (awaiting > 0) items.push(outputsItem(project, awaiting, open?.run_no ?? null));
 
-    // (e) inputs
-    if (!hasInputs(project)) {
-      items.push({
-        key: "inputs",
-        group: "inputs",
-        tone: "info",
-        title: "No inputs attached",
-        detail: "Templates, earlier work or notes help the agent get it right.",
-        action: {
-          label: "Add inputs",
-          effect: "Opens the Inputs tab.",
-          intent: { kind: "navigate", tab: "inputs" },
-        },
-        // Inputs are optional: when nothing else blocks a run, keep starting one a click away.
-        ...(!open && project.status === "active" && readiness.every((item) => item.ok)
-          ? { secondary: startRunAction(project, playbook) }
-          : {}),
-      });
-    }
-
-    // (f) first unmet readiness item
+    // (e) first unmet readiness item (optional inputs never take the primary action)
     const unmet = firstUnmet(readiness);
     if (unmet) items.push(readinessItem(unmet));
   }
@@ -640,27 +621,35 @@ export function nextAction(
 
   const open = openRun(project);
   if (open) {
-    const tasks = boardTasks(board);
-    const done = tasks.filter((t) => t.status === "done").length;
-    const running = tasks.filter((t) => t.status === "running").length;
+    const progress = runProgressFromBoard(open.run_no, board, true);
     const checkpoint = nextCheckpoint(playbook);
+    const headline =
+      progress.total > 0
+        ? `Run ${open.run_no} · ${progress.percent}% · ${progress.done} of ${plural(progress.total, "step")} done`
+        : `Run ${open.run_no} is working · 0%`;
     const parts = [
-      `Run ${open.run_no} is working`,
-      running > 0 ? `${plural(running, "task")} running` : null,
-      tasks.length > 0 ? `${done} of ${tasks.length} cards done` : null,
+      progress.currentStep
+        ? `Now: ${progress.currentStep}`
+        : progress.running > 0
+          ? `${plural(progress.running, "task")} running`
+          : null,
+      progress.etaSeconds != null ? `about ${durationLabel(progress.etaSeconds)} left` : null,
+      checkpoint
+        ? `next for you: review at “${checkpoint.step.title}” (step ${checkpoint.index + 1} of ${checkpoint.total})`
+        : null,
     ].filter(Boolean);
-    const why = checkpoint
-      ? `${parts.join(" · ")}. Next for you: review at “${checkpoint.step.title}” (step ${checkpoint.index + 1} of ${checkpoint.total}).`
-      : `${parts.join(" · ")}. You'll see it here when it needs you.`;
+    const why =
+      parts.length > 0 ? parts.join(" · ") : "You'll see it here when it needs you.";
     return {
       key: `working:${open.run_no}`,
       state: "working",
       tone: "calm",
-      headline: "Nothing needed from you right now",
+      headline,
       why,
       primary: openRunAction(open.run_no, `Watch run ${open.run_no}`),
       secondary: CHANGE,
       needsPerson: false,
+      progress,
     };
   }
 

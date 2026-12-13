@@ -63,6 +63,8 @@
     "started": "開始於 {time}",
     "costSoFar": "目前",
     "stepsProgress": "{total} 個步驟已完成 {done} 個",
+    "currentStep": "目前：{step}",
+    "runProgressAria": "第 {n} 次執行進度",
     "eta": "約剩 {time}",
     "waitingForYou": "等待你處理",
     "continue": "繼續",

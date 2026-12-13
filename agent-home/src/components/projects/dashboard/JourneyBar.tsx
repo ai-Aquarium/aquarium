@@ -206,7 +206,9 @@ export function JourneyBar({
         <div
           className={
             compact && deliveredRun == null
-              ? "flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-0.5"
+              ? action.progress
+                ? "flex min-w-0 flex-1 flex-col gap-0.5"
+                : "flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-0.5"
               : "min-w-0 flex-1 basis-48"
           }
         >
@@ -238,6 +240,22 @@ export function JourneyBar({
               </p>
             </>
           )}
+          {action.progress ? (
+            <div
+              data-component="JourneyProgress"
+              role="progressbar"
+              aria-label={`Run ${action.progress.runNo} progress`}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={action.progress.percent}
+              className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-[var(--color-surface-2)]"
+            >
+              <div
+                className="h-full rounded-full bg-[var(--color-accent)] transition-[width]"
+                style={{ width: `${action.progress.percent}%` }}
+              />
+            </div>
+          ) : null}
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-1.5 sm:gap-2">
           <span id="journey-primary" data-component="JourneyPrimary" className="inline-flex rounded-xl">
