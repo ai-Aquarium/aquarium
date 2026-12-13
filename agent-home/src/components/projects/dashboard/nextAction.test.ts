@@ -299,9 +299,12 @@ describe("nextAction priority", () => {
     expect(readyHero.state).toBe("ready");
     expect(readyHero.primary.intent).toEqual({ kind: "start_run" });
 
-    // Unmet readiness without inputs leads with the readiness fix, not Add inputs.
+    // Unmet readiness without inputs leads with the combined first-run action, not Add inputs.
     const planningNoInputs = project({ status: "planning", runs: [], links: {} });
-    expect(hero(planningNoInputs, board(), [UNMET("status")]).primary.intent).toEqual({ kind: "activate" });
+    expect(hero(planningNoInputs, board(), [UNMET("status")]).primary.intent).toEqual({
+      kind: "first_run",
+      rev: 3,
+    });
   });
 
   it("(e) memory, reference and sample links all count as inputs", () => {
@@ -318,11 +321,38 @@ describe("nextAction priority", () => {
     expect(h.primary.intent).toEqual({ kind: "navigate", tab: "settings" });
   });
 
-  it("(f) the status item is a one-click Activate", () => {
-    const p = project({ status: "planning" });
-    const h = hero(p, board(), [UNMET("status")]);
-    expect(h.primary.intent).toEqual({ kind: "activate" });
-    expect(h.primary.pendingLabel).toBe("Activating…");
+  it("(f) a brand-new planning project with a drafted or active plan uses one Approve plan & start Run 1 button", () => {
+    const draft = {
+      rev: 1,
+      project_id: "p1",
+      body: "",
+      steps: [{ key: "s1", title: "Step 1" }],
+      active: 0,
+      created_by: "agent",
+      created_at: NOW,
+      activated_at: null,
+      note: null,
+      base_rev: 0,
+    };
+    const withDraft = hero(
+      project({ status: "planning", runs: [] }),
+      board(),
+      [UNMET("plan", { tab: "plan", hint: "Rev 1 is waiting for your approval." }), UNMET("status")],
+      { active: null, revisions: [draft] },
+    );
+    expect(withDraft.primary.label).toBe("Approve plan & start Run 1");
+    expect(withDraft.primary.pendingLabel).toBe("Starting Run 1…");
+    expect(withDraft.primary.intent).toEqual({ kind: "first_run", rev: 1 });
+    expect(withDraft.secondary?.label).toBe("Review the plan");
+
+    const withActive = hero(project({ status: "planning", runs: [] }), board(), [UNMET("status")]);
+    expect(withActive.primary.label).toBe("Approve plan & start Run 1");
+    expect(withActive.primary.intent).toEqual({ kind: "first_run", rev: 3 });
+
+    // A paused project that already ran still uses Activate (not first_run).
+    const paused = hero(project({ status: "paused", runs: [run()] }), board(), [UNMET("status")]);
+    expect(paused.primary.intent).toEqual({ kind: "activate" });
+    expect(paused.primary.pendingLabel).toBe("Activating…");
   });
 
   it("(f) a plan revision waiting for approval says so", () => {
@@ -353,12 +383,12 @@ describe("nextAction priority", () => {
     expect(h.primary.intent).toEqual({ kind: "open_run", runNo: 2 });
   });
 
-  it("(h) idle after work: start the next iteration, or say what to change", () => {
+  it("(h) idle after work: start the next run, or say what to change", () => {
     const p = project({ runs: [run({ run_no: 2 })] });
     const h = hero(p);
     expect(h.state).toBe("idle");
     expect(h.headline).toBe("Start the next iteration");
-    expect(h.primary.label).toBe("Start iteration 3");
+    expect(h.primary.label).toBe("Start run");
     expect(h.primary.intent).toEqual({ kind: "start_run" });
     expect(h.primary.effect).toBe("Starts run 3 with plan rev 3.");
     expect(h.secondary?.intent).toEqual({ kind: "change_request" });
@@ -376,10 +406,10 @@ describe("nextAction priority", () => {
     expect(hero(p).primary.intent).toEqual({ kind: "start_run" });
   });
 
-  it("brand-new and ready: start iteration 1", () => {
+  it("brand-new and ready: Start run", () => {
     const h = hero(project());
     expect(h.state).toBe("ready");
-    expect(h.primary.label).toBe("Start iteration 1");
+    expect(h.primary.label).toBe("Start run");
   });
 
   it("archived and done projects ask nothing", () => {

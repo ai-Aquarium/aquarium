@@ -327,7 +327,10 @@ export function JourneyBar({
             : "The agent is writing its questions · usually 30–60s"}
         </p>
       ) : null}
-      {next?.key === "status" && action.primary.intent.kind !== "activate" && !closed ? (
+      {next?.key === "status" &&
+      action.primary.intent.kind !== "activate" &&
+      action.primary.intent.kind !== "first_run" &&
+      !closed ? (
         <span className="mt-1 inline-flex">
           <DashActionButton
             slug={project.slug}

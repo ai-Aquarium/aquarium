@@ -162,7 +162,7 @@ export function readinessLine(readiness: ReadinessItem[]): string | null {
 }
 
 /** Mirrors the API gates (`_require_write`, `judgement=True` for member acts). */
-const LEAD_ONLY = new Set<DashIntent["kind"]>(["activate", "mark_done"]);
+const LEAD_ONLY = new Set<DashIntent["kind"]>(["activate", "mark_done", "first_run"]);
 const MEMBER_ACTS = new Set<DashIntent["kind"]>([
   "start_run",
   "continue_run",
