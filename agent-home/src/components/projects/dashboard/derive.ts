@@ -236,3 +236,50 @@ export function suggestScopeFirst(
   if (scopeSkipped(project, playbook)) return false;
   return (playbook.revisions ?? []).length === 0;
 }
+
+export interface RunProgressInfo {
+  runNo: number;
+  done: number;
+  running: number;
+  total: number;
+  percent: number;
+  currentStep: string | null;
+  etaSeconds: number | null;
+}
+
+/**
+ * Live progress for one run from the board's cards. Prefers cards tagged
+ * with `run_no === runNo`; when none carry `run_no`, falls back to all
+ * board cards if `fallbackToAll` is true. Uses the same 0.5-credit formula
+ * as `RunView.completionOf`.
+ */
+export function runProgressFromBoard(
+  runNo: number,
+  board: ProjectBoardView | null,
+  fallbackToAll = true,
+): RunProgressInfo {
+  const all = boardTasks(board);
+  const scoped = all.filter((t) => t.run_no === runNo);
+  const tasks = scoped.length > 0 ? scoped : fallbackToAll ? all : [];
+  const total = tasks.length;
+  const done = tasks.filter((t) => t.status === "done").length;
+  const runningCards = tasks.filter((t) => t.status === "running");
+  const running = runningCards.length;
+  const weighted = tasks.reduce(
+    (sum, t) => sum + (t.status === "done" ? 1 : t.status === "running" ? 0.5 : 0),
+    0,
+  );
+  const percent = total > 0 ? Math.round((100 * weighted) / total) : 0;
+  const currentStep = runningCards[0]?.title ?? null;
+
+  const doneSeconds = tasks
+    .filter((t) => t.status === "done" && t.started_at != null && t.completed_at != null)
+    .map((t) => Math.max(0, (t.completed_at as number) - (t.started_at as number)));
+  const remaining = total - done;
+  const etaSeconds =
+    doneSeconds.length > 0 && remaining > 0
+      ? Math.round((doneSeconds.reduce((a, b) => a + b, 0) / doneSeconds.length) * remaining)
+      : null;
+
+  return { runNo, done, running, total, percent, currentStep, etaSeconds };
+}

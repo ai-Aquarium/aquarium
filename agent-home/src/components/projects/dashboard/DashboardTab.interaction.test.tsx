@@ -13,6 +13,7 @@ import {
   NOW,
   board,
   card,
+  output,
   playbook,
   project,
   run,
@@ -233,11 +234,17 @@ describe("other Dashboard buttons", () => {
   });
 
   it("navigation items switch tab; the change button opens the change box", () => {
-    // Not active, so "Add inputs" pairs with the change button rather than a run.
-    const p = props({ project: project({ status: "paused", runs: [run()], links: {} }), board: board() });
+    const p = props({
+      project: project({
+        status: "paused",
+        runs: [run()],
+        outputs: [output({ status: "delivered", delivered_at: NOW })],
+      }),
+      board: board(),
+    });
     render(<DashboardTab {...p} />);
-    fireEvent.click(screen.getByRole("button", { name: "Add inputs" }));
-    expect(p.onNavigate).toHaveBeenCalledWith("inputs");
+    fireEvent.click(screen.getByRole("button", { name: "Review outputs" }));
+    expect(p.onNavigate).toHaveBeenCalledWith("outputs");
     fireEvent.click(screen.getByRole("button", { name: "History ›" }));
     expect(p.onNavigate).toHaveBeenCalledWith("iterations");
     fireEvent.click(screen.getByRole("button", { name: "Iterations ›" }));

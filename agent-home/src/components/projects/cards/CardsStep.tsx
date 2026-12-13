@@ -8,6 +8,7 @@ import {
   groupIntoLanes,
   type LaneKey,
 } from "@/components/projects/board/model";
+import { openRun, runProgressFromBoard } from "@/components/projects/dashboard/derive";
 import { stepDeps, stepLevels } from "@/components/projects/cards/stepCards";
 import type { ProjectTabProps } from "@/components/projects/tabs/types";
 import { useProjectAction } from "@/components/projects/useProjectAction";
@@ -55,11 +56,18 @@ export function CardsStep({
     () => new Map(steps.map((s, i) => [s.key, i])),
     [steps],
   );
-  const stepOf = (task: ProjectBoardTask): PlaybookStep | null =>
-    steps.find((s) => s.key === task.current_step_key) ?? null;
+  const stepOf = (task: ProjectBoardTask): PlaybookStep | null => {
+    const key = task.current_step_key ?? task.run_step_key;
+    return steps.find((s) => s.key === key) ?? null;
+  };
 
   const selected = tasks.find((tk) => tk.id === selectedId) ?? null;
   const canEdit = canLead && !project.archived;
+  const liveRun = openRun(project);
+  const liveProgress = useMemo(
+    () => (liveRun ? runProgressFromBoard(liveRun.run_no, board, true) : null),
+    [liveRun, board],
+  );
   const latestRun = project.runs.length
     ? project.runs.reduce((a, b) => (b.run_no > a.run_no ? b : a))
     : null;
@@ -124,6 +132,16 @@ export function CardsStep({
         ) : null}
         <ActionError action={action} className="text-xs text-[var(--color-danger)]" />
 
+        {liveProgress && liveProgress.total > 0 ? (
+          <p data-component="CardsRunProgress" className="text-xs text-[var(--color-muted)] tabular-nums">
+            {t("cardsStep.runProgress", {
+              run: liveProgress.runNo,
+              done: liveProgress.done,
+              total: liveProgress.total,
+            })}
+          </p>
+        ) : null}
+
         {tasks.length === 0 ? (
           <p className="rounded-[var(--radius-md)] border border-dashed border-[var(--color-border)] px-3 py-4 text-center text-xs text-[var(--color-muted)]">
             {t("cardsStep.empty")}
@@ -132,9 +150,10 @@ export function CardsStep({
           <ul data-testid="cards-compact-list" className="flex flex-col gap-2">
             {LANE_ORDER.flatMap((lane) =>
               lanes[lane].map((task) => {
+                const stepKey = task.current_step_key ?? task.run_step_key;
                 const stepNo =
-                  task.current_step_key != null
-                    ? (stepIndex.get(task.current_step_key) ?? null)
+                  stepKey != null
+                    ? (stepIndex.get(stepKey) ?? null)
                     : null;
                 const waiting = (task.pending_approvals?.length ?? 0) > 0;
                 const isSelected = task.id === selectedId;

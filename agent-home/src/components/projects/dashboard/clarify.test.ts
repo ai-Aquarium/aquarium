@@ -195,8 +195,8 @@ describe("nextAction — scope", () => {
 });
 
 describe("needsYouItems — scope ranking", () => {
-  it("scope ranks after run and triage, ahead of blocked, outputs, inputs and readiness", () => {
-    expect(NEEDS_YOU_ORDER).toEqual(["run", "triage", "scope", "blocked", "outputs", "inputs", "readiness"]);
+  it("scope ranks after run and triage, ahead of blocked, outputs and readiness", () => {
+    expect(NEEDS_YOU_ORDER).toEqual(["run", "triage", "scope", "blocked", "outputs", "readiness"]);
     const p = fresh({
       clarify: OPEN,
       runs: [run({ run_no: 3, status: "waiting", ended_at: null })],
@@ -210,7 +210,7 @@ describe("needsYouItems — scope ranking", () => {
       board: b,
       readiness: [{ key: "plan", label: "plan", ok: false, hint: "x", anchor: "?tab=plan", tab: "plan" }],
     });
-    expect(list.map((i) => i.group)).toEqual(["run", "triage", "scope", "blocked", "inputs", "readiness"]);
+    expect(list.map((i) => i.group)).toEqual(["run", "triage", "scope", "blocked", "readiness"]);
     const ranks = list.map((i) => NEEDS_YOU_ORDER.indexOf(i.group));
     expect([...ranks].sort((x, y) => x - y)).toEqual(ranks);
   });

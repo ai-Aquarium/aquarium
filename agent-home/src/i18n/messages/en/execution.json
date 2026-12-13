@@ -63,6 +63,8 @@
     "started": "started {time}",
     "costSoFar": "so far",
     "stepsProgress": "{done} of {total} steps",
+    "currentStep": "Now: {step}",
+    "runProgressAria": "Run {n} progress",
     "eta": "about {time} left",
     "waitingForYou": "waiting for you",
     "continue": "Continue",

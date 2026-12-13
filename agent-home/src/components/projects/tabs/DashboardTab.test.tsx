@@ -72,13 +72,14 @@ describe("DashboardTab", () => {
       ]),
     });
     expect(html).toContain('data-state="working"');
-    expect(html).toContain("Nothing needed from you right now");
+    expect(html).toContain("Run 3 · 75% · 1 of 2 steps done");
+    expect(html).toContain('data-component="JourneyProgress"');
     expect(html).not.toContain('data-needs-person="true"');
     expect(html).toContain("Watch run 3");
     expect(html).toContain("/projects/mou-set/runs/3");
     expect(html).toContain("Review drafts");
     expect(stateOf(html, "iteration")).toBe("current");
-    expect(html).toContain("1 of 2 cards done");
+    expect(html).toContain("1 of 2 steps done");
     expect(html).toMatch(/data-component="NeedsYouCount"[^>]*>0</);
   });
 
@@ -128,7 +129,7 @@ describe("DashboardTab", () => {
     expect(html).toContain("Run 2 finished");
   });
 
-  it("brand-new: no inputs and unmet readiness are listed, ranked", () => {
+  it("brand-new: unmet readiness is listed without nagging about optional inputs", () => {
     const html = render({
       project: project({ outputs: [], links: {}, status: "planning" }),
       playbook: null,
@@ -138,9 +139,9 @@ describe("DashboardTab", () => {
       ],
     });
     expect(html).toContain('data-needs-person="true"');
-    expect(html).toContain("No inputs attached");
-    expect(html.indexOf('data-needs-you="inputs"')).toBeLessThan(html.indexOf('data-needs-you="readiness:outputs"'));
-    expect(html).toMatch(/data-component="NeedsYouCount"[^>]*>2</);
+    expect(html).not.toContain("No inputs attached");
+    expect(html).toContain('data-needs-you="readiness:outputs"');
+    expect(html).toMatch(/data-component="NeedsYouCount"[^>]*>1</);
     expect(stateOf(html, "brief")).toBe("attention");
     expect(stateOf(html, "plan")).toBe("attention");
     expect(html).toContain("No outputs declared yet");

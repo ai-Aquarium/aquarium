@@ -87,11 +87,40 @@ describe("JourneyBar", () => {
     expect(primary.textContent).toBe("Start iteration 1");
   });
 
-  it("keeps Start iteration visible on phones when only optional inputs are missing", () => {
+  it("never lets optional inputs take the primary button when the project is ready", () => {
     render(<Bar p={project({ links: {} })} />);
-    expect(document.getElementById("journey-primary")!.textContent).toBe("Add inputs");
-    const start = screen.getByRole("button", { name: "Start iteration 1" });
-    expect(start.parentElement!.className).not.toMatch(/(^|\s)hidden(\s|$)/);
+    expect(document.getElementById("journey-primary")!.textContent).toBe("Start iteration 1");
+    expect(screen.queryByRole("button", { name: "Add inputs" })).toBeNull();
+  });
+
+  it("renders a live progress bar in the status header during a working run", () => {
+    const runningProject = project({
+      links: {},
+      runs: [run({ run_no: 1, status: "running", started_at: NOW - 300, ended_at: null })],
+    });
+    const runBoard = board(
+      { id: "c1", title: "Capture prices", status: "done", run_no: 1, assignee: null, priority: 1, body: null, created_at: NOW - 300, started_at: NOW - 300, completed_at: NOW - 180, tenant: null, project_id: "p1", result: null, current_step_key: "s1" },
+      { id: "c2", title: "Build comparison PDF", status: "running", run_no: 1, assignee: null, priority: 1, body: null, created_at: NOW - 300, started_at: NOW - 180, completed_at: null, tenant: null, project_id: "p1", result: null, current_step_key: "s2" },
+      { id: "c3", title: "Schedule Monday run", status: "ready", run_no: 1, assignee: null, priority: 1, body: null, created_at: NOW - 300, started_at: null, completed_at: null, tenant: null, project_id: "p1", result: null, current_step_key: "s3" },
+      { id: "c4", title: "Email PDF", status: "todo", run_no: 1, assignee: null, priority: 1, body: null, created_at: NOW - 300, started_at: null, completed_at: null, tenant: null, project_id: "p1", result: null, current_step_key: "s4" },
+    );
+    render(
+      <JourneyBar
+        project={runningProject}
+        action={nextAction(runningProject, runBoard, [], playbook(), NOW, true)}
+        readiness={[]}
+        canLead
+        canAct
+        onNavigate={vi.fn()}
+        onReveal={vi.fn()}
+        onChangeRequest={vi.fn()}
+        compact
+      />,
+    );
+    expect(screen.getByText("Run 1 · 38% · 1 of 4 steps done")).toBeTruthy();
+    expect(screen.getByText(/Now: Build comparison PDF/)).toBeTruthy();
+    const bar = screen.getByRole("progressbar", { name: "Run 1 progress" });
+    expect(bar.getAttribute("aria-valuenow")).toBe("38");
   });
 
   it("Activate: double click sends one PATCH, confirms, and the bar advances keeping the line", async () => {

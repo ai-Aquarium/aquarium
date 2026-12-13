@@ -116,7 +116,7 @@ describe("CardsStep", () => {
     render(<CardsStep {...props()} />);
     expect(screen.getByTestId("cards-kanban")).toBeTruthy();
     expect(screen.getByText(/From Plan v3 · status from R7/)).toBeTruthy();
-    expect(screen.getByText(/Ready 1/)).toBeTruthy();
+    expect(screen.getByText(/Up next 1/)).toBeTruthy();
     expect(screen.getByText(/Needs you 1/)).toBeTruthy();
     expect(screen.getByText(/Done 1/)).toBeTruthy();
     expect(screen.getByText("Pull the sales")).toBeTruthy();
