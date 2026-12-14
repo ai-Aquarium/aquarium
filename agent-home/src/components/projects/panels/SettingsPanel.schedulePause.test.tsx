@@ -85,8 +85,13 @@ describe("SettingsPanel schedule pause/resume", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Pause schedule" }));
 
-    // Valid reason pauses the schedule.
+    // Valid reason pauses the schedule (and Shift+Tab stays trapped in the dialog).
     fireEvent.click(screen.getByRole("button", { name: "Pause schedule" }));
+    const dialog = screen.getByRole("dialog");
+    const closeBtn = screen.getByRole("button", { name: "Close pause dialog" });
+    closeBtn.focus();
+    fireEvent.keyDown(dialog, { key: "Tab", shiftKey: true });
+    expect(dialog.contains(document.activeElement)).toBe(true);
     const reasonInput = screen.getByRole("textbox", { name: /Reason for pausing/ });
     fireEvent.change(reasonInput, { target: { value: "Waiting for test run to finish" } });
     fireEvent.submit(reasonInput.closest("form")!);

@@ -447,6 +447,24 @@ export function SettingsPanel({
                           e.stopPropagation();
                           setPausingOpen(false);
                           setPauseInvalid(null);
+                          return;
+                        }
+                        if (e.key === "Tab") {
+                          const focusable = Array.from(
+                            e.currentTarget.querySelectorAll<HTMLElement>(
+                              'button:not([disabled]), textarea:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])',
+                            ),
+                          );
+                          if (focusable.length === 0) return;
+                          const first = focusable[0];
+                          const last = focusable[focusable.length - 1];
+                          if (e.shiftKey && document.activeElement === first) {
+                            e.preventDefault();
+                            last.focus();
+                          } else if (!e.shiftKey && document.activeElement === last) {
+                            e.preventDefault();
+                            first.focus();
+                          }
                         }
                       }}
                       className={`flex w-full max-w-md flex-col gap-3 rounded-2xl border bg-[var(--color-surface)] p-5 shadow-2xl ${
