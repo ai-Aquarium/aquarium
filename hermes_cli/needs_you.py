@@ -682,6 +682,7 @@ def project_entries(principal, enrolled: Iterable[str], covered: set[tuple]) -> 
             href=project_href(project.slug), created_at=p["created_at"],
         ))
     paused_cache: dict[str, dict] = {}
+    stale_resume_pids: set[str] = set()
     for rp in resume_prompts:
         pid = rp["project_id"]
         project = projects.get(pid)
@@ -698,6 +699,7 @@ def project_entries(principal, enrolled: Iterable[str], covered: set[tuple]) -> 
             }
         live_paused = paused_cache[pid]
         if not live_paused["schedule_paused"]:
+            stale_resume_pids.add(pid)
             continue
         run_no = int(rp["run_no"])
         run_id = str(rp["run_id"])
@@ -749,6 +751,13 @@ def project_entries(principal, enrolled: Iterable[str], covered: set[tuple]) -> 
             ],
             reversible=True,
         ))
+    if stale_resume_pids:
+        try:
+            with projects_db.open_db() as pconn:
+                for pid in stale_resume_pids:
+                    projects_db.clear_schedule_resume_prompts(pconn, project_id=pid)
+        except Exception:
+            pass
     owner_by_slug = {p.slug: p.owner_user_id for p in projects.values() if p.owner_user_id}
     for item in out:
         owner = owner_by_slug.get(item["context"].get("project_slug"))

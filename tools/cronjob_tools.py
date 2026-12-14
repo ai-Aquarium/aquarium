@@ -897,6 +897,18 @@ def cronjob(
 
         if normalized == "resume":
             updated = resume_job(job_id)
+            if _is_project_schedule_job(updated or job):
+                pid = ((updated or job).get("origin") or {}).get("project_id")
+                if pid:
+                    try:
+                        from hermes_cli import projects_db
+
+                        with projects_db.open_db() as pconn:
+                            projects_db.clear_schedule_resume_prompts(
+                                pconn, project_id=str(pid)
+                            )
+                    except Exception:
+                        pass
             _notify_provider_jobs_changed_safe()
             return json.dumps({"success": True, "job": _format_job(updated)}, indent=2)
 
