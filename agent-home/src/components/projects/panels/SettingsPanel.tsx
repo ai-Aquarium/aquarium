@@ -38,6 +38,7 @@ export const AUTONOMY_OPTIONS: {
 
 interface ScheduleAnswer {
   schedule?: string | null;
+  cron_job_id?: string | null;
   next_run_at?: number | null;
   scheduled?: boolean;
   paused?: boolean;
@@ -117,6 +118,7 @@ export function SettingsPanel({
   // while the server read catches up.
   const [current, setCurrent] = useState<{
     schedule: string | null;
+    cronJobId: string | null;
     pendingSchedule: string | null;
     next_run_at: number | null;
     supportsPause: boolean;
@@ -125,6 +127,7 @@ export function SettingsPanel({
     pausedReason: string | null;
   }>({
     schedule: project.schedule ?? null,
+    cronJobId: project.cron_job_id ?? null,
     pendingSchedule: project.pending_schedule ?? null,
     next_run_at: project.next_run_at ?? null,
     supportsPause: typeof project.schedule_paused === "boolean",
@@ -147,6 +150,7 @@ export function SettingsPanel({
       if (data.scheduled === false) {
         return {
           schedule: null,
+          cronJobId: null,
           pendingSchedule: null,
           next_run_at: null,
           supportsPause: prev.supportsPause,
@@ -169,8 +173,11 @@ export function SettingsPanel({
       const nextPausedReason = nextPaused
         ? (data.paused_reason ?? data.schedule_paused_reason ?? prev.pausedReason)
         : null;
+      const nextCronJobId =
+        data.cron_job_id !== undefined ? data.cron_job_id : prev.cronJobId;
       return {
         schedule: typeof data.schedule === "string" ? data.schedule : prev.schedule,
+        cronJobId: nextCronJobId,
         pendingSchedule: null,
         next_run_at: typeof data.next_run_at === "number" ? data.next_run_at : null,
         supportsPause: prev.supportsPause || hasPauseField,
@@ -381,7 +388,7 @@ export function SettingsPanel({
                     >
                       Save schedule
                     </ActionButton>
-                    {current.schedule && current.supportsPause && !current.paused && !pausingOpen ? (
+                    {current.schedule && current.cronJobId && current.supportsPause && !current.paused && !pausingOpen ? (
                       <button
                         ref={pauseTriggerRef}
                         type="button"
@@ -410,7 +417,7 @@ export function SettingsPanel({
                     ) : null}
                   </div>
                 </form>
-                {pausingOpen && current.schedule && current.supportsPause && !current.paused ? (
+                {pausingOpen && current.schedule && current.cronJobId && current.supportsPause && !current.paused ? (
                   <form
                     data-component="PauseScheduleForm"
                     aria-label={t("schedulePause.pauseButton")}

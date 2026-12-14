@@ -16,6 +16,7 @@ function detail(over: Partial<ProjectDetail> = {}): ProjectDetail {
       slug: "p54",
       cadence: "repeatable",
       schedule: "0 8-19 * * *",
+      cron_job_id: "c1",
       schedule_paused: false,
       schedule_paused_at: null,
       schedule_paused_reason: null,
@@ -133,6 +134,19 @@ describe("SettingsPanel schedule pause/resume", () => {
       <SettingsPanel
         project={detail({
           schedule_paused: undefined,
+        })}
+        canLead
+        hasActivePlan
+      />,
+    );
+    expect(screen.queryByRole("button", { name: "Pause schedule" })).toBeNull();
+  });
+
+  it("hides Pause schedule when the cron job is detached (cron_job_id is null)", () => {
+    render(
+      <SettingsPanel
+        project={detail({
+          cron_job_id: null,
         })}
         canLead
         hasActivePlan
