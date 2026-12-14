@@ -1157,6 +1157,22 @@ async def create_project_route(request: Request) -> dict[str, Any]:
                     "message": "refused: a project declares at least one output"},
         )
 
+    cadence = str(body.get("cadence") or "one_off")
+    raw_schedule = str(body.get("schedule") or "").strip()
+    pending_schedule: Optional[str] = None
+    if raw_schedule:
+        if cadence != "repeatable":
+            raise HTTPException(
+                status_code=422,
+                detail="schedule is only valid for repeatable projects",
+            )
+        try:
+            pending_schedule = projects_schedule.validate_recurring_schedule(
+                raw_schedule
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc))
+
     def _create_sync() -> dict:
         with projects_db.connect_closing() as conn:
             pid = projects_db.create_full_project(
@@ -1171,9 +1187,10 @@ async def create_project_route(request: Request) -> dict[str, Any]:
                 color=body.get("color"),
                 board_slug=body.get("board_slug") or None,
                 owner_user_id=principal.user_id,
-                cadence=str(body.get("cadence") or "one_off"),
+                cadence=cadence,
                 autonomy=str(body.get("autonomy") or "supervised"),
                 category_id=body.get("category_id"),
+                pending_schedule=pending_schedule,
             )
             # Host profile [4] + the creator as its lead.
             projects_db.add_project_profile(
@@ -1360,6 +1377,11 @@ def _launch_task_sync(
             ):
                 raise ValueError(f"playbook revision {rev} not found")
         project = projects_db.get_project(conn, project_id)
+        if rev is not None and project is not None:
+            projects_schedule.apply_pending_schedule(
+                conn, project=project, changed_by=principal.user_id
+            )
+            project = projects_db.get_project(conn, project_id)
         if project.status == "planning":
             projects_db.set_project_status(conn, project_id, "active")
             project = projects_db.get_project(conn, project_id)
@@ -4417,16 +4439,23 @@ async def activate_playbook_route(request: Request, rev: int) -> dict[str, Any]:
             ok = projects_db.activate_playbook_rev(
                 conn, project.id, rev, note=body.get("note")
             )
+            applied_schedule: Optional[dict] = None
             if ok:
                 projects_db.record_project_activity(
                     conn, project.id, "playbook_activated",
                     actor=principal.user_id, detail={"rev": rev},
                 )
+                applied_schedule = projects_schedule.apply_pending_schedule(
+                    conn, project=project, changed_by=principal.user_id
+                )
         if not ok:
             raise HTTPException(
                 status_code=404, detail=f"playbook revision {rev} not found"
             )
-        return {"rev": rev, "active": True, "by": subject}
+        answer: dict[str, Any] = {"rev": rev, "active": True, "by": subject}
+        if applied_schedule is not None:
+            answer["schedule"] = applied_schedule
+        return answer
 
     return await asyncio.to_thread(_activate_sync)
 
@@ -4508,12 +4537,20 @@ async def first_run_route(request: Request, rev: int) -> dict[str, Any]:
                     conn, project.id, "playbook_activated",
                     actor=principal.user_id, detail={"rev": rev},
                 )
+            applied_schedule = projects_schedule.apply_pending_schedule(
+                conn, project=current, changed_by=principal.user_id
+            )
             if current.status == "planning":
                 projects_db.record_project_activity(
                     conn, project.id, "brief_edited",
                     actor=principal.user_id, detail={"fields": ["status"]},
                 )
-        return {"rev": rev, "run": started["run"], "started": True}
+        answer: dict[str, Any] = {
+            "rev": rev, "run": started["run"], "started": True,
+        }
+        if applied_schedule is not None:
+            answer["schedule"] = applied_schedule
+        return answer
 
     return await asyncio.to_thread(_first_run_sync)
 

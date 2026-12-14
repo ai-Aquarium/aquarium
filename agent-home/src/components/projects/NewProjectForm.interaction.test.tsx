@@ -410,4 +410,54 @@ describe("NewProjectForm — create sequence", () => {
     fireEvent.submit(form);
     expect(calls(fetchMock, (u) => u === "/api/projects")).toHaveLength(0);
   });
+
+  it("sends the inferred or edited cron schedule on POST /api/projects and omits it for one-off", async () => {
+    const fetchMock = routedFetch();
+    vi.stubGlobal("fetch", fetchMock);
+    const utils = render(<NewProjectForm servingProfile="default" />);
+    fillGoal(utils, MOCKUP_GOAL);
+    fireEvent.click(utils.getByText("Create — the agent asks a few questions next"));
+    await waitFor(() =>
+      expect(router.push).toHaveBeenCalledWith("/projects/monday-digest?tab=scope"),
+    );
+    const [, init] = calls(fetchMock, (u) => u === "/api/projects")[0];
+    const body = JSON.parse(String(init?.body));
+    expect(body.cadence).toBe("repeatable");
+    expect(body.schedule).toBe("0 9 * * 1");
+
+    // Edited preset sends the edited cron schedule.
+    cleanup();
+    fetchMock.mockClear();
+    router.push.mockClear();
+    const edited = render(<NewProjectForm servingProfile="default" />);
+    fillGoal(edited, "Draft a quarterly report");
+    fireEvent.change(edited.getByLabelText(/How often/), {
+      target: { value: "weekly_fri" },
+    });
+    fireEvent.click(edited.getByText("Create — the agent asks a few questions next"));
+    await waitFor(() =>
+      expect(router.push).toHaveBeenCalledWith("/projects/monday-digest?tab=scope"),
+    );
+    const editedBody = JSON.parse(
+      String(calls(fetchMock, (u) => u === "/api/projects")[0][1]?.body),
+    );
+    expect(editedBody.cadence).toBe("repeatable");
+    expect(editedBody.schedule).toBe("0 9 * * 5");
+
+    // One-off omits schedule.
+    cleanup();
+    fetchMock.mockClear();
+    router.push.mockClear();
+    const oneOff = render(<NewProjectForm servingProfile="default" />);
+    fillGoal(oneOff, "Draft a partnership MOU");
+    fireEvent.click(oneOff.getByText("Create — the agent asks a few questions next"));
+    await waitFor(() =>
+      expect(router.push).toHaveBeenCalledWith("/projects/monday-digest?tab=scope"),
+    );
+    const oneOffBody = JSON.parse(
+      String(calls(fetchMock, (u) => u === "/api/projects")[0][1]?.body),
+    );
+    expect(oneOffBody.cadence).toBe("one_off");
+    expect(oneOffBody.schedule).toBeUndefined();
+  });
 });

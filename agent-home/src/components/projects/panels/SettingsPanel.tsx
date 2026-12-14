@@ -9,6 +9,7 @@ import {
   DEFAULT_MAX_ACTIVE_RUNS,
 } from "@/components/projects/live/liveState";
 import { useProjectAction } from "@/components/projects/useProjectAction";
+import { useT } from "@/i18n";
 import type { ProjectAutonomy, ProjectDetail } from "@/types";
 import { useTimeLabel } from "@/components/projects/useTimeLabel";
 
@@ -59,9 +60,12 @@ export function SettingsPanel({
   canLead: boolean;
   hasActivePlan: boolean;
 }) {
+  const t = useT("projects");
   const timeLabel = useTimeLabel();
   const slugPath = `/api/projects/${encodeURIComponent(project.slug)}`;
-  const [schedule, setSchedule] = useState(project.schedule ?? "");
+  const [schedule, setSchedule] = useState(
+    project.schedule ?? project.pending_schedule ?? "",
+  );
   const [autonomy, setAutonomy] = useState<ProjectAutonomy>(project.autonomy);
   const scheduleAction = useProjectAction<ScheduleAnswer>();
   const clearAction = useProjectAction<ScheduleAnswer>();
@@ -83,18 +87,21 @@ export function SettingsPanel({
   // while the server read catches up.
   const [current, setCurrent] = useState<{
     schedule: string | null;
+    pendingSchedule: string | null;
     next_run_at: number | null;
   }>({
     schedule: project.schedule ?? null,
+    pendingSchedule: project.pending_schedule ?? null,
     next_run_at: project.next_run_at ?? null,
   });
 
   const showSchedule = (data: ScheduleAnswer) =>
     setCurrent((prev) =>
       data.scheduled === false
-        ? { schedule: null, next_run_at: null }
+        ? { schedule: null, pendingSchedule: null, next_run_at: null }
         : {
             schedule: typeof data.schedule === "string" ? data.schedule : prev.schedule,
+            pendingSchedule: null,
             next_run_at: typeof data.next_run_at === "number" ? data.next_run_at : null,
           },
     );
@@ -171,7 +178,9 @@ export function SettingsPanel({
                 ? current.next_run_at != null
                   ? `Runs ${current.schedule} · next ${timeLabel(current.next_run_at)}`
                   : `Runs ${current.schedule}`
-                : "No schedule yet — a repeatable project needs one to fire on its own."}
+                : current.pendingSchedule
+                  ? t("pendingScheduleStartsOnActivate", { schedule: current.pendingSchedule })
+                  : "No schedule yet — a repeatable project needs one to fire on its own."}
               {current.schedule && !hasActivePlan
                 ? " Scheduled runs will fail until a plan is active."
                 : ""}
@@ -211,7 +220,7 @@ export function SettingsPanel({
                   >
                     Save schedule
                   </ActionButton>
-                  {current.schedule ? (
+                  {current.schedule || current.pendingSchedule ? (
                     <ActionButton
                       busy={clearAction.busy}
                       pendingLabel="Removing…"

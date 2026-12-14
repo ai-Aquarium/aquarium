@@ -121,6 +121,8 @@
   },
   "scheduledCardsOne": "1 張卡片已排程",
   "scheduledCardsMany": "{count} 張卡片已排程",
+  "pendingScheduleBadge": "待啟用 {schedule}",
+  "pendingScheduleStartsOnActivate": "待啟用排程：{schedule} —— 計劃啟用後會自動開始。",
   "skillsTab": {
     "title": "此項目使用過的技能",
     "window": "時間範圍",

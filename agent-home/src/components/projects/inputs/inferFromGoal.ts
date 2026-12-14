@@ -52,6 +52,38 @@ export function cadenceForPreset(preset: CadencePresetId): ProjectCadence {
   return CADENCE_PRESETS.find((p) => p.id === preset)?.cadence ?? "one_off";
 }
 
+const PRESET_CRON_TAIL: Partial<Record<CadencePresetId, string>> = {
+  daily: "* * *",
+  weekdays: "* * 1-5",
+  weekly_sun: "* * 0",
+  weekly_mon: "* * 1",
+  weekly_tue: "* * 2",
+  weekly_wed: "* * 3",
+  weekly_thu: "* * 4",
+  weekly_fri: "* * 5",
+  weekly_sat: "* * 6",
+  monthly: "1 * *",
+};
+
+/**
+ * Convert a repeatable preset + 24-hour clock time (e.g. `"weekly_mon"`, `"9:00"`)
+ * into a 5-field cron expression accepted by `cron/jobs.py::parse_schedule`.
+ * Returns `null` for non-repeatable presets (`one_off`, `standing`).
+ */
+export function cronScheduleForPreset(
+  preset: CadencePresetId,
+  time = "9:00",
+): string | null {
+  const tail = PRESET_CRON_TAIL[preset];
+  if (!tail) return null;
+  const match = time.trim().match(/^(\d{1,2}):(\d{2})$/);
+  const rawHour = match ? Number(match[1]) : 9;
+  const rawMinute = match ? Number(match[2]) : 0;
+  const hour = rawHour >= 0 && rawHour <= 23 ? rawHour : 9;
+  const minute = rawMinute >= 0 && rawMinute <= 59 ? rawMinute : 0;
+  return `${minute} ${hour} ${tail}`;
+}
+
 const WEEKDAY_PATTERNS: readonly { pattern: RegExp; preset: CadencePresetId }[] = [
   { pattern: /\b(?:(?:every|each)\s+mondays?|on\s+mondays)\b|\bmondays\b|\bevery\s+mon\b/i, preset: "weekly_mon" },
   { pattern: /\b(?:(?:every|each)\s+tuesdays?|on\s+tuesdays)\b|\btuesdays\b|\bevery\s+tues?\b/i, preset: "weekly_tue" },

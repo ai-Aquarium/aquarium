@@ -39,6 +39,7 @@ from hermes_cli import (
     projects_api,
     projects_db,
     projects_run,
+    projects_schedule,
 )
 from hermes_cli.sqlite_util import write_txn
 
@@ -636,6 +637,14 @@ async def approve_change_route(request: Request, change_id: str) -> dict[str, An
             projects_db.activate_playbook_rev(
                 conn, project.id, rev, note=f"approved with change {change_id}"
             )
+            applied_schedule = projects_schedule.apply_pending_schedule(
+                conn, project=project, changed_by=principal.user_id
+            )
+            current_project = (
+                projects_db.get_project(conn, project.id) or project
+                if applied_schedule is not None
+                else project
+            )
             superseded: list[str] = list((approved or {}).get("superseded") or [])
             for sid in supersedes:
                 if sid == change_id:
@@ -658,7 +667,7 @@ async def approve_change_route(request: Request, change_id: str) -> dict[str, An
                         started = projects_run.start_run(
                             conn,
                             bconn,
-                            project=project,
+                            project=current_project,
                             trigger="manual",
                             triggered_by=principal.user_id,
                             playbook_rev=rev,
@@ -681,7 +690,7 @@ async def approve_change_route(request: Request, change_id: str) -> dict[str, An
                 },
             )
             change = _get_directive(conn, project.id, change_id) or change
-            return {
+            answer: dict[str, Any] = {
                 "change": _change_payload(change),
                 "rev": rev,
                 "active": True,
@@ -689,5 +698,8 @@ async def approve_change_route(request: Request, change_id: str) -> dict[str, An
                 "superseded": superseded,
                 "applies_from": "next run",
             }
+            if applied_schedule is not None:
+                answer["schedule"] = applied_schedule
+            return answer
 
     return await asyncio.to_thread(_approve_sync)

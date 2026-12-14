@@ -427,6 +427,15 @@ describe("ProjectsHomeCard", () => {
     expect(html).toContain("every monday 09:00");
   });
 
+  it("shows pending_schedule on project cards before a plan is active", () => {
+    const html = renderToStaticMarkup(
+      <ProjectsHomeCard
+        items={[{ ...ITEM, schedule: null, pending_schedule: "0 9 * * 1", next_run_at: null }]}
+      />,
+    );
+    expect(html).toContain("pending 0 9 * * 1");
+  });
+
   it("explains the empty state instead of rendering a bare header", () => {
     const html = renderToStaticMarkup(<ProjectsHomeCard items={[]} />);
     expect(html).toContain("Nothing running right now");

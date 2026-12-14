@@ -473,3 +473,230 @@ def test_doctor_flags_a_quarantined_project(env):
     assert body["clean"] is False
     finding = next(f for f in body["findings"] if f["code"] == "needs_completion")
     assert "a goal" in finding["detail"]
+
+
+# ---------------------------------------------------------------------------
+# Pending schedule captured at creation and applied on plan activation
+# ---------------------------------------------------------------------------
+
+
+def _create_planning_repeatable(client, *, schedule="0 9 * * 1", slug="monday-prices"):
+    resp = client.post(
+        "/api/registry/projects",
+        json={
+            "slug": slug,
+            "goal": "Every Monday, check competitor prices and email a table.",
+            "description": "Every Monday, check competitor prices and email a table.",
+            "host_profile": "default",
+            "outputs": [{"title": "Competitor price table"}],
+            "cadence": "repeatable",
+            "schedule": schedule,
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+def test_create_stores_pending_schedule_and_rejects_invalid(env):
+    client, _state, cron_dir = env
+    created = _create_planning_repeatable(client, schedule="0 9 * * 1")
+    assert created["pending_schedule"] == "0 9 * * 1"
+    assert created["schedule"] is None
+    assert created["cron_job_id"] is None
+    assert _jobs(cron_dir) == []
+
+    # Visible on both detail and list endpoints before activation.
+    detail = client.get(f"/api/registry/projects/{created['slug']}").json()
+    assert detail["pending_schedule"] == "0 9 * * 1"
+    items = client.get("/api/registry/projects").json()["items"]
+    listed = next(i for i in items if i["slug"] == created["slug"])
+    assert listed["pending_schedule"] == "0 9 * * 1"
+
+    # Non-repeatable cadence with schedule is rejected (422).
+    bad_cadence = client.post(
+        "/api/registry/projects",
+        json={
+            "goal": "One-off audit",
+            "description": "One-off audit",
+            "host_profile": "default",
+            "outputs": [{"title": "Audit memo"}],
+            "cadence": "one_off",
+            "schedule": "0 9 * * 1",
+        },
+    )
+    assert bad_cadence.status_code == 422
+
+    # Unparseable schedule is rejected (422).
+    bad_cron = client.post(
+        "/api/registry/projects",
+        json={
+            "goal": "Weekly audit",
+            "description": "Weekly audit",
+            "host_profile": "default",
+            "outputs": [{"title": "Audit memo"}],
+            "cadence": "repeatable",
+            "schedule": "not a valid cron",
+        },
+    )
+    assert bad_cron.status_code == 422
+
+
+def test_activate_playbook_applies_pending_schedule(env):
+    client, _state, cron_dir = env
+    project = _create_planning_repeatable(client, schedule="0 9 * * 1", slug="activate-sched")
+
+    save = client.post(
+        f"/api/registry/projects/{project['slug']}/playbook",
+        json={"body": "Weekly check", "steps": STEPS},
+    )
+    assert save.status_code == 200, save.text
+    rev = save.json()["rev"]
+
+    act = client.post(
+        f"/api/registry/projects/{project['slug']}/playbook/{rev}/activate",
+        json={"note": "approve plan"},
+    )
+    assert act.status_code == 200, act.text
+    body = act.json()
+    assert body["schedule"]["schedule"] == "0 9 * * 1"
+    assert body["schedule"]["cron_job_id"]
+
+    detail = client.get(f"/api/registry/projects/{project['slug']}").json()
+    assert detail["status"] == "active"
+    assert detail["schedule"] == "0 9 * * 1"
+    assert detail["pending_schedule"] is None
+    assert detail["cron_job_id"] == body["schedule"]["cron_job_id"]
+    assert detail["next_run_at"] is not None
+    assert len(_jobs(cron_dir)) == 1
+
+
+def test_first_run_applies_pending_schedule(env):
+    client, _state, cron_dir = env
+    project = _create_planning_repeatable(client, schedule="30 16 * * 5", slug="first-run-sched")
+
+    save = client.post(
+        f"/api/registry/projects/{project['slug']}/playbook",
+        json={
+            "body": "Friday check",
+            "steps": [{"key": "gather", "title": "Gather prices", "kind": "agent"}],
+        },
+    )
+    assert save.status_code == 200, save.text
+    rev = save.json()["rev"]
+
+    fr = client.post(
+        f"/api/registry/projects/{project['slug']}/playbook/{rev}/first-run",
+        json={},
+    )
+    assert fr.status_code == 200, fr.text
+    body = fr.json()
+    assert body["started"] is True
+    assert body["schedule"]["schedule"] == "30 16 * * 5"
+    assert body["schedule"]["cron_job_id"]
+
+    detail = client.get(f"/api/registry/projects/{project['slug']}").json()
+    assert detail["schedule"] == "30 16 * * 5"
+    assert detail["pending_schedule"] is None
+    assert detail["cron_job_id"] == body["schedule"]["cron_job_id"]
+    assert len(_jobs(cron_dir)) == 1
+
+
+def test_delete_schedule_clears_pending_schedule_before_activation(env):
+    client, _state, cron_dir = env
+    project = _create_planning_repeatable(client, schedule="0 9 * * 1", slug="clear-pending")
+
+    cleared = client.delete(f"/api/registry/projects/{project['slug']}/schedule")
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["removed"] is True
+
+    detail = client.get(f"/api/registry/projects/{project['slug']}").json()
+    assert detail["pending_schedule"] is None
+    assert detail["schedule"] is None
+
+    # Activating now does not wire any cron job.
+    save = client.post(
+        f"/api/registry/projects/{project['slug']}/playbook",
+        json={"body": "Weekly check", "steps": STEPS},
+    )
+    rev = save.json()["rev"]
+    act = client.post(
+        f"/api/registry/projects/{project['slug']}/playbook/{rev}/activate",
+        json={},
+    )
+    assert act.status_code == 200, act.text
+    assert "schedule" not in act.json()
+    assert _jobs(cron_dir) == []
+
+
+def test_apply_pending_schedule_concurrent_calls_create_only_one_cron_job(env):
+    import threading
+
+    client, _state, cron_dir = env
+    project = _create_planning_repeatable(client, schedule="0 9 * * 1", slug="race-sched")
+    with projects_db.connect_closing() as conn:
+        rev = projects_db.save_playbook_rev(
+            conn, project_id=project["id"], body="Weekly check", steps=STEPS, created_by="leo"
+        )
+        projects_db.activate_playbook_rev(conn, project["id"], rev)
+        proj_obj = projects_db.get_project(conn, project["id"])
+
+    barrier = threading.Barrier(2)
+    results: list = []
+
+    def _worker():
+        barrier.wait()
+        with projects_db.connect_closing() as conn:
+            results.append(
+                projects_schedule.apply_pending_schedule(
+                    conn, project=proj_obj, changed_by="leo"
+                )
+            )
+
+    threads = [threading.Thread(target=_worker) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    applied = [r for r in results if r is not None]
+    assert len(applied) == 1
+    assert len(_jobs(cron_dir)) == 1
+
+
+def test_approve_change_applies_pending_schedule(env):
+    from hermes_cli import projects_changes_api
+
+    client, _state, cron_dir = env
+    client.app.include_router(projects_changes_api.router)
+    project = _create_planning_repeatable(client, schedule="0 9 * * 2", slug="change-sched")
+
+    with projects_db.connect_closing() as conn:
+        rev = projects_db.save_playbook_rev(
+            conn, project_id=project["id"], body="Tuesday check", steps=STEPS, created_by="leo"
+        )
+        change_id = projects_db.add_project_directive(
+            conn,
+            project_id=project["id"],
+            kind="directive",
+            body="Initial plan",
+            author_user_id="leo",
+        )
+        projects_changes_api._write_meta(
+            conn,
+            change_id,
+            {"kinds": ["add"], "apply": "next", "draft_rev": rev},
+        )
+
+    resp = client.post(
+        f"/api/registry/projects/{project['slug']}/changes/{change_id}/approve",
+        json={"rev": rev, "start": False},
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["schedule"]["schedule"] == "0 9 * * 2"
+
+    detail = client.get(f"/api/registry/projects/{project['slug']}").json()
+    assert detail["status"] == "active"
+    assert detail["schedule"] == "0 9 * * 2"
+    assert detail["pending_schedule"] is None
+    assert len(_jobs(cron_dir)) == 1

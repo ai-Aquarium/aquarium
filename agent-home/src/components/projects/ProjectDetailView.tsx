@@ -459,7 +459,10 @@ export function ProjectDetailView({
   const meta = [
     project.status,
     CADENCE_LABEL[project.cadence],
-    project.schedule ?? undefined,
+    project.schedule ??
+      (project.pending_schedule
+        ? t("pendingScheduleBadge", { schedule: project.pending_schedule })
+        : undefined),
     project.next_run_at != null
       ? `next ${timeLabel(project.next_run_at, "day")}`
       : undefined,
