@@ -14,7 +14,9 @@ describe("readinessItems", () => {
 describe("schedule health findings", () => {
   it("maps schedule_paused and detached_schedule findings to actionable Settings links", () => {
     const doctor: ProjectDoctorDetail = {
-      status: "attention",
+      slug: "p54",
+      health: "attention",
+      clean: false,
       findings: [
         { code: "schedule_paused", severity: "attention", detail: "Schedule paused for 5 days." },
         { code: "detached_schedule", severity: "attention" },

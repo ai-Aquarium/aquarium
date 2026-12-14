@@ -67,7 +67,7 @@ describe("SettingsPanel schedule pause/resume", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    render(<SettingsPanel project={detail()} canLead />);
+    render(<SettingsPanel project={detail()} canLead hasActivePlan />);
 
     const pauseBtn = screen.getByRole("button", { name: "Pause schedule" });
     fireEvent.click(pauseBtn);
@@ -119,6 +119,7 @@ describe("SettingsPanel schedule pause/resume", () => {
           schedule_paused_reason: "Maintenance window",
         })}
         canLead={false}
+        hasActivePlan
       />,
     );
     expect(document.querySelector('[data-component="SchedulePausedBanner"]')).toBeTruthy();
