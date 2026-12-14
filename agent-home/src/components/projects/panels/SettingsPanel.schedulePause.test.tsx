@@ -159,4 +159,25 @@ describe("SettingsPanel schedule pause/resume", () => {
     );
     expect(screen.queryByRole("button", { name: "Pause schedule" })).toBeNull();
   });
+
+  it("renders pause request errors and Retry inside the open dialog", async () => {
+    const fetchMock = vi.fn(async () =>
+      new Response(JSON.stringify({ detail: "Schedule cannot be paused right now" }), { status: 409 }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<SettingsPanel project={detail()} canLead hasActivePlan />);
+    fireEvent.click(screen.getByRole("button", { name: "Pause schedule" }));
+    const dialog = screen.getByRole("dialog");
+    const reasonInput = screen.getByRole("textbox", { name: /Reason for pausing/ });
+    fireEvent.change(reasonInput, { target: { value: "Waiting for test run 1" } });
+    fireEvent.submit(dialog);
+
+    await waitFor(() => {
+      expect(dialog.querySelector('[role="alert"]')?.textContent).toContain(
+        "Schedule cannot be paused right now",
+      );
+    });
+    expect(dialog.contains(screen.getByRole("button", { name: /Try again|Retry/i }))).toBe(true);
+  });
 });

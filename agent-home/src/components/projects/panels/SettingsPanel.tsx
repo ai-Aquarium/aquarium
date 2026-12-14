@@ -550,6 +550,7 @@ export function SettingsPanel({
                           </p>
                         )}
                       </div>
+                      <ActionError action={pauseAction} />
                       <div className="flex items-center justify-end gap-2 pt-1">
                         <button
                           type="button"
@@ -711,7 +712,7 @@ export function SettingsPanel({
       ) : null}
       <ActionError action={scheduleAction} />
       <ActionError action={clearAction} />
-      <ActionError action={pauseAction} />
+      {!pausingOpen ? <ActionError action={pauseAction} /> : null}
       <ActionError action={resumeAction} />
       <ActionError action={autonomyAction} />
       <ActionError action={limitsAction} />
