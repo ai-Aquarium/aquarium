@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Any, Iterator, List, Optional
 
 from hermes_cli import projects_db
+from hermes_cli.sqlite_util import write_txn
 
 logger = logging.getLogger(__name__)
 
@@ -321,9 +322,13 @@ def apply_pending_schedule(
     """Wire a project's ``pending_schedule`` once a playbook is active.
 
     Called from plan-activation paths (``POST /playbook/{rev}/activate``,
-    ``POST /playbook/{rev}/first-run``, and task launch). Never fails
-    activation if a cron precondition (e.g. principal eligibility) refuses —
-    leaves ``pending_schedule`` intact and logs a warning instead.
+    ``POST /playbook/{rev}/first-run``, ``POST /changes/{id}/approve``, and
+    task launch). Atomically claims ``pending_schedule`` so concurrent
+    approvals cannot create duplicate cron jobs, and promotes a ``planning``
+    project to ``active`` once the cron job is installed so scheduled runs
+    are accepted by :func:`projects_run.start_run`. Never fails activation if
+    a cron precondition (e.g. principal eligibility) refuses — restores
+    ``pending_schedule`` and logs a warning instead.
     """
     fresh = projects_db.get_project(conn, project.id)
     if fresh is None:
@@ -331,6 +336,23 @@ def apply_pending_schedule(
     pending = (getattr(fresh, "pending_schedule", None) or "").strip()
     if not pending or fresh.cadence != "repeatable" or fresh.cron_job_id:
         return None
+    with write_txn(conn):
+        cur = conn.execute(
+            "UPDATE projects SET pending_schedule = NULL "
+            "WHERE id = ? AND pending_schedule = ? AND cron_job_id IS NULL",
+            (fresh.id, fresh.pending_schedule),
+        )
+    if cur.rowcount != 1:
+        return None
+
+    def _restore_pending() -> None:
+        with write_txn(conn):
+            conn.execute(
+                "UPDATE projects SET pending_schedule = ? "
+                "WHERE id = ? AND pending_schedule IS NULL AND cron_job_id IS NULL",
+                (pending, fresh.id),
+            )
+
     profiles = projects_db.get_project_profiles(conn, fresh.id)
     try:
         result = set_project_schedule(
@@ -341,11 +363,24 @@ def apply_pending_schedule(
             changed_by=changed_by,
         )
     except (SchedulePreconditionError, ValueError) as exc:
+        _restore_pending()
         logger.warning(
             "projects: could not apply pending schedule %r for %s: %s",
             pending, fresh.slug, exc,
         )
         return None
+    except Exception:
+        _restore_pending()
+        raise
+    if fresh.status == "planning":
+        projects_db.set_project_status(conn, fresh.id, "active")
+        projects_db.record_project_activity(
+            conn,
+            fresh.id,
+            "brief_edited",
+            actor=changed_by,
+            detail={"fields": ["status"]},
+        )
     projects_db.record_project_activity(
         conn,
         fresh.id,

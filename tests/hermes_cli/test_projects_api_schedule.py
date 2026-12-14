@@ -562,6 +562,7 @@ def test_activate_playbook_applies_pending_schedule(env):
     assert body["schedule"]["cron_job_id"]
 
     detail = client.get(f"/api/registry/projects/{project['slug']}").json()
+    assert detail["status"] == "active"
     assert detail["schedule"] == "0 9 * * 1"
     assert detail["pending_schedule"] is None
     assert detail["cron_job_id"] == body["schedule"]["cron_job_id"]
@@ -625,3 +626,77 @@ def test_delete_schedule_clears_pending_schedule_before_activation(env):
     assert act.status_code == 200, act.text
     assert "schedule" not in act.json()
     assert _jobs(cron_dir) == []
+
+
+def test_apply_pending_schedule_concurrent_calls_create_only_one_cron_job(env):
+    import threading
+
+    client, _state, cron_dir = env
+    project = _create_planning_repeatable(client, schedule="0 9 * * 1", slug="race-sched")
+    with projects_db.connect_closing() as conn:
+        rev = projects_db.save_playbook_rev(
+            conn, project_id=project["id"], body="Weekly check", steps=STEPS, created_by="leo"
+        )
+        projects_db.activate_playbook_rev(conn, project["id"], rev)
+        proj_obj = projects_db.get_project(conn, project["id"])
+
+    barrier = threading.Barrier(2)
+    results: list = []
+
+    def _worker():
+        barrier.wait()
+        with projects_db.connect_closing() as conn:
+            results.append(
+                projects_schedule.apply_pending_schedule(
+                    conn, project=proj_obj, changed_by="leo"
+                )
+            )
+
+    threads = [threading.Thread(target=_worker) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    applied = [r for r in results if r is not None]
+    assert len(applied) == 1
+    assert len(_jobs(cron_dir)) == 1
+
+
+def test_approve_change_applies_pending_schedule(env):
+    from hermes_cli import projects_changes_api
+
+    client, _state, cron_dir = env
+    client.app.include_router(projects_changes_api.router)
+    project = _create_planning_repeatable(client, schedule="0 9 * * 2", slug="change-sched")
+
+    with projects_db.connect_closing() as conn:
+        rev = projects_db.save_playbook_rev(
+            conn, project_id=project["id"], body="Tuesday check", steps=STEPS, created_by="leo"
+        )
+        change_id = projects_db.add_project_directive(
+            conn,
+            project_id=project["id"],
+            kind="directive",
+            body="Initial plan",
+            author_user_id="leo",
+        )
+        projects_changes_api._write_meta(
+            conn,
+            change_id,
+            {"kinds": ["add"], "apply": "next", "draft_rev": rev},
+        )
+
+    resp = client.post(
+        f"/api/registry/projects/{project['slug']}/changes/{change_id}/approve",
+        json={"rev": rev, "start": False},
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["schedule"]["schedule"] == "0 9 * * 2"
+
+    detail = client.get(f"/api/registry/projects/{project['slug']}").json()
+    assert detail["status"] == "active"
+    assert detail["schedule"] == "0 9 * * 2"
+    assert detail["pending_schedule"] is None
+    assert len(_jobs(cron_dir)) == 1
