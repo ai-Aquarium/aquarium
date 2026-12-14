@@ -7,13 +7,14 @@
 # With `terminal.run_as: hermes-tools` the local terminal backend starts its
 # shell through this helper instead:
 #
-#   sudo -n --preserve-env=<names> -u hermes-tools /usr/local/sbin/hermes-tools-exec bash -c '<cmd>'
+#   sudo -n -u hermes-tools /usr/local/sbin/hermes-tools-exec bash -c '<cmd>'
 #
-# sudo switches to hermes-tools (never root), keeps the already-filtered
-# terminal environment (named in --preserve-env, which classic sudo and sudo-rs
-# both honour; sudo-rs ignores -E. The rule carries SETENV), and this script only
-# checks who it runs as and hands the arguments to bash. sudo may only ever run
-# a root-owned copy of this file, never the one in the checkout:
+# sudo switches to hermes-tools (never root) and keeps the already-filtered
+# terminal environment via `env_keep += "*"` in deploy/sudoers.d/hermes-tools
+# (both classic sudo and sudo-rs honour it without logging ENV=KEY=VALUE to
+# syslog/journald, unlike --preserve-env / SETENV). This script only checks who
+# it runs as and hands the arguments to bash. sudo may only ever run a
+# root-owned copy of this file, never the one in the checkout:
 #
 #   install -m 0755 -o root -g root deploy/hermes-tools-exec /usr/local/sbin/hermes-tools-exec
 #   install -m 0440 -o root -g root deploy/sudoers.d/hermes-tools /etc/sudoers.d/hermes-tools

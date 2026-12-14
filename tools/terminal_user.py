@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import getpass
 import os
-import re
 import shlex
 import signal as _signal
 import stat
@@ -67,20 +66,18 @@ def _check_helper(user: str) -> None:
         )
 
 
-_ENV_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
-
-
 def command_prefix(user: str, env: Optional[Mapping[str, str]] = None) -> list[str]:
-    """argv prefix that runs ``bash <args>`` as *user* with *env* (default: ours).
+    """argv prefix that runs ``bash <args>`` as *user*; raises if unusable.
 
-    The variables are named in ``--preserve-env=<names>`` rather than ``-E``:
-    sudo-rs (Ubuntu 26.04's sudo) ignores ``-E``, both honour the list under the
-    rule's SETENV, and only names (never values) reach argv. Raises if unusable.
+    Environment preservation is handled by ``env_keep += "*"`` in
+    ``deploy/sudoers.d/hermes-tools`` rather than ``--preserve-env`` or ``-E``:
+    classic ``sudo`` logs every ``--preserve-env`` variable as ``ENV=KEY=VALUE``
+    to syslog/journald, while ``sudo-rs`` (Ubuntu 26.04) ignores ``-E`` and
+    ``!env_reset``. ``env`` is accepted for caller compatibility and ignored.
     """
+    _ = env
     _check_helper(user)
-    names = sorted(n for n in (os.environ if env is None else env) if _ENV_NAME_RE.fullmatch(n))
-    keep = [f"--preserve-env={','.join(names)}"] if names else []
-    return ["sudo", "-n", *keep, "-u", user, HELPER, "bash"]
+    return ["sudo", "-n", "-u", user, HELPER, "bash"]
 
 
 def wrap_bash(argv: Sequence[str], user: str, env: Optional[Mapping[str, str]] = None) -> list[str]:
