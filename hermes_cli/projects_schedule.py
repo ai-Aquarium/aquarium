@@ -396,7 +396,9 @@ def pause_project_schedule(
         raise SchedulePreconditionError(
             f"cron job '{job_id}' was not found in profile '{host}'"
         )
-    projects_db.update_project_fields(conn, project.id, {"next_run_at": None})
+    projects_db.update_project_fields(
+        conn, project.id, {"next_run_at": None, "schedule_pending_at": None}
+    )
     paused = schedule_paused_fields(job)
     return {
         "schedule": getattr(project, "schedule", None) or job.get("schedule_display") or "",
@@ -564,6 +566,8 @@ def scheduled_run_refusal(conn: sqlite3.Connection, project) -> Optional[str]:
             job = cron_jobs.get_job(project.cron_job_id)
             if job is None:
                 return "the project's schedule was removed"
+            if schedule_paused_fields(job)["schedule_paused"]:
+                return "the project's schedule is paused"
             _principal, refusal = resolve_run_principal(job.get("owner_user_id"))
     except Exception as exc:  # noqa: BLE001 — fail closed
         return f"could not check the schedule's owner ({exc})"
