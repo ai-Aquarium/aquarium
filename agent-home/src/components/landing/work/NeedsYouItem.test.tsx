@@ -298,3 +298,78 @@ describe("NeedsYouItem — Why this profile? (FG-03 P7)", () => {
     expect(screen.queryByRole("button", { name: "Why this profile?" })).toBeNull();
   });
 });
+
+describe("NeedsYouItem — schedule_resume", () => {
+  const scheduleResumeEntry = () =>
+    needsYouEntry({
+      id: "schedule_resume:p54:run_1",
+      source: "schedule_resume",
+      severity: "review",
+      reversible: true,
+      title: "Run 1 finished. Resume the hourly schedule?",
+      detail: "every 1 hr 08:00–19:00",
+      href: "/projects/p54/runs/1",
+      context: {
+        project_slug: "p54",
+        project_name: "Inbox to Calendar",
+        run_number: 1,
+        run_outcome: "completed",
+        schedule_display: "every 1 hr 08:00–19:00",
+        paused_at: new Date(2026, 11, 9, 10, 0).getTime() / 1000,
+        paused_reason: "Paused pending your test run",
+      },
+      actions: [
+        {
+          id: "resume_schedule",
+          label: "Resume schedule",
+          style: "primary",
+          method: "POST",
+          endpoint: "/api/projects/p54/schedule/resume",
+          body: {},
+        },
+        {
+          id: "keep_paused",
+          label: "Keep paused",
+          style: "secondary",
+          method: "POST",
+          endpoint: "/api/needs-you/schedule_resume%3Ap54%3Arun_1/dismiss",
+          body: {},
+        },
+        {
+          id: "open_run",
+          label: "Open run",
+          style: "secondary",
+          href: "/projects/p54/runs/1",
+        },
+      ],
+    });
+
+  it("renders Resume schedule (one-tap), Keep paused (one-tap), Open run (link) and paused context", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ paused: false }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const onActed = vi.fn();
+
+    render(
+      <ul>
+        <NeedsYouItem entry={scheduleResumeEntry()} now={NOW} onActed={onActed} />
+      </ul>,
+    );
+
+    expect(screen.getByTestId("needs-you-schedule-context").textContent).toContain("Paused pending your test run");
+    expect(screen.getByRole("link", { name: "Open run" }).getAttribute("href")).toBe("/projects/p54/runs/1");
+
+    fireEvent.click(screen.getByRole("button", { name: "Resume schedule" }));
+    await waitFor(() => expect(onActed).toHaveBeenCalledOnce());
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/projects/p54/schedule/resume",
+      expect.objectContaining({ method: "POST" }),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Keep paused" }));
+    await waitFor(() => expect(onActed).toHaveBeenCalledTimes(2));
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/needs-you/schedule_resume%3Ap54%3Arun_1/dismiss",
+      expect.objectContaining({ method: "POST" }),
+    );
+  });
+});

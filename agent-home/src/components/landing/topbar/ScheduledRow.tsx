@@ -8,7 +8,7 @@ import { Pill } from "@/components/ui/Pill";
 import { useT } from "@/i18n";
 import type { ScheduledItem } from "@/types";
 
-import { fmtNextRun, scheduledHref } from "./scheduledItems";
+import { fmtNextRun, fmtPausedSince, isPausedScheduled, scheduledHref } from "./scheduledItems";
 
 const OPEN_KEY: Record<ScheduledItem["kind"], string> = {
   project: "scheduled.openProject",
@@ -59,15 +59,19 @@ export function ScheduledRow({
   const t = useT("landing");
   const href = scheduledHref(item);
   const Icon = KIND_ICON[item.kind];
+  const paused = isPausedScheduled(item);
   const nameClass = "min-w-0 truncate text-[13px] font-medium text-[var(--color-fg)]";
   return (
     <li
       data-component="ScheduledRow"
       data-kind={item.kind}
       data-id={item.id}
-      className="flex items-center gap-2.5 border-t border-[var(--color-border)] px-3 py-2 first:border-t-0 hover:bg-[var(--color-surface-2)]"
+      data-state={paused ? "paused" : "active"}
+      className={`flex items-center gap-2.5 border-t border-[var(--color-border)] px-3 py-2 first:border-t-0 hover:bg-[var(--color-surface-2)] ${
+        paused ? "bg-[var(--color-attention-bg)]/30" : ""
+      }`}
     >
-      <Icon size={14} className={`shrink-0 ${KIND_TONE[item.kind]}`} />
+      <Icon size={14} className={`shrink-0 ${paused ? "text-[var(--color-warn-text)]" : KIND_TONE[item.kind]}`} />
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-1.5">
           {href ? (
@@ -83,6 +87,11 @@ export function ScheduledRow({
           ) : (
             <span className={nameClass}>{item.name}</span>
           )}
+          {paused ? (
+            <Pill small tone="warning">
+              {t("scheduled.pausedBadge")}
+            </Pill>
+          ) : null}
           {item.last_status === "error" ? (
             <Pill small tone="danger">
               {t("scheduled.statusError")}
@@ -90,12 +99,23 @@ export function ScheduledRow({
           ) : null}
         </div>
         <p className="truncate text-xs text-[var(--color-muted)]">{scheduledDetails(item).join(" · ")}</p>
+        {paused && item.paused_reason ? (
+          <p
+            data-testid="scheduled-paused-reason"
+            title={item.paused_reason}
+            className="truncate text-xs text-[var(--color-warn-text)]"
+          >
+            {item.paused_reason}
+          </p>
+        ) : null}
       </div>
       <span
         data-testid="scheduled-next"
-        className="shrink-0 text-xs font-medium tabular-nums text-[var(--color-fg)]"
+        className={`shrink-0 text-xs font-medium tabular-nums ${
+          paused ? "text-[var(--color-warn-text)]" : "text-[var(--color-fg)]"
+        }`}
       >
-        {fmtNextRun(item.next_run_at, now, t)}
+        {paused ? fmtPausedSince(item.paused_at, t) : fmtNextRun(item.next_run_at, now, t)}
       </span>
     </li>
   );

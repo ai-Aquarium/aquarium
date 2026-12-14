@@ -463,9 +463,11 @@ export function ProjectDetailView({
       (project.pending_schedule
         ? t("pendingScheduleBadge", { schedule: project.pending_schedule })
         : undefined),
-    project.next_run_at != null
-      ? `next ${timeLabel(project.next_run_at, "day")}`
-      : undefined,
+    project.schedule && project.schedule_paused
+      ? t("schedulePause.badge").toLowerCase()
+      : project.next_run_at != null
+        ? `next ${timeLabel(project.next_run_at, "day")}`
+        : undefined,
     project.autonomy,
   ]
     .filter(Boolean)

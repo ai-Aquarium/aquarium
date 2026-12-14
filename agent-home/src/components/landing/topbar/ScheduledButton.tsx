@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from "react";
 
+import { Pill } from "@/components/ui/Pill";
 import { Sheet } from "@/components/ui/Sheet";
 import { ChevronUpIcon, ClockIcon, XIcon } from "@/components/ui/icons";
 import { fmtElapsed } from "@/components/ui/useActivityRunning";
@@ -18,12 +19,13 @@ function part(t: Translator, key: string, count: number): string {
   return count === 1 ? t(`scheduled.${key}One`) : t(`scheduled.${key}Many`, { count });
 }
 
-/** "3 projects · 2 cards · 1 job · next in 2h 00m"; zero parts are left out. */
+/** "3 projects · 2 cards · 1 job · 2 paused · next in 2h 00m"; zero parts are left out. */
 export function scheduledTooltip(summary: ScheduledSummary, now: number, t: Translator): string {
   const parts = [
     summary.projects ? part(t, "projects", summary.projects) : null,
     summary.cards ? part(t, "cards", summary.cards) : null,
     summary.cron_jobs ? part(t, "jobs", summary.cron_jobs) : null,
+    summary.paused ? part(t, "paused", summary.paused) : null,
   ].filter((p): p is string => Boolean(p));
   if (parts.length === 0) return t("scheduled.none");
   const nextMs = summary.next_run_at !== null ? summary.next_run_at * 1000 - now : null;
@@ -63,7 +65,12 @@ export function ScheduledButton({
   const panelRef = useRef<HTMLDivElement>(null);
   const wasOpen = useRef(false);
   const total = Math.max(0, summary.total ?? 0);
+  const paused = Math.max(0, summary.paused ?? 0);
   const tooltip = scheduledTooltip(summary, now, t);
+  const ariaLabel =
+    paused > 0
+      ? t("scheduled.ariaWithPaused", { count: total, paused })
+      : t("scheduled.aria", { count: total });
   const close = () => setOpen(false);
 
   // The dropdown takes focus when it opens and hands it back when it closes.
@@ -89,7 +96,17 @@ export function ScheduledButton({
   const footer = <ScheduledPanelFooter onNavigate={close} />;
   const panelId = compact ? "scheduled-sheet" : "scheduled-panel";
   const countBadge = <CountBadge>{loaded || summary.total ? total : "…"}</CountBadge>;
-  const ring = open ? "border-[var(--color-accent)]" : "border-[var(--color-border)]";
+  const pausedPill =
+    paused > 0 ? (
+      <Pill small tone="warning">
+        {t("scheduled.pausedShort", { count: paused })}
+      </Pill>
+    ) : null;
+  const ring = open
+    ? "border-[var(--color-accent)]"
+    : paused > 0 && total === 0
+      ? "border-[var(--color-warn-text)]/50"
+      : "border-[var(--color-border)]";
 
   return (
     <div ref={ref} className="relative shrink-0">
@@ -98,8 +115,9 @@ export function ScheduledButton({
         type="button"
         data-component="ScheduledButton"
         data-variant={compact ? "compact" : "full"}
+        data-paused={paused > 0 ? paused : undefined}
         title={tooltip}
-        aria-label={t("scheduled.aria", { count: total })}
+        aria-label={ariaLabel}
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
@@ -110,18 +128,37 @@ export function ScheduledButton({
             : `inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[var(--radius-full)] border ${ring} bg-[var(--color-surface)] px-3 text-[13px] font-medium text-[var(--color-fg)] hover:bg-[var(--color-surface-2)] ${className}`
         }
       >
-        <ClockIcon size={compact ? 14 : 16} className="text-[var(--color-muted)]" />
+        <ClockIcon
+          size={compact ? 14 : 16}
+          className={paused > 0 && total === 0 ? "text-[var(--color-warn-text)]" : "text-[var(--color-muted)]"}
+        />
         {compact ? null : <span aria-hidden="true">{t("scheduled.button")}</span>}
         <span aria-hidden="true" data-testid="scheduled-count" className="font-semibold tabular-nums">
           {total}
         </span>
+        {paused > 0 && !compact ? (
+          <span
+            aria-hidden="true"
+            data-testid="scheduled-paused-badge"
+            className="inline-flex items-center rounded-full bg-[var(--color-attention-bg)] px-1.5 text-[11px] font-semibold tabular-nums text-[var(--color-warn-text)]"
+          >
+            {t("scheduled.pausedShort", { count: paused })}
+          </span>
+        ) : null}
+        {paused > 0 && compact ? (
+          <span
+            aria-hidden="true"
+            data-testid="scheduled-paused-dot"
+            className="h-1.5 w-1.5 rounded-full bg-[var(--color-warn-text)]"
+          />
+        ) : null}
         {open && !compact ? <ChevronUpIcon size={12} className="text-[var(--color-muted)]" /> : null}
       </button>
       {open && compact ? (
         <Sheet
           title={
             <span className="inline-flex items-center gap-2">
-              {t("scheduled.panelTitle")} {countBadge}
+              {t("scheduled.panelTitle")} {countBadge} {pausedPill}
             </span>
           }
           label={t("scheduled.panelLabel")}
@@ -146,7 +183,7 @@ export function ScheduledButton({
         >
           <div className="flex items-center gap-2 border-b border-[var(--color-border)] px-3 py-2.5">
             <h2 className="flex min-w-0 flex-1 items-center gap-2 truncate text-sm font-semibold">
-              {t("scheduled.panelTitle")} {countBadge}
+              {t("scheduled.panelTitle")} {countBadge} {pausedPill}
               <span className="truncate text-xs font-normal text-[var(--color-muted)]">· {t("scheduled.soonestFirst")}</span>
             </h2>
             <button

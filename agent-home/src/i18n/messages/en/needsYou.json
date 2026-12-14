@@ -56,7 +56,8 @@
     "data_schema": "Schema change",
     "data_health": "Source health",
     "source_claim": "Source claim",
-    "upload_approval": "Upload approval"
+    "upload_approval": "Upload approval",
+    "schedule_resume": "Paused schedule"
   },
   "suggestedOrigin": {
     "analysis": "System insight",
@@ -80,7 +81,10 @@
     "Open chat": "Open chat",
     "Open dictionary": "Open dictionary",
     "Snooze": "Snooze",
-    "Dismiss": "Dismiss"
+    "Dismiss": "Dismiss",
+    "Resume schedule": "Resume schedule",
+    "Keep paused": "Keep paused",
+    "Open run": "Open run"
   },
   "banner": {
     "countOne": "1 thing needs you",
@@ -127,7 +131,9 @@
     "dataHealth": "Can't connect to {source} — its hourly check failed",
     "dataHealthUnnamed": "Can't connect to a data source — its hourly check failed",
     "uploadApproval": "{who} wants to upload {count} files ({size})",
-    "uploadApprovalOne": "{who} wants to upload 1 file ({size})"
+    "uploadApprovalOne": "{who} wants to upload 1 file ({size})",
+    "scheduleResume": "Run {run} finished. Resume the {schedule} schedule?",
+    "scheduleResumeGeneric": "Run {run} finished. Resume the schedule?"
   },
   "details": {
     "changesOne": "1 change",
@@ -158,7 +164,8 @@
       "why": "Why it’s here",
       "does": "What each button does",
       "linked": "Linked",
-      "draft": "Draft reply"
+      "draft": "Draft reply",
+      "schedule": "Paused schedule"
     },
     "fields": {
       "to": "To",
@@ -170,7 +177,10 @@
       "priority": "Priority",
       "due": "Due",
       "raisedBy": "Raised by",
-      "reason": "Reason"
+      "reason": "Reason",
+      "schedule": "Schedule",
+      "pausedSince": "Paused since",
+      "runOutcome": "Run outcome"
     },
     "links": {
       "inbox": "Open the message in Inbox",
@@ -201,7 +211,8 @@
       "review": "Something is ready for you to look at.",
       "fyi": "For your information; nothing is stopped.",
       "reply": "It sends a message from your account, so it always asks first.",
-      "suggested": "Triage read this message and thinks you may want to act on it."
+      "suggested": "Triage read this message and thinks you may want to act on it.",
+      "schedule_resume": "A run finished while this project’s schedule is paused."
     },
     "does": {
       "send": "Asks you to confirm, then sends the reply as shown.",
@@ -217,7 +228,11 @@
       "review": "Opens it for review.",
       "work": "Starts a task from this message.",
       "snooze": "Hides it for a while — 1 minute, a day or a week.",
-      "dismiss": "Removes it from Needs you."
+      "dismiss": "Removes it from Needs you.",
+      "resume": "Resumes the project’s schedule so it runs automatically again.",
+      "resume_schedule": "Resumes the project’s schedule so it runs automatically again.",
+      "keep_paused": "Dismisses this reminder and leaves the schedule paused.",
+      "open_run": "Opens the finished run so you can inspect its outputs."
     }
   }
 }

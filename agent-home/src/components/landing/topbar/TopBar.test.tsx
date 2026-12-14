@@ -79,15 +79,30 @@ describe("TopBarView", () => {
     expect(fullScheduled.compareDocumentPosition(aquarium) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it("hides ScheduledButton when scheduled total is zero", () => {
+  it("hides ScheduledButton when scheduled total and paused are both zero", () => {
     render(
       <TopBarView
         status={mockStatus()}
-        activity={mockActivity({ scheduled: { ...MOCK_SCHEDULED, total: 0, projects: 0, cards: 0, cron_jobs: 0 } })}
+        activity={mockActivity({ scheduled: { ...MOCK_SCHEDULED, total: 0, projects: 0, cards: 0, cron_jobs: 0, paused: 0 } })}
         needsYou={needsYou}
       />,
     );
     expect(document.querySelector('[data-component="ScheduledButton"]')).toBeNull();
+  });
+
+  it("shows ScheduledButton when active total is zero but paused schedules exist", () => {
+    render(
+      <TopBarView
+        status={mockStatus()}
+        activity={mockActivity({
+          scheduled: { ...MOCK_SCHEDULED, total: 0, projects: 0, cards: 0, cron_jobs: 0, paused: 1, next_run_at: null },
+        })}
+        needsYou={needsYou}
+      />,
+    );
+    const buttons = document.querySelectorAll('[data-component="ScheduledButton"]');
+    expect(buttons).toHaveLength(2);
+    expect(buttons[0].getAttribute("data-paused")).toBe("1");
   });
 
   it("uses a supplied account slot", () => {

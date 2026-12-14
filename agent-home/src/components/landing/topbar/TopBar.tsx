@@ -78,7 +78,10 @@ export function TopBarView({
   const barRef = useAutoFit<HTMLElement>();
   const name = brandName(useBranding().branding);
   const runningItems = activity.items.filter((i) => i.status === "running");
-  const scheduled = activity.scheduled && activity.scheduled.total > 0 ? activity.scheduled : null;
+  const scheduled =
+    activity.scheduled && (activity.scheduled.total > 0 || (activity.scheduled.paused ?? 0) > 0)
+      ? activity.scheduled
+      : null;
   return (
     <div data-component="TopBar" data-build-mismatch={build.buildMismatch || undefined}>
       <header

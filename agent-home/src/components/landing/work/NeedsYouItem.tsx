@@ -31,6 +31,10 @@ function withEllipsis(label: string): string {
   return /(…|\.\.\.)$/.test(label) ? label : `${label}…`;
 }
 
+function isOneTapAllowed(entry: NeedsYouEntry): boolean {
+  return entry.reversible === true || (entry.source === "schedule_resume" && entry.reversible !== false);
+}
+
 /**
  * The one button an entry gets. Only `reversible` entries with a BFF
  * endpoint are one-tap; anything else opens the item (an action that would
@@ -40,11 +44,18 @@ export function primaryAction(entry: NeedsYouEntry): PrimaryAction {
   const actions = Array.isArray(entry.actions) ? entry.actions : [];
   const action = actions.find((a) => a.style === "primary") ?? actions[0];
   if (!action) return { kind: "link", label: "Open", href: entry.href };
-  if (entry.reversible === true && isBffPath(action.endpoint)) {
+  if (isOneTapAllowed(entry) && isBffPath(action.endpoint)) {
     return { kind: "one-tap", action: { ...action, endpoint: action.endpoint } };
   }
   if (action.href) return { kind: "link", label: action.label, href: action.href };
   return { kind: "link", label: withEllipsis(action.label), href: entry.href };
+}
+
+function formatPausedDate(epochSeconds: number): string {
+  return new Date(epochSeconds * 1000).toLocaleDateString(undefined, {
+    day: "numeric",
+    month: "short",
+  });
 }
 
 export const BUTTON =
@@ -77,6 +88,23 @@ export function NeedsYouItem({
     entry.severity === "fyi" ? BellIcon : entry.severity === "review" ? CheckIcon : AlertIcon;
   const text = useNeedsYouText();
   const primary = primaryAction(entry);
+  const secondaryScheduleActions =
+    entry.source === "schedule_resume" && !entry.foreign
+      ? (entry.actions ?? []).filter(
+          (a) => !(primary.kind === "one-tap" && a.id === primary.action.id) && !(primary.kind === "link" && a.href === primary.href && a.label === primary.label),
+        )
+      : [];
+  const scheduleContextLine =
+    entry.source === "schedule_resume"
+      ? [
+          entry.context.paused_at != null
+            ? `${text.t("detailsView.fields.pausedSince")} ${formatPausedDate(entry.context.paused_at)}`
+            : null,
+          entry.context.paused_reason?.trim() || null,
+        ]
+          .filter(Boolean)
+          .join(" · ") || null
+      : null;
   // A "…" action posts somewhere that needs a closer look first: open Details.
   const primaryOpens =
     !!onOpen && primary.kind === "link" && (entry.actions ?? []).some((a) => !a.href && isBffPath(a.endpoint));
@@ -151,6 +179,14 @@ export function NeedsYouItem({
         >
           {source}
         </p>
+        {scheduleContextLine ? (
+          <p
+            data-testid="needs-you-schedule-context"
+            className="line-clamp-2 w-full text-[12px] leading-[16px] text-[var(--color-warn-text)] [overflow-wrap:anywhere]"
+          >
+            {scheduleContextLine}
+          </p>
+        ) : null}
         <WhyThisProfile
           sourceId={entry.context.routing_source_id}
           batchId={entry.context.routing_batch_id}
@@ -184,6 +220,28 @@ export function NeedsYouItem({
             >
               {text.action(primary.label)}
             </Link>
+          )}
+          {secondaryScheduleActions.map((a) =>
+            !a.href && isBffPath(a.endpoint) ? (
+              <OneTapButton
+                key={a.id}
+                entry={entry}
+                action={{ ...a, endpoint: a.endpoint }}
+                profile={profile}
+                className={`${BUTTON} ${SECONDARY}`}
+                onActed={onActed}
+              />
+            ) : a.href ? (
+              <Link
+                key={a.id}
+                href={a.href}
+                data-action={`needs-you-${a.id}`}
+                data-appmcp-hint="Opens the linked run or project page"
+                className={`${BUTTON} ${SECONDARY}`}
+              >
+                {text.action(a.label)}
+              </Link>
+            ) : null,
           )}
           {entry.notification_id && !entry.foreign ? (
             <NotificationActions entry={entry} profile={profile} onActed={onActed} />

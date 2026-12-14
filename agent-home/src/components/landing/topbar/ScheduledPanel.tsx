@@ -96,7 +96,10 @@ export function ScheduledPanelBody({
           className="flex items-center gap-2 bg-[var(--color-accent)]/10 px-3 py-1.5 text-xs text-[var(--color-fg)]"
         >
           <InfoIcon size={12} className="text-[var(--color-accent)]" />
-          {t("scheduled.truncated", { shown: items.length, total: Math.max(summary.total, items.length) })}
+          {t("scheduled.truncated", {
+            shown: items.length,
+            total: Math.max(summary.total + (summary.paused ?? 0), items.length),
+          })}
         </p>
       ) : null}
       {state === "counts" ? (
@@ -115,7 +118,11 @@ export function ScheduledPanelBody({
           <section key={g.kind} data-group={g.kind} aria-labelledby={`scheduled-group-${g.kind}`}>
             <h3
               id={`scheduled-group-${g.kind}`}
-              className="flex items-center gap-1.5 border-y border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--color-muted)]"
+              className={`flex items-center gap-1.5 border-y border-[var(--color-border)] px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.08em] ${
+                g.kind === "paused"
+                  ? "bg-[var(--color-attention-bg)]/60 text-[var(--color-warn-text)]"
+                  : "bg-[var(--color-surface)] text-[var(--color-muted)]"
+              }`}
             >
               {t(g.labelKey)} <CountBadge>{g.items.length}</CountBadge>
             </h3>

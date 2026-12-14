@@ -123,6 +123,23 @@
   "scheduledCardsMany": "{count} 張卡片已排程",
   "pendingScheduleBadge": "待啟用 {schedule}",
   "pendingScheduleStartsOnActivate": "待啟用排程：{schedule} —— 計劃啟用後會自動開始。",
+  "schedulePause": {
+    "badge": "已暫停",
+    "pausedSince": "自 {date} 起暫停",
+    "pausedLabel": "已暫停",
+    "reasonPrefix": "原因：",
+    "pauseButton": "暫停排程",
+    "pausing": "正在暫停…",
+    "resumeButton": "恢復排程",
+    "resuming": "正在恢復…",
+    "reasonLabel": "為甚麼要暫停此排程？",
+    "reasonPlaceholder": "例如：等測試執行完成後再開啟每小時排程",
+    "reasonHint": "必填（3–200 字元）。會顯示在「已排程」面板中，讓大家知道為甚麼停止。",
+    "reasonRequired": "請先輸入暫停原因（3–200 字元）。",
+    "cancel": "取消",
+    "pausedSaved": "已暫停排程。",
+    "resumedSaved": "已恢復排程。"
+  },
   "skillsTab": {
     "title": "此項目使用過的技能",
     "window": "時間範圍",

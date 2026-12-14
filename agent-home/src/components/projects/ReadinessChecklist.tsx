@@ -1,4 +1,4 @@
-import type { ReadinessItem } from "@/components/projects/readiness";
+import type { ExtraFinding, ReadinessItem } from "@/components/projects/readiness";
 import type { ProjectTab } from "@/components/projects/tabs/types";
 
 /**
@@ -20,7 +20,7 @@ export function ReadinessChecklist({
   flat = false,
 }: {
   items: ReadinessItem[];
-  findings: { code: string; severity: string; text: string }[];
+  findings: ExtraFinding[];
   /** Wired up for the "status" item so Activate is a click, not a hunt. */
   onActivate?: () => void;
   activating?: boolean;
@@ -110,6 +110,7 @@ export function ReadinessChecklist({
             key={finding.code}
             className="flex items-start gap-2 text-sm"
             data-severity={finding.severity}
+            data-finding-code={finding.code}
           >
             <span
               aria-hidden
@@ -119,7 +120,42 @@ export function ReadinessChecklist({
             >
               !
             </span>
-            <span className="min-w-0 flex-1">{finding.text}</span>
+            <span className="min-w-0 flex-1">
+              {finding.text}
+              {finding.anchor && finding.actionLabel ? (
+                <>
+                  {" — "}
+                  <a
+                    href={finding.anchor}
+                    data-appmcp-hint={finding.actionLabel}
+                    onClick={
+                      onItem && finding.tab
+                        ? (event) => {
+                            event.preventDefault();
+                            onItem({
+                              key: "status",
+                              label: finding.text,
+                              ok: false,
+                              hint: finding.actionLabel ?? "",
+                              anchor: finding.anchor!,
+                              tab: finding.tab,
+                              target: finding.target,
+                            });
+                          }
+                        : onNavigate && finding.tab
+                          ? (event) => {
+                              event.preventDefault();
+                              onNavigate(finding.tab!);
+                            }
+                          : undefined
+                    }
+                    className="text-[var(--color-accent)] underline-offset-2 hover:underline"
+                  >
+                    {finding.actionLabel}
+                  </a>
+                </>
+              ) : null}
+            </span>
           </li>
         ))}
       </ol>

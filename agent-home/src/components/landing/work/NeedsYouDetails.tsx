@@ -204,8 +204,9 @@ function LinkedSection({ entry, todo }: { entry?: NeedsYouEntry; todo?: { id: st
   if (todo) links.push({ href: `/todos/${encodeURIComponent(todo.id)}`, label: t("detailsView.links.todo", { ref: todo.ref ?? "" }).trim() });
   if (c.project_slug) {
     const slug = encodeURIComponent(c.project_slug);
+    const runNo = c.run_no ?? c.run_number;
     links.push({ href: `/projects/${slug}`, label: t("detailsView.links.project", { project: c.project_slug }) });
-    if (c.run_no != null) links.push({ href: `/projects/${slug}/runs/${c.run_no}`, label: t("detailsView.links.run", { run: c.run_no }) });
+    if (runNo != null) links.push({ href: `/projects/${slug}/runs/${runNo}`, label: t("detailsView.links.run", { run: runNo }) });
     if (c.task_id) links.push({ href: `/projects/${slug}/cards/${encodeURIComponent(c.task_id)}`, label: t("detailsView.links.card", { card: c.task_id }) });
   }
   if (entry?.href && !links.some((l) => l.href === entry.href)) links.push({ href: entry.href, label: t("detailsView.links.page") });
@@ -367,7 +368,15 @@ function EntryBody({
   const c = entry.context;
   const rewriting = !!revision && revision.answeredKey === item.key;
   const description = text.detail(entry);
-  const why = reply ? t("detailsView.why.reply") : t(`detailsView.why.${entry.severity}`);
+  const why = reply
+    ? t("detailsView.why.reply")
+    : entry.source === "schedule_resume"
+      ? t("detailsView.why.schedule_resume")
+      : t(`detailsView.why.${entry.severity}`);
+  const pausedSince =
+    c.paused_at != null
+      ? new Date(c.paused_at * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short" })
+      : null;
 
   return (
     <>
@@ -399,6 +408,17 @@ function EntryBody({
         <p className="whitespace-pre-wrap text-[13px] leading-[18px] [overflow-wrap:anywhere]" data-testid="details-description">
           {description}
         </p>
+      ) : null}
+      {entry.source === "schedule_resume" ? (
+        <section className={SECTION} data-testid="details-schedule-resume">
+          <h3 className={H3}>{t("detailsView.sections.schedule")}</h3>
+          <dl className="flex flex-col gap-1">
+            <Row label={t("detailsView.fields.schedule")}>{c.schedule_display ?? null}</Row>
+            <Row label={t("detailsView.fields.pausedSince")}>{pausedSince}</Row>
+            <Row label={t("detailsView.fields.reason")}>{c.paused_reason ?? null}</Row>
+            <Row label={t("detailsView.fields.runOutcome")}>{c.run_outcome ?? null}</Row>
+          </dl>
+        </section>
       ) : null}
       <SourceSection source={arrival.source} inboxId={arrival.id} profile={profile} />
       <WhySection why={why} detail={detail} entry={entry} />
@@ -450,7 +470,11 @@ function EntryActions({
             </button>
           );
         }
-        if (entry.reversible === true || a.id === "reject") {
+        if (
+          entry.reversible === true ||
+          a.id === "reject" ||
+          (entry.source === "schedule_resume" && entry.reversible !== false)
+        ) {
           return <OneTapButton key={a.id} entry={{ ...entry, actions: [a] }} action={a} profile={profile} className={`${BUTTON} ${style}`} onActed={onActed} />;
         }
         return (

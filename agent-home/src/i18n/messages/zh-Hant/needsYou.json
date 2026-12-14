@@ -56,7 +56,8 @@
     "data_schema": "結構變更",
     "data_health": "來源健康",
     "source_claim": "來源申領",
-    "upload_approval": "上載批准"
+    "upload_approval": "上載批准",
+    "schedule_resume": "已暫停排程"
   },
   "suggestedOrigin": {
     "analysis": "系統洞察",
@@ -80,7 +81,10 @@
     "Open chat": "開啟對話",
     "Open dictionary": "開啟字典",
     "Snooze": "稍後",
-    "Dismiss": "關閉"
+    "Dismiss": "關閉",
+    "Resume schedule": "恢復排程",
+    "Keep paused": "維持暫停",
+    "Open run": "開啟執行紀錄"
   },
   "banner": {
     "countOne": "有 1 件事需要你",
@@ -127,7 +131,9 @@
     "dataHealth": "無法連線到 {source} — 每小時檢查失敗",
     "dataHealthUnnamed": "無法連線到一個數據來源 — 每小時檢查失敗",
     "uploadApproval": "{who} 想上載 {count} 個檔案（{size}）",
-    "uploadApprovalOne": "{who} 想上載 1 個檔案（{size}）"
+    "uploadApprovalOne": "{who} 想上載 1 個檔案（{size}）",
+    "scheduleResume": "第 {run} 次執行已完成。要恢復「{schedule}」排程嗎？",
+    "scheduleResumeGeneric": "第 {run} 次執行已完成。要恢復排程嗎？"
   },
   "details": {
     "changesOne": "1 項修改",
@@ -158,7 +164,8 @@
       "why": "為何出現在這裡",
       "does": "各按鈕的作用",
       "linked": "相關連結",
-      "draft": "回覆草稿"
+      "draft": "回覆草稿",
+      "schedule": "排程"
     },
     "fields": {
       "to": "收件人",
@@ -170,7 +177,10 @@
       "priority": "優先次序",
       "due": "期限",
       "raisedBy": "提出者",
-      "reason": "原因"
+      "reason": "原因",
+      "schedule": "排程",
+      "pausedSince": "暫停時間",
+      "runOutcome": "執行結果"
     },
     "links": {
       "inbox": "在收件匣開啟訊息",
@@ -201,7 +211,8 @@
       "review": "有內容已準備好讓你查看。",
       "fyi": "僅供參考，沒有工作被暫停。",
       "reply": "這會從你的帳戶寄出訊息，所以一定先問你。",
-      "suggested": "分流讀過這則訊息，認為你可能需要處理。"
+      "suggested": "分流讀過這則訊息，認為你可能需要處理。",
+      "schedule_resume": "此項目的排程仍處於暫停狀態，而剛完成了一次執行。請決定要恢復排程還是維持暫停。"
     },
     "does": {
       "send": "先請你確認，然後按所示內容寄出回覆。",
@@ -217,7 +228,11 @@
       "review": "開啟以供審閱。",
       "work": "根據這則訊息開始一項任務。",
       "snooze": "隱藏一段時間 — 1 分鐘、1 天或 1 週。",
-      "dismiss": "從「需要你」移除。"
+      "dismiss": "從「需要你」移除。",
+      "resume": "重新啟用項目的已暫停排程，讓它照常自動執行。",
+      "resume_schedule": "重新啟用項目的已暫停排程，讓它照常自動執行。",
+      "keep_paused": "關閉這則提醒，讓排程維持暫停。",
+      "open_run": "開啟剛完成的執行紀錄。"
     }
   }
 }

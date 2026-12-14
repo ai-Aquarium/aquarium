@@ -282,6 +282,8 @@
   "GET /api/projects/[slug]/runs/[runNo]/stream": "signed-in",
   "DELETE /api/projects/[slug]/schedule": "signed-in",
   "PUT /api/projects/[slug]/schedule": "signed-in",
+  "POST /api/projects/[slug]/schedule/pause": "signed-in",
+  "POST /api/projects/[slug]/schedule/resume": "signed-in",
   "POST /api/projects/[slug]/summarise": "signed-in",
   "PATCH /api/projects/[slug]/tools": "signed-in",
   "GET /api/projects/[slug]/skills": "signed-in",

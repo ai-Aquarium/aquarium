@@ -123,6 +123,23 @@
   "scheduledCardsMany": "{count} cards scheduled",
   "pendingScheduleBadge": "pending {schedule}",
   "pendingScheduleStartsOnActivate": "Pending schedule: {schedule} — starts automatically once a plan is active.",
+  "schedulePause": {
+    "badge": "Paused",
+    "pausedSince": "Paused since {date}",
+    "pausedLabel": "Paused",
+    "reasonPrefix": "Reason:",
+    "pauseButton": "Pause schedule",
+    "pausing": "Pausing…",
+    "resumeButton": "Resume schedule",
+    "resuming": "Resuming…",
+    "reasonLabel": "Why are you pausing this schedule?",
+    "reasonPlaceholder": "e.g. Waiting for test run before turning on hourly schedule",
+    "reasonHint": "Required (3–200 characters). Shown in the Scheduled panel so nobody forgets why it stopped.",
+    "reasonRequired": "Enter a reason (3–200 characters) before pausing the schedule.",
+    "cancel": "Cancel",
+    "pausedSaved": "Schedule paused.",
+    "resumedSaved": "Schedule resumed."
+  },
   "skillsTab": {
     "title": "Skills used in this project",
     "window": "Time window",
