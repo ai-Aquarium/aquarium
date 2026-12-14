@@ -27,6 +27,8 @@ export type NeedsYouSource =
   /** FG-03: someone claimed a source another user owns (box owner/admin only). */
   | "source_claim"
   | "upload_approval"
+  /** A run finished while the project's schedule is paused: offer to resume. */
+  | "schedule_resume"
   /** A pending notification that maps to no source above (e.g. a proactive ask). */
   | "notification";
 
@@ -85,6 +87,12 @@ export interface NeedsYouEntry {
     reply_account?: string | null;
     reply_subject?: string | null;
     existing_owner_user_id?: string | null;
+    /** `schedule_resume`: the finished run and the paused schedule details. */
+    run_number?: number | null;
+    run_outcome?: string | null;
+    schedule_display?: string | null;
+    paused_at?: number | null;
+    paused_reason?: string | null;
   };
   created_at: number;
   href: string;

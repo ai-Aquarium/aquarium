@@ -14,6 +14,11 @@ export const SCHEDULED_GROUPS = [
   { kind: "job", labelKey: "scheduled.groupJobs" },
 ] as const satisfies ReadonlyArray<{ kind: ScheduledItem["kind"]; labelKey: string }>;
 
+/** Whether a scheduled item is currently paused (absent `state` = active). */
+export function isPausedScheduled(item: ScheduledItem): boolean {
+  return item.state === "paused";
+}
+
 /** Soonest first, nothing-scheduled last, then by name (the API's order, re-applied). */
 export function sortScheduled(items: readonly ScheduledItem[]): ScheduledItem[] {
   return [...items].sort((a, b) => {
@@ -24,14 +29,31 @@ export function sortScheduled(items: readonly ScheduledItem[]): ScheduledItem[] 
   });
 }
 
-/** Items per group (Projects, Cards, Jobs), each sorted; empty groups dropped. */
+/** Most recently paused first, unknown pause time last, then by name. */
+export function sortPaused(items: readonly ScheduledItem[]): ScheduledItem[] {
+  return [...items].sort((a, b) => {
+    const ap = a.paused_at ?? Number.NEGATIVE_INFINITY;
+    const bp = b.paused_at ?? Number.NEGATIVE_INFINITY;
+    if (ap !== bp) return ap > bp ? -1 : 1;
+    return a.name.localeCompare(b.name);
+  });
+}
+
+export type ScheduledGroupKind = ScheduledItem["kind"] | "paused";
+
+/** Active items per group (Projects, Cards, Jobs) soonest first, then Paused newest first; empty groups dropped. */
 export function groupScheduled(
   items: readonly ScheduledItem[],
-): { kind: ScheduledItem["kind"]; labelKey: string; items: ScheduledItem[] }[] {
-  const sorted = sortScheduled(items);
-  return SCHEDULED_GROUPS.map((g) => ({ ...g, items: sorted.filter((i) => i.kind === g.kind) })).filter(
-    (g) => g.items.length > 0,
-  );
+): { kind: ScheduledGroupKind; labelKey: string; items: ScheduledItem[] }[] {
+  const active = sortScheduled(items.filter((i) => !isPausedScheduled(i)));
+  const paused = sortPaused(items.filter(isPausedScheduled));
+  const groups: { kind: ScheduledGroupKind; labelKey: string; items: ScheduledItem[] }[] = SCHEDULED_GROUPS.map(
+    (g) => ({ ...g, items: active.filter((i) => i.kind === g.kind) }),
+  ).filter((g) => g.items.length > 0);
+  if (paused.length > 0) {
+    groups.push({ kind: "paused", labelKey: "scheduled.groupPaused", items: paused });
+  }
+  return groups;
 }
 
 /** Where a row leads: the project, the card, or the job's row on Projects › Scheduled. */
@@ -97,6 +119,13 @@ export function fmtRunDay(epochSeconds: number, now: number, t: Translator): str
   if (days === 1) return t("scheduled.runs.yesterday", { at });
   const day = new Date(epochSeconds * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short" });
   return t("scheduled.runs.day", { day, at });
+}
+
+/** "Paused since 9 Dec", or "Paused" when no pause timestamp is present. */
+export function fmtPausedSince(pausedAt: number | null | undefined, t: Translator): string {
+  if (pausedAt == null || !Number.isFinite(pausedAt)) return t("scheduled.pausedLabel");
+  const date = new Date(pausedAt * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+  return t("scheduled.pausedSince", { date });
 }
 
 /**

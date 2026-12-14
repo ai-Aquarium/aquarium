@@ -3064,6 +3064,38 @@ export class HermesApiClient {
     );
   }
 
+  /** Pause the project's schedule with a required reason (3–200 chars). Lead/admin only. */
+  async pauseProjectSchedule(
+    slug: string,
+    reason: string,
+  ): Promise<ProjectScheduleResult> {
+    return this.request(
+      `/api/registry/projects/${encodeURIComponent(slug)}/schedule/pause`,
+      { method: "POST", json: { reason } },
+    );
+  }
+
+  /** Resume a paused project schedule. Lead/admin only. */
+  async resumeProjectSchedule(
+    slug: string,
+  ): Promise<ProjectScheduleResult> {
+    return this.request(
+      `/api/registry/projects/${encodeURIComponent(slug)}/schedule/resume`,
+      { method: "POST", json: {} },
+    );
+  }
+
+  /** Dismiss a `schedule_resume` Needs You prompt ("Keep paused"). Lead/admin only. */
+  async dismissScheduleResumePrompt(
+    slug: string,
+    runId: string,
+  ): Promise<{ dismissed: boolean; project_id: string; run_id: string }> {
+    return this.request(
+      `/api/registry/projects/${encodeURIComponent(slug)}/schedule/resume-prompt/${encodeURIComponent(runId)}/dismiss`,
+      { method: "POST", json: {} },
+    );
+  }
+
   /** One project's doctor: the findings and the health they imply. */
   async projectDoctor(slug: string): Promise<ProjectDoctorDetail> {
     return this.request(

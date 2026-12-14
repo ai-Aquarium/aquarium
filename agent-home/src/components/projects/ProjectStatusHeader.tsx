@@ -8,7 +8,7 @@ import { LiveStatusBar } from "@/components/projects/live/LiveStatusBar";
 import { OlderRunOutputs, RunsStrip } from "@/components/projects/live/RunLines";
 import { olderAwaiting, openRunNo } from "@/components/projects/live/runLabels";
 import { ReadinessChecklist } from "@/components/projects/ReadinessChecklist";
-import type { ReadinessItem } from "@/components/projects/readiness";
+import type { ExtraFinding, ReadinessItem } from "@/components/projects/readiness";
 import type { ProjectTab } from "@/components/projects/tabs/types";
 import { ChevronDownIcon } from "@/components/ui/icons";
 import { useT } from "@/i18n";
@@ -29,7 +29,7 @@ export interface ProjectStatusHeaderProps {
   action: NextAction;
   readiness: ReadinessItem[];
   runnable: boolean;
-  findings: { code: string; severity: string; text: string }[];
+  findings: ExtraFinding[];
   canLead: boolean;
   canAct: boolean;
   onNavigate: (tab: ProjectTab) => void;

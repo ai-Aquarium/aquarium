@@ -6,12 +6,15 @@ import { CountBadge, scheduledDetails } from "@/components/landing/topbar/Schedu
 import {
   fmtAgo,
   fmtNextRun,
+  fmtPausedSince,
+  isPausedScheduled,
   SCHEDULED_JOBS_ANCHOR,
+  sortPaused,
   sortScheduled,
 } from "@/components/landing/topbar/scheduledItems";
 import { InlineAlert } from "@/components/ui/InlineAlert";
 import { Pill } from "@/components/ui/Pill";
-import { ChevronDownIcon, ChevronRightIcon, ChevronUpIcon, ClockIcon } from "@/components/ui/icons";
+import { ChevronDownIcon, ChevronRightIcon, ChevronUpIcon, ClockIcon, PauseCircleIcon } from "@/components/ui/icons";
 import { useActivityRunning } from "@/components/ui/useActivityRunning";
 import { useT } from "@/i18n";
 import type { ScheduledItem } from "@/types";
@@ -36,7 +39,11 @@ export function ScheduledJobsSection({ canSeeRuns = false }: { canSeeRuns?: bool
   const sectionRef = useRef<HTMLElement>(null);
   const scrolled = useRef(false);
   const items = scheduled?.items;
-  const jobs = items ? sortScheduled(items.filter((i) => i.kind === "job")) : null;
+  const rawJobs = items ? items.filter((i) => i.kind === "job") : null;
+  const jobs = rawJobs
+    ? [...sortScheduled(rawJobs.filter((i) => !isPausedScheduled(i))), ...sortPaused(rawJobs.filter(isPausedScheduled))]
+    : null;
+  const pausedJobsCount = jobs ? jobs.filter(isPausedScheduled).length : 0;
   const ready = jobs !== null;
   const cols = canSeeRuns ? COLS_ADMIN : COLS_MEMBER;
 
@@ -127,6 +134,11 @@ export function ScheduledJobsSection({ canSeeRuns = false }: { canSeeRuns?: bool
         <h2 id="scheduled-jobs-title" className="flex items-center gap-2 text-base font-semibold">
           {t("scheduled.jobs.title")}
           {jobs?.length ? <CountBadge>{jobs.length}</CountBadge> : null}
+          {pausedJobsCount > 0 ? (
+            <Pill small tone="warning">
+              {t("scheduled.pausedShort", { count: pausedJobsCount })}
+            </Pill>
+          ) : null}
         </h2>
         <p className="hidden text-xs text-[var(--color-muted)] sm:block">
           {canSeeRuns ? t("scheduled.jobs.subtitleAdmin") : t("scheduled.jobs.subtitle")}
@@ -167,6 +179,7 @@ function JobRow({
   onToggle(): void;
 }) {
   const t = useT("landing");
+  const paused = isPausedScheduled(job);
   const failed = job.last_status === "error";
   const owner = [job.profile, job.owner_name].filter(Boolean).join(" · ");
   const label = open ? t("scheduled.runs.hideAria", { name: job.name }) : t("scheduled.runs.openAria", { name: job.name });
@@ -175,28 +188,70 @@ function JobRow({
       role="row"
       data-component="ScheduledJobRow"
       data-id={job.id}
-      className={`grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 border-b border-[var(--color-border)] px-4 py-2.5 text-[13px] last:border-b-0 ${cols} ${open ? "bg-[var(--color-surface-2)]/50" : ""}`}
+      data-state={paused ? "paused" : "active"}
+      className={`grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 border-b border-[var(--color-border)] px-4 py-2.5 text-[13px] last:border-b-0 ${cols} ${
+        open ? "bg-[var(--color-surface-2)]/50" : paused ? "bg-[var(--color-attention-bg)]/30" : ""
+      }`}
     >
-      <span role="cell" className="flex min-w-0 items-center gap-2 font-medium text-[var(--color-fg)]">
-        <ClockIcon
-          size={14}
-          className={`hidden shrink-0 sm:block ${open ? "text-[var(--color-accent)]" : "text-[var(--color-muted)]"}`}
-        />
-        <span className="truncate">{job.name}</span>
-        {failed ? (
-          <span className="sm:hidden">
-            <Pill small tone="danger">
-              {t("scheduled.statusError")}
+      <span role="cell" className="flex min-w-0 flex-col">
+        <span className="flex min-w-0 items-center gap-2 font-medium text-[var(--color-fg)]">
+          {paused ? (
+            <PauseCircleIcon
+              size={14}
+              className="hidden shrink-0 text-[var(--color-warn-text)] sm:block"
+            />
+          ) : (
+            <ClockIcon
+              size={14}
+              className={`hidden shrink-0 sm:block ${
+                open ? "text-[var(--color-accent)]" : "text-[var(--color-muted)]"
+              }`}
+            />
+          )}
+          <span className="truncate">{job.name}</span>
+          {paused ? (
+            <Pill small tone="warning">
+              {t("scheduled.pausedBadge")}
             </Pill>
-          </span>
-        ) : null}
+          ) : null}
+          {failed ? (
+            <span className="sm:hidden">
+              <Pill small tone="danger">
+                {t("scheduled.statusError")}
+              </Pill>
+            </span>
+          ) : null}
+        </span>
       </span>
       <span role="cell" className="hidden truncate text-xs text-[var(--color-muted)] sm:block">
         {job.schedule ?? "—"}
       </span>
-      <span role="cell" data-testid="scheduled-next" className="text-right text-xs font-medium tabular-nums sm:text-left">
-        <span className="sm:hidden">{fmtNextRun(job.next_run_at, now, t, true)}</span>
-        <span className="hidden sm:inline">{fmtNextRun(job.next_run_at, now, t)}</span>
+      <span
+        role="cell"
+        data-testid="scheduled-next"
+        className={`flex flex-col text-right text-xs font-medium tabular-nums sm:text-left ${
+          paused ? "text-[var(--color-warn-text)]" : ""
+        }`}
+      >
+        {paused ? (
+          <>
+            <span>{fmtPausedSince(job.paused_at, t)}</span>
+            {job.paused_reason ? (
+              <span
+                data-testid="job-paused-reason"
+                title={job.paused_reason}
+                className="truncate font-normal text-[var(--color-muted)]"
+              >
+                {job.paused_reason}
+              </span>
+            ) : null}
+          </>
+        ) : (
+          <>
+            <span className="sm:hidden">{fmtNextRun(job.next_run_at, now, t, true)}</span>
+            <span className="hidden sm:inline">{fmtNextRun(job.next_run_at, now, t)}</span>
+          </>
+        )}
       </span>
       <span className="truncate text-xs text-[var(--color-muted)] sm:hidden">{scheduledDetails(job).join(" · ")}</span>
       <span role="cell" className="hidden truncate text-xs text-[var(--color-muted)] sm:block">

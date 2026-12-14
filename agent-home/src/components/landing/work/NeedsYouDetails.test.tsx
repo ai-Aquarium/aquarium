@@ -163,4 +163,58 @@ describe("Needs you Details", () => {
     expect(within(dialog()).getByTestId("details-draft").textContent).toContain("How many staff will join?");
     expect(within(dialog()).getByRole("button", { name: "Send…" })).toBeTruthy();
   });
+
+  it("renders schedule details and one-tap Resume schedule / Keep paused for schedule_resume", async () => {
+    const fetchFn = mockFetch({ paused: false });
+    const onActed = vi.fn();
+    const entry = needsYouEntry({
+      id: "schedule_resume:p54:run_1",
+      source: "schedule_resume",
+      severity: "review",
+      reversible: true,
+      title: "Run 1 finished. Resume the hourly schedule?",
+      href: "/projects/p54/runs/1",
+      context: {
+        project_slug: "p54",
+        project_name: "Inbox to Calendar",
+        run_number: 1,
+        run_outcome: "completed",
+        schedule_display: "every 1 hr 08:00–19:00",
+        paused_at: new Date(2026, 11, 9, 10, 0).getTime() / 1000,
+        paused_reason: "Paused pending your test run",
+      },
+      actions: [
+        {
+          id: "resume_schedule",
+          label: "Resume schedule",
+          style: "primary",
+          method: "POST",
+          endpoint: "/api/projects/p54/schedule/resume",
+          body: {},
+        },
+        {
+          id: "keep_paused",
+          label: "Keep paused",
+          style: "secondary",
+          method: "POST",
+          endpoint: "/api/needs-you/schedule_resume%3Ap54%3Arun_1/dismiss",
+          body: {},
+        },
+        { id: "open_run", label: "Open run", style: "secondary", href: "/projects/p54/runs/1" },
+      ],
+    });
+    render(<NeedsYouPanelView {...view} items={[entry]} onActed={onActed} />);
+    fireEvent.click(screen.getByRole("button", { name: "Details" }));
+
+    const scheduleSection = within(dialog()).getByTestId("details-schedule-resume");
+    expect(scheduleSection.textContent).toContain("every 1 hr 08:00–19:00");
+    expect(scheduleSection.textContent).toContain("Paused pending your test run");
+    expect(scheduleSection.textContent).toContain("completed");
+    expect(within(dialog()).getByRole("link", { name: "Open run 1" }).getAttribute("href")).toBe("/projects/p54/runs/1");
+
+    // Resume schedule executes directly without an irreversible confirm dialog.
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Resume schedule" }));
+    await waitFor(() => expect(onActed).toHaveBeenCalledOnce());
+    expect(posts(fetchFn)).toEqual([{ url: "/api/projects/p54/schedule/resume", body: {} }]);
+  });
 });

@@ -2680,6 +2680,12 @@ export interface Project {
   schedule: string | null;
   /** Schedule captured at creation, applied automatically once a plan is active. */
   pending_schedule?: string | null;
+  /** True when the attached schedule is paused (optional: older APIs omit it). */
+  schedule_paused?: boolean;
+  /** Unix seconds when the schedule was paused, or null. */
+  schedule_paused_at?: number | null;
+  /** Reason given when pausing the schedule, or null. */
+  schedule_paused_reason?: string | null;
   /** Standing projects: review period like "30d" / "2w" / "1m". */
   review_every: string | null;
   autonomy: ProjectAutonomy;
@@ -3394,12 +3400,18 @@ export interface ProjectDoctorDetail {
   clean: boolean;
 }
 
-/** `PUT /{slug}/schedule` result — both halves of the link. */
+/** `PUT /{slug}/schedule` (and pause/resume) result — both halves of the link. */
 export interface ProjectScheduleResult {
   schedule: string;
   cron_job_id: string;
   next_run_at: number | null;
   schedule_display?: string | null;
+  paused?: boolean;
+  paused_at?: number | null;
+  paused_reason?: string | null;
+  schedule_paused?: boolean;
+  schedule_paused_at?: number | null;
+  schedule_paused_reason?: string | null;
 }
 
 /** `PATCH /{slug}/tools` — the resolved intersection with the host profile (§4.1). */
@@ -4219,14 +4231,14 @@ export interface ScheduledSummary {
   projects: number;
   cards: number;
   cron_jobs: number;
+  /** Paused schedules the caller may see (projects + jobs); absent on older APIs. */
+  paused?: number;
   /** Unix seconds of the soonest start, or null when nothing has one. */
   next_run_at: number | null;
-  /** Exactly the counted schedules, soonest first; absent on older APIs. */
+  /** Active schedules soonest first, then paused schedules newest-paused first; absent on older APIs. */
   items?: ScheduledItem[];
   /** More than 50 matched (active + paused): `items` holds the 50 soonest. */
   items_truncated?: boolean;
-  /** Paused schedules the caller may see; not in `total`. Absent on older APIs. */
-  paused?: number;
 }
 
 /** One schedule behind the Scheduled count (`GET /api/activity/scheduled` `items`). */

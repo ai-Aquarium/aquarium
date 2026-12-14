@@ -154,4 +154,30 @@ describe("ScheduledJobsSection", () => {
   it("builds the runs URL without an agent when the job has no profile", () => {
     expect(jobRunsUrl({ id: "a b", profile: null })).toBe("/api/cron/jobs/a%20b/runs?limit=20");
   });
+
+  it("renders paused standalone jobs after active jobs with paused badge, date and reason", () => {
+    const pausedAt = new Date(2026, 11, 9, 9, 0).getTime() / 1000;
+    setState({
+      scheduled: {
+        ...SUMMARY,
+        paused: 1,
+        items: [
+          ...SUMMARY.items!,
+          job("paused-1", {
+            name: "Paused inbox sweep",
+            state: "paused",
+            next_run_at: null,
+            paused_at: pausedAt,
+            paused_reason: "Paused pending test run",
+          }),
+        ],
+      },
+    });
+    render(<ScheduledJobsSection />);
+    const rows = [...document.querySelectorAll('[data-component="ScheduledJobRow"]')];
+    expect(rows.map((r) => r.getAttribute("data-id"))).toEqual(["soon", "later", "paused-1"]);
+    expect(rows[2].getAttribute("data-state")).toBe("paused");
+    expect(rows[2].textContent).toContain("Paused");
+    expect(rows[2].querySelector('[data-testid="job-paused-reason"]')?.textContent).toBe("Paused pending test run");
+  });
 });

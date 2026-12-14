@@ -11,6 +11,7 @@ import { I18nProvider } from "@/i18n";
 import zhNeedsYou from "@/i18n/messages/zh-Hant/needsYou.json";
 
 import { NeedsYouItem, primaryAction } from "./NeedsYouItem";
+import { ScheduleResumeToast } from "./NeedsYouPanel";
 import { fmtAge } from "./format";
 import { needsYouEntry } from "./fixtures";
 
@@ -296,5 +297,156 @@ describe("NeedsYouItem — Why this profile? (FG-03 P7)", () => {
   it("hides the link without routing info", () => {
     render(<ul><NeedsYouItem entry={triaged({})} now={NOW} /></ul>);
     expect(screen.queryByRole("button", { name: "Why this profile?" })).toBeNull();
+  });
+});
+
+describe("NeedsYouItem — schedule_resume", () => {
+  const scheduleResumeEntry = () =>
+    needsYouEntry({
+      id: "schedule_resume:p54:run_1",
+      source: "schedule_resume",
+      severity: "review",
+      reversible: true,
+      title: "Run 1 finished. Resume the hourly schedule?",
+      detail: "every 1 hr 08:00–19:00",
+      href: "/projects/p54/runs/1",
+      context: {
+        project_slug: "p54",
+        project_name: "Inbox to Calendar",
+        run_number: 1,
+        run_outcome: "completed",
+        schedule_display: "every 1 hr 08:00–19:00",
+        paused_at: new Date(2026, 11, 9, 10, 0).getTime() / 1000,
+        paused_reason: "Paused pending your test run",
+      },
+      actions: [
+        {
+          id: "resume",
+          label: "Resume schedule",
+          style: "primary",
+          method: "POST",
+          endpoint: "/api/projects/p54/schedule/resume",
+          body: {},
+        },
+        {
+          id: "dismiss",
+          label: "Keep paused",
+          style: "secondary",
+          method: "POST",
+          endpoint: "/api/projects/p54/schedule/resume-prompt/run_1/dismiss",
+          body: {},
+        },
+        {
+          id: "open_run",
+          label: "Open run",
+          style: "secondary",
+          href: "/projects/p54/runs/1",
+        },
+      ],
+    });
+
+  it("renders Resume schedule (one-tap), Keep paused (one-tap), Open run (link) and paused context", async () => {
+    const fetchMock = vi.fn(async () =>
+      new Response(JSON.stringify({ paused: false, next_run_at: NOW / 1000 + 3600 }), { status: 200 }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const onActed = vi.fn();
+    const onScheduleResult = vi.fn();
+
+    render(
+      <ul>
+        <NeedsYouItem
+          entry={scheduleResumeEntry()}
+          now={NOW}
+          onActed={onActed}
+          onScheduleResult={onScheduleResult}
+        />
+      </ul>,
+    );
+
+    expect(screen.getByTestId("needs-you-source").textContent).toContain("Paused pending your test run");
+    expect(screen.getByRole("link", { name: "Open run" }).getAttribute("href")).toBe("/projects/p54/runs/1");
+
+    fireEvent.click(screen.getByRole("button", { name: "Resume schedule" }));
+    await waitFor(() => expect(onActed).toHaveBeenCalledOnce());
+    expect(onScheduleResult).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: "success",
+        projectSlug: "p54",
+        nextRunAt: NOW / 1000 + 3600,
+      }),
+    );
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/projects/p54/schedule/resume",
+      expect.objectContaining({ method: "POST" }),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Keep paused" }));
+    await waitFor(() => expect(onActed).toHaveBeenCalledTimes(2));
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/projects/p54/schedule/resume-prompt/run_1/dismiss",
+      expect.objectContaining({ method: "POST" }),
+    );
+  });
+
+  it("reports error outcome when Resume schedule fails with 409", async () => {
+    const fetchMock = vi.fn(async () =>
+      new Response(JSON.stringify({ detail: "project has no attached schedule" }), { status: 409 }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const onScheduleResult = vi.fn();
+
+    render(
+      <ul>
+        <NeedsYouItem
+          entry={scheduleResumeEntry()}
+          now={NOW}
+          onScheduleResult={onScheduleResult}
+        />
+      </ul>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Resume schedule" }));
+    await waitFor(() => expect(onScheduleResult).toHaveBeenCalledOnce());
+    expect(onScheduleResult).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: "error",
+        detail: expect.stringContaining("project has no attached schedule"),
+      }),
+    );
+  });
+
+  it("renders ScheduleResumeToast for success and error outcomes", () => {
+    const onDismiss = vi.fn();
+    const { rerender } = render(
+      <ScheduleResumeToast
+        outcome={{
+          kind: "success",
+          projectSlug: "p54",
+          projectName: "P54",
+          nextRunAt: new Date(2026, 11, 14, 13, 0).getTime() / 1000,
+        }}
+        onDismiss={onDismiss}
+      />,
+    );
+    expect(screen.getByRole("status").textContent).toContain("Schedule resumed — next run");
+    expect(screen.getByRole("link", { name: "View P54" }).getAttribute("href")).toBe("/projects/p54");
+
+    const retry = vi.fn(async () => {});
+    rerender(
+      <ScheduleResumeToast
+        outcome={{
+          kind: "error",
+          detail: "project has no attached schedule (409)",
+          retry,
+        }}
+        onDismiss={onDismiss}
+      />,
+    );
+    expect(screen.getByRole("alert").textContent).toContain("Couldn’t resume schedule — project has no attached schedule (409)");
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(retry).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss notification" }));
+    expect(onDismiss).toHaveBeenCalledOnce();
   });
 });

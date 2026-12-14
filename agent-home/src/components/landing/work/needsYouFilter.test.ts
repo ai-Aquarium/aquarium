@@ -31,6 +31,7 @@ describe("sourceGroupOf", () => {
       "output_acceptance",
       "clarify",
       "plan_approval",
+      "schedule_resume",
     ];
     for (const source of projectSources) {
       expect(sourceGroupOf(entry({ source, context: {} }))).toBe("projects");

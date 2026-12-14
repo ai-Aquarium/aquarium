@@ -83,11 +83,41 @@ export function readinessItems(
   return items;
 }
 
+export interface ExtraFinding {
+  code: string;
+  severity: string;
+  text: string;
+  anchor?: string;
+  tab?: ProjectTab;
+  target?: string;
+  actionLabel?: string;
+}
+
+const FINDING_META: Record<
+  string,
+  { fallback: string; anchor: string; tab: ProjectTab; target: string; actionLabel: string }
+> = {
+  schedule_paused: {
+    fallback: "Schedule paused for over 24 hours. Resume or clear the schedule under Settings.",
+    anchor: "?tab=settings",
+    tab: "settings",
+    target: "panel-settings",
+    actionLabel: "Open Settings →",
+  },
+  detached_schedule: {
+    fallback: "Standalone cron job runs this project directly instead of the project schedule.",
+    anchor: "?tab=settings",
+    tab: "settings",
+    target: "panel-settings",
+    actionLabel: "Attach to project →",
+  },
+};
+
 /** Doctor findings the local checklist does not already cover. */
 export function extraFindings(
   doctor: ProjectDoctorDetail | null,
   items: ReadinessItem[],
-): { code: string; severity: string; text: string }[] {
+): ExtraFinding[] {
   if (!doctor) return [];
   const covered = new Set<string>();
   for (const item of items) {
@@ -96,11 +126,22 @@ export function extraFindings(
   }
   return doctor.findings
     .filter((f) => !covered.has(f.code))
-    .map((f) => ({
-      code: f.code,
-      severity: f.severity,
-      text: f.detail ?? f.message ?? f.code,
-    }));
+    .map((f) => {
+      const meta = FINDING_META[f.code];
+      return {
+        code: f.code,
+        severity: f.severity,
+        text: f.detail ?? f.message ?? meta?.fallback ?? f.code,
+        ...(meta
+          ? {
+              anchor: meta.anchor,
+              tab: meta.tab,
+              target: meta.target,
+              actionLabel: meta.actionLabel,
+            }
+          : {}),
+      };
+    });
 }
 
 export function isRunnable(items: ReadinessItem[]): boolean {

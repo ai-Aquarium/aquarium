@@ -35,6 +35,7 @@ const PROJECT_SOURCES = new Set<string>([
   "output_acceptance",
   "clarify",
   "plan_approval",
+  "schedule_resume",
 ]);
 const APPROVAL_SOURCES = new Set<string>([
   "chat_tool_approval",

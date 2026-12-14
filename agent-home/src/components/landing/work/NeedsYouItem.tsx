@@ -22,6 +22,19 @@ export type PrimaryAction =
   | { kind: "one-tap"; action: NeedsYouAction & { endpoint: string } }
   | { kind: "link"; label: string; href: string };
 
+export type ScheduleResumeOutcome =
+  | {
+      kind: "success";
+      projectSlug: string;
+      projectName: string;
+      nextRunAt: number | null;
+    }
+  | {
+      kind: "error";
+      detail: string;
+      retry: () => Promise<void>;
+    };
+
 /** Same-origin BFF paths only: an entry can never make the browser POST elsewhere. */
 function isBffPath(endpoint: string | undefined): endpoint is string {
   return typeof endpoint === "string" && /^\/api\/[^/]/.test(endpoint) && !endpoint.includes("..");
@@ -29,6 +42,10 @@ function isBffPath(endpoint: string | undefined): endpoint is string {
 
 function withEllipsis(label: string): string {
   return /(…|\.\.\.)$/.test(label) ? label : `${label}…`;
+}
+
+function isOneTapAllowed(entry: NeedsYouEntry): boolean {
+  return entry.reversible === true || (entry.source === "schedule_resume" && entry.reversible !== false);
 }
 
 /**
@@ -40,11 +57,18 @@ export function primaryAction(entry: NeedsYouEntry): PrimaryAction {
   const actions = Array.isArray(entry.actions) ? entry.actions : [];
   const action = actions.find((a) => a.style === "primary") ?? actions[0];
   if (!action) return { kind: "link", label: "Open", href: entry.href };
-  if (entry.reversible === true && isBffPath(action.endpoint)) {
+  if (isOneTapAllowed(entry) && isBffPath(action.endpoint)) {
     return { kind: "one-tap", action: { ...action, endpoint: action.endpoint } };
   }
   if (action.href) return { kind: "link", label: action.label, href: action.href };
   return { kind: "link", label: withEllipsis(action.label), href: entry.href };
+}
+
+function formatPausedDate(epochSeconds: number): string {
+  return new Date(epochSeconds * 1000).toLocaleDateString(undefined, {
+    day: "numeric",
+    month: "short",
+  });
 }
 
 export const BUTTON =
@@ -61,6 +85,7 @@ export function NeedsYouItem({
   profile,
   onActed,
   onOpen,
+  onScheduleResult,
 }: {
   entry: NeedsYouEntry;
   now: number;
@@ -71,12 +96,31 @@ export function NeedsYouItem({
   onOpen?: (entry: NeedsYouEntry) => void;
   /** Called after a one-tap action succeeds, e.g. to re-read the list. */
   onActed?: (entry: NeedsYouEntry) => void;
+  /** Called with success/error details when a `schedule_resume` Resume button completes. */
+  onScheduleResult?: (outcome: ScheduleResumeOutcome) => void;
 }) {
   const tone = SEVERITY_TONE[entry.severity] ?? SEVERITY_TONE.fyi;
   const Icon =
     entry.severity === "fyi" ? BellIcon : entry.severity === "review" ? CheckIcon : AlertIcon;
   const text = useNeedsYouText();
   const primary = primaryAction(entry);
+  const secondaryScheduleActions =
+    entry.source === "schedule_resume" && !entry.foreign
+      ? (entry.actions ?? []).filter(
+          (a) => !(primary.kind === "one-tap" && a.id === primary.action.id) && !(primary.kind === "link" && a.href === primary.href && a.label === primary.label),
+        )
+      : [];
+  const scheduleContextLine =
+    entry.source === "schedule_resume"
+      ? [
+          entry.context.paused_at != null
+            ? `${text.t("detailsView.fields.pausedSince")} ${formatPausedDate(entry.context.paused_at)}`
+            : null,
+          entry.context.paused_reason?.trim() || null,
+        ]
+          .filter(Boolean)
+          .join(" · ") || null
+      : null;
   // A "…" action posts somewhere that needs a closer look first: open Details.
   const primaryOpens =
     !!onOpen && primary.kind === "link" && (entry.actions ?? []).some((a) => !a.href && isBffPath(a.endpoint));
@@ -95,13 +139,24 @@ export function NeedsYouItem({
     !!projectName &&
     !!detail &&
     detail.toLowerCase() === projectName.toLowerCase().replace(/[-_]/g, " ");
-  const source = [
-    sourceLabel,
-    detailIsProject ? null : detail,
-    text.age(entry.created_at, now),
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  const source =
+    entry.source === "schedule_resume"
+      ? [
+          sourceLabel,
+          entry.context.paused_at != null
+            ? `${text.t("detailsView.fields.pausedSince")} ${formatPausedDate(entry.context.paused_at)}`
+            : null,
+          entry.context.paused_reason?.trim() || null,
+        ]
+          .filter(Boolean)
+          .join(" · ")
+      : [
+          sourceLabel,
+          detailIsProject ? null : detail,
+          text.age(entry.created_at, now),
+        ]
+          .filter(Boolean)
+          .join(" · ");
 
   return (
     <li
@@ -151,6 +206,14 @@ export function NeedsYouItem({
         >
           {source}
         </p>
+        {scheduleContextLine && entry.source !== "schedule_resume" ? (
+          <p
+            data-testid="needs-you-schedule-context"
+            className="line-clamp-2 w-full text-[12px] leading-[16px] text-[var(--color-warn-text)] [overflow-wrap:anywhere]"
+          >
+            {scheduleContextLine}
+          </p>
+        ) : null}
         <WhyThisProfile
           sourceId={entry.context.routing_source_id}
           batchId={entry.context.routing_batch_id}
@@ -175,6 +238,7 @@ export function NeedsYouItem({
               profile={profile}
               className={`${BUTTON} ${tone.button}`}
               onActed={onActed}
+              onScheduleResult={onScheduleResult}
             />
           ) : (
             <Link
@@ -184,6 +248,28 @@ export function NeedsYouItem({
             >
               {text.action(primary.label)}
             </Link>
+          )}
+          {secondaryScheduleActions.map((a) =>
+            !a.href && isBffPath(a.endpoint) ? (
+              <OneTapButton
+                key={a.id}
+                entry={entry}
+                action={{ ...a, endpoint: a.endpoint }}
+                profile={profile}
+                className={`${BUTTON} ${SECONDARY}`}
+                onActed={onActed}
+              />
+            ) : a.href ? (
+              <Link
+                key={a.id}
+                href={a.href}
+                data-action={`needs-you-${a.id}`}
+                data-appmcp-hint="Opens the linked run or project page"
+                className={`${BUTTON} ${SECONDARY}`}
+              >
+                {text.action(a.label)}
+              </Link>
+            ) : null,
           )}
           {entry.notification_id && !entry.foreign ? (
             <NotificationActions entry={entry} profile={profile} onActed={onActed} />
@@ -351,18 +437,58 @@ export function OneTapButton({
   profile,
   className,
   onActed,
+  onScheduleResult,
 }: {
   entry: NeedsYouEntry;
   action: NeedsYouAction & { endpoint: string };
   profile?: string;
   className: string;
   onActed?: (entry: NeedsYouEntry) => void;
+  onScheduleResult?: (outcome: ScheduleResumeOutcome) => void;
 }) {
   // Click lock + Idempotency-Key come from the shared mutation hook. The list
   // re-reads itself instead of a full router refresh.
   const act = useProjectAction<unknown>();
   const text = useNeedsYouText();
   const [done, setDone] = useState(false);
+  const isScheduleResume = entry.source === "schedule_resume" && action.id === "resume";
+
+  const reportOutcome = (
+    result: { ok: boolean; data: unknown; error: string | null } | null,
+    retryFn: () => Promise<void>,
+  ) => {
+    if (!isScheduleResume || !onScheduleResult || !result) return;
+    if (result.ok) {
+      const nextRunAt =
+        result.data &&
+        typeof result.data === "object" &&
+        "next_run_at" in result.data &&
+        typeof (result.data as { next_run_at?: unknown }).next_run_at === "number"
+          ? (result.data as { next_run_at: number }).next_run_at
+          : null;
+      onScheduleResult({
+        kind: "success",
+        projectSlug: entry.context.project_slug ?? "",
+        projectName: entry.context.project_name || entry.context.project_slug || "",
+        nextRunAt,
+      });
+    } else {
+      onScheduleResult({
+        kind: "error",
+        detail: result.error ?? "Request failed",
+        retry: retryFn,
+      });
+    }
+  };
+
+  const retry = async () => {
+    const result = await act.retry();
+    if (result?.ok) {
+      setDone(true);
+      onActed?.(entry);
+    }
+    reportOutcome(result, retry);
+  };
 
   const fire = async () => {
     const endpoint = profile ? withTargetProfileQuery(action.endpoint, profile) : action.endpoint;
@@ -375,14 +501,7 @@ export function OneTapButton({
       setDone(true);
       onActed?.(entry);
     }
-  };
-
-  const retry = async () => {
-    const result = await act.retry();
-    if (result?.ok) {
-      setDone(true);
-      onActed?.(entry);
-    }
+    reportOutcome(result, retry);
   };
 
   if (act.error && !act.busy) {

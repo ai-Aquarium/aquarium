@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 
 import { SuggestedTasksNeedsYou } from "@/components/suggested-tasks/SuggestedTasksNeedsYou";
@@ -8,7 +9,8 @@ import {
   useSuggestedTasks,
 } from "@/components/suggested-tasks/useSuggestedTasks";
 import { useViewableRoster } from "@/components/access/ViewingChip";
-import { FilterIcon } from "@/components/ui/icons";
+import { AlertIcon, CheckIcon, FilterIcon, XIcon } from "@/components/ui/icons";
+import { UNDO_MS } from "@/components/ui/UndoToast";
 import { useNeedsYouText } from "@/lib/landing/needsYouText";
 import { usePersistentState } from "@/lib/use-persistent-state";
 import { arrivalKeyOf } from "@/lib/suggested-tasks/channels";
@@ -19,7 +21,7 @@ import {
   type NeedsYouDetailItem,
   NeedsYouDetails,
 } from "./NeedsYouDetails";
-import { NeedsYouItem } from "./NeedsYouItem";
+import { NeedsYouItem, type ScheduleResumeOutcome } from "./NeedsYouItem";
 import {
   EMPTY_FILTER,
   activeFilterCount,
@@ -130,6 +132,12 @@ export function NeedsYouPanelView({
     parseFilter,
     serializeFilter,
   );
+  const [scheduleToast, setScheduleToast] = useState<ScheduleResumeOutcome | null>(null);
+  useEffect(() => {
+    if (!scheduleToast || scheduleToast.kind !== "success") return;
+    const timer = window.setTimeout(() => setScheduleToast(null), UNDO_MS);
+    return () => window.clearTimeout(timer);
+  }, [scheduleToast]);
   const roster = useViewableRoster();
   const kept = useMemo(
     () => withoutSuggestedAsks(items, suggested),
@@ -290,10 +298,17 @@ export function NeedsYouPanelView({
               profile={profile}
               onActed={onActed}
               onOpen={details.openEntry}
+              onScheduleResult={setScheduleToast}
             />
           ))}
         </ul>
       )}
+      {scheduleToast ? (
+        <ScheduleResumeToast
+          outcome={scheduleToast}
+          onDismiss={() => setScheduleToast(null)}
+        />
+      ) : null}
       {details.current ? (
         <NeedsYouDetails
           item={details.current}
@@ -721,5 +736,96 @@ function OwnFeed({
       canStart={canStart}
       onActed={() => void feed.refresh()}
     />
+  );
+}
+
+function formatToastNextRun(epochSeconds: number): string {
+  return new Date(epochSeconds * 1000).toLocaleTimeString(undefined, {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+}
+
+export function ScheduleResumeToast({
+  outcome,
+  onDismiss,
+}: {
+  outcome: ScheduleResumeOutcome;
+  onDismiss: () => void;
+}) {
+  const { t } = useNeedsYouText();
+  const isSuccess = outcome.kind === "success";
+  const nextLabel =
+    isSuccess && outcome.nextRunAt != null ? formatToastNextRun(outcome.nextRunAt) : null;
+  return (
+    <div
+      aria-live={isSuccess ? "polite" : "assertive"}
+      className="pointer-events-none fixed inset-x-0 bottom-[calc(var(--coral-clearance)+var(--safe-bottom)+0.5rem)] z-[60] flex justify-center px-4 lg:bottom-6"
+    >
+      <div
+        data-component="ScheduleResumeToast"
+        data-tone={outcome.kind}
+        role={isSuccess ? "status" : "alert"}
+        className={`pointer-events-auto flex w-full max-w-xl items-center gap-2.5 rounded-[var(--radius-lg)] border bg-[var(--color-surface)] px-3.5 py-2.5 text-xs text-[var(--color-fg)] shadow-xl ${
+          isSuccess
+            ? "border-emerald-500/60"
+            : "border-[var(--color-danger)]/60"
+        }`}
+      >
+        {isSuccess ? (
+          <CheckIcon size={15} className="shrink-0 text-emerald-400" />
+        ) : (
+          <AlertIcon size={15} className="shrink-0 text-[var(--color-danger)]" />
+        )}
+        <span
+          className={`shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-medium ${
+            isSuccess
+              ? "bg-emerald-500/15 text-emerald-300"
+              : "bg-[var(--color-danger)]/15 text-[var(--color-danger)]"
+          }`}
+        >
+          {isSuccess ? t("scheduleToast.resumedBadge") : t("scheduleToast.errorBadge")}
+        </span>
+        <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-[var(--color-fg)]">
+          {isSuccess
+            ? nextLabel
+              ? t("scheduleToast.resumedWithNext", { next: nextLabel })
+              : t("scheduleToast.resumed")
+            : t("scheduleToast.error", { detail: outcome.detail })}
+        </span>
+        {isSuccess && outcome.projectSlug ? (
+          <Link
+            href={`/projects/${encodeURIComponent(outcome.projectSlug)}`}
+            data-action="schedule-toast-view"
+            data-appmcp-hint="Opens the resumed project page"
+            className="hidden shrink-0 text-xs font-medium text-[var(--color-accent)] hover:underline sm:inline"
+          >
+            {t("scheduleToast.viewProject", { name: outcome.projectName || outcome.projectSlug })}
+          </Link>
+        ) : null}
+        {!isSuccess ? (
+          <button
+            type="button"
+            data-action="schedule-toast-retry"
+            data-appmcp-hint="Retries resuming the paused project schedule"
+            onClick={() => void outcome.retry()}
+            className="shrink-0 text-xs font-medium text-[var(--color-danger)] hover:underline"
+          >
+            {t("scheduleToast.tryAgain")}
+          </button>
+        ) : null}
+        <button
+          type="button"
+          aria-label={t("scheduleToast.dismiss")}
+          title={t("scheduleToast.dismiss")}
+          data-appmcp-hint="Dismisses this schedule notification"
+          onClick={onDismiss}
+          className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[var(--color-muted)] hover:bg-[var(--color-surface-2)]"
+        >
+          <XIcon size={13} />
+        </button>
+      </div>
+    </div>
   );
 }
