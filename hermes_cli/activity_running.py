@@ -654,7 +654,11 @@ def _scheduled_item(
     project_id: Optional[str] = None,
     last_run_at: Optional[int] = None,
     last_status: Optional[str] = None,
+    paused_at: Optional[int] = None,
+    paused_reason: Optional[str] = None,
+    paused: bool = False,
 ) -> dict[str, Any]:
+    reason = str(paused_reason or "").strip()[:200] if paused else ""
     return {
         "kind": kind,
         "id": item_id,
@@ -667,7 +671,37 @@ def _scheduled_item(
         "project_id": project_id or None,
         "last_run_at": int(last_run_at) if last_run_at else None,
         "last_status": last_status if last_status in ("ok", "error") else None,
+        "state": "paused" if paused else "active",
+        "paused_at": int(paused_at) if paused and paused_at else None,
+        "paused_reason": reason or None,
     }
+
+
+def _job_paused(job: dict) -> bool:
+    """A paused (not finished) cron job: ``state: paused``, or disabled
+    without having completed — the rule ``refresh_next_run`` and the cron
+    store's own normalization use."""
+    state = str(job.get("state") or "").strip()
+    if state == "paused":
+        return True
+    return not job.get("enabled", True) and state != "completed"
+
+
+def _project_job(host: Optional[str], job_id: Optional[str], cache: dict) -> Optional[dict]:
+    """The project's attached job from its host profile's cron store (read
+    only, one read per host), or None when it does not resolve."""
+    if not (host and job_id):
+        return None
+    if host not in cache:
+        from hermes_cli.projects_schedule import _host_profile_cron_dir
+
+        try:
+            jobs = _read_jobs(_host_profile_cron_dir(host))
+        except Exception:
+            logger.debug("activity: cron store unreadable for %s", host, exc_info=True)
+            jobs = []
+        cache[host] = {str(j.get("id")): j for j in jobs if j.get("id")}
+    return cache[host].get(str(job_id))
 
 
 def _scheduled_card_counts(principal) -> dict[tuple[str, str], int]:
@@ -772,6 +806,12 @@ def scheduled_summary(
     from the ``next_run_at`` display caches), or None. ``items`` lists the
     same counted schedules (soonest first, nulls last, then by name), capped
     at ``MAX_ITEMS`` (50) with ``items_truncated`` set when more matched.
+
+    Paused schedules — a scheduled project whose attached cron job is
+    paused, and paused standalone jobs, scoped exactly like active ones —
+    never count toward the totals or ``next_run_at``: ``paused`` counts them
+    and ``items`` lists them after every active item (``state: "paused"``,
+    most recently paused first), filling only what the cap leaves.
     """
     from hermes_cli import kanban_db, projects_db
     from hermes_cli.projects_api import (
@@ -791,6 +831,7 @@ def scheduled_summary(
     all_items: list[dict[str, Any]] = []
     cards = 0
     readable_cards_by_board: dict[str, list[str]] = {}
+    host_jobs: dict[str, dict[str, dict]] = {}
     with projects_db.connect_closing() as conn:
         scheduled_ids = {
             r["id"]
@@ -821,16 +862,24 @@ def scheduled_summary(
                 continue
             if pid in scheduled_ids and _has_active_schedule(project):
                 host_profile = _host_of(profiles) or project.host_profile or None
+                job = _project_job(_host_of(profiles), project.cron_job_id, host_jobs)
+                paused = job is not None and _job_paused(job)
                 all_items.append(
                     _scheduled_item(
                         "project",
                         project.id,
                         project.name,
                         schedule=project.schedule,
-                        next_run_at=int(project.next_run_at) if project.next_run_at else None,
+                        next_run_at=(
+                            int(project.next_run_at)
+                            if project.next_run_at and not paused else None
+                        ),
                         profile=host_profile,
                         owner_user_id=project.owner_user_id,
                         project_id=project.id,
+                        paused=paused,
+                        paused_at=_iso_epoch(job.get("paused_at")) if paused else None,
+                        paused_reason=job.get("paused_reason") if paused else None,
                     )
                 )
             # A card counts only on its project's own board.
@@ -855,7 +904,10 @@ def scheduled_summary(
     if admin or mine:
         for profile, cron_dir in (cron_job_dirs() if job_dirs is None else job_dirs):
             for job in _read_jobs(cron_dir):
-                if not job.get("enabled", True) or job.get("id") in linked_jobs:
+                if job.get("id") in linked_jobs:
+                    continue
+                paused = _job_paused(job)
+                if not paused and not job.get("enabled", True):
                     continue
                 owner = job.get("owner_user_id") or (mine if owns_unowned else None)
                 if picked is not None:
@@ -870,14 +922,28 @@ def scheduled_summary(
                         job_id,
                         job.get("name"),
                         schedule=_job_schedule_display(job),
-                        next_run_at=_iso_epoch(job.get("next_run_at")),
+                        next_run_at=None if paused else _iso_epoch(job.get("next_run_at")),
                         profile=profile,
                         owner_user_id=owner,
                         last_run_at=_iso_epoch(job.get("last_run_at")),
                         last_status=job.get("last_status"),
+                        paused=paused,
+                        paused_at=_iso_epoch(job.get("paused_at")) if paused else None,
+                        paused_reason=job.get("paused_reason") if paused else None,
                     )
                 )
 
+    paused_items = [i for i in all_items if i["state"] == "paused"]
+    all_items = [i for i in all_items if i["state"] != "paused"]
+    paused_items.sort(
+        key=lambda i: (
+            i["paused_at"] is None,
+            -(i["paused_at"] or 0),
+            (i["name"] or "").lower(),
+            i["name"] or "",
+            i["id"],
+        )
+    )
     all_items.sort(
         key=lambda i: (
             i["next_run_at"] is None,
@@ -891,6 +957,9 @@ def scheduled_summary(
     cron_jobs = sum(1 for i in all_items if i["kind"] == "job")
     total = projects + cards + cron_jobs
     next_run_at = all_items[0]["next_run_at"] if all_items else None
+    paused = len(paused_items)
+    items = all_items[:MAX_ITEMS]
+    items += paused_items[: MAX_ITEMS - len(items)]
 
     return {
         "total": total,
@@ -898,8 +967,9 @@ def scheduled_summary(
         "cards": cards,
         "cron_jobs": cron_jobs,
         "next_run_at": next_run_at,
-        "items": all_items[:MAX_ITEMS],
-        "items_truncated": total > MAX_ITEMS,
+        "paused": paused,
+        "items": items,
+        "items_truncated": total + paused > MAX_ITEMS,
     }
 
 
