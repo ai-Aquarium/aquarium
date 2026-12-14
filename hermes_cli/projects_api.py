@@ -1804,6 +1804,12 @@ def _detail_sync(project, principal, *, include_address: bool) -> dict:
         # ``next_run_at`` is a display cache (§3.2): refreshed on read,
         # the cron store stays authoritative.
         next_run_at = projects_schedule.refresh_next_run(conn, project)
+        cron_job = (
+            projects_schedule.resolve_cron_job(project, profiles)
+            if getattr(project, "cron_job_id", None)
+            else None
+        )
+        paused_fields = projects_schedule.schedule_paused_fields(cron_job)
         clarify = projects_db.clarify_summary(conn, project.id)
         all_runs = projects_db.list_project_runs(conn, project.id, limit=100_000)
 
@@ -1820,6 +1826,7 @@ def _detail_sync(project, principal, *, include_address: bool) -> dict:
             "score": score,
             "health": health,
             "next_run_at": next_run_at,
+            **paused_fields,
             "runs": runs_brief,
             "card_rollup": rollup,
             "recent_events": events,
@@ -6355,10 +6362,15 @@ async def put_schedule_route(request: Request) -> dict[str, Any]:
                 schedule=str(body.get("schedule") or ""),
                 profiles=profiles,
                 changed_by=principal.user_id,
+                allow_pending=bool(body.get("allow_pending")),
             )
             projects_db.record_project_activity(
                 conn, project.id, "schedule_set",
-                actor=principal.user_id, detail={"schedule": str(body.get("schedule") or "")},
+                actor=principal.user_id,
+                detail={
+                    "schedule": str(body.get("schedule") or ""),
+                    **({"pending": True} if result.get("pending") else {}),
+                },
             )
             return result
 
@@ -6368,6 +6380,96 @@ async def put_schedule_route(request: Request) -> dict[str, Any]:
         raise HTTPException(status_code=409, detail=str(exc))
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
+
+
+@router.post("/{slug}/schedule/pause")
+async def pause_schedule_route(request: Request) -> dict[str, Any]:
+    """Pause the project's attached cron job with a mandatory reason (3–200 chars)."""
+    project, _role, profiles, principal = await _require_write(request)
+    _refuse_if_archived(project, "pausing its schedule")
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="invalid JSON body")
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="expected a JSON object")
+
+    def _pause_sync() -> dict:
+        with projects_db.connect_closing() as conn:
+            result = projects_schedule.pause_project_schedule(
+                conn,
+                project=project,
+                profiles=profiles,
+                reason=body.get("reason"),
+                changed_by=principal.user_id,
+            )
+            projects_db.record_project_activity(
+                conn, project.id, "schedule_paused",
+                actor=principal.user_id,
+                detail={"reason": result["paused_reason"]},
+            )
+            return result
+
+    try:
+        return await asyncio.to_thread(_pause_sync)
+    except projects_schedule.SchedulePreconditionError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+
+@router.post("/{slug}/schedule/resume")
+async def resume_schedule_route(request: Request) -> dict[str, Any]:
+    """Resume the project's paused cron job and clear any schedule_resume Needs You item."""
+    project, _role, profiles, principal = await _require_write(request)
+    _refuse_if_archived(project, "resuming its schedule")
+
+    def _resume_sync() -> dict:
+        with projects_db.connect_closing() as conn:
+            result = projects_schedule.resume_project_schedule(
+                conn,
+                project=project,
+                profiles=profiles,
+                changed_by=principal.user_id,
+            )
+            projects_db.record_project_activity(
+                conn, project.id, "schedule_resumed",
+                actor=principal.user_id, detail={},
+            )
+            return result
+
+    try:
+        return await asyncio.to_thread(_resume_sync)
+    except projects_schedule.SchedulePreconditionError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+
+@router.post("/{slug}/schedule/resume-prompt/{run_id}/dismiss")
+async def dismiss_schedule_resume_prompt_route(
+    request: Request, run_id: str
+) -> dict[str, Any]:
+    """Dismiss a ``schedule_resume`` Needs You prompt ('Keep paused')."""
+    project, _role, _profiles, principal = await _require_write(request)
+
+    def _dismiss_sync() -> dict:
+        with projects_db.connect_closing() as conn:
+            dismissed = projects_db.dismiss_schedule_resume_prompt(
+                conn, project_id=project.id, run_id=run_id
+            )
+            if dismissed:
+                projects_db.record_project_activity(
+                    conn, project.id, "schedule_resume_dismissed",
+                    actor=principal.user_id, detail={"run_id": run_id},
+                )
+            return {
+                "dismissed": dismissed,
+                "project_id": project.id,
+                "run_id": run_id,
+            }
+
+    return await asyncio.to_thread(_dismiss_sync)
 
 
 @router.delete("/{slug}/schedule")

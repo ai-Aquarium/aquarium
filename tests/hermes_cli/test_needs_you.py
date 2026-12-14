@@ -810,3 +810,116 @@ def test_route_hides_an_approval_whose_chat_the_viewer_cannot_open(route, monkey
     monkeypatch.setattr(web_server, "_viewable_people", viewable)
     monkeypatch.setattr(web_server, "_chat_principal", not_enrolled)
     assert client.get("/api/needs-you?owners=leo,ada").json()["items"] == []
+
+
+def test_schedule_resume_needs_you_raised_on_run_close_and_cleared_on_resume_or_dismiss(
+    tmp_path, monkeypatch
+):
+    from hermes_cli import projects_db, projects_run, projects_schedule
+
+    home = tmp_path / "hermes_home"
+    home.mkdir()
+    monkeypatch.setenv("HERMES_HOME", str(home))
+    monkeypatch.setattr(projects_db, "projects_db_path", lambda: home / "projects.db")
+    monkeypatch.setattr(
+        projects_schedule,
+        "_host_profile_cron_dir",
+        lambda name: home / "profiles" / name / "cron",
+    )
+    (home / "profiles" / "default").mkdir(parents=True)
+
+    leo = SimpleNamespace(user_id="leo", is_owner=True, role="owner")
+
+    with projects_db.connect_closing() as conn:
+        project_id = projects_db.create_project(
+            conn,
+            name="Hourly Mail Check",
+            slug="hourly-mail",
+            goal="Check mail every hour",
+            description="Check mail every hour and add calendar events",
+            owner_user_id="leo",
+        )
+        projects_db.update_project_fields(conn, project_id, {"cadence": "repeatable"})
+        projects_db.add_project_profile(
+            conn, project_id=project_id, profile="default", role="host"
+        )
+        projects_db.add_project_output(
+            conn, project_id=project_id, title="Calendar events"
+        )
+        projects_db.set_project_status(conn, project_id, "active")
+        project = projects_db.get_project(conn, project_id)
+        rev = projects_db.save_playbook_rev(
+            conn,
+            project_id=project.id,
+            body="Check mail",
+            steps=[{"key": "check", "title": "Check"}],
+            created_by="leo",
+        )
+        projects_db.activate_playbook_rev(conn, project_id=project.id, rev=rev)
+        profiles = projects_db.get_project_profiles(conn, project.id)
+        projects_schedule.set_project_schedule(
+            conn, project=project, schedule="every 60m", profiles=profiles
+        )
+        project = projects_db.get_project(conn, project.id)
+        projects_schedule.pause_project_schedule(
+            conn,
+            project=project,
+            profiles=profiles,
+            reason="Paused pending first test run",
+        )
+        run = projects_db.open_project_run(
+            conn, project_id=project.id, profile="default", trigger="manual", playbook_rev=rev
+        )
+        closed = projects_run.close_run(
+            conn, run=run, status="done", outcome="complete"
+        )
+        # Dedupe: calling again for the same run does not insert a second prompt
+        assert projects_schedule.maybe_raise_schedule_resume(conn, run=closed) is False
+
+    items = ny.project_entries(leo, enrolled=["default"], covered=set())
+    sr = [i for i in items if i["source"] == "schedule_resume"]
+    assert len(sr) == 1
+    item = sr[0]
+    assert item["id"] == f"schedule_resume:{project.id}:{run['id']}"
+    assert item["severity"] == "review"
+    assert item["context"]["project_slug"] == "hourly-mail"
+    assert item["context"]["project_name"] == "Hourly Mail Check"
+    assert item["context"]["run_number"] == run["run_no"]
+    assert item["context"]["run_outcome"] == "complete"
+    assert item["context"]["paused_reason"] == "Paused pending first test run"
+    assert item["context"]["paused_at"] is not None
+    assert item["context"]["schedule_display"]
+
+    action_by_label = {a["label"]: a for a in item["actions"]}
+    assert action_by_label["Resume schedule"]["endpoint"] == "/api/projects/hourly-mail/schedule/resume"
+    assert action_by_label["Keep paused"]["id"] == "dismiss"
+    assert action_by_label["Keep paused"]["endpoint"] == (
+        f"/api/projects/hourly-mail/schedule/resume-prompt/{run['id']}/dismiss"
+    )
+    assert action_by_label["Open run"]["href"] == f"/projects/hourly-mail/runs/{run['run_no']}"
+
+    # Dismiss clears the Needs You item
+    with projects_db.connect_closing() as conn:
+        assert projects_db.dismiss_schedule_resume_prompt(
+            conn, project_id=project.id, run_id=run["id"]
+        )
+    items_after_dismiss = ny.project_entries(leo, enrolled=["default"], covered=set())
+    assert [i for i in items_after_dismiss if i["source"] == "schedule_resume"] == []
+
+    # A second run raises a new prompt, and resuming the schedule clears it
+    with projects_db.connect_closing() as conn:
+        run2 = projects_db.open_project_run(
+            conn, project_id=project.id, profile="default", trigger="manual", playbook_rev=rev
+        )
+        projects_run.close_run(conn, run=run2, status="done", outcome="complete")
+    items2 = ny.project_entries(leo, enrolled=["default"], covered=set())
+    assert len([i for i in items2 if i["source"] == "schedule_resume"]) == 1
+
+    with projects_db.connect_closing() as conn:
+        project = projects_db.get_project(conn, project.id)
+        profiles = projects_db.get_project_profiles(conn, project.id)
+        projects_schedule.resume_project_schedule(
+            conn, project=project, profiles=profiles
+        )
+    items3 = ny.project_entries(leo, enrolled=["default"], covered=set())
+    assert [i for i in items3 if i["source"] == "schedule_resume"] == []

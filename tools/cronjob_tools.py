@@ -535,6 +535,56 @@ def _validate_cron_base_url(
     )
 
 
+_HERMES_PROJECTS_RUN_RE = re.compile(
+    r"(?:^|[\s'\"`/;|&(])hermes\s+(?:--\S+(?:=\S+|\s+\S+)\s+)*projects\s+"
+    r"(?:--\S+(?:=\S+|\s+\S+)\s+)*run\b(?:\s+([A-Za-z0-9][A-Za-z0-9_-]{0,127}))?",
+    re.IGNORECASE,
+)
+
+
+def _is_project_schedule_job(job: Optional[Dict[str, Any]]) -> bool:
+    origin = (job or {}).get("origin")
+    return isinstance(origin, dict) and origin.get("kind") == "project"
+
+
+def _check_detached_project_run(
+    prompt: Optional[str] = None, script: Optional[str] = None
+) -> Optional[str]:
+    """Refuse standalone cron jobs that invoke ``hermes projects run``."""
+    texts: List[str] = []
+    if prompt:
+        texts.append(str(prompt))
+    if script:
+        script_str = str(script)
+        texts.append(script_str)
+        try:
+            from hermes_constants import get_hermes_home
+            from tools.path_security import validate_within_dir
+
+            scripts_dir = get_hermes_home() / "scripts"
+            script_path = scripts_dir / script_str.strip()
+            if (
+                not script_str.strip().startswith(("/", "~"))
+                and validate_within_dir(script_path, scripts_dir) is None
+                and script_path.is_file()
+            ):
+                texts.append(
+                    script_path.read_text(encoding="utf-8", errors="ignore")[:65536]
+                )
+        except OSError:
+            pass
+    for text in texts:
+        m = _HERMES_PROJECTS_RUN_RE.search(text)
+        if m:
+            slug = m.group(1) or "<slug>"
+            return (
+                "Refused: do not schedule project runs with the cronjob tool — "
+                "a project's schedule must stay attached to the project. "
+                f'Use: hermes projects schedule {slug} set "<cron or interval>"'
+            )
+    return None
+
+
 def _validate_cron_script_path(script: Optional[str]) -> Optional[str]:
     """Validate a cron job script path at the API boundary.
 
@@ -715,6 +765,10 @@ def cronjob(
                 if script_error:
                     return tool_error(script_error, success=False)
 
+            detached_error = _check_detached_project_run(prompt=prompt, script=script)
+            if detached_error:
+                return tool_error(detached_error, success=False)
+
             # Reject a model-supplied base_url that would route a named
             # provider's stored credential to an attacker endpoint (F8).
             base_url_error = _validate_cron_base_url(provider, base_url)
@@ -827,12 +881,34 @@ def cronjob(
             )
 
         if normalized == "pause":
+            if _is_project_schedule_job(job):
+                clean_reason = (reason or "").strip()
+                if len(clean_reason) < 3 or len(clean_reason) > 200:
+                    slug = (job.get("origin") or {}).get("project_slug") or "<slug>"
+                    return tool_error(
+                        "Pausing a project's schedule requires a reason (3–200 chars). "
+                        f'Pass reason="..." or use: hermes projects schedule {slug} pause --reason "<why>"',
+                        success=False,
+                    )
+                reason = clean_reason
             updated = pause_job(job_id, reason=reason)
             _notify_provider_jobs_changed_safe()
             return json.dumps({"success": True, "job": _format_job(updated)}, indent=2)
 
         if normalized == "resume":
             updated = resume_job(job_id)
+            if _is_project_schedule_job(updated or job):
+                pid = ((updated or job).get("origin") or {}).get("project_id")
+                if pid:
+                    try:
+                        from hermes_cli import projects_db
+
+                        with projects_db.open_db() as pconn:
+                            projects_db.clear_schedule_resume_prompts(
+                                pconn, project_id=str(pid)
+                            )
+                    except Exception:
+                        pass
             _notify_provider_jobs_changed_safe()
             return json.dumps({"success": True, "job": _format_job(updated)}, indent=2)
 
@@ -902,6 +978,12 @@ def cronjob(
                     if script_error:
                         return tool_error(script_error, success=False)
                 updates["script"] = _normalize_optional_job_value(script) if script else None
+            if prompt is not None or script is not None:
+                detached_error = _check_detached_project_run(
+                    prompt=prompt, script=script if script else None
+                )
+                if detached_error:
+                    return tool_error(detached_error, success=False)
             if context_from is not None:
                 # Empty string / empty list clears the field; otherwise validate
                 # each referenced job exists before storing. Normalized to a list

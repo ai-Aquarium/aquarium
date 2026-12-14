@@ -704,3 +704,109 @@ class TestValidateCronBaseUrl:
 
     def test_base_url_without_provider_rejected(self):
         assert self._v(None, "https://x.example/v1") is not None
+
+
+class TestProjectScheduleGuards:
+    """Cronjob tool refuses detached `hermes projects run` jobs and requires
+    a reason when pausing a project-attached schedule."""
+
+    def test_create_refuses_prompt_running_hermes_projects_run(self, tmp_path, monkeypatch):
+        from cron import jobs as cron_jobs
+        from tools.cronjob_tools import cronjob
+
+        monkeypatch.setattr(cron_jobs, "CRON_DIR", tmp_path / "cron")
+        monkeypatch.setattr(cron_jobs, "JOBS_FILE", tmp_path / "cron" / "jobs.json")
+        monkeypatch.setattr(cron_jobs, "OUTPUT_DIR", tmp_path / "cron" / "output")
+
+        res = json.loads(
+            cronjob(
+                action="create",
+                prompt="Run: hermes projects run p54-check --trigger schedule",
+                schedule="0 8-19 * * *",
+            )
+        )
+        assert res["success"] is False
+        assert "hermes projects schedule p54-check set" in res["error"]
+        assert cron_jobs.load_jobs() == []
+
+    def test_create_refuses_script_running_hermes_projects_run(self, tmp_path, monkeypatch):
+        from cron import jobs as cron_jobs
+        from tools.cronjob_tools import cronjob
+
+        monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+        monkeypatch.setattr(cron_jobs, "CRON_DIR", tmp_path / "cron")
+        monkeypatch.setattr(cron_jobs, "JOBS_FILE", tmp_path / "cron" / "jobs.json")
+        monkeypatch.setattr(cron_jobs, "OUTPUT_DIR", tmp_path / "cron" / "output")
+
+        scripts_dir = tmp_path / "scripts"
+        scripts_dir.mkdir(parents=True, exist_ok=True)
+        (scripts_dir / "run_proj.sh").write_text("#!/bin/sh\nhermes projects run my-proj --trigger schedule\n")
+
+        res = json.loads(
+            cronjob(
+                action="create",
+                prompt="Run script",
+                script="run_proj.sh",
+                schedule="every 1h",
+            )
+        )
+        assert res["success"] is False
+        assert "hermes projects schedule my-proj set" in res["error"]
+
+    def test_update_refuses_prompt_running_hermes_projects_run(self, tmp_path, monkeypatch):
+        from cron import jobs as cron_jobs
+        from tools.cronjob_tools import cronjob
+
+        monkeypatch.setattr(cron_jobs, "CRON_DIR", tmp_path / "cron")
+        monkeypatch.setattr(cron_jobs, "JOBS_FILE", tmp_path / "cron" / "jobs.json")
+        monkeypatch.setattr(cron_jobs, "OUTPUT_DIR", tmp_path / "cron" / "output")
+
+        job = cron_jobs.create_job(prompt="Say hello", schedule="every 1h")
+        res = json.loads(
+            cronjob(
+                action="update",
+                job_id=job["id"],
+                prompt="hermes projects run sneaky-proj --trigger schedule",
+            )
+        )
+        assert res["success"] is False
+        assert "hermes projects schedule sneaky-proj set" in res["error"]
+
+    def test_pause_project_attached_job_requires_reason(self, tmp_path, monkeypatch):
+        from cron import jobs as cron_jobs
+        from tools.cronjob_tools import cronjob
+
+        monkeypatch.setattr(cron_jobs, "CRON_DIR", tmp_path / "cron")
+        monkeypatch.setattr(cron_jobs, "JOBS_FILE", tmp_path / "cron" / "jobs.json")
+        monkeypatch.setattr(cron_jobs, "OUTPUT_DIR", tmp_path / "cron" / "output")
+
+        proj_job = cron_jobs.create_job(
+            prompt="hermes projects run p54 --trigger schedule",
+            schedule="every 1h",
+            origin={"kind": "project", "project_id": "p_1", "project_slug": "p54"},
+        )
+        # Missing or too-short reason is refused
+        res = json.loads(cronjob(action="pause", job_id=proj_job["id"]))
+        assert res["success"] is False
+        assert "reason" in res["error"].lower()
+
+        res_short = json.loads(
+            cronjob(action="pause", job_id=proj_job["id"], reason="ok")
+        )
+        assert res_short["success"] is False
+
+        # Valid reason succeeds and stores reason
+        res_ok = json.loads(
+            cronjob(
+                action="pause",
+                job_id=proj_job["id"],
+                reason="Waiting on user test run",
+            )
+        )
+        assert res_ok["success"] is True
+        assert res_ok["job"]["paused_reason"] == "Waiting on user test run"
+
+        # Regular non-project cron job still pauses without reason
+        regular = cron_jobs.create_job(prompt="Check weather", schedule="every 1h")
+        res_reg = json.loads(cronjob(action="pause", job_id=regular["id"]))
+        assert res_reg["success"] is True

@@ -23,13 +23,14 @@ link so the silence has somewhere to surface.
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import sqlite3
 import threading
 import time
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator, List, Optional
 
@@ -154,6 +155,52 @@ def resolve_cron_job(project, profiles: List[dict]) -> Optional[dict]:
 # ---------------------------------------------------------------------------
 
 
+_STANDING_FREQUENCY_PATTERNS = (
+    re.compile(r"\bhourly\b", re.IGNORECASE),
+    re.compile(
+        r"\bevery\s+(?:\d+\s+)?(?:hour|hr|hrs|minute|min|mins|day|week|month)s?\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\bevery\s+(?:morning|evening|night|weekday|weekend|"
+        r"monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(r"\b(?:daily|weekly|monthly)\b", re.IGNORECASE),
+    re.compile(r"\b(?:once|twice)\s+(?:an?\s+)?(?:hour|day|week|month)\b", re.IGNORECASE),
+    re.compile(r"\bper\s+hour\b", re.IGNORECASE),
+    re.compile(
+        r"每小時|每小时|每\s*\d+\s*(?:小時|小时|分鐘|分钟|天|日|週|周)|"
+        r"每天|每日|每週|每周|每月|(?:逢|每)星期[一二三四五六日天]"
+    ),
+)
+
+
+def standing_frequency_warning(
+    cadence: Optional[str], *texts: Optional[str]
+) -> Optional[str]:
+    """Warn when a ``standing`` project's brief names a run frequency.
+
+    ``standing`` projects never carry a schedule (they are reviewed every
+    ``review_every``); recurring scheduled runs belong on ``repeatable``.
+    """
+    if (cadence or "").strip() != "standing":
+        return None
+    combined = "\n".join(str(t or "") for t in texts if t)
+    if not combined.strip():
+        return None
+    for pat in _STANDING_FREQUENCY_PATTERNS:
+        m = pat.search(combined)
+        if m:
+            return (
+                f"Warning: cadence is 'standing' (never ends, periodic review "
+                f"only — no schedule), but the brief mentions a run frequency "
+                f"({m.group(0)!r}). For scheduled runs, use "
+                f"--cadence repeatable --schedule \"<cron or interval>\"."
+            )
+    return None
+
+
 def validate_recurring_schedule(schedule: str) -> str:
     """Validate a recurring schedule string (cron or interval) and return
     its trimmed text. Raises ``ValueError`` (mapped to API 422) on empty,
@@ -172,6 +219,31 @@ def validate_recurring_schedule(schedule: str) -> str:
     return text
 
 
+def schedule_paused_fields(job: Optional[dict]) -> dict[str, Any]:
+    """The paused state of a project's attached cron job, for API payloads."""
+    if job is not None and (
+        job.get("state") == "paused" or not job.get("enabled", True)
+    ):
+        return {
+            "schedule_paused": True,
+            "schedule_paused_at": _iso_to_epoch(job.get("paused_at")),
+            "schedule_paused_reason": job.get("paused_reason") or None,
+        }
+    return {
+        "schedule_paused": False,
+        "schedule_paused_at": None,
+        "schedule_paused_reason": None,
+    }
+
+
+def validate_pause_reason(reason: Any) -> str:
+    """Pause reasons are required (3–200 chars after stripping)."""
+    text = str(reason or "").strip()
+    if len(text) < 3 or len(text) > 200:
+        raise ValueError("reason is required and must be 3–200 characters")
+    return text
+
+
 def set_project_schedule(
     conn: sqlite3.Connection,
     *,
@@ -179,13 +251,17 @@ def set_project_schedule(
     schedule: str,
     profiles: List[dict],
     changed_by: Optional[str] = None,
+    allow_pending: bool = False,
 ) -> dict:
     """Create or update the host profile's cron job for *project*.
 
     Refuses — naming what is missing — without: a ``repeatable`` cadence,
     a host profile enrolled in the project, and an **active playbook**
-    (§3.1: a schedule with no method is a timer that produces nothing).
-    One-shot schedules are refused: a repeatable project fires forever.
+    (§3.1: a schedule with no method is a timer that produces nothing),
+    unless ``allow_pending=True``, in which case a missing active playbook
+    stores ``pending_schedule`` to be wired by :func:`apply_pending_schedule`
+    on activation. One-shot schedules are refused: a repeatable project fires
+    forever.
     """
     if getattr(project, "status", "") == "needs_completion":
         # L2: an imported legacy project is quarantined until a human
@@ -214,7 +290,8 @@ def set_project_schedule(
             "a repeatable project needs a host profile before it can be "
             "scheduled"
         )
-    if projects_db.get_playbook(conn, project.id) is None:
+    has_playbook = projects_db.get_playbook(conn, project.id) is not None
+    if not has_playbook and not allow_pending:
         raise SchedulePreconditionError(
             "a schedule needs an active playbook — save and activate a "
             "method first (§3.1)"
@@ -224,6 +301,22 @@ def set_project_schedule(
     from cron import jobs as cron_jobs
 
     parsed = cron_jobs.parse_schedule(text)  # ValueError → API 422
+
+    if not has_playbook:
+        projects_db.update_project_fields(
+            conn,
+            project.id,
+            {"pending_schedule": text},
+        )
+        return {
+            "schedule": None,
+            "pending_schedule": text,
+            "pending": True,
+            "cron_job_id": None,
+            "next_run_at": None,
+            "schedule_display": parsed.get("display") or text,
+            **schedule_paused_fields(None),
+        }
 
     prompt = f"hermes projects run {project.slug} --trigger schedule"
     origin = {
@@ -262,7 +355,8 @@ def set_project_schedule(
                 owner_user_id=getattr(project, "owner_user_id", None),
             )
     job_id = job["id"]
-    next_run_at = _iso_to_epoch(job.get("next_run_at"))
+    paused = schedule_paused_fields(job)
+    next_run_at = None if paused["schedule_paused"] else _iso_to_epoch(job.get("next_run_at"))
 
     fields: dict[str, Any] = {
         "schedule": text,
@@ -276,6 +370,83 @@ def set_project_schedule(
         "cron_job_id": job_id,
         "next_run_at": next_run_at,
         "schedule_display": job.get("schedule_display") or text,
+        **paused,
+    }
+
+
+def pause_project_schedule(
+    conn: sqlite3.Connection,
+    *,
+    project,
+    profiles: List[dict],
+    reason: Any,
+    changed_by: Optional[str] = None,
+) -> dict:
+    """Pause the project's attached cron job with a mandatory reason."""
+    del changed_by
+    text = validate_pause_reason(reason)
+    host = _host_of(profiles)
+    job_id = getattr(project, "cron_job_id", None)
+    if not host or not job_id:
+        raise SchedulePreconditionError("this project has no active schedule to pause")
+    from cron import jobs as cron_jobs
+
+    with _cron_in_profile(host):
+        job = cron_jobs.pause_job(job_id, reason=text)
+    if job is None:
+        raise SchedulePreconditionError(
+            f"cron job '{job_id}' was not found in profile '{host}'"
+        )
+    projects_db.update_project_fields(
+        conn, project.id, {"next_run_at": None, "schedule_pending_at": None}
+    )
+    paused = schedule_paused_fields(job)
+    return {
+        "schedule": getattr(project, "schedule", None) or job.get("schedule_display") or "",
+        "cron_job_id": job["id"],
+        "next_run_at": None,
+        "schedule_display": job.get("schedule_display") or getattr(project, "schedule", None) or "",
+        **paused,
+        "paused": True,
+        "paused_at": paused["schedule_paused_at"],
+        "paused_reason": paused["schedule_paused_reason"] or text,
+    }
+
+
+def resume_project_schedule(
+    conn: sqlite3.Connection,
+    *,
+    project,
+    profiles: List[dict],
+    changed_by: Optional[str] = None,
+) -> dict:
+    """Resume the project's paused cron job and clear any schedule_resume prompt."""
+    del changed_by
+    host = _host_of(profiles)
+    job_id = getattr(project, "cron_job_id", None)
+    if not host or not job_id:
+        raise SchedulePreconditionError("this project has no schedule to resume")
+    from cron import jobs as cron_jobs
+
+    with _cron_in_profile(host):
+        job = cron_jobs.resume_job(job_id)
+    if job is None:
+        raise SchedulePreconditionError(
+            f"cron job '{job_id}' was not found in profile '{host}'"
+        )
+    next_run_at = _iso_to_epoch(job.get("next_run_at"))
+    projects_db.update_project_fields(conn, project.id, {"next_run_at": next_run_at})
+    projects_db.clear_schedule_resume_prompts(conn, project_id=project.id)
+    paused = schedule_paused_fields(job)
+    return {
+        "schedule": getattr(project, "schedule", None) or job.get("schedule_display") or "",
+        "cron_job_id": job["id"],
+        "next_run_at": next_run_at,
+        "schedule_display": job.get("schedule_display") or getattr(project, "schedule", None) or "",
+        **paused,
+        "paused": False,
+        "paused_at": None,
+        "paused_reason": None,
     }
 
 
@@ -311,6 +482,7 @@ def clear_project_schedule(
             "schedule_pending_at": None,
         },
     )
+    projects_db.clear_schedule_resume_prompts(conn, project_id=project.id)
     return removed or had_pending
 
 
@@ -395,6 +567,8 @@ def scheduled_run_refusal(conn: sqlite3.Connection, project) -> Optional[str]:
             job = cron_jobs.get_job(project.cron_job_id)
             if job is None:
                 return "the project's schedule was removed"
+            if schedule_paused_fields(job)["schedule_paused"]:
+                return "the project's schedule is paused"
             _principal, refusal = resolve_run_principal(job.get("owner_user_id"))
     except Exception as exc:  # noqa: BLE001 — fail closed
         return f"could not check the schedule's owner ({exc})"
@@ -428,6 +602,7 @@ def detach_project_schedule(
             "cron_job_id": None, "next_run_at": None, "schedule_pending_at": None,
         },
     )
+    projects_db.clear_schedule_resume_prompts(conn, project_id=project.id)
     if changed_by:
         try:
             projects_db.add_project_directive(
@@ -439,6 +614,40 @@ def detach_project_schedule(
             )
         except ValueError:  # pragma: no cover - directive cap: never block
             logger.debug("projects: directive cap — detach note dropped")
+
+
+def maybe_raise_schedule_resume(
+    conn: sqlite3.Connection, *, run: Optional[dict]
+) -> bool:
+    """Record a ``schedule_resume`` Needs You prompt when a run finishes
+    while its project's attached schedule is paused (deduped once per run).
+
+    Fail-open on cron store I/O so run closure is never broken.
+    """
+    if not run:
+        return False
+    project = projects_db.get_project(conn, run["project_id"])
+    if project is None or project.archived or not project.cron_job_id:
+        return False
+    profiles = projects_db.get_project_profiles(conn, project.id)
+    job = resolve_cron_job(project, profiles)
+    paused = schedule_paused_fields(job)
+    if not paused["schedule_paused"]:
+        return False
+    return projects_db.record_schedule_resume_prompt(
+        conn,
+        project_id=project.id,
+        run_id=str(run["id"]),
+        run_no=int(run.get("run_no") or 0),
+        run_outcome=run.get("outcome") or run.get("status"),
+        schedule_display=(
+            (job or {}).get("schedule_display")
+            or getattr(project, "schedule", None)
+            or None
+        ),
+        paused_at=paused["schedule_paused_at"],
+        paused_reason=paused["schedule_paused_reason"],
+    )
 
 
 def refresh_next_run(conn: sqlite3.Connection, project) -> Optional[int]:
@@ -611,6 +820,118 @@ def _project_human_waits(project) -> List[dict]:
         return []
 
 
+_SCHEDULE_PAUSED_DOCTOR_SECONDS = 86400  # 24 hours
+
+_DETACHED_PROJECT_RUN_RE = re.compile(
+    r"(?:^|[\s'\"`/;|&(])hermes\s+(?:--\S+(?:=\S+|\s+\S+)\s+)*projects\s+"
+    r"(?:--\S+(?:=\S+|\s+\S+)\s+)*run\s+([A-Za-z0-9][A-Za-z0-9_-]{0,127})\b",
+    re.IGNORECASE,
+)
+
+
+def _format_utc_date(epoch: int) -> str:
+    dt = datetime.fromtimestamp(int(epoch), tz=timezone.utc)
+    return f"{dt.day} {dt.strftime('%b %Y')}"
+
+
+def _read_profile_cron_jobs(profile: str) -> List[dict]:
+    """Read ``jobs.json`` for *profile* directly without mutating ``cron.jobs`` globals."""
+    try:
+        jobs_file = _host_profile_cron_dir(profile) / "jobs.json"
+        if not jobs_file.is_file():
+            return []
+        data = json.loads(jobs_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    if isinstance(data, list):
+        jobs = data
+    elif isinstance(data, dict):
+        jobs = data.get("jobs")
+    else:
+        return []
+    return [j for j in jobs if isinstance(j, dict)] if isinstance(jobs, list) else []
+
+
+def _job_runs_project_slug(
+    job: dict, slug: str, *, profile_home: Optional[Path] = None
+) -> bool:
+    """Return True if ``job``'s prompt or script runs ``hermes projects run <slug>``."""
+    target = str(slug or "").strip().lower()
+    if not target:
+        return False
+    texts: List[str] = []
+    if job.get("prompt"):
+        texts.append(str(job["prompt"]))
+    if job.get("script"):
+        script_str = str(job["script"])
+        texts.append(script_str)
+        if profile_home is not None:
+            try:
+                from tools.path_security import validate_within_dir
+
+                scripts_dir = profile_home / "scripts"
+                script_path = scripts_dir / script_str.strip()
+                if (
+                    not script_str.strip().startswith(("/", "~"))
+                    and validate_within_dir(script_path, scripts_dir) is None
+                    and script_path.is_file()
+                ):
+                    texts.append(
+                        script_path.read_text(encoding="utf-8", errors="ignore")[:65536]
+                    )
+            except OSError:
+                pass
+    for text in texts:
+        for m in _DETACHED_PROJECT_RUN_RE.finditer(text):
+            if m.group(1).strip().lower() == target:
+                return True
+    return False
+
+
+def find_detached_cron_jobs(project, profiles: List[dict]) -> List[dict]:
+    """Return cron jobs outside ``project``'s own attachment whose prompt/script
+    runs ``hermes projects run <project.slug>``. Fail-open on store I/O."""
+    slug = getattr(project, "slug", None)
+    if not slug:
+        return []
+    attached_id = getattr(project, "cron_job_id", None)
+    project_id = getattr(project, "id", None)
+    profile_names: List[str] = []
+    host = _host_of(profiles)
+    if host:
+        profile_names.append(host)
+    for row in profiles or []:
+        name = row.get("profile")
+        if name and name not in profile_names:
+            profile_names.append(name)
+    if not profile_names:
+        profile_names = ["default"]
+
+    found: List[dict] = []
+    seen_ids: set[tuple[str, str]] = set()
+    for prof in profile_names:
+        profile_home = _host_profile_cron_dir(prof).parent
+        jobs = _read_profile_cron_jobs(prof)
+        for job in jobs:
+            jid = str(job.get("id") or "")
+            if attached_id and jid == attached_id:
+                continue
+            origin = job.get("origin")
+            if (
+                isinstance(origin, dict)
+                and origin.get("kind") == "project"
+                and project_id
+                and origin.get("project_id") == project_id
+            ):
+                continue
+            if _job_runs_project_slug(job, slug, profile_home=profile_home):
+                key = (prof, jid)
+                if key not in seen_ids:
+                    seen_ids.add(key)
+                    found.append({"profile": prof, "job": job})
+    return found
+
+
 def derive_health(
     project,
     *,
@@ -688,6 +1009,17 @@ def derive_health(
         )
         if anchor and anchor < now - period:
             return "attention"
+    if cadence == "repeatable" and cron_job is not None:
+        paused = schedule_paused_fields(cron_job)
+        paused_at = paused["schedule_paused_at"]
+        if (
+            paused["schedule_paused"]
+            and paused_at is not None
+            and (now - paused_at) > _SCHEDULE_PAUSED_DOCTOR_SECONDS
+        ):
+            return "attention"
+    if profiles and find_detached_cron_jobs(project, profiles):
+        return "attention"
     closed = [r for r in runs if r.get("status") in ("done", "failed")]
     if closed:
         last = closed[0]  # runs are newest-first (run_no DESC)
@@ -716,6 +1048,8 @@ _SEVERITY = {
     "board_missing": "attention",
     "run_stalled": "attention",
     "waiting_on_you": "attention",
+    "schedule_paused": "attention",
+    "detached_schedule": "attention",
 }
 
 
@@ -781,6 +1115,20 @@ def doctor_findings(
                 f"cron job '{project.cron_job_id}' no longer resolves in the "
                 "host profile's store — the project will never run again on its own",
             )
+        if cron_job is not None:
+            paused = schedule_paused_fields(cron_job)
+            paused_at = paused["schedule_paused_at"]
+            if (
+                paused["schedule_paused"]
+                and paused_at is not None
+                and (now - paused_at) > _SCHEDULE_PAUSED_DOCTOR_SECONDS
+            ):
+                date_str = _format_utc_date(paused_at)
+                reason_text = paused["schedule_paused_reason"] or "no reason given"
+                _add(
+                    "schedule_paused",
+                    f"schedule paused since {date_str} ({reason_text})",
+                )
         period = schedule_period_seconds(getattr(project, "schedule", None))
         last_start = max((int(r.get("started_at") or 0) for r in runs), default=0)
         if last_start and last_start < now - 2 * period:
@@ -808,6 +1156,27 @@ def doctor_findings(
             and getattr(project, "status", "") not in ("done", "archived")
         ):
             _add("one_off_overdue", "past its due date and not done")
+
+    # A cron job outside the project's own attachment running this project
+    # (applies to every cadence, standing included).
+    for item in find_detached_cron_jobs(project, profiles):
+        job = item["job"]
+        jid = job.get("id") or "unknown"
+        if cadence == "standing":
+            _add(
+                "detached_schedule",
+                f"standing project has a separate cron job '{jid}' running "
+                f"'hermes projects run {project.slug}' — change cadence to "
+                f"repeatable and attach the schedule with "
+                f"'hermes projects schedule {project.slug} set'",
+            )
+        else:
+            _add(
+                "detached_schedule",
+                f"cron job '{jid}' runs 'hermes projects run {project.slug}' "
+                f"outside this project's schedule — attach it with "
+                f"'hermes projects schedule {project.slug} set'",
+            )
 
     # Unresolvable link the doctor can check today: the project's own board.
     board = getattr(project, "board_slug", None)

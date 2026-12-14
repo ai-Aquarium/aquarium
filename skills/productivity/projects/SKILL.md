@@ -59,6 +59,20 @@ For a project asked for in this chat:
    own line; the app draws it as the project card (Open project, Make active
    & run 1).
 
+## Choosing `--cadence` (and attaching a schedule)
+
+Pick the cadence from what the user asked for:
+
+| Cadence | Meaning | Schedule? |
+|---|---|---|
+| `one_off` | Runs once to a definition of done, then finishes (`status=done`). | No |
+| `repeatable` | Runs on a recurring schedule via a cron job **attached to the project** (one run per fire; requires an active playbook). | **Yes** (`--schedule` or `hermes projects schedule`) |
+| `standing` | Never-ending umbrella area reviewed periodically (`review_every`); no automatic schedule. | No |
+
+**Rule:** whenever the user names a run frequency — *hourly*, *every N hours/minutes*, *daily*, *every day*, *weekly*, *every Monday*, *每小時*, *每天*, etc. — use `--cadence repeatable` and pass `--schedule "<cron or interval>"` on `hermes projects create` (if no playbook is active yet, the schedule is stored as pending and activates automatically when the playbook is activated).
+
+**Never** use the `cronjob` tool to create a separate cron job that runs `hermes projects run <slug>`. Always manage a project's schedule through `hermes projects schedule <slug> set|clear|pause|resume|show` so the schedule stays attached to the project and visible everywhere. Pausing a project's schedule always requires `--reason "<why>"`.
+
 ## Commands
 
 ```
@@ -68,7 +82,9 @@ hermes projects list      [--status s] [--cadence c] [--health h] [--archived] [
 hermes projects show      <slug> [--json]
 hermes projects create    "<goal sentence>" --description <file.md|-> --output "<title>"
                                  [--name "<short label>"] [--cadence one_off|repeatable|standing]
+                                 [--schedule "<cron or interval>"]
                                  [--host-profile p] [--audience "…"] [--goal-id <id>] [--json]
+hermes projects schedule  <slug> [show|set "<cron or interval>"|clear|pause --reason "<why>"|resume] [--json]
 hermes projects link      <slug> --kind file|arrival|todo|goal|memory|conversation|url|sample|reference
                                  --ref <id> [--profile <p>] [--label "…"] [--json]
 hermes projects outputs   <slug> [list|add "<title>" [--spec s] [--optional] [--recurring]

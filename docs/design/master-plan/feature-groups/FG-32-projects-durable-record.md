@@ -475,9 +475,17 @@ made goal *lifetime* load-bearing rather than decorative.)
 
 ### 3.1 Rules that fall out of it
 
-- A `repeatable` project **must** have an active playbook before a schedule can
-  be set. A schedule with no method is a timer that produces nothing; refuse it
-  at the API with a 409 naming the missing playbook.
+- A `repeatable` project **must** have an active playbook before its cron job
+  is wired. When `--schedule` is supplied at creation time (`hermes projects
+  create --cadence repeatable --schedule "<cron>"`) or via `hermes projects
+  schedule <slug> set` before a playbook is active, the expression is stored in
+  `pending_schedule` and automatically wired by `apply_pending_schedule` as soon
+  as a playbook is activated.
+- **Frequency rule:** when a user names a run frequency (hourly, every N
+  hours/minutes, daily, weekly, every Monday, 每小時/每天, etc.), the cadence is
+  `repeatable` — never `standing`. `hermes projects create` emits a warning
+  (and includes `warning` in `--json`) when a `standing` project's brief names
+  a run frequency.
 - A `one_off` project **may** have a playbook (that is how a one-off becomes
   repeatable later: "Make this repeatable" copies rev 1 and asks for a schedule).
 - A `standing` project shows *"last reviewed <n> days ago"* rather than a
@@ -527,6 +535,35 @@ Two consequences to implement deliberately:
 
 **`next_run_at` is a display cache**, refreshed when the project is read; the
 cron store stays authoritative. Never make a scheduling decision from it.
+
+### 3.3 Project schedules cannot silently stop (contract in `docs/design/project-schedules/README.md`)
+
+To prevent an agent from detaching a project's schedule into an ad-hoc cron job
+or leaving a schedule silently paused after a test run:
+
+1. **Attach through the project surface:** `hermes projects schedule <slug>
+   set|clear|pause|resume|show` is allowlisted in `deploy/hermes-tools-cli` so
+   agents manage schedules on the project itself. The `cronjob` tool refuses
+   `create`/`update` when the prompt or script invokes `hermes projects run`,
+   directing the agent to `hermes projects schedule <slug> set`.
+2. **Pause requires a reason:** `POST /api/projects/{slug}/schedule/pause`
+   (and `hermes projects schedule <slug> pause --reason "<why>"`, as well as
+   `cronjob(action="pause")` on a project-attached job) requires a non-blank
+   reason of 3–200 characters. Project and schedule payloads surface
+   `schedule_paused`, `schedule_paused_at`, and `schedule_paused_reason`.
+3. **Run-finished resume prompt:** when a run finishes while its project's
+   schedule is paused, `projects_run.close_run` records a `schedule_resume`
+   Needs You entry (`id = schedule_resume:<project_id>:<run_id>`, deduped once
+   per run) offering **Resume schedule**, **Keep paused** (dismiss), and
+   **Open run**. Resuming or clearing the schedule clears the prompt.
+4. **Doctor & health visibility:** `doctor_findings` and `derive_health` flag
+   `schedule_paused` (repeatable project whose attached job has been paused for
+   more than 24 hours, naming pause date and reason) and `detached_schedule`
+   (any project — including `standing` — with an outside cron job running
+   `hermes projects run <slug>`).
+
+See [`docs/design/project-schedules/README.md`](../../project-schedules/README.md)
+for the full cross-PR interface contract.
 
 ---
 

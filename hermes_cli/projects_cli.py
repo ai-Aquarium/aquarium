@@ -787,6 +787,8 @@ def _cmd_create(api: _Api, args) -> int:
         body["name"] = args.name
     if args.cadence:
         body["cadence"] = args.cadence
+    if getattr(args, "schedule", None):
+        body["schedule"] = args.schedule
     if args.audience:
         body["target_audience"] = args.audience
     if args.goal_id:
@@ -795,6 +797,13 @@ def _cmd_create(api: _Api, args) -> int:
     if resp.status_code != 200:
         return _fail(resp)
     project = resp.json()
+    from hermes_cli import projects_schedule
+
+    warning = projects_schedule.standing_frequency_warning(
+        project.get("cadence") or args.cadence,
+        args.goal,
+        description,
+    )
     chat = getattr(args, "chat", None)
     quoted = 0
     if chat:
@@ -805,7 +814,10 @@ def _cmd_create(api: _Api, args) -> int:
             print(f"projects: could not quote the chat: {exc}", file=sys.stderr)
     card = project_card_line(project, quoted=bool(quoted))
     if args.json:
-        _print_json({**project, "quoted_messages": quoted, "card": card})
+        payload = {**project, "quoted_messages": quoted, "card": card}
+        if warning:
+            payload["warning"] = warning
+        _print_json(payload)
         return 0
     ref = project.get("ref")
     print(
@@ -813,6 +825,13 @@ def _cmd_create(api: _Api, args) -> int:
         + (f" ({ref})" if ref else "")
         + f" [{project.get('status')}]"
     )
+    if project.get("pending_schedule"):
+        print(
+            f"Pending schedule: {project['pending_schedule']} "
+            "(activates when a playbook is activated)."
+        )
+    if warning:
+        print(warning, file=sys.stderr)
     if chat:
         if quoted:
             print(
@@ -830,6 +849,121 @@ def _cmd_create(api: _Api, args) -> int:
             "`hermes projects` once the record is complete."
         )
     return 0
+
+
+def _cmd_schedule(api: _Api, args) -> int:
+    slug = args.slug
+    action = args.schedule_action or "show"
+    if action == "show":
+        resp = api.request("GET", f"/{slug}")
+        if resp.status_code != 200:
+            return _fail(resp)
+        data = resp.json()
+        info = {
+            "slug": data.get("slug") or slug,
+            "cadence": data.get("cadence"),
+            "schedule": data.get("schedule"),
+            "pending_schedule": data.get("pending_schedule"),
+            "cron_job_id": data.get("cron_job_id"),
+            "next_run_at": data.get("next_run_at"),
+            "schedule_paused": bool(data.get("schedule_paused")),
+            "schedule_paused_at": data.get("schedule_paused_at"),
+            "schedule_paused_reason": data.get("schedule_paused_reason"),
+        }
+        if args.json:
+            _print_json(info)
+            return 0
+        if info["schedule"] or info["cron_job_id"]:
+            state = "paused" if info["schedule_paused"] else "active"
+            line = f"{info['slug']}: {info['schedule'] or '(wired)'} [{state}]"
+            if info["schedule_paused"] and info["schedule_paused_reason"]:
+                line += f" — {info['schedule_paused_reason']}"
+            print(line)
+        elif info["pending_schedule"]:
+            print(
+                f"{info['slug']}: {info['pending_schedule']} [pending active playbook]"
+            )
+        else:
+            print(f"{info['slug']}: no schedule ({info['cadence']})")
+        return 0
+    if action == "set":
+        expr = (args.value or "").strip()
+        if not expr:
+            print(
+                'projects: schedule set needs a cron expression or interval (e.g. "0 8-19 * * *" or "every 1h")',
+                file=sys.stderr,
+            )
+            return 2
+        resp = api.request(
+            "PUT",
+            f"/{slug}/schedule",
+            json_body={"schedule": expr, "allow_pending": True},
+        )
+        if resp.status_code != 200:
+            return _fail(resp)
+        data = resp.json()
+        if args.json:
+            _print_json(data)
+            return 0
+        if data.get("pending"):
+            print(
+                f"Pending schedule for {slug}: {data.get('pending_schedule') or expr} "
+                "(will activate once a playbook is active)."
+            )
+        else:
+            print(
+                f"Scheduled {slug}: {data.get('schedule_display') or expr} "
+                f"(job {data.get('cron_job_id')})."
+            )
+        return 0
+    if action == "clear":
+        resp = api.request("DELETE", f"/{slug}/schedule")
+        if resp.status_code != 200:
+            return _fail(resp)
+        data = resp.json()
+        if args.json:
+            _print_json(data)
+            return 0
+        print(
+            f"Cleared schedule for {slug}."
+            if data.get("removed")
+            else f"{slug} had no schedule."
+        )
+        return 0
+    if action == "pause":
+        reason = (args.reason or "").strip()
+        if not reason:
+            print(
+                'projects: schedule pause requires --reason "<why>" (3–200 chars)',
+                file=sys.stderr,
+            )
+            return 2
+        resp = api.request(
+            "POST", f"/{slug}/schedule/pause", json_body={"reason": reason}
+        )
+        if resp.status_code != 200:
+            return _fail(resp)
+        data = resp.json()
+        if args.json:
+            _print_json(data)
+            return 0
+        print(f"Paused schedule for {slug}: {data.get('paused_reason') or reason}")
+        return 0
+    if action == "resume":
+        resp = api.request("POST", f"/{slug}/schedule/resume", json_body={})
+        if resp.status_code != 200:
+            return _fail(resp)
+        data = resp.json()
+        if args.json:
+            _print_json(data)
+            return 0
+        print(
+            f"Resumed schedule for {slug}: "
+            f"{data.get('schedule_display') or data.get('schedule') or ''}".rstrip()
+        )
+        return 0
+    print(f"projects: unknown schedule action: {action}", file=sys.stderr)
+    return 2
 
 
 def _cmd_link(api: _Api, args) -> int:
@@ -1647,6 +1781,8 @@ async def _dispatch(args: argparse.Namespace) -> int:
             return _cmd_show(api, args)
         if verb == "create":
             return _cmd_create(api, args)
+        if verb == "schedule":
+            return _cmd_schedule(api, args)
         if verb == "link":
             return _cmd_link(api, args)
         if verb == "outputs":
@@ -1760,7 +1896,25 @@ def register_projects_subparser(
     )
     create.add_argument("--name", default=None, help="Short label (defaults from goal)")
     create.add_argument(
-        "--cadence", default=None, choices=["one_off", "repeatable", "standing"]
+        "--cadence",
+        default=None,
+        choices=["one_off", "repeatable", "standing"],
+        help=(
+            "one_off: finishes once outputs are delivered (default); "
+            "repeatable: runs on a recurring schedule (use whenever the user "
+            "names a frequency like hourly, daily, every Monday — attach with "
+            "--schedule); "
+            "standing: never ends, reviewed every review_every, no schedule"
+        ),
+    )
+    create.add_argument(
+        "--schedule",
+        default=None,
+        help=(
+            "Recurring cron expression or interval (e.g. '0 8-19 * * *', "
+            "'every 1h'); requires --cadence repeatable (stored as pending "
+            "until a playbook is active)"
+        ),
     )
     create.add_argument(
         "--host-profile", default=None,
@@ -1779,6 +1933,30 @@ def register_projects_subparser(
         help="With --from-chat: one or two sentences on what was asked",
     )
     create.add_argument("--json", **json_flag)
+
+    schedule = sub.add_parser(
+        "schedule",
+        help="Show, set, clear, pause or resume a repeatable project's schedule",
+    )
+    schedule.add_argument("slug")
+    schedule.add_argument(
+        "schedule_action",
+        nargs="?",
+        default="show",
+        choices=["show", "set", "clear", "pause", "resume"],
+    )
+    schedule.add_argument(
+        "value",
+        nargs="?",
+        default=None,
+        help="set: recurring cron expression or interval (e.g. '0 8-19 * * *' or 'every 1h')",
+    )
+    schedule.add_argument(
+        "--reason",
+        default=None,
+        help="pause: why the schedule is being paused (required, 3–200 chars)",
+    )
+    schedule.add_argument("--json", **json_flag)
 
     link = sub.add_parser("link", help="Attach a pointer to a project")
     link.add_argument("slug")
