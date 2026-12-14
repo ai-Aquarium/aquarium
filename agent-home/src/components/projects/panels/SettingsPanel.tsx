@@ -119,6 +119,7 @@ export function SettingsPanel({
     schedule: string | null;
     pendingSchedule: string | null;
     next_run_at: number | null;
+    supportsPause: boolean;
     paused: boolean;
     pausedAt: number | null;
     pausedReason: string | null;
@@ -126,6 +127,7 @@ export function SettingsPanel({
     schedule: project.schedule ?? null,
     pendingSchedule: project.pending_schedule ?? null,
     next_run_at: project.next_run_at ?? null,
+    supportsPause: typeof project.schedule_paused === "boolean",
     paused: Boolean(project.schedule_paused),
     pausedAt: project.schedule_paused_at ?? null,
     pausedReason: project.schedule_paused_reason ?? null,
@@ -147,11 +149,14 @@ export function SettingsPanel({
           schedule: null,
           pendingSchedule: null,
           next_run_at: null,
+          supportsPause: prev.supportsPause,
           paused: false,
           pausedAt: null,
           pausedReason: null,
         };
       }
+      const hasPauseField =
+        typeof data.paused === "boolean" || typeof data.schedule_paused === "boolean";
       const nextPaused =
         typeof data.paused === "boolean"
           ? data.paused
@@ -168,6 +173,7 @@ export function SettingsPanel({
         schedule: typeof data.schedule === "string" ? data.schedule : prev.schedule,
         pendingSchedule: null,
         next_run_at: typeof data.next_run_at === "number" ? data.next_run_at : null,
+        supportsPause: prev.supportsPause || hasPauseField,
         paused: nextPaused,
         pausedAt: nextPausedAt,
         pausedReason: nextPausedReason,
@@ -375,7 +381,7 @@ export function SettingsPanel({
                     >
                       Save schedule
                     </ActionButton>
-                    {current.schedule && !current.paused && !pausingOpen ? (
+                    {current.schedule && current.supportsPause && !current.paused && !pausingOpen ? (
                       <button
                         ref={pauseTriggerRef}
                         type="button"
@@ -404,7 +410,7 @@ export function SettingsPanel({
                     ) : null}
                   </div>
                 </form>
-                {pausingOpen && current.schedule && !current.paused ? (
+                {pausingOpen && current.schedule && current.supportsPause && !current.paused ? (
                   <form
                     data-component="PauseScheduleForm"
                     aria-label={t("schedulePause.pauseButton")}

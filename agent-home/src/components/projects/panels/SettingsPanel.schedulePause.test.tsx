@@ -127,4 +127,17 @@ describe("SettingsPanel schedule pause/resume", () => {
     expect(screen.queryByRole("button", { name: "Resume schedule" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Pause schedule" })).toBeNull();
   });
+
+  it("hides Pause schedule on older backends that omit schedule_paused", () => {
+    render(
+      <SettingsPanel
+        project={detail({
+          schedule_paused: undefined,
+        })}
+        canLead
+        hasActivePlan
+      />,
+    );
+    expect(screen.queryByRole("button", { name: "Pause schedule" })).toBeNull();
+  });
 });
