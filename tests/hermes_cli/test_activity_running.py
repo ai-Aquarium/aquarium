@@ -1120,7 +1120,9 @@ def test_paused_schedules_are_listed_after_active_ones_but_never_counted(
     _jobs_file(jobs_dir, [
         {"id": "job-on", "name": "Nightly backup", "enabled": True,
          "next_run_at": _iso(1_800_000_500)},
+        # pause_job leaves the stale next_run_at in the store.
         {"id": "job-old", "name": "Old pause", "enabled": False, "state": "paused",
+         "next_run_at": _iso(1_800_000_050),
          "paused_at": _iso(1_798_000_000), "paused_reason": "  waiting on keys  "},
         {"id": "job-new", "name": "New pause", "enabled": False, "state": "paused",
          "paused_at": _iso(1_799_500_000), "paused_reason": None},
@@ -1151,7 +1153,8 @@ def test_paused_schedules_are_listed_after_active_ones_but_never_counted(
     project_item = paused[1]
     assert project_item["paused_at"] == 1_799_000_000
     assert project_item["paused_reason"] == "paused pending your test run"
-    assert project_item["next_run_at"] is None  # a paused schedule never fires
+    # A paused schedule never fires: no next run, even a stale stored one.
+    assert all(i["next_run_at"] is None for i in paused)
     assert project_item["project_id"] == hourly["id"]
     assert paused[2]["paused_reason"] == "waiting on keys"
     assert paused[0]["paused_reason"] is None

@@ -922,7 +922,7 @@ def scheduled_summary(
                         job_id,
                         job.get("name"),
                         schedule=_job_schedule_display(job),
-                        next_run_at=_iso_epoch(job.get("next_run_at")),
+                        next_run_at=None if paused else _iso_epoch(job.get("next_run_at")),
                         profile=profile,
                         owner_user_id=owner,
                         last_run_at=_iso_epoch(job.get("last_run_at")),

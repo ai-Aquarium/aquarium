@@ -35,7 +35,7 @@ type ScheduledItem = {
   last_run_at: number | null;        // jobs: epoch seconds of last run, else null
   last_status: "ok" | "error" | null; // jobs: from job.last_status, else null
   state: "active" | "paused";        // optional on the TS side; absent = active
-  paused_at: number | null;          // epoch seconds (paused only)
+  paused_at: number | null;          // epoch seconds (paused only; a paused item has next_run_at: null)
   paused_reason: string | null;      // trimmed, ≤200 chars (paused only)
 };
 ```
