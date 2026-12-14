@@ -63,6 +63,7 @@ class SchedulePreconditionError(ValueError):
 # re-pointing those globals for the duration of one operation. The lock
 # serialises the swap; ``cron.jobs``' own locks protect the store itself.
 _CRON_SWAP_LOCK = threading.Lock()
+_PENDING_SCHEDULE_LOCK = threading.Lock()
 
 
 def _host_profile_cron_dir(profile: str) -> Path:
@@ -323,72 +324,58 @@ def apply_pending_schedule(
 
     Called from plan-activation paths (``POST /playbook/{rev}/activate``,
     ``POST /playbook/{rev}/first-run``, ``POST /changes/{id}/approve``, and
-    task launch). Atomically claims ``pending_schedule`` so concurrent
-    approvals cannot create duplicate cron jobs, and promotes a ``planning``
-    project to ``active`` once the cron job is installed so scheduled runs
-    are accepted by :func:`projects_run.start_run`. Never fails activation if
-    a cron precondition (e.g. principal eligibility) refuses — restores
-    ``pending_schedule`` and logs a warning instead.
+    task launch). Serialises concurrent activation calls so only one cron
+    job is created, keeps ``pending_schedule`` intact until
+    :func:`set_project_schedule` commits, and promotes a non-archived
+    ``planning`` project to ``active`` once the cron job is installed so
+    scheduled runs are accepted by :func:`projects_run.start_run`. Never
+    fails activation if a cron precondition refuses — leaves
+    ``pending_schedule`` intact and logs a warning instead.
     """
-    fresh = projects_db.get_project(conn, project.id)
-    if fresh is None:
-        return None
-    pending = (getattr(fresh, "pending_schedule", None) or "").strip()
-    if not pending or fresh.cadence != "repeatable" or fresh.cron_job_id:
-        return None
-    with write_txn(conn):
-        cur = conn.execute(
-            "UPDATE projects SET pending_schedule = NULL "
-            "WHERE id = ? AND pending_schedule = ? AND cron_job_id IS NULL",
-            (fresh.id, fresh.pending_schedule),
-        )
-    if cur.rowcount != 1:
-        return None
-
-    def _restore_pending() -> None:
-        with write_txn(conn):
-            conn.execute(
-                "UPDATE projects SET pending_schedule = ? "
-                "WHERE id = ? AND pending_schedule IS NULL AND cron_job_id IS NULL",
-                (pending, fresh.id),
+    with _PENDING_SCHEDULE_LOCK:
+        fresh = projects_db.get_project(conn, project.id)
+        if fresh is None or fresh.archived:
+            return None
+        pending = (getattr(fresh, "pending_schedule", None) or "").strip()
+        if not pending or fresh.cadence != "repeatable" or fresh.cron_job_id:
+            return None
+        profiles = projects_db.get_project_profiles(conn, fresh.id)
+        try:
+            result = set_project_schedule(
+                conn,
+                project=fresh,
+                schedule=pending,
+                profiles=profiles,
+                changed_by=changed_by,
             )
-
-    profiles = projects_db.get_project_profiles(conn, fresh.id)
-    try:
-        result = set_project_schedule(
-            conn,
-            project=fresh,
-            schedule=pending,
-            profiles=profiles,
-            changed_by=changed_by,
-        )
-    except (SchedulePreconditionError, ValueError) as exc:
-        _restore_pending()
-        logger.warning(
-            "projects: could not apply pending schedule %r for %s: %s",
-            pending, fresh.slug, exc,
-        )
-        return None
-    except Exception:
-        _restore_pending()
-        raise
-    if fresh.status == "planning":
-        projects_db.set_project_status(conn, fresh.id, "active")
+        except (SchedulePreconditionError, ValueError) as exc:
+            logger.warning(
+                "projects: could not apply pending schedule %r for %s: %s",
+                pending, fresh.slug, exc,
+            )
+            return None
+        with write_txn(conn):
+            cur = conn.execute(
+                "UPDATE projects SET status = 'active', completed_at = NULL "
+                "WHERE id = ? AND status = 'planning' AND archived = 0",
+                (fresh.id,),
+            )
+        if cur.rowcount == 1:
+            projects_db.record_project_activity(
+                conn,
+                fresh.id,
+                "brief_edited",
+                actor=changed_by,
+                detail={"fields": ["status"]},
+            )
         projects_db.record_project_activity(
             conn,
             fresh.id,
-            "brief_edited",
+            "schedule_set",
             actor=changed_by,
-            detail={"fields": ["status"]},
+            detail={"schedule": result["schedule"], "from_pending": True},
         )
-    projects_db.record_project_activity(
-        conn,
-        fresh.id,
-        "schedule_set",
-        actor=changed_by,
-        detail={"schedule": result["schedule"], "from_pending": True},
-    )
-    return result
+        return result
 
 
 def scheduled_run_refusal(conn: sqlite3.Connection, project) -> Optional[str]:
