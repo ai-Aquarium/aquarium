@@ -525,6 +525,7 @@ export function SettingsPanel({
                           onChange={(e) => {
                             setPauseReason(e.target.value);
                             if (pauseInvalid) setPauseInvalid(null);
+                            if (pauseAction.error) pauseAction.clearError();
                           }}
                           maxLength={MAX_PAUSE_REASON}
                           placeholder={t("schedulePause.reasonPlaceholder")}

@@ -179,5 +179,9 @@ describe("SettingsPanel schedule pause/resume", () => {
       );
     });
     expect(dialog.contains(screen.getByRole("button", { name: /Try again|Retry/i }))).toBe(true);
+
+    // Editing the reason clears the stale error/Retry so submitting sends the updated reason.
+    fireEvent.change(reasonInput, { target: { value: "Corrected pause reason" } });
+    expect(dialog.querySelector('[role="alert"]')).toBeNull();
   });
 });
