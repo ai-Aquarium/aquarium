@@ -499,6 +499,7 @@
   "GET /api/chat/sessions/rename": "signed-in",
   "GET /api/landing/bar": "signed-in",
   "GET /api/needs-you": "signed-in",
+  "POST /api/needs-you/[id]/dismiss": "signed-in",
   "GET /api/sites": "signed-in",
   "POST /api/sites": "signed-in",
   "GET /api/sites/settings": "signed-in",

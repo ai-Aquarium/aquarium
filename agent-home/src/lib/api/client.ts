@@ -3085,6 +3085,14 @@ export class HermesApiClient {
     );
   }
 
+  /** Dismiss a Needs You entry (e.g. `schedule_resume` "Keep paused"). */
+  async dismissNeedsYou(id: string): Promise<Record<string, unknown>> {
+    return this.request(
+      `/api/needs-you/${encodeURIComponent(id)}/dismiss`,
+      { method: "POST", json: {} },
+    );
+  }
+
   /** One project's doctor: the findings and the health they imply. */
   async projectDoctor(slug: string): Promise<ProjectDoctorDetail> {
     return this.request(
