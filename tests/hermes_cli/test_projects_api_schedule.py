@@ -700,3 +700,118 @@ def test_approve_change_applies_pending_schedule(env):
     assert detail["schedule"] == "0 9 * * 2"
     assert detail["pending_schedule"] is None
     assert len(_jobs(cron_dir)) == 1
+
+
+def test_pause_and_resume_schedule_rest_contract(env):
+    client, state, cron_dir = env
+    project = _active_project(env, cadence="repeatable", slug="pause-rest")
+    _save_and_activate_playbook(env, project)
+
+    # 409 when project has no schedule yet
+    assert (
+        client.post(
+            f"/api/registry/projects/{project['slug']}/schedule/pause",
+            json={"reason": "testing first run"},
+        ).status_code
+        == 409
+    )
+    assert (
+        client.post(
+            f"/api/registry/projects/{project['slug']}/schedule/resume",
+            json={},
+        ).status_code
+        == 409
+    )
+
+    # Wire schedule
+    put = client.put(
+        f"/api/registry/projects/{project['slug']}/schedule",
+        json={"schedule": "every 60m"},
+    )
+    assert put.status_code == 200, put.text
+    assert put.json()["schedule_paused"] is False
+
+    # 422 when reason missing, blank, too short, or too long
+    for bad_body in ({}, {"reason": ""}, {"reason": "  "}, {"reason": "no"}, {"reason": "x" * 201}):
+        resp = client.post(
+            f"/api/registry/projects/{project['slug']}/schedule/pause",
+            json=bad_body,
+        )
+        assert resp.status_code == 422, (bad_body, resp.status_code, resp.text)
+
+    # Pause with valid reason
+    pause = client.post(
+        f"/api/registry/projects/{project['slug']}/schedule/pause",
+        json={"reason": "Waiting on manual verification"},
+    )
+    assert pause.status_code == 200, pause.text
+    body = pause.json()
+    assert body["paused"] is True
+    assert body["schedule_paused"] is True
+    assert body["paused_reason"] == "Waiting on manual verification"
+    assert body["schedule_paused_reason"] == "Waiting on manual verification"
+    assert isinstance(body["paused_at"], int) and body["paused_at"] > 0
+    assert body["schedule_paused_at"] == body["paused_at"]
+
+    # Underlying cron job received the reason
+    [job] = _jobs(cron_dir)
+    assert job["enabled"] is False
+    assert job["state"] == "paused"
+    assert job["paused_reason"] == "Waiting on manual verification"
+
+    # GET project reflects paused fields
+    detail = client.get(f"/api/registry/projects/{project['slug']}").json()
+    assert detail["schedule_paused"] is True
+    assert detail["schedule_paused_at"] == body["paused_at"]
+    assert detail["schedule_paused_reason"] == "Waiting on manual verification"
+
+    # Permission check: stranger cannot pause or resume
+    state["actor"] = STRANGER
+    assert (
+        client.post(
+            f"/api/registry/projects/{project['slug']}/schedule/resume",
+            json={},
+        ).status_code
+        in (403, 404)
+    )
+    state["actor"] = OWNER
+
+    # Resume clears paused state and recalculates next_run_at
+    resume = client.post(
+        f"/api/registry/projects/{project['slug']}/schedule/resume",
+        json={},
+    )
+    assert resume.status_code == 200, resume.text
+    rbody = resume.json()
+    assert rbody["paused"] is False
+    assert rbody["schedule_paused"] is False
+    assert rbody["paused_at"] is None
+    assert rbody["paused_reason"] is None
+    assert rbody["next_run_at"] is not None
+
+    detail_after = client.get(f"/api/registry/projects/{project['slug']}").json()
+    assert detail_after["schedule_paused"] is False
+    assert detail_after["schedule_paused_at"] is None
+    assert detail_after["schedule_paused_reason"] is None
+
+
+def test_put_schedule_allow_pending_stores_pending_without_playbook(env):
+    client, _state, cron_dir = env
+    project = _create_planning_repeatable(client, schedule=None, slug="pending-put")
+
+    # Without allow_pending, 409 because no active playbook
+    resp = client.put(
+        f"/api/registry/projects/{project['slug']}/schedule",
+        json={"schedule": "0 8-19 * * *"},
+    )
+    assert resp.status_code == 409
+
+    # With allow_pending=True, stores pending_schedule
+    resp = client.put(
+        f"/api/registry/projects/{project['slug']}/schedule",
+        json={"schedule": "0 8-19 * * *", "allow_pending": True},
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["pending"] is True
+    assert resp.json()["pending_schedule"] == "0 8-19 * * *"
+    assert _jobs(cron_dir) == []

@@ -796,3 +796,115 @@ def test_playbook_save_reads_the_spec_from_stdin(env, tmp_path, monkeypatch, cap
     assert run("playbook", slug, "--json") == 0
     (rev,) = json.loads(capsys.readouterr().out)["revisions"]
     assert rev["rev"] == saved["rev"] and [s["key"] for s in rev["steps"]] == ["compile"]
+
+
+def test_projects_schedule_cli_set_pause_resume_clear_and_create_schedule(
+    env, tmp_path, capsys
+):
+    run, _capsys = env
+    brief = tmp_path / "brief.md"
+    brief.write_text("Check email hourly from 08:00 to 19:00 HKT.")
+
+    # Create repeatable project with --schedule -> pending until playbook active
+    rc = run(
+        "create",
+        "Hourly inbox check",
+        "--description",
+        str(brief),
+        "--output",
+        "Calendar events",
+        "--cadence",
+        "repeatable",
+        "--schedule",
+        "0 8-19 * * *",
+        "--host-profile",
+        "default",
+        "--json",
+    )
+    assert rc == 0
+    created = json.loads(capsys.readouterr().out)
+    slug = created["slug"]
+    assert created["pending_schedule"] == "0 8-19 * * *"
+
+    # schedule show reflects pending schedule
+    assert run("schedule", slug, "show", "--json") == 0
+    shown = json.loads(capsys.readouterr().out)
+    assert shown["pending_schedule"] == "0 8-19 * * *"
+
+    # Save & activate a playbook -> pending schedule wires automatically
+    spec = tmp_path / "plan.json"
+    spec.write_text(json.dumps({"steps": [{"key": "check", "title": "Check inbox"}]}))
+    assert run("playbook", slug, "save", str(spec), "--json") == 0
+    rev = json.loads(capsys.readouterr().out)["rev"]
+    assert run("--as-human", "playbook", slug, "activate", str(rev), "--json") == 0
+    capsys.readouterr()
+
+    # schedule set updates the wired schedule
+    assert run("schedule", slug, "set", "every 60m", "--json") == 0
+    set_out = json.loads(capsys.readouterr().out)
+    assert set_out["schedule"] == "every 60m"
+    assert set_out["cron_job_id"]
+
+    # schedule pause requires --reason
+    assert run("schedule", slug, "pause", "--json") == 2
+    assert "--reason" in capsys.readouterr().err
+
+    # schedule pause with --reason succeeds
+    assert run("schedule", slug, "pause", "--reason", "Waiting for test run", "--json") == 0
+    paused = json.loads(capsys.readouterr().out)
+    assert paused["paused"] is True
+    assert paused["paused_reason"] == "Waiting for test run"
+
+    # schedule resume succeeds
+    assert run("schedule", slug, "resume", "--json") == 0
+    resumed = json.loads(capsys.readouterr().out)
+    assert resumed["paused"] is False
+
+    # schedule clear removes it
+    assert run("schedule", slug, "clear", "--json") == 0
+    cleared = json.loads(capsys.readouterr().out)
+    assert cleared["removed"] is True
+
+
+def test_create_standing_with_frequency_emits_warning_in_json_and_stderr(
+    env, tmp_path, capsys
+):
+    run, _capsys = env
+    brief = tmp_path / "brief.md"
+    brief.write_text("每小時檢查電郵與 WhatsApp")
+
+    assert (
+        run(
+            "create",
+            "Check inbox hourly",
+            "--description",
+            str(brief),
+            "--output",
+            "Summary",
+            "--cadence",
+            "standing",
+            "--host-profile",
+            "default",
+            "--json",
+        )
+        == 0
+    )
+    out = json.loads(capsys.readouterr().out)
+    assert "warning" in out and "repeatable" in out["warning"]
+
+
+def test_create_help_defines_all_three_cadences():
+    import argparse
+
+    parser = argparse.ArgumentParser()
+    sub = parser.add_subparsers(dest="cmd")
+    projects_cli.register_projects_subparser(sub)
+    projects_parser = sub.choices["projects"]
+    create_parser = next(
+        a.choices["create"]
+        for a in projects_parser._actions
+        if isinstance(a, argparse._SubParsersAction)
+    )
+    help_text = create_parser.format_help()
+    for term in ("one_off", "repeatable", "standing", "--schedule"):
+        assert term in help_text

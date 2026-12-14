@@ -1089,6 +1089,13 @@ def close_run(
         from hermes_cli import todo_task
 
         todo_task.on_run_closed(closed)
+    if closed is not None and status != "cancelled":
+        try:
+            from hermes_cli import projects_schedule
+
+            projects_schedule.maybe_raise_schedule_resume(pconn, run=closed)
+        except Exception:
+            log.debug("projects: schedule_resume check failed", exc_info=True)
     return closed
 
 
@@ -2646,7 +2653,15 @@ def projects_db_close_and_fetch(
     projects_db.close_project_run(
         pconn, run["id"], status=status, outcome=outcome, stopped_by=stopped_by
     )
-    return projects_db.get_project_run_by_id(pconn, run["id"])
+    closed = projects_db.get_project_run_by_id(pconn, run["id"])
+    if closed is not None and status != "cancelled":
+        try:
+            from hermes_cli import projects_schedule
+
+            projects_schedule.maybe_raise_schedule_resume(pconn, run=closed)
+        except Exception:
+            log.debug("projects: schedule_resume check failed", exc_info=True)
+    return closed
 
 
 # ---------------------------------------------------------------------------

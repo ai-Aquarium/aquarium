@@ -553,3 +553,103 @@ def test_schedule_period_seconds(stores):
     assert monthly > 86400  # the gap between monthly fires
     assert projects_schedule.schedule_period_seconds("garbage") == 7 * 86400
     assert projects_schedule.schedule_period_seconds(None) == 7 * 86400
+
+
+# ---------------------------------------------------------------------------
+# Doctor & health: schedule_paused (>24h) and detached_schedule
+# ---------------------------------------------------------------------------
+
+
+def test_doctor_flags_schedule_paused_over_24h_with_date_and_reason(stores):
+    from datetime import datetime, timezone
+
+    project = _repeatable_project(schedule="0 9 * * 1")  # weekly (period = 7d)
+
+    # Paused 12 hours ago: NOT flagged yet
+    recent_job = {
+        "id": "proj_test",
+        "enabled": False,
+        "state": "paused",
+        "paused_at": datetime.fromtimestamp(NOW - 12 * 3600, tz=timezone.utc).isoformat(),
+        "paused_reason": "Short test pause",
+        "created_at": datetime.fromtimestamp(NOW - 3600, tz=timezone.utc).isoformat(),
+    }
+    with projects_db.connect_closing() as conn:
+        projects_db.update_project_fields(conn, project.id, {"cron_job_id": "proj_test"})
+        project = projects_db.get_project(conn, project.id)
+    assert "schedule_paused" not in {
+        f["code"] for f in _findings(project, cron_job=recent_job)
+    }
+
+    # Paused 48 hours ago (> 24h): flagged with pause date and reason, health = attention
+    old_epoch = NOW - 48 * 3600
+    old_job = {
+        "id": "proj_test",
+        "enabled": False,
+        "state": "paused",
+        "paused_at": datetime.fromtimestamp(old_epoch, tz=timezone.utc).isoformat(),
+        "paused_reason": "Waiting for approval",
+        "created_at": datetime.fromtimestamp(NOW - 72 * 3600, tz=timezone.utc).isoformat(),
+    }
+    findings = _findings(project, cron_job=old_job)
+    paused_f = [f for f in findings if f["code"] == "schedule_paused"]
+    assert len(paused_f) == 1
+    assert "Waiting for approval" in paused_f[0]["detail"]
+    assert str(datetime.fromtimestamp(old_epoch, tz=timezone.utc).year) in paused_f[0]["detail"]
+    assert _health(project, cron_job=old_job) == "attention"
+
+
+def test_doctor_flags_detached_schedule_for_standing_and_repeatable(stores):
+    from cron import jobs as cron_jobs
+
+    standing = _repeatable_project(cadence="standing", review_every="7d")
+    with projects_schedule._cron_in_profile("research"):
+        detached = cron_jobs.create_job(
+            prompt=f"hermes projects run {standing.slug} --trigger schedule",
+            schedule="0 8-19 * * *",
+            name="Detached hourly check",
+        )
+    findings = _findings(standing)
+    detached_f = [f for f in findings if f["code"] == "detached_schedule"]
+    assert len(detached_f) == 1
+    assert detached["id"] in detached_f[0]["detail"]
+    assert _health(standing) == "attention"
+
+    # A project's own attached cron job is NOT flagged as detached
+    rep = _repeatable_project(cadence="repeatable")
+    with projects_db.connect_closing() as conn:
+        rev = projects_db.save_playbook_rev(
+            conn,
+            project_id=rep.id,
+            body="Check",
+            steps=[{"key": "s1", "title": "Step 1"}],
+            created_by="leo",
+        )
+        projects_db.activate_playbook_rev(conn, project_id=rep.id, rev=rev)
+        res = projects_schedule.set_project_schedule(
+            conn, project=rep, schedule="every 60m", profiles=_profiles(rep.id)
+        )
+        rep = projects_db.get_project(conn, rep.id)
+    with projects_schedule._cron_in_profile("research"):
+        job = cron_jobs.get_job(res["cron_job_id"])
+    assert "detached_schedule" not in {f["code"] for f in _findings(rep, cron_job=job)}
+
+
+def test_standing_frequency_warning_detects_english_and_chinese_frequencies():
+    for text in (
+        "Check email hourly from 08:00 to 19:00",
+        "Run every 2 hours",
+        "Send a daily summary",
+        "Check every Monday morning",
+        "每小時檢查郵件並建立日曆事件",
+        "每天早上整理收件箱",
+    ):
+        warn = projects_schedule.standing_frequency_warning("standing", text)
+        assert warn is not None and "repeatable" in warn, text
+        assert projects_schedule.standing_frequency_warning("repeatable", text) is None
+    assert (
+        projects_schedule.standing_frequency_warning(
+            "standing", "Ongoing vendor relationship management"
+        )
+        is None
+    )

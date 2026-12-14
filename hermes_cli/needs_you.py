@@ -58,6 +58,7 @@ SEVERITY_BY_SOURCE = {
     "plan_approval": "approval",
     "clarify": "approval",
     "output_acceptance": "review",
+    "schedule_resume": "review",
     "data_draft": "review",
     "data_schema": "review",
     "data_health": "blocking",
@@ -548,7 +549,8 @@ def project_entries(principal, enrolled: Iterable[str], covered: set[tuple]) -> 
     (``notification_dedupe_keys``); a derived row for the same run/card is
     dropped so one wait never shows twice.
     """
-    from hermes_cli import kanban_db, projects_db
+    from hermes_cli import kanban_db, projects_db, projects_schedule
+    from hermes_cli.projects_api import _can_write, _member_role_sync
 
     enrolled_set = set(enrolled)
     cards = _project_cards(principal)
@@ -576,14 +578,29 @@ def project_entries(principal, enrolled: Iterable[str], covered: set[tuple]) -> 
             "(SELECT 1 FROM project_runs r WHERE r.project_id = p.project_id) "
             f"LIMIT {_PER_SOURCE_LIMIT}"
         ).fetchall()]
+        resume_prompts = projects_db.list_open_schedule_resume_prompts(
+            conn, limit=_PER_SOURCE_LIMIT
+        )
         wanted = (
             {r["project_id"] for r in waiting_runs}
             | {o["project_id"] for o in outputs}
             | {c["project_id"] for c in clarify}
             | {p["project_id"] for p in plans}
             | {c["project_id"] for c in cards}
+            | {rp["project_id"] for rp in resume_prompts}
         )
         projects = _actionable_projects(conn, principal, enrolled_set, wanted)
+        resume_profiles: dict[str, list[dict]] = {}
+        resume_can_write: dict[str, bool] = {}
+        for rp in resume_prompts:
+            pid = rp["project_id"]
+            proj = projects.get(pid)
+            if proj is None or pid in resume_can_write:
+                continue
+            role = _member_role_sync(conn, pid, principal.user_id)
+            resume_can_write[pid] = _can_write(proj, role, principal)
+            if resume_can_write[pid]:
+                resume_profiles[pid] = projects_db.get_project_profiles(conn, pid)
 
     out: list[dict] = []
     for run in waiting_runs:
@@ -663,6 +680,74 @@ def project_entries(principal, enrolled: Iterable[str], covered: set[tuple]) -> 
             i18n=_title("titles.planApproval", project=project.name),
             context={"project_slug": project.slug},
             href=project_href(project.slug), created_at=p["created_at"],
+        ))
+    paused_cache: dict[str, dict] = {}
+    for rp in resume_prompts:
+        pid = rp["project_id"]
+        project = projects.get(pid)
+        if project is None or not resume_can_write.get(pid):
+            continue
+        if pid not in paused_cache:
+            cron_job = projects_schedule.resolve_cron_job(
+                project, resume_profiles.get(pid, [])
+            )
+            paused_cache[pid] = {
+                **projects_schedule.schedule_paused_fields(cron_job),
+                "schedule_display": (cron_job or {}).get("schedule_display")
+                or getattr(project, "schedule", None),
+            }
+        live_paused = paused_cache[pid]
+        if not live_paused["schedule_paused"]:
+            continue
+        run_no = int(rp["run_no"])
+        run_id = str(rp["run_id"])
+        sched_disp = (
+            live_paused.get("schedule_display")
+            or rp.get("schedule_display")
+            or getattr(project, "schedule", None)
+            or "project"
+        )
+        paused_at = live_paused.get("schedule_paused_at") or rp.get("paused_at")
+        paused_reason = (
+            live_paused.get("schedule_paused_reason") or rp.get("paused_reason")
+        )
+        href = project_href(project.slug, "runs", run_no)
+        slug_q = quote(project.slug, safe="")
+        run_q = quote(run_id, safe="")
+        out.append(entry(
+            id=f"schedule_resume:{project.id}:{run_id}",
+            source="schedule_resume",
+            title=f"Run {run_no} finished. Resume the {sched_disp} schedule?",
+            detail=f"{project.name} · Paused: {paused_reason}" if paused_reason else project.name,
+            context={
+                "project_slug": project.slug,
+                "project_name": project.name,
+                "run_number": run_no,
+                "run_outcome": rp.get("run_outcome"),
+                "schedule_display": sched_disp,
+                "paused_at": paused_at,
+                "paused_reason": paused_reason,
+            },
+            href=href,
+            created_at=rp["created_at"],
+            actions=[
+                _post_action(
+                    "resume",
+                    "Resume schedule",
+                    "primary",
+                    f"/api/projects/{slug_q}/schedule/resume",
+                    {},
+                ),
+                _post_action(
+                    "dismiss",
+                    "Keep paused",
+                    "secondary",
+                    f"/api/projects/{slug_q}/schedule/resume-prompt/{run_q}/dismiss",
+                    {},
+                ),
+                {**_open_action(href, "Open run"), "style": "secondary"},
+            ],
+            reversible=True,
         ))
     owner_by_slug = {p.slug: p.owner_user_id for p in projects.values() if p.owner_user_id}
     for item in out:

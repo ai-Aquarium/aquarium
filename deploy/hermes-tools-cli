@@ -160,6 +160,19 @@ def _playbook_args(pos):
         raise Refused(f"`hermes projects playbook {action}` is not available")
 
 
+def _schedule_args(pos):
+    if not pos or not _NAME.fullmatch(pos[0]):
+        raise Refused("`hermes projects schedule` needs the project slug")
+    action, rest = (pos[1], pos[2:]) if len(pos) > 1 else ("show", [])
+    if action not in ("show", "set", "clear", "pause", "resume"):
+        raise Refused(f"`hermes projects schedule {action}` is not available")
+    if action == "set":
+        if len(rest) != 1 or not rest[0].strip():
+            raise Refused("schedule set takes one schedule expression")
+    elif rest:
+        raise Refused(f"schedule {action} takes no extra argument")
+
+
 #: ``outputs <slug> [list | add <title> | deliver <output id>]`` — a run's
 #: deliver card files its workbook this way (FG-32: ``add`` is agent-proposable,
 #: ``accept`` stays a human's act and is refused here).
@@ -290,8 +303,10 @@ COMMANDS = {
     # caller here already runs inside the same hermes-tools shell).
     "projects": {"opts": {"--actor": V}, "subs": {
         "create": {ARGS: _one("goal sentence"), "--description": STDIN, "--output": V,
-                   "--name": V, "--cadence": CADENCES, "--audience": V, "--goal-id": V,
-                   "--from-chat": re.compile(r"[1-5]"), "--chat-summary": V, "--json": F},
+                   "--name": V, "--cadence": CADENCES, "--schedule": V, "--audience": V,
+                   "--goal-id": V, "--from-chat": re.compile(r"[1-5]"),
+                   "--chat-summary": V, "--json": F},
+        "schedule": {ARGS: _schedule_args, "--reason": V, "--json": F},
         "playbook": {ARGS: _playbook_args, "--note": V, "--after": V,
                      "--expected-version": _NUM, "--from-rev": _NUM, "--json": F},
         "outputs": {ARGS: _outputs_args, "--spec": V, "--optional": F,

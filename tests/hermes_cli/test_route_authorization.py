@@ -495,6 +495,9 @@ SIGNED_IN = {
     "PATCH /api/registry/projects/{slug}/tools",
     "PATCH /api/registry/projects/{slug}/autonomy",
     "PUT /api/registry/projects/{slug}/schedule",
+    "POST /api/registry/projects/{slug}/schedule/pause",
+    "POST /api/registry/projects/{slug}/schedule/resume",
+    "POST /api/registry/projects/{slug}/schedule/resume-prompt/{run_id}/dismiss",
     "DELETE /api/registry/projects/{slug}/schedule",
     "GET /api/registry/projects/{slug}/doctor",
     # iteration batches + requirement versions: project read/write per project

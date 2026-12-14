@@ -607,3 +607,29 @@ def test_skills_hermes_commands_work_as_hermes_tools_and_nothing_else_does(pg_ds
     assert out["watch_left"] == [], out.get("watch_ps")
     assert out["gateway_reads_note"] == "hi"
     assert after[:2] == ["750 hermes", "755 hermes"]
+
+
+def test_projects_schedule_and_create_schedule_allowlist():
+    assert cli.check(
+        ["projects", "create", "Hourly check", "--description", "-", "--output", "Report",
+         "--cadence", "repeatable", "--schedule", "0 8-19 * * *", "--json"]
+    ) == ["projects", "create"]
+    assert cli.check(["projects", "schedule", "p54"]) == ["projects", "schedule"]
+    assert cli.check(["projects", "schedule", "p54", "show", "--json"]) == ["projects", "schedule"]
+    assert cli.check(["projects", "schedule", "p54", "set", "0 8-19 * * *"]) == ["projects", "schedule"]
+    assert cli.check(["projects", "schedule", "p54", "clear"]) == ["projects", "schedule"]
+    assert cli.check(
+        ["projects", "schedule", "p54", "pause", "--reason", "Waiting for test run"]
+    ) == ["projects", "schedule"]
+    assert cli.check(["projects", "schedule", "p54", "resume"]) == ["projects", "schedule"]
+
+    # Bad positional counts or unknown actions are refused
+    for bad in (
+        ["projects", "schedule"],
+        ["projects", "schedule", "p54", "set"],
+        ["projects", "schedule", "p54", "set", "every 1h", "extra"],
+        ["projects", "schedule", "p54", "clear", "extra"],
+        ["projects", "schedule", "p54", "delete"],
+    ):
+        with pytest.raises(cli.Refused):
+            cli.check(bad)

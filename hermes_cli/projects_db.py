@@ -553,6 +553,21 @@ CREATE TABLE IF NOT EXISTS project_template_profiles (
     added_at     INTEGER NOT NULL,
     PRIMARY KEY (template_id, profile)
 );
+CREATE TABLE IF NOT EXISTS project_schedule_resume_prompts (
+    project_id       TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    run_id           TEXT NOT NULL,
+    run_no           INTEGER NOT NULL,
+    run_outcome      TEXT,
+    schedule_display TEXT,
+    paused_at        INTEGER,
+    paused_reason    TEXT,
+    created_at       INTEGER NOT NULL,
+    dismissed_at     INTEGER,
+    PRIMARY KEY (project_id, run_id)
+);
+CREATE INDEX IF NOT EXISTS idx_schedule_resume_open
+    ON project_schedule_resume_prompts(project_id, created_at)
+    WHERE dismissed_at IS NULL;
 """
 
 
@@ -5174,3 +5189,97 @@ def list_project_activity(
             "created_at": int(r["created_at"]),
         })
     return out
+
+
+# ---------------------------------------------------------------------------
+# Schedule-resume Needs You prompts
+# ---------------------------------------------------------------------------
+
+
+def record_schedule_resume_prompt(
+    conn: sqlite3.Connection,
+    *,
+    project_id: str,
+    run_id: str,
+    run_no: int,
+    run_outcome: Optional[str] = None,
+    schedule_display: Optional[str] = None,
+    paused_at: Optional[int] = None,
+    paused_reason: Optional[str] = None,
+    created_at: Optional[int] = None,
+) -> bool:
+    """Record a one-per-run prompt to resume a paused project schedule.
+
+    Returns ``True`` when inserted, ``False`` if this ``(project_id, run_id)``
+    was already recorded (dedupes so one run only raises the prompt once).
+    """
+    ts = int(created_at) if created_at is not None else _now()
+    sql = (
+        "INSERT OR IGNORE INTO project_schedule_resume_prompts "
+        "(project_id, run_id, run_no, run_outcome, schedule_display, "
+        "paused_at, paused_reason, created_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+    )
+    args = (
+        project_id,
+        run_id,
+        int(run_no),
+        run_outcome,
+        schedule_display,
+        int(paused_at) if paused_at is not None else None,
+        paused_reason,
+        ts,
+    )
+    if conn.in_transaction:
+        cur = conn.execute(sql, args)
+        return cur.rowcount > 0
+    with write_txn(conn):
+        cur = conn.execute(sql, args)
+        return cur.rowcount > 0
+
+
+def list_open_schedule_resume_prompts(
+    conn: sqlite3.Connection, *, limit: int = 100
+) -> List[dict]:
+    rows = conn.execute(
+        "SELECT project_id, run_id, run_no, run_outcome, schedule_display, "
+        "paused_at, paused_reason, created_at "
+        "FROM project_schedule_resume_prompts "
+        "WHERE dismissed_at IS NULL "
+        "ORDER BY created_at DESC LIMIT ?",
+        (int(limit),),
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def dismiss_schedule_resume_prompt(
+    conn: sqlite3.Connection, *, project_id: str, run_id: str
+) -> bool:
+    ts = _now()
+    sql = (
+        "UPDATE project_schedule_resume_prompts SET dismissed_at = ? "
+        "WHERE project_id = ? AND run_id = ? AND dismissed_at IS NULL"
+    )
+    if conn.in_transaction:
+        cur = conn.execute(sql, (ts, project_id, run_id))
+        return cur.rowcount > 0
+    with write_txn(conn):
+        cur = conn.execute(sql, (ts, project_id, run_id))
+        return cur.rowcount > 0
+
+
+def clear_schedule_resume_prompts(
+    conn: sqlite3.Connection, *, project_id: str
+) -> int:
+    """Clear all open schedule-resume prompts for a project (on resume/clear)."""
+    ts = _now()
+    sql = (
+        "UPDATE project_schedule_resume_prompts SET dismissed_at = ? "
+        "WHERE project_id = ? AND dismissed_at IS NULL"
+    )
+    if conn.in_transaction:
+        cur = conn.execute(sql, (ts, project_id))
+        return int(cur.rowcount)
+    with write_txn(conn):
+        cur = conn.execute(sql, (ts, project_id))
+        return int(cur.rowcount)
