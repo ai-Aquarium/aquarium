@@ -836,14 +836,19 @@ def _format_utc_date(epoch: int) -> str:
 
 def _read_profile_cron_jobs(profile: str) -> List[dict]:
     """Read ``jobs.json`` for *profile* directly without mutating ``cron.jobs`` globals."""
-    jobs_file = _host_profile_cron_dir(profile) / "jobs.json"
-    if not jobs_file.is_file():
-        return []
     try:
+        jobs_file = _host_profile_cron_dir(profile) / "jobs.json"
+        if not jobs_file.is_file():
+            return []
         data = json.loads(jobs_file.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return []
-    jobs = data.get("jobs") if isinstance(data, dict) else None
+    if isinstance(data, list):
+        jobs = data
+    elif isinstance(data, dict):
+        jobs = data.get("jobs")
+    else:
+        return []
     return [j for j in jobs if isinstance(j, dict)] if isinstance(jobs, list) else []
 
 
