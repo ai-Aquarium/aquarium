@@ -113,5 +113,7 @@ def test_rule_keeps_path_and_process_group():
     text = RULE.read_text()
     assert 'Defaults!/usr/local/sbin/hermes-tools-exec !use_pty, !secure_path, env_keep += "*"' in text
     deploy = (REPO / "deploy/hermes-deploy.sh").read_text()
+    assert "TOOLS SUDOERS RULE synced" in deploy
     assert "TOOLS SUDOERS RULE STALE" in deploy
+    assert 'visudo -cf "$REPO/deploy/sudoers.d/hermes-tools"' in deploy
     assert "usermod -aG hermes-tools hermes" in (REPO / "deploy/hermes-tools-setup").read_text()
