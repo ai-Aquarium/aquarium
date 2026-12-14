@@ -1960,3 +1960,99 @@ def test_run_cards_run_for_the_trigger_person_else_the_project_owner(
                 )
             }
     assert owners == {owner}
+
+
+# ---------------------------------------------------------------------------
+# Card workers learn the project's outputs; the run links unambiguous files
+# ---------------------------------------------------------------------------
+
+
+def test_card_body_lists_outputs_and_how_to_deliver(stores):
+    project, oid = _make_project(max_in_progress=4)
+    _save_playbook(project.id)
+    with projects_db.connect_closing() as conn:
+        projects_db.activate_playbook_rev(conn, project.id, 1)
+    result = _start(project.id)
+    with kanban_db.connect_closing() as bconn:
+        gather = kanban_db.get_task(bconn, result["cards"]["gather"]).body
+        send = kanban_db.get_task(bconn, result["cards"]["send"]).body
+    for body in (gather, send):
+        assert f"`{oid}` The Monday digest email" in body
+        assert f"hermes projects outputs {project.slug} deliver" in body
+    assert "last step of the run" in send
+    assert "last step of the run" not in gather
+
+
+def _finish_card_with_files(task_id, names):
+    with kanban_db.connect_closing() as bconn:
+        ws = kanban_db.workspaces_root() / task_id
+        ws.mkdir(parents=True, exist_ok=True)
+        paths = []
+        for name in names:
+            path = ws / name
+            path.write_text("x")
+            paths.append(str(path))
+        bconn.execute(
+            "UPDATE tasks SET status = 'ready', workspace_kind = 'scratch', "
+            "workspace_path = ? WHERE id = ?",
+            (str(ws), task_id),
+        )
+        assert kanban_db.complete_task(
+            bconn, task_id, result="made the files",
+            metadata={"artifacts": paths},
+        )
+
+
+def test_closing_run_links_files_that_match_one_output(stores):
+    project, digest = _make_project(autonomy="autonomous")
+    with projects_db.connect_closing() as conn:
+        sales = projects_db.add_project_output(
+            conn, project_id=project.id, title="Weekly sales workbook",
+            required=True,
+        )
+    _save_playbook(project.id, [{"key": "one", "title": "One"}])
+    with projects_db.connect_closing() as conn:
+        projects_db.activate_playbook_rev(conn, project.id, 1)
+    result = _start(project.id)
+    run = result["run"]
+    _finish_card_with_files(result["cards"]["one"], [
+        "digest-2026-12-14.html", "sales Dec.xlsx", "notes.txt",
+        "digest sales.csv", "runbook.md",
+    ])
+    with projects_db.connect_closing() as conn:
+        with kanban_db.connect_closing() as bconn:
+            fresh = projects_db.get_project(conn, project.id)
+            closed = projects_run.maybe_close_completed_run(
+                conn, bconn, project=fresh, run=run
+            )
+        deliveries = projects_db.get_output_deliveries(conn, run_id=run["id"])
+        statuses = {
+            o["id"]: o["status"]
+            for o in projects_db.get_project_outputs(conn, project.id)
+        }
+    linked = {(d["output_id"], d["label"]) for d in deliveries}
+    assert linked == {
+        (digest, "digest-2026-12-14.html"), (sales, "sales Dec.xlsx"),
+    }
+    assert all("/artifacts/kept/" in d["link_ref"] for d in deliveries)
+    assert statuses == {digest: "delivered", sales: "delivered"}
+    assert closed["status"] == "done"
+    assert closed["outcome"].startswith("all 2 required output(s) delivered")
+
+
+def test_closing_run_leaves_outputs_alone_when_nothing_matches(stores):
+    project, _ = _make_project(autonomy="autonomous")
+    _save_playbook(project.id, [{"key": "one", "title": "One"}])
+    with projects_db.connect_closing() as conn:
+        projects_db.activate_playbook_rev(conn, project.id, 1)
+    result = _start(project.id)
+    run = result["run"]
+    _finish_card_with_files(result["cards"]["one"], ["report.xlsx"])
+    with projects_db.connect_closing() as conn:
+        with kanban_db.connect_closing() as bconn:
+            fresh = projects_db.get_project(conn, project.id)
+            closed = projects_run.maybe_close_completed_run(
+                conn, bconn, project=fresh, run=run
+            )
+        assert projects_db.get_output_deliveries(conn, run_id=run["id"]) == []
+    assert "delivered no required output" in closed["outcome"]

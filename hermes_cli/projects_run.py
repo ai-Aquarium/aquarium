@@ -28,6 +28,7 @@ import contextvars
 import datetime as _dt
 import json
 import logging
+import os
 import re
 import time
 import uuid
@@ -687,6 +688,134 @@ def mark_card_assignment_manual(
     return updated
 
 
+def card_outputs_section(
+    project: projects_db.Project, outputs: Sequence[dict], *, last_step: bool
+) -> str:
+    """The project's declared outputs and how to deliver one, for a card's
+    body. A card worker never sees the run's guidance block, and a file it
+    made only counts as an output once it is delivered — without this the
+    run closes ``no_output`` on files nobody linked."""
+    if not outputs:
+        return ""
+    lines = ["## Project outputs"]
+    for out in outputs:
+        spec = (out.get("spec") or "").strip()
+        flags = "required" if out.get("required") else "optional"
+        lines.append(
+            f"- `{out['id']}` {out['title']}"
+            + (f" — {spec}" if spec else "")
+            + f" ({flags})"
+        )
+    if last_step:
+        lines.append(
+            "This is the last step of the run: before you complete, deliver "
+            "the file (or link) for every output above that this run produced."
+        )
+    else:
+        lines.append(
+            "If this step makes the final file for one of these outputs, "
+            "deliver it before you complete."
+        )
+    lines.append(
+        f"Deliver with: `hermes projects outputs {project.slug} deliver "
+        "<output-id> --ref <absolute path or download URL>` — one call per "
+        "file. Listing a file in kanban_complete artifacts does not deliver it."
+    )
+    return "\n".join(lines)
+
+
+_MATCH_STOPWORDS = frozenset(
+    "a an and the of for per to in on by with from at or each all every "
+    "file files output outputs final copy version working draft repro".split()
+)
+
+
+def _match_words(text: str) -> set:
+    words = re.findall(r"[a-z]+|\d+", (text or "").lower())
+    return {w for w in words if len(w) >= 2 and not w.isdigit()} - _MATCH_STOPWORDS
+
+
+def auto_deliver_run_files(pconn, bconn, *, project: projects_db.Project, run: dict) -> List[str]:
+    """Link the files the run's last cards reported to the outputs nobody
+    delivered this run, when the match is unambiguous: a file is delivered
+    to an output when its name shares a word with that output's title and
+    with no other undelivered output's title. Notes and logs are skipped.
+    Returns the new delivery ids; never raises."""
+    try:
+        return _auto_deliver_run_files(pconn, bconn, project=project, run=run)
+    except Exception:  # noqa: BLE001 — closing the run must never fail on this
+        log.warning(
+            "projects: auto-delivery failed for %s run %s",
+            project.slug, run.get("run_no"), exc_info=True,
+        )
+        return []
+
+
+def _auto_deliver_run_files(pconn, bconn, *, project, run) -> List[str]:
+    from hermes_cli import projects_outputs_api as outputs_api
+
+    delivered = {
+        d["output_id"]
+        for d in projects_db.get_output_deliveries(pconn, run_id=run["id"])
+    }
+    open_outputs = [
+        o for o in projects_db.get_project_outputs(pconn, project.id)
+        if o["id"] not in delivered
+    ]
+    if not open_outputs:
+        return []
+    card_ids = [rc["task_id"] for rc in projects_db.get_run_cards(pconn, run["id"])]
+    in_run = set(card_ids)
+    parents = {
+        tid for tid in card_ids
+        for child in kanban_db.child_ids(bconn, tid) if child in in_run
+    }
+    board = project.board_slug or None
+    title_words = {o["id"]: _match_words(o["title"]) for o in open_outputs}
+    made: List[str] = []
+    for tid in card_ids:
+        if tid in parents:
+            continue
+        task = kanban_db.get_task(bconn, tid)
+        if task is None or task.status != "done":
+            continue
+        roots = outputs_api._managed_roots(task, board)
+        for f in outputs_api._claimed_files(task, kanban_db.list_runs(bconn, tid)):
+            name = os.path.basename(f["path"])
+            if outputs_api.classify(name, attached=False) == "note":
+                continue
+            stem = name.rsplit(".", 1)[0]
+            words = _match_words(stem)
+            hits = [oid for oid, tw in title_words.items() if words & tw]
+            if len(hits) != 1:
+                continue
+            found = outputs_api._served_or_kept(f["path"], task, roots)
+            if found is None:
+                continue
+            try:
+                link_kind, link_ref = outputs_api.retain_delivery(
+                    project, "workspace", str(found), task_id=tid
+                )
+            except ValueError:
+                continue
+            made.append(projects_db.record_output_delivery(
+                pconn,
+                output_id=hits[0],
+                run_id=run["id"],
+                task_id=tid,
+                link_kind=link_kind,
+                link_ref=link_ref,
+                profile=task.assignee,
+                label=name,
+                note=(
+                    f"Linked automatically when run {run.get('run_no')} "
+                    "closed: the file name matches this output."
+                ),
+            ))
+            projects_db.update_project_output(pconn, hits[0], status="delivered")
+    return made
+
+
 def instantiate_run_cards(
     bconn,
     pconn,
@@ -717,6 +846,8 @@ def instantiate_run_cards(
     inline_steps: List[dict] = []
     check_step_assignees(pconn, project, steps)
     host = host_profile_name(pconn, project.id)
+    outputs = projects_db.get_project_outputs(pconn, project.id)
+    depended_on = {d for s in steps for d in (s.get("depends_on") or [])}
 
     for step in steps:
         if step.get("mode") == "inline":
@@ -724,12 +855,16 @@ def instantiate_run_cards(
             continue
         assignee = step.get("assignee") or host
         body = step.get("body") or ""
+        outputs_note = card_outputs_section(
+            project, outputs, last_step=step["key"] not in depended_on
+        )
         tid = kanban_db.create_task(
             bconn,
             title=step["title"],
             body=(
                 f"{body}\n\n(project: {project.slug} · run {run_no} · "
                 f"step `{step['key']}`)"
+                + (f"\n\n{outputs_note}" if outputs_note else "")
             ).strip(),
             assignee=assignee,
             created_by=created_by,
@@ -1726,6 +1861,7 @@ def maybe_close_completed_run(
     cards = run_cards_brief(pconn, bconn, run)
     if not run_cards_all_settled(cards):
         return None
+    auto_deliver_run_files(pconn, bconn, project=project, run=run)
     return close_run(pconn, run=run)
 
 
