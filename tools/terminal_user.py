@@ -90,13 +90,21 @@ def wrap_command(argv: Sequence[str], user: str, env: Optional[Mapping[str, str]
     return command_prefix(user, env) + ["-c", "exec " + shlex.join(argv)]
 
 
+_QUIET_ENV = {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"}
+
+
 def run_quiet(user: str, script: str, timeout: float = 10) -> None:
-    """Run a short bash *script* as *user*, ignoring every failure."""
+    """Run a short bash *script* as *user*, ignoring every failure.
+
+    Uses a minimal ``env`` so ``env_keep += "*"`` in ``sudoers.d/hermes-tools``
+    never forwards the gateway's unfiltered ``os.environ`` into a ``hermes-tools``
+    cleanup process.
+    """
     try:
         subprocess.run(
             ["sudo", "-n", "-u", user, HELPER, "bash", "-c", f"{script} 2>/dev/null; exit 0"],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL, timeout=timeout, check=False,
+            stderr=subprocess.DEVNULL, env=_QUIET_ENV, timeout=timeout, check=False,
         )
     except (OSError, subprocess.SubprocessError):
         pass

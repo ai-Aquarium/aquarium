@@ -62,6 +62,25 @@ def test_environment_is_never_passed_via_sudo_flags_or_argv(monkeypatch):
     assert not any("s3cret" in a or "API_TOKEN" in a for a in argv)
 
 
+def test_run_quiet_uses_minimal_env_without_gateway_secrets(monkeypatch):
+    """With env_keep += "*" in sudoers, run_quiet must pass a minimal env so
+    gateway secrets in os.environ are never forwarded to hermes-tools cleanup shells."""
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "gw-secret-token")
+    monkeypatch.setenv("DATABASE_URL", "postgres://secret")
+    captured = {}
+
+    def fake_run(argv, **kwargs):
+        captured["argv"] = argv
+        captured["env"] = kwargs.get("env")
+
+    monkeypatch.setattr(terminal_user.subprocess, "run", fake_run)
+    terminal_user.run_quiet("hermes-tools", "kill -15 -- -123")
+    assert captured["env"] is not None
+    assert "TELEGRAM_BOT_TOKEN" not in captured["env"]
+    assert "DATABASE_URL" not in captured["env"]
+    assert captured["env"].get("PATH") == "/usr/bin:/bin"
+
+
 def _sudo_ok() -> bool:
     if sys.platform == "win32" or not shutil.which("sudo"):
         return False
