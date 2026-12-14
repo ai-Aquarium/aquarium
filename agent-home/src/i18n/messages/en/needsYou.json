@@ -86,6 +86,17 @@
     "Keep paused": "Keep paused",
     "Open run": "Open run"
   },
+  "scheduleToast": {
+    "resumedBadge": "Resumed",
+    "resumed": "Schedule resumed",
+    "resumedWithNext": "Schedule resumed — next run {next}",
+    "resumedCompactWithNext": "Schedule resumed · next {next}",
+    "viewProject": "View {name}",
+    "errorBadge": "Error",
+    "error": "Couldn’t resume schedule — {detail}",
+    "tryAgain": "Try again",
+    "dismiss": "Dismiss notification"
+  },
   "banner": {
     "countOne": "1 thing needs you",
     "count": "{n} things need you",

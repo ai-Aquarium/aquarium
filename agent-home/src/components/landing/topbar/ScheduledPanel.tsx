@@ -28,6 +28,7 @@ export function scheduledPanelState(
 export function ScheduledPanelBody({
   summary,
   now,
+  compact = false,
   loaded = true,
   stale = false,
   onNavigate,
@@ -36,6 +37,7 @@ export function ScheduledPanelBody({
 }: {
   summary: ScheduledSummary | null;
   now: number;
+  compact?: boolean;
   loaded?: boolean;
   stale?: boolean;
   onNavigate?: () => void;
@@ -115,20 +117,44 @@ export function ScheduledPanelBody({
         </div>
       ) : (
         groupScheduled(items ?? []).map((g) => (
-          <section key={g.kind} data-group={g.kind} aria-labelledby={`scheduled-group-${g.kind}`}>
+          <section
+            key={g.kind}
+            data-group={g.kind}
+            aria-labelledby={`scheduled-group-${g.kind}`}
+            className={
+              g.kind === "paused"
+                ? "border-t border-[var(--color-warn-text)]/35 bg-[var(--color-attention-bg)]/45"
+                : ""
+            }
+          >
             <h3
               id={`scheduled-group-${g.kind}`}
-              className={`flex items-center gap-1.5 border-y border-[var(--color-border)] px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.08em] ${
+              aria-label={`${t(g.labelKey)} (${g.items.length})`}
+              className={`flex items-center gap-1.5 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.08em] ${
                 g.kind === "paused"
-                  ? "bg-[var(--color-attention-bg)]/60 text-[var(--color-warn-text)]"
-                  : "bg-[var(--color-surface)] text-[var(--color-muted)]"
+                  ? "text-[var(--color-warn-text)]"
+                  : "border-y border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-muted)]"
               }`}
             >
-              {t(g.labelKey)} <CountBadge>{g.items.length}</CountBadge>
+              {t(g.labelKey)}{" "}
+              {g.kind === "paused" ? (
+                <span className="inline-flex min-w-5 items-center justify-center rounded-full bg-[var(--color-warn-text)] px-1.5 text-[11px] font-semibold leading-[18px] tabular-nums text-[var(--color-bg)]">
+                  {g.items.length}
+                </span>
+              ) : (
+                <CountBadge>{g.items.length}</CountBadge>
+              )}
             </h3>
             <ul className="flex flex-col">
               {g.items.map((item) => (
-                <ScheduledRow key={`${item.kind}:${item.id}`} item={item} now={now} onNavigate={onNavigate} />
+                <ScheduledRow
+                  key={`${item.kind}:${item.id}`}
+                  item={item}
+                  now={now}
+                  compact={compact}
+                  onNavigate={onNavigate}
+                  onResumed={onRetry}
+                />
               ))}
             </ul>
           </section>

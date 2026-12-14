@@ -1,5 +1,7 @@
 import type { ExtraFinding, ReadinessItem } from "@/components/projects/readiness";
 import type { ProjectTab } from "@/components/projects/tabs/types";
+import { AlertIcon } from "@/components/ui/icons";
+import { Pill } from "@/components/ui/Pill";
 
 /**
  * The header's answer to "why can't I run this?" — every precondition the
@@ -34,21 +36,33 @@ export function ReadinessChecklist({
   const missing = items.filter((item) => !item.ok);
   if (missing.length === 0 && findings.length === 0) return null;
   const stepFor = new Map(missing.map((item, i) => [item.key, i + 1]));
+  const hasFindings = findings.length > 0;
   return (
     <div
       data-component="ReadinessChecklist"
       className={
         flat
           ? ""
-          : "mt-3 rounded-xl border border-dashed border-[var(--color-border)] bg-[var(--color-surface-2)] p-3"
+          : `mt-3 rounded-xl border p-3 ${
+              hasFindings
+                ? "border-[var(--color-warn-text)]/50 bg-[var(--color-surface-2)]"
+                : "border-dashed border-[var(--color-border)] bg-[var(--color-surface-2)]"
+            }`
       }
     >
-      {!flat && missing.length > 0 ? (
-        <p className="text-xs font-medium uppercase tracking-wide text-[var(--color-muted)]">
-          Before it can run — in order
-        </p>
+      {!flat && (missing.length > 0 || hasFindings) ? (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs font-medium uppercase tracking-wide text-[var(--color-muted)]">
+            {missing.length > 0 ? "Before it can run — in order" : "Before it can run"}
+          </p>
+          {hasFindings ? (
+            <Pill small tone="warning">
+              {findings.length === 1 ? "1 health finding" : `${findings.length} health findings`}
+            </Pill>
+          ) : null}
+        </div>
       ) : null}
-      <ol className={`${flat ? "mt-1.5" : "mt-1"} flex flex-col gap-1.5`}>
+      <ol className={`${flat ? "mt-1.5" : "mt-1.5"} flex flex-col gap-1.5`}>
         {items.map((item) => {
           return (
             <li key={item.key} className="flex items-start gap-2 text-sm">
@@ -105,26 +119,38 @@ export function ReadinessChecklist({
             </li>
           );
         })}
-        {findings.map((finding) => (
-          <li
-            key={finding.code}
-            className="flex items-start gap-2 text-sm"
-            data-severity={finding.severity}
-            data-finding-code={finding.code}
-          >
-            <span
-              aria-hidden
-              className={
-                finding.severity === "stalled" ? "text-[var(--color-danger)]" : "text-[var(--color-warn-text)]"
-              }
+        {findings.map((finding) => {
+          const isStalled = finding.severity === "stalled";
+          return (
+            <li
+              key={finding.code}
+              data-severity={finding.severity}
+              data-finding-code={finding.code}
+              className={`mt-1 flex flex-col gap-1.5 rounded-xl border p-2.5 text-sm ${
+                isStalled
+                  ? "border-[var(--color-danger)]/50 bg-[var(--color-danger)]/10"
+                  : "border-[var(--color-warn-text)]/45 bg-[var(--color-attention-bg)]/45"
+              }`}
             >
-              !
-            </span>
-            <span className="min-w-0 flex-1">
-              {finding.text}
-              {finding.anchor && finding.actionLabel ? (
-                <>
-                  {" — "}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5">
+                  <AlertIcon
+                    size={14}
+                    className={
+                      isStalled ? "text-[var(--color-danger)]" : "text-[var(--color-warn-text)]"
+                    }
+                  />
+                  <code
+                    className={`rounded-md border px-1.5 py-0.5 font-mono text-[11px] font-medium ${
+                      isStalled
+                        ? "border-[var(--color-danger)]/40 text-[var(--color-danger)]"
+                        : "border-[var(--color-warn-text)]/40 text-[var(--color-warn-text)]"
+                    }`}
+                  >
+                    {finding.code}
+                  </code>
+                </span>
+                {finding.anchor && finding.actionLabel ? (
                   <a
                     href={finding.anchor}
                     data-appmcp-hint={finding.actionLabel}
@@ -149,15 +175,16 @@ export function ReadinessChecklist({
                             }
                           : undefined
                     }
-                    className="text-[var(--color-accent)] underline-offset-2 hover:underline"
+                    className="text-xs font-medium text-[var(--color-accent)] underline-offset-2 hover:underline"
                   >
                     {finding.actionLabel}
                   </a>
-                </>
-              ) : null}
-            </span>
-          </li>
-        ))}
+                ) : null}
+              </div>
+              <p className="text-xs leading-relaxed text-[var(--color-fg)]">{finding.text}</p>
+            </li>
+          );
+        })}
       </ol>
     </div>
   );

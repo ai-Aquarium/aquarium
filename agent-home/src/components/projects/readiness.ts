@@ -98,18 +98,18 @@ const FINDING_META: Record<
   { fallback: string; anchor: string; tab: ProjectTab; target: string; actionLabel: string }
 > = {
   schedule_paused: {
-    fallback: "Project schedule has been paused for over 24 hours.",
+    fallback: "Schedule paused for over 24 hours. Resume or clear the schedule under Settings.",
     anchor: "?tab=settings",
     tab: "settings",
     target: "panel-settings",
-    actionLabel: "Open schedule settings",
+    actionLabel: "Open Settings →",
   },
   detached_schedule: {
-    fallback: "A separate cron job is running this standing project outside its project schedule.",
+    fallback: "Standalone cron job runs this project directly instead of the project schedule.",
     anchor: "?tab=settings",
     tab: "settings",
     target: "panel-settings",
-    actionLabel: "Review schedule settings",
+    actionLabel: "Attach to project →",
   },
 };
 

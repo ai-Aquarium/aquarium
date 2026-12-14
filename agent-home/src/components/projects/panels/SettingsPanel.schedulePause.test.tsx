@@ -72,22 +72,22 @@ describe("SettingsPanel schedule pause/resume", () => {
 
     const pauseBtn = screen.getByRole("button", { name: "Pause schedule" });
     fireEvent.click(pauseBtn);
-    const input = screen.getByRole("textbox", { name: "Why are you pausing this schedule?" });
+    const input = screen.getByRole("textbox", { name: /Reason for pausing/ });
 
     // Too-short reason shows validation alert without calling fetch.
     fireEvent.change(input, { target: { value: "no" } });
     fireEvent.submit(input.closest("form")!);
-    expect(screen.getByRole("alert").textContent).toContain("Enter a reason (3–200 characters)");
+    expect(screen.getByRole("alert").textContent).toContain("Please enter a reason (3–200 characters) before pausing.");
     expect(fetchMock).not.toHaveBeenCalled();
 
-    // Escape closes the form and restores focus to Pause schedule.
+    // Escape closes the dialog and restores focus to Pause schedule.
     fireEvent.keyDown(input.closest("form")!, { key: "Escape" });
-    expect(screen.queryByRole("textbox", { name: "Why are you pausing this schedule?" })).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Pause schedule" }));
 
     // Valid reason pauses the schedule.
     fireEvent.click(screen.getByRole("button", { name: "Pause schedule" }));
-    const reasonInput = screen.getByRole("textbox", { name: "Why are you pausing this schedule?" });
+    const reasonInput = screen.getByRole("textbox", { name: /Reason for pausing/ });
     fireEvent.change(reasonInput, { target: { value: "Waiting for test run to finish" } });
     fireEvent.submit(reasonInput.closest("form")!);
 

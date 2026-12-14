@@ -28,13 +28,13 @@ describe("schedule health findings", () => {
       text: "Schedule paused for 5 days.",
       anchor: "?tab=settings",
       tab: "settings",
-      actionLabel: "Open schedule settings",
+      actionLabel: "Open Settings →",
     });
-    expect(findings[1].text).toContain("separate cron job");
+    expect(findings[1].text).toContain("Standalone cron job");
     expect(findings[1]).toMatchObject({
       anchor: "?tab=settings",
       tab: "settings",
-      actionLabel: "Review schedule settings",
+      actionLabel: "Attach to project →",
     });
   });
 });

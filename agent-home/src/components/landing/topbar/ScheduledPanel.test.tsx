@@ -104,9 +104,36 @@ describe("ScheduledPanelBody", () => {
     expect(pausedRows.map((r) => r.getAttribute("data-state"))).toEqual(["paused", "paused"]);
     expect(pausedRows[0].textContent).toContain("Weekly invoice check");
     expect(pausedRows[0].textContent).toContain("Waiting for Q4 numbers");
-    expect(pausedRows[0].querySelector('[data-testid="scheduled-paused-reason"]')?.textContent).toBe("Waiting for Q4 numbers");
+    expect(pausedRows[0].querySelector('[data-testid="scheduled-paused-reason"]')?.textContent).toContain("Waiting for Q4 numbers");
     expect(pausedRows[1].textContent).toContain("Email & Calendar sync");
     expect(pausedRows[1].textContent).toContain(fmtPausedSince(pausedOlder.paused_at, t));
+  });
+
+  it("formats tooltip as 'N scheduled · M paused · Next: <name> in <time>' when active and paused both exist", () => {
+    const mixed = {
+      total: 9,
+      projects: 2,
+      cards: 1,
+      cron_jobs: 6,
+      paused: 1,
+      next_run_at: MOCK_NOW / 1000 + 3 * 60,
+      items: [
+        {
+          kind: "job" as const,
+          id: "j1",
+          name: "Inbox triage",
+          schedule: "every 15m",
+          next_run_at: MOCK_NOW / 1000 + 3 * 60,
+          profile: "default",
+          owner_user_id: null,
+          owner_name: "Leo",
+          project_id: null,
+          last_run_at: null,
+          last_status: "ok" as const,
+        },
+      ],
+    };
+    expect(scheduledTooltip(mixed, MOCK_NOW, t)).toBe("9 scheduled · 1 paused · Next: Inbox triage in 3m");
   });
 
   it("renders ScheduledButton and tooltip when only paused schedules exist", () => {
@@ -143,7 +170,8 @@ describe("ScheduledPanelBody", () => {
     expect(screen.getByTestId("scheduled-paused-badge").textContent).toBe("2 paused");
     fireEvent.click(btn);
     expect(screen.getByRole("dialog")).toBeTruthy();
-    expect(screen.getByText("Waiting for test run")).toBeTruthy();
+    expect(screen.getByTestId("scheduled-paused-reason").textContent).toContain("Waiting for test run");
+    expect(screen.getByRole("button", { name: "Resume" })).toBeTruthy();
   });
 });
 

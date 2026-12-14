@@ -9,6 +9,7 @@ import { fmtElapsed } from "@/components/ui/useActivityRunning";
 import { useT, type Translator } from "@/i18n";
 import type { ScheduledSummary } from "@/types";
 
+import { isPausedScheduled, sortScheduled } from "./scheduledItems";
 import { ScheduledPanelBody, ScheduledPanelFooter } from "./ScheduledPanel";
 import { CountBadge } from "./ScheduledRow";
 import { usePopover } from "./usePopover";
@@ -19,13 +20,39 @@ function part(t: Translator, key: string, count: number): string {
   return count === 1 ? t(`scheduled.${key}One`) : t(`scheduled.${key}Many`, { count });
 }
 
-/** "3 projects · 2 cards · 1 job · 2 paused · next in 2h 00m"; zero parts are left out. */
+/**
+ * Tooltip for the Scheduled button:
+ * - Active only: "3 projects · 2 cards · 1 job · next in 2h 00m"
+ * - With paused items: "9 scheduled · 1 paused · Next: Inbox triage in 3m"
+ */
 export function scheduledTooltip(summary: ScheduledSummary, now: number, t: Translator): string {
+  const paused = Math.max(0, summary.paused ?? 0);
+  if (paused > 0) {
+    const parts = [
+      summary.total > 0 ? t("scheduled.scheduledCount", { count: summary.total }) : null,
+      part(t, "paused", paused),
+    ].filter((p): p is string => Boolean(p));
+    const activeItems = summary.items
+      ? sortScheduled(summary.items.filter((item) => !isPausedScheduled(item)))
+      : [];
+    const soonest = activeItems.find((item) => item.next_run_at !== null && item.next_run_at * 1000 > now);
+    if (soonest && soonest.next_run_at !== null) {
+      parts.push(
+        t("scheduled.nextNamedIn", {
+          name: soonest.name,
+          time: fmtElapsed(soonest.next_run_at * 1000 - now),
+        }),
+      );
+    } else {
+      const nextMs = summary.next_run_at !== null ? summary.next_run_at * 1000 - now : null;
+      if (nextMs !== null && nextMs > 0) parts.push(t("scheduled.nextIn", { time: fmtElapsed(nextMs) }));
+    }
+    return parts.join(" · ");
+  }
   const parts = [
     summary.projects ? part(t, "projects", summary.projects) : null,
     summary.cards ? part(t, "cards", summary.cards) : null,
     summary.cron_jobs ? part(t, "jobs", summary.cron_jobs) : null,
-    summary.paused ? part(t, "paused", summary.paused) : null,
   ].filter((p): p is string => Boolean(p));
   if (parts.length === 0) return t("scheduled.none");
   const nextMs = summary.next_run_at !== null ? summary.next_run_at * 1000 - now : null;
@@ -86,6 +113,7 @@ export function ScheduledButton({
     <ScheduledPanelBody
       summary={summary}
       now={now}
+      compact={compact}
       loaded={loaded}
       stale={stale}
       onNavigate={close}

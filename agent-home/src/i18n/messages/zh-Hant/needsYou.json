@@ -86,6 +86,17 @@
     "Keep paused": "維持暫停",
     "Open run": "開啟執行紀錄"
   },
+  "scheduleToast": {
+    "resumedBadge": "已恢復",
+    "resumed": "已恢復排程",
+    "resumedWithNext": "已恢復排程 — 下次執行：{next}",
+    "resumedCompactWithNext": "已恢復排程 · 下次 {next}",
+    "viewProject": "檢視 {name}",
+    "errorBadge": "錯誤",
+    "error": "無法恢復排程 — {detail}",
+    "tryAgain": "再試一次",
+    "dismiss": "關閉通知"
+  },
   "banner": {
     "countOne": "有 1 件事需要你",
     "count": "有 {n} 件事需要你",

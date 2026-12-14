@@ -10,6 +10,7 @@ import {
 } from "@/components/projects/live/liveState";
 import { useProjectAction } from "@/components/projects/useProjectAction";
 import { Pill } from "@/components/ui/Pill";
+import { AlertIcon, PauseCircleIcon, PlayIcon, XIcon } from "@/components/ui/icons";
 import { useT } from "@/i18n";
 import type { ProjectAutonomy, ProjectDetail } from "@/types";
 import { useTimeLabel } from "@/components/projects/useTimeLabel";
@@ -111,7 +112,7 @@ export function SettingsPanel({
   const [pauseReason, setPauseReason] = useState("");
   const [pauseInvalid, setPauseInvalid] = useState<string | null>(null);
   const pauseTriggerRef = useRef<HTMLButtonElement>(null);
-  const pauseInputRef = useRef<HTMLInputElement>(null);
+  const pauseInputRef = useRef<HTMLTextAreaElement>(null);
   const wasPausingOpen = useRef(false);
   // The write answers with the new schedule (or its removal); showing it
   // straight away means the summary never contradicts the "saved" note
@@ -293,50 +294,39 @@ export function SettingsPanel({
         Settings
       </h2>
 
-      <div className="mt-2 flex flex-col gap-1" data-component="ScheduleEditor">
-        <span className="text-sm font-medium">Schedule</span>
+      <div
+        className={`mt-2 flex flex-col gap-1.5 ${
+          current.schedule && current.paused
+            ? "rounded-xl border border-[var(--color-warn-text)]/60 bg-[var(--color-surface)] p-3"
+            : ""
+        }`}
+        data-component="ScheduleEditor"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-sm font-medium">Schedule</span>
+          {current.schedule && current.paused ? (
+            <Pill small tone="warning">
+              {t("schedulePause.badge")}
+            </Pill>
+          ) : null}
+        </div>
         {repeatable ? (
           <>
             {current.schedule && current.paused ? (
               <div
                 data-component="SchedulePausedBanner"
                 role="status"
-                className="mt-1 flex flex-col gap-2 rounded-xl border border-[var(--color-warn-text)]/40 bg-[var(--color-attention-bg)] p-3"
+                className="flex flex-col gap-2 rounded-xl border border-[var(--color-warn-text)]/40 bg-[var(--color-attention-bg)] p-3"
               >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2 text-xs">
-                    <Pill small tone="warning">
-                      {t("schedulePause.badge")}
-                    </Pill>
-                    <span className="font-medium text-[var(--color-warn-text)]">
-                      {current.pausedAt != null
-                        ? t("schedulePause.pausedSince", { date: formatPauseDate(current.pausedAt) })
-                        : t("schedulePause.pausedLabel")}
-                    </span>
-                    <span className="text-[var(--color-muted)]">· {current.schedule}</span>
-                  </div>
-                  {!readOnly ? (
-                    <ActionButton
-                      data-action="resume-schedule"
-                      data-appmcp-hint="Resumes this project's paused schedule"
-                      busy={resumeAction.busy}
-                      pendingLabel={t("schedulePause.resuming")}
-                      onClick={resumeSchedule}
-                      disabled={busy}
-                      className="rounded-lg bg-[var(--color-accent)] px-3 py-1.5 text-xs font-medium text-[var(--color-accent-fg)] disabled:opacity-50"
-                    >
-                      {t("schedulePause.resumeButton")}
-                    </ActionButton>
-                  ) : null}
-                </div>
-                {current.pausedReason ? (
-                  <p data-testid="schedule-paused-reason" className="text-xs text-[var(--color-fg)]">
-                    <span className="font-medium text-[var(--color-muted)]">
-                      {t("schedulePause.reasonPrefix")}{" "}
-                    </span>
-                    {current.pausedReason}
-                  </p>
-                ) : null}
+                <p
+                  data-testid="schedule-paused-reason"
+                  className="text-xs font-medium leading-relaxed text-[var(--color-warn-text)]"
+                >
+                  {current.pausedAt != null
+                    ? t("schedulePause.pausedSince", { date: formatPauseDate(current.pausedAt) })
+                    : t("schedulePause.pausedLabel")}
+                  {current.pausedReason ? ` — ${current.pausedReason}` : ""}
+                </p>
               </div>
             ) : (
               <p className="text-xs text-[var(--color-muted)]">
@@ -378,22 +368,41 @@ export function SettingsPanel({
                     “every 30m”, “every 2h”, “every 1d”, or a 5-field cron line
                     like “0 9 * * 1” (Mondays at 09:00).
                   </p>
+                  {current.schedule && current.paused ? (
+                    <ActionButton
+                      data-action="resume-schedule"
+                      data-appmcp-hint="Resumes this project's paused schedule"
+                      busy={resumeAction.busy}
+                      pendingLabel={t("schedulePause.resuming")}
+                      onClick={resumeSchedule}
+                      disabled={busy}
+                      className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-[var(--color-accent)] px-3 py-2 text-sm font-medium text-[var(--color-accent-fg)] disabled:opacity-50"
+                    >
+                      <PlayIcon size={12} />
+                      {t("schedulePause.resumeButton")}
+                    </ActionButton>
+                  ) : null}
                   <div className="flex flex-wrap items-center gap-2">
                     <ActionButton
                       type="submit"
+                      data-appmcp-hint="Saves the project schedule"
                       busy={scheduleAction.busy}
                       pendingLabel="Saving…"
                       disabled={busy}
-                      className="rounded-lg bg-[var(--color-accent)] px-3 py-1.5 text-sm font-medium text-[var(--color-accent-fg)] disabled:opacity-50"
+                      className={
+                        current.schedule && current.paused
+                          ? "rounded-lg border border-[var(--color-border)] px-3 py-1.5 text-sm disabled:opacity-50"
+                          : "rounded-lg bg-[var(--color-accent)] px-3 py-1.5 text-sm font-medium text-[var(--color-accent-fg)] disabled:opacity-50"
+                      }
                     >
-                      Save schedule
+                      {current.schedule && current.paused ? "Save" : "Save schedule"}
                     </ActionButton>
                     {current.schedule && current.cronJobId && current.supportsPause && !current.paused && !pausingOpen ? (
                       <button
                         ref={pauseTriggerRef}
                         type="button"
                         data-action="pause-schedule-open"
-                        data-appmcp-hint="Opens a form to pause this project's schedule with a required reason"
+                        data-appmcp-hint="Opens a dialog to pause this project's schedule with a required reason"
                         disabled={busy}
                         onClick={() => {
                           setPauseInvalid(null);
@@ -418,74 +427,139 @@ export function SettingsPanel({
                   </div>
                 </form>
                 {pausingOpen && current.schedule && current.cronJobId && current.supportsPause && !current.paused ? (
-                  <form
-                    data-component="PauseScheduleForm"
-                    aria-label={t("schedulePause.pauseButton")}
-                    onSubmit={handlePauseForm}
-                    onKeyDown={(e) => {
-                      if (e.key === "Escape") {
-                        e.stopPropagation();
+                  <div
+                    className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 p-4"
+                    onClick={(e) => {
+                      if (e.target === e.currentTarget && !pauseAction.busy) {
                         setPausingOpen(false);
                         setPauseInvalid(null);
                       }
                     }}
-                    className="mt-2 flex flex-col gap-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-2)] p-3"
                   >
-                    <label
-                      htmlFor="schedule-pause-reason"
-                      className="text-xs font-medium text-[var(--color-fg)]"
-                    >
-                      {t("schedulePause.reasonLabel")}
-                    </label>
-                    <input
-                      ref={pauseInputRef}
-                      id="schedule-pause-reason"
-                      type="text"
-                      value={pauseReason}
-                      onChange={(e) => {
-                        setPauseReason(e.target.value);
-                        if (pauseInvalid) setPauseInvalid(null);
-                      }}
-                      maxLength={MAX_PAUSE_REASON}
-                      placeholder={t("schedulePause.reasonPlaceholder")}
-                      data-appmcp-hint="Reason for pausing the project schedule (3–200 characters)"
-                      className={inputClass}
-                    />
-                    <p className="text-xs text-[var(--color-muted)]">
-                      {t("schedulePause.reasonHint")}
-                    </p>
-                    {pauseInvalid ? (
-                      <p role="alert" className="text-xs text-[var(--color-danger)]">
-                        {pauseInvalid}
-                      </p>
-                    ) : null}
-                    <div className="flex flex-wrap items-center gap-2">
-                      <ActionButton
-                        type="submit"
-                        data-action="pause-schedule-confirm"
-                        data-appmcp-hint="Pauses the project schedule with the entered reason"
-                        busy={pauseAction.busy}
-                        pendingLabel={t("schedulePause.pausing")}
-                        disabled={busy}
-                        className="rounded-lg bg-[var(--color-accent)] px-3 py-1.5 text-xs font-medium text-[var(--color-accent-fg)] disabled:opacity-50"
-                      >
-                        {t("schedulePause.pauseButton")}
-                      </ActionButton>
-                      <button
-                        type="button"
-                        data-action="pause-schedule-cancel"
-                        data-appmcp-hint="Cancels pausing the schedule"
-                        disabled={busy}
-                        onClick={() => {
+                    <form
+                      role="dialog"
+                      aria-modal="true"
+                      aria-labelledby="pause-schedule-dialog-title"
+                      data-component="PauseScheduleForm"
+                      onSubmit={handlePauseForm}
+                      onKeyDown={(e) => {
+                        if (e.key === "Escape") {
+                          e.stopPropagation();
                           setPausingOpen(false);
                           setPauseInvalid(null);
-                        }}
-                        className="rounded-lg border border-[var(--color-border)] px-3 py-1.5 text-xs disabled:opacity-50"
-                      >
-                        {t("schedulePause.cancel")}
-                      </button>
-                    </div>
-                  </form>
+                        }
+                      }}
+                      className={`flex w-full max-w-md flex-col gap-3 rounded-2xl border bg-[var(--color-surface)] p-5 shadow-2xl ${
+                        pauseInvalid
+                          ? "border-[var(--color-danger)]/70"
+                          : "border-[var(--color-border)]"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-2">
+                          <PauseCircleIcon
+                            size={16}
+                            className="shrink-0 text-[var(--color-warn-text)]"
+                          />
+                          <h3
+                            id="pause-schedule-dialog-title"
+                            className="text-sm font-semibold text-[var(--color-fg)]"
+                          >
+                            {t("schedulePause.pauseButton")}
+                          </h3>
+                          <span className="rounded-md bg-[var(--color-surface-2)] px-2 py-0.5 text-[11px] font-medium text-[var(--color-muted)]">
+                            {t("schedulePause.reasonRequiredBadge")}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          aria-label={t("schedulePause.close")}
+                          title={t("schedulePause.close")}
+                          data-appmcp-hint="Closes the pause schedule dialog"
+                          disabled={pauseAction.busy}
+                          onClick={() => {
+                            setPausingOpen(false);
+                            setPauseInvalid(null);
+                          }}
+                          className="inline-flex h-7 w-7 items-center justify-center rounded-full text-[var(--color-muted)] hover:bg-[var(--color-surface-2)] disabled:opacity-50"
+                        >
+                          <XIcon size={14} />
+                        </button>
+                      </div>
+                      <p className="text-xs leading-relaxed text-[var(--color-muted)]">
+                        {t("schedulePause.dialogIntro", {
+                          name: project.name,
+                          schedule: current.schedule,
+                        })}
+                      </p>
+                      <div className="flex flex-col gap-1.5">
+                        <label
+                          htmlFor="schedule-pause-reason"
+                          className="text-xs font-medium text-[var(--color-fg)]"
+                        >
+                          {t("schedulePause.reasonLabel")} *
+                        </label>
+                        <textarea
+                          ref={pauseInputRef}
+                          id="schedule-pause-reason"
+                          rows={3}
+                          value={pauseReason}
+                          onChange={(e) => {
+                            setPauseReason(e.target.value);
+                            if (pauseInvalid) setPauseInvalid(null);
+                          }}
+                          maxLength={MAX_PAUSE_REASON}
+                          placeholder={t("schedulePause.reasonPlaceholder")}
+                          aria-invalid={pauseInvalid ? "true" : undefined}
+                          data-appmcp-hint="Reason for pausing the project schedule (3–200 characters)"
+                          className={`rounded-lg border bg-[var(--color-bg)] px-3 py-2 text-sm text-[var(--color-fg)] placeholder:text-[var(--color-muted)] focus:outline-none ${
+                            pauseInvalid
+                              ? "border-[var(--color-danger)] focus:border-[var(--color-danger)]"
+                              : "border-[var(--color-border)] focus:border-[var(--color-accent)]"
+                          }`}
+                        />
+                        {pauseInvalid ? (
+                          <p
+                            role="alert"
+                            className="flex items-center gap-1.5 text-xs text-[var(--color-danger)]"
+                          >
+                            <AlertIcon size={13} className="shrink-0" />
+                            <span>{pauseInvalid}</span>
+                          </p>
+                        ) : (
+                          <p className="text-xs text-[var(--color-muted)]">
+                            {t("schedulePause.reasonHint")}
+                          </p>
+                        )}
+                      </div>
+                      <div className="flex items-center justify-end gap-2 pt-1">
+                        <button
+                          type="button"
+                          data-action="pause-schedule-cancel"
+                          data-appmcp-hint="Cancels pausing the schedule"
+                          disabled={pauseAction.busy}
+                          onClick={() => {
+                            setPausingOpen(false);
+                            setPauseInvalid(null);
+                          }}
+                          className="rounded-lg border border-[var(--color-border)] px-3 py-1.5 text-xs font-medium text-[var(--color-fg)] hover:bg-[var(--color-surface-2)] disabled:opacity-50"
+                        >
+                          {t("schedulePause.cancel")}
+                        </button>
+                        <ActionButton
+                          type="submit"
+                          data-action="pause-schedule-confirm"
+                          data-appmcp-hint="Pauses the project schedule with the entered reason"
+                          busy={pauseAction.busy}
+                          pendingLabel={t("schedulePause.pausing")}
+                          disabled={busy}
+                          className="rounded-lg bg-[var(--color-warn-text)] px-3.5 py-1.5 text-xs font-semibold text-[var(--color-bg)] hover:opacity-90 disabled:opacity-50"
+                        >
+                          {t("schedulePause.pauseButton")}
+                        </ActionButton>
+                      </div>
+                    </form>
+                  </div>
                 ) : null}
               </>
             )}

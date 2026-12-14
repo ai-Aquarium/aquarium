@@ -3085,10 +3085,13 @@ export class HermesApiClient {
     );
   }
 
-  /** Dismiss a Needs You entry (e.g. `schedule_resume` "Keep paused"). */
-  async dismissNeedsYou(id: string): Promise<Record<string, unknown>> {
+  /** Dismiss a `schedule_resume` Needs You prompt ("Keep paused"). Lead/admin only. */
+  async dismissScheduleResumePrompt(
+    slug: string,
+    runId: string,
+  ): Promise<{ dismissed: boolean; project_id: string; run_id: string }> {
     return this.request(
-      `/api/needs-you/${encodeURIComponent(id)}/dismiss`,
+      `/api/registry/projects/${encodeURIComponent(slug)}/schedule/resume-prompt/${encodeURIComponent(runId)}/dismiss`,
       { method: "POST", json: {} },
     );
   }

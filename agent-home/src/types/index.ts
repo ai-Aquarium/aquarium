@@ -4239,8 +4239,6 @@ export interface ScheduledSummary {
   items?: ScheduledItem[];
   /** More than 50 matched (active + paused): `items` holds the 50 soonest. */
   items_truncated?: boolean;
-  /** Paused schedules the caller may see; not in `total`. Absent on older APIs. */
-  paused?: number;
 }
 
 /** One schedule behind the Scheduled count (`GET /api/activity/scheduled` `items`). */

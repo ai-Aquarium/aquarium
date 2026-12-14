@@ -14,7 +14,7 @@ import {
 } from "@/components/landing/topbar/scheduledItems";
 import { InlineAlert } from "@/components/ui/InlineAlert";
 import { Pill } from "@/components/ui/Pill";
-import { ChevronDownIcon, ChevronRightIcon, ChevronUpIcon, ClockIcon } from "@/components/ui/icons";
+import { ChevronDownIcon, ChevronRightIcon, ChevronUpIcon, ClockIcon, PauseCircleIcon } from "@/components/ui/icons";
 import { useActivityRunning } from "@/components/ui/useActivityRunning";
 import { useT } from "@/i18n";
 import type { ScheduledItem } from "@/types";
@@ -195,16 +195,19 @@ function JobRow({
     >
       <span role="cell" className="flex min-w-0 flex-col">
         <span className="flex min-w-0 items-center gap-2 font-medium text-[var(--color-fg)]">
-          <ClockIcon
-            size={14}
-            className={`hidden shrink-0 sm:block ${
-              paused
-                ? "text-[var(--color-warn-text)]"
-                : open
-                  ? "text-[var(--color-accent)]"
-                  : "text-[var(--color-muted)]"
-            }`}
-          />
+          {paused ? (
+            <PauseCircleIcon
+              size={14}
+              className="hidden shrink-0 text-[var(--color-warn-text)] sm:block"
+            />
+          ) : (
+            <ClockIcon
+              size={14}
+              className={`hidden shrink-0 sm:block ${
+                open ? "text-[var(--color-accent)]" : "text-[var(--color-muted)]"
+              }`}
+            />
+          )}
           <span className="truncate">{job.name}</span>
           {paused ? (
             <Pill small tone="warning">
@@ -219,15 +222,6 @@ function JobRow({
             </span>
           ) : null}
         </span>
-        {paused && job.paused_reason ? (
-          <span
-            data-testid="job-paused-reason"
-            title={job.paused_reason}
-            className="truncate text-xs font-normal text-[var(--color-warn-text)] sm:pl-[22px]"
-          >
-            {job.paused_reason}
-          </span>
-        ) : null}
       </span>
       <span role="cell" className="hidden truncate text-xs text-[var(--color-muted)] sm:block">
         {job.schedule ?? "—"}
@@ -235,12 +229,23 @@ function JobRow({
       <span
         role="cell"
         data-testid="scheduled-next"
-        className={`text-right text-xs font-medium tabular-nums sm:text-left ${
+        className={`flex flex-col text-right text-xs font-medium tabular-nums sm:text-left ${
           paused ? "text-[var(--color-warn-text)]" : ""
         }`}
       >
         {paused ? (
-          <span>{fmtPausedSince(job.paused_at, t)}</span>
+          <>
+            <span>{fmtPausedSince(job.paused_at, t)}</span>
+            {job.paused_reason ? (
+              <span
+                data-testid="job-paused-reason"
+                title={job.paused_reason}
+                className="truncate font-normal text-[var(--color-muted)]"
+              >
+                {job.paused_reason}
+              </span>
+            ) : null}
+          </>
         ) : (
           <>
             <span className="sm:hidden">{fmtNextRun(job.next_run_at, now, t, true)}</span>

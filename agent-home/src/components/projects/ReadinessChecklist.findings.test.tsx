@@ -25,6 +25,7 @@ describe("ReadinessChecklist schedule findings", () => {
     const detachedRow = container.querySelector('[data-finding-code="detached_schedule"]');
     expect(pausedRow?.textContent).toContain("Schedule paused for 5 days.");
     expect(pausedRow?.querySelector("a")?.getAttribute("href")).toBe("?tab=settings");
-    expect(detachedRow?.querySelector("a")?.textContent).toBe("Review schedule settings");
+    expect(pausedRow?.querySelector("a")?.textContent).toBe("Open Settings →");
+    expect(detachedRow?.querySelector("a")?.textContent).toBe("Attach to project →");
   });
 });
