@@ -23,6 +23,7 @@ link so the silence has somewhere to surface.
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import sqlite3
@@ -833,7 +834,22 @@ def _format_utc_date(epoch: int) -> str:
     return f"{dt.day} {dt.strftime('%b %Y')}"
 
 
-def _job_runs_project_slug(job: dict, slug: str) -> bool:
+def _read_profile_cron_jobs(profile: str) -> List[dict]:
+    """Read ``jobs.json`` for *profile* directly without mutating ``cron.jobs`` globals."""
+    jobs_file = _host_profile_cron_dir(profile) / "jobs.json"
+    if not jobs_file.is_file():
+        return []
+    try:
+        data = json.loads(jobs_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    jobs = data.get("jobs") if isinstance(data, dict) else None
+    return [j for j in jobs if isinstance(j, dict)] if isinstance(jobs, list) else []
+
+
+def _job_runs_project_slug(
+    job: dict, slug: str, *, profile_home: Optional[Path] = None
+) -> bool:
     """Return True if ``job``'s prompt or script runs ``hermes projects run <slug>``."""
     target = str(slug or "").strip().lower()
     if not target:
@@ -842,7 +858,24 @@ def _job_runs_project_slug(job: dict, slug: str) -> bool:
     if job.get("prompt"):
         texts.append(str(job["prompt"]))
     if job.get("script"):
-        texts.append(str(job["script"]))
+        script_str = str(job["script"])
+        texts.append(script_str)
+        if profile_home is not None:
+            try:
+                from tools.path_security import validate_within_dir
+
+                scripts_dir = profile_home / "scripts"
+                script_path = scripts_dir / script_str.strip()
+                if (
+                    not script_str.strip().startswith(("/", "~"))
+                    and validate_within_dir(script_path, scripts_dir) is None
+                    and script_path.is_file()
+                ):
+                    texts.append(
+                        script_path.read_text(encoding="utf-8", errors="ignore")[:65536]
+                    )
+            except OSError:
+                pass
     for text in texts:
         for m in _DETACHED_PROJECT_RUN_RE.finditer(text):
             if m.group(1).strip().lower() == target:
@@ -869,17 +902,12 @@ def find_detached_cron_jobs(project, profiles: List[dict]) -> List[dict]:
     if not profile_names:
         profile_names = ["default"]
 
-    from cron import jobs as cron_jobs
-
     found: List[dict] = []
     seen_ids: set[tuple[str, str]] = set()
     for prof in profile_names:
-        try:
-            with _cron_in_profile(prof):
-                jobs = cron_jobs.load_jobs()
-        except Exception:  # pragma: no cover - fail-open
-            continue
-        for job in jobs or []:
+        profile_home = _host_profile_cron_dir(prof).parent
+        jobs = _read_profile_cron_jobs(prof)
+        for job in jobs:
             jid = str(job.get("id") or "")
             if attached_id and jid == attached_id:
                 continue
@@ -891,7 +919,7 @@ def find_detached_cron_jobs(project, profiles: List[dict]) -> List[dict]:
                 and origin.get("project_id") == project_id
             ):
                 continue
-            if _job_runs_project_slug(job, slug):
+            if _job_runs_project_slug(job, slug, profile_home=profile_home):
                 key = (prof, jid)
                 if key not in seen_ids:
                     seen_ids.add(key)
