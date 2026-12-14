@@ -13914,7 +13914,8 @@ async def activity_running(request: Request):
 async def activity_scheduled(request: Request):
     """What is waiting on time, for agent-home's "Scheduled N" button.
 
-    ``{total, projects, cards, cron_jobs, next_run_at, items, items_truncated}``,
+    ``{total, projects, cards, cron_jobs, next_run_at, paused, items,
+    items_truncated}``,
     scoped with the same helpers as ``/api/activity/running`` (see
     ``hermes_cli.activity_running.scheduled_summary``).
     """
@@ -13927,6 +13928,7 @@ async def activity_scheduled(request: Request):
         "cards": 0,
         "cron_jobs": 0,
         "next_run_at": None,
+        "paused": 0,
         "items": [],
         "items_truncated": False,
     }

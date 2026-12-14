@@ -4223,8 +4223,10 @@ export interface ScheduledSummary {
   next_run_at: number | null;
   /** Exactly the counted schedules, soonest first; absent on older APIs. */
   items?: ScheduledItem[];
-  /** More than 50 matched: `items` holds the 50 soonest. */
+  /** More than 50 matched (active + paused): `items` holds the 50 soonest. */
   items_truncated?: boolean;
+  /** Paused schedules the caller may see; not in `total`. Absent on older APIs. */
+  paused?: number;
 }
 
 /** One schedule behind the Scheduled count (`GET /api/activity/scheduled` `items`). */
@@ -4245,6 +4247,12 @@ export interface ScheduledItem {
   /** Jobs: Unix seconds of the last run. */
   last_run_at: number | null;
   last_status: "ok" | "error" | null;
+  /** Paused items follow every active one; absent means active. */
+  state?: "active" | "paused";
+  /** Paused: Unix seconds when it was paused. */
+  paused_at?: number | null;
+  /** Paused: why, as given when pausing. */
+  paused_reason?: string | null;
 }
 
 /** `GET /api/cron/jobs/{id}/runs` row: one run session, newest first. */

@@ -539,7 +539,7 @@ def test_scheduled_route_counts_nothing_without_the_multi_user_datastore(route, 
     assert res.status_code == 200
     assert res.json() == {
         "total": 0, "projects": 0, "cards": 0, "cron_jobs": 0, "next_run_at": None,
-        "items": [], "items_truncated": False,
+        "paused": 0, "items": [], "items_truncated": False,
     }
 
 
@@ -826,6 +826,9 @@ _SCHEDULED_ITEM_KEYS = {
     "project_id",
     "last_run_at",
     "last_status",
+    "state",
+    "paused_at",
+    "paused_reason",
 }
 
 
@@ -1074,3 +1077,176 @@ def test_busy_board_over_200_scheduled_cards_does_not_drop_readable_cards(env):
     assert owner["items_truncated"] is True
     assert len(owner["items"]) == act.MAX_ITEMS
     assert owner["items"][0]["id"] == "ada-card"  # alphabetically before "Bulk 000"
+
+
+# ---------------------------------------------------------------------------
+# Paused schedules: listed after active ones, never counted as scheduled
+# ---------------------------------------------------------------------------
+
+
+def _iso(epoch):
+    return datetime.fromtimestamp(epoch).astimezone().isoformat()
+
+
+def _host_cron_dir(tmp_path, monkeypatch):
+    """The real ``default`` profile cron store under a temp HERMES_HOME —
+    where a project's attached job lives (``projects_schedule``)."""
+    from hermes_cli import projects_schedule
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes"))
+    cron_dir = projects_schedule._host_profile_cron_dir("default")
+    assert str(cron_dir).startswith(str(tmp_path))
+    return cron_dir
+
+
+def test_paused_schedules_are_listed_after_active_ones_but_never_counted(
+    env, tmp_path, monkeypatch,
+):
+    host_dir = _host_cron_dir(tmp_path, monkeypatch)
+    hourly = _create(env, body={"goal": "Hourly inbox check", "visibility": "shared"})
+    weekly = _create(env, body={"goal": "Weekly report", "visibility": "shared"})
+    for p in (hourly, weekly):
+        _activate(env, p)
+    _schedule(hourly["id"], "job-hourly", 1_800_000_100)
+    _schedule(weekly["id"], "job-weekly", 1_800_000_900)
+    _jobs_file(host_dir, [
+        {"id": "job-hourly", "name": "Hourly inbox check", "enabled": False,
+         "state": "paused", "paused_at": _iso(1_799_000_000),
+         "paused_reason": "paused pending your test run"},
+        {"id": "job-weekly", "name": "Weekly report", "enabled": True,
+         "state": "scheduled"},
+    ])
+    jobs_dir = tmp_path / "cron-work"
+    _jobs_file(jobs_dir, [
+        {"id": "job-on", "name": "Nightly backup", "enabled": True,
+         "next_run_at": _iso(1_800_000_500)},
+        {"id": "job-old", "name": "Old pause", "enabled": False, "state": "paused",
+         "paused_at": _iso(1_798_000_000), "paused_reason": "  waiting on keys  "},
+        {"id": "job-new", "name": "New pause", "enabled": False, "state": "paused",
+         "paused_at": _iso(1_799_500_000), "paused_reason": None},
+        # A one-shot that already ran is finished, not paused.
+        {"id": "job-done", "name": "Done once", "enabled": False, "state": "completed"},
+        # A legacy disabled job with no state is a paused one (cron normalizes it so).
+        {"id": "job-legacy", "name": "Legacy off", "enabled": False},
+    ])
+
+    summary = act.scheduled_summary(OWNER, set(), job_dirs=[("work", jobs_dir)])
+    assert _counts(summary) == (1, 0, 1, 2)
+    # The paused hourly project (cached 1_800_000_100) is not the next run.
+    assert summary["next_run_at"] == 1_800_000_500
+    assert summary["paused"] == 4
+    assert summary["items_truncated"] is False
+    assert len(summary["items"]) == summary["total"] + summary["paused"]
+
+    states = [i["state"] for i in summary["items"]]
+    assert states == ["active"] * 2 + ["paused"] * 4  # every active one first
+    paused = summary["items"][2:]
+    # Most recently paused first; no paused_at sorts last.
+    assert [(i["kind"], i["id"]) for i in paused] == [
+        ("job", "job-new"),
+        ("project", hourly["id"]),
+        ("job", "job-old"),
+        ("job", "job-legacy"),
+    ]
+    project_item = paused[1]
+    assert project_item["paused_at"] == 1_799_000_000
+    assert project_item["paused_reason"] == "paused pending your test run"
+    assert project_item["next_run_at"] is None  # a paused schedule never fires
+    assert project_item["project_id"] == hourly["id"]
+    assert paused[2]["paused_reason"] == "waiting on keys"
+    assert paused[0]["paused_reason"] is None
+    assert paused[3]["paused_at"] is None
+    assert "job-done" not in {i["id"] for i in summary["items"]}
+    for item in summary["items"][:2]:
+        assert item["paused_at"] is None and item["paused_reason"] is None
+
+
+def test_paused_schedules_follow_the_same_scoping_as_active_ones(env, tmp_path, monkeypatch):
+    from hermes_cli.access import personal_view
+
+    host_dir = _host_cron_dir(tmp_path, monkeypatch)
+    shared = _create(env, body={"goal": "Team digest", "visibility": "shared"})
+    private = _create(env, body={"goal": "Mallory's digest", "visibility": "private"})
+    for p in (shared, private):
+        _activate(env, p)
+    _schedule(shared["id"], "job-shared")
+    _schedule(private["id"], "job-private")
+    paused_job = {"enabled": False, "state": "paused", "paused_at": _iso(1_799_000_000),
+                  "paused_reason": "testing first"}
+    _jobs_file(host_dir, [
+        {"id": "job-shared", "name": "Team digest", **paused_job},
+        {"id": "job-private", "name": "Mallory's digest", **paused_job},
+    ])
+    jobs_dir = tmp_path / "cron"
+    _jobs_file(jobs_dir, [
+        {"id": "job-ada", "name": "Ada's paused job", "owner_user_id": "ada", **paused_job},
+        {"id": "job-sam", "name": "Sam's paused job", "owner_user_id": "sam", **paused_job},
+        {"id": "job-box", "name": "Unowned paused job", **paused_job},
+    ])
+    dirs = [("default", jobs_dir)]
+
+    def paused_ids(summary):
+        assert summary["paused"] == len(summary["items"])
+        assert summary["total"] == 0
+        return {i["id"] for i in summary["items"]}
+
+    _member(shared["id"], "ada", "member")
+    # A member: paused schedules of projects they can read, and their own jobs only.
+    assert paused_ids(act.scheduled_summary(MEMBER_P, set(), job_dirs=dirs)) == {shared["id"]}
+    assert paused_ids(act.scheduled_summary(
+        personal_view(MEMBER_P), set(), job_dirs=dirs, mine="ada",
+    )) == {shared["id"], "job-ada"}
+    assert paused_ids(act.scheduled_summary(
+        MEMBER_P, set(), job_dirs=dirs, mine="ada", owners={"sam"},
+    )) == {"job-ada"}
+    assert paused_ids(act.scheduled_summary(STRANGER, set(), job_dirs=dirs)) == set()
+
+    # The owner sees everything; the unowned job is theirs in their own view.
+    assert paused_ids(act.scheduled_summary(OWNER, set(), job_dirs=dirs)) == {
+        shared["id"], private["id"], "job-ada", "job-sam", "job-box",
+    }
+    own = act.scheduled_summary(
+        personal_view(OWNER), set(), job_dirs=dirs, mine=OWNER.user_id, owns_unowned=True,
+    )
+    assert "job-box" in paused_ids(own)
+    assert "job-sam" not in paused_ids(own)
+    # An admin's own view never gets the unowned job.
+    assert "job-box" not in paused_ids(act.scheduled_summary(
+        personal_view(ADMIN), set(), job_dirs=dirs, mine=ADMIN.user_id,
+    ))
+
+
+def test_paused_items_fill_only_what_the_cap_leaves(env, tmp_path):
+    cron_dir = tmp_path / "cron"
+    base = 1_800_000_000
+    active = [
+        {"id": f"job-{n:02d}", "name": f"Job {n:02d}", "enabled": True,
+         "next_run_at": _iso(base + n * 60)}
+        for n in range(48)
+    ]
+    paused = [
+        {"id": f"pause-{n}", "name": f"Paused {n}", "enabled": False, "state": "paused",
+         "paused_at": _iso(base - n * 60)}
+        for n in range(5)
+    ]
+    _jobs_file(cron_dir, paused + active)
+    summary = act.scheduled_summary(OWNER, set(), job_dirs=[("default", cron_dir)])
+    assert summary["total"] == summary["cron_jobs"] == 48
+    assert summary["paused"] == 5
+    assert summary["items_truncated"] is True
+    assert len(summary["items"]) == act.MAX_ITEMS
+    assert [i["id"] for i in summary["items"]] == (
+        [f"job-{n:02d}" for n in range(48)] + ["pause-0", "pause-1"]
+    )
+
+    # With 50+ active schedules no paused one is listed, but it is still counted.
+    more = active + [
+        {"id": f"job-{n:02d}", "name": f"Job {n:02d}", "enabled": True,
+         "next_run_at": _iso(base + n * 60)}
+        for n in range(48, 51)
+    ]
+    _jobs_file(cron_dir, paused + more)
+    full = act.scheduled_summary(OWNER, set(), job_dirs=[("default", cron_dir)])
+    assert full["total"] == 51 and full["paused"] == 5
+    assert {i["state"] for i in full["items"]} == {"active"}
+    assert len(full["items"]) == act.MAX_ITEMS
