@@ -734,8 +734,10 @@ class TestDeploySecretsStripped:
     DEPLOY_SECRETS = {
         "AGENT_HOME_SESSION_SECRET": "ahs",
         "AGENT_HOME_APP_MCP_SECRET": "ahm",
+        "AGENT_HOME_APP_PUSH_SECRET": "ahp",
         "AGENT_HOME_SOME_FUTURE_TOKEN": "aht",
         "APP_MCP_TICKET_SECRET": "amt",
+        "APP_PUSH_SECRET": "aps",
         "SUPABASE_JWT_SECRET": "jwt",
         "GOTRUE_JWT_SECRET": "gjwt",
         "HERMES_DASHBOARD_SUPABASE_JWT_SECRET": "djwt",

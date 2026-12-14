@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import getpass
 import os
-import re
 import shlex
 import signal as _signal
 import stat
@@ -67,20 +66,18 @@ def _check_helper(user: str) -> None:
         )
 
 
-_ENV_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
-
-
 def command_prefix(user: str, env: Optional[Mapping[str, str]] = None) -> list[str]:
-    """argv prefix that runs ``bash <args>`` as *user* with *env* (default: ours).
+    """argv prefix that runs ``bash <args>`` as *user*; raises if unusable.
 
-    The variables are named in ``--preserve-env=<names>`` rather than ``-E``:
-    sudo-rs (Ubuntu 26.04's sudo) ignores ``-E``, both honour the list under the
-    rule's SETENV, and only names (never values) reach argv. Raises if unusable.
+    Environment preservation is handled by ``env_keep += "*"`` in
+    ``deploy/sudoers.d/hermes-tools`` rather than ``--preserve-env`` or ``-E``:
+    classic ``sudo`` logs every ``--preserve-env`` variable as ``ENV=KEY=VALUE``
+    to syslog/journald, while ``sudo-rs`` (Ubuntu 26.04) ignores ``-E`` and
+    ``!env_reset``. ``env`` is accepted for caller compatibility and ignored.
     """
+    _ = env
     _check_helper(user)
-    names = sorted(n for n in (os.environ if env is None else env) if _ENV_NAME_RE.fullmatch(n))
-    keep = [f"--preserve-env={','.join(names)}"] if names else []
-    return ["sudo", "-n", *keep, "-u", user, HELPER, "bash"]
+    return ["sudo", "-n", "-u", user, HELPER, "bash"]
 
 
 def wrap_bash(argv: Sequence[str], user: str, env: Optional[Mapping[str, str]] = None) -> list[str]:
@@ -93,13 +90,21 @@ def wrap_command(argv: Sequence[str], user: str, env: Optional[Mapping[str, str]
     return command_prefix(user, env) + ["-c", "exec " + shlex.join(argv)]
 
 
+_QUIET_ENV = {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"}
+
+
 def run_quiet(user: str, script: str, timeout: float = 10) -> None:
-    """Run a short bash *script* as *user*, ignoring every failure."""
+    """Run a short bash *script* as *user*, ignoring every failure.
+
+    Uses a minimal ``env`` so ``env_keep += "*"`` in ``sudoers.d/hermes-tools``
+    never forwards the gateway's unfiltered ``os.environ`` into a ``hermes-tools``
+    cleanup process.
+    """
     try:
         subprocess.run(
             ["sudo", "-n", "-u", user, HELPER, "bash", "-c", f"{script} 2>/dev/null; exit 0"],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL, timeout=timeout, check=False,
+            stderr=subprocess.DEVNULL, env=_QUIET_ENV, timeout=timeout, check=False,
         )
     except (OSError, subprocess.SubprocessError):
         pass

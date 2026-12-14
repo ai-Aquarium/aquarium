@@ -1,10 +1,13 @@
 # Agent terminal commands run as hermes-tools (never root); see deploy/hermes-tools-exec.
-# SETENV keeps the gateway's already-filtered terminal environment (sudo
-# --preserve-env=<names>; sudo-rs ignores -E);
+# env_keep += "*" keeps the gateway's already-filtered terminal environment without
+# SETENV / --preserve-env: classic sudo logs every --preserve-env variable as
+# ENV=KEY=VALUE in syslog/journald, whereas env_keep keeps values out of the log
+# and works identically on classic sudo and sudo-rs (Ubuntu 26.04, which ignores
+# -E and !env_reset).
 # !secure_path keeps its PATH (venv, node, user tools); !use_pty keeps the
 # command in the caller's process group so timeouts and kills still reach it.
-Defaults!/usr/local/sbin/hermes-tools-exec !use_pty, !secure_path
-hermes ALL=(hermes-tools) NOPASSWD:SETENV: /usr/local/sbin/hermes-tools-exec
+Defaults!/usr/local/sbin/hermes-tools-exec !use_pty, !secure_path, env_keep += "*"
+hermes ALL=(hermes-tools) NOPASSWD: /usr/local/sbin/hermes-tools-exec
 # The agent's `hermes ...` calls (deploy/hermes-tools-shim) go back to hermes through
 # deploy/hermes-tools-cli, which runs only an allowlist. No SETENV: sudo resets the
 # environment, keeping just the kanban worker variables, the requester ticket

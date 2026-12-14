@@ -44,18 +44,41 @@ def test_wrap_runs_bash_through_the_helper_never_as_root():
         pytest.skip("helper not installed")
     argv = terminal_user.wrap_bash(["/usr/bin/zsh", "-lic", "echo hi"], "hermes-tools",
                                    {"PATH": "/usr/bin"})
-    assert argv == ["sudo", "-n", "--preserve-env=PATH", "-u", "hermes-tools", terminal_user.HELPER,
+    assert argv == ["sudo", "-n", "-u", "hermes-tools", terminal_user.HELPER,
                     "bash", "-lic", "echo hi"]
     assert "root" not in argv
 
 
-def test_environment_is_named_for_sudo_never_valued(monkeypatch):
+def test_environment_is_never_passed_via_sudo_flags_or_argv(monkeypatch):
+    """sudo --preserve-env=<names> causes classic sudo to log ENV=KEY=VALUE to
+    syslog/journald; env_keep += "*" in sudoers preserves the filtered env
+    without passing --preserve-env, -E, or values on sudo's command line."""
     monkeypatch.setattr(terminal_user, "_check_helper", lambda user: None)
     env = {"PATH": "/opt/venv/bin", "API_TOKEN": "s3cret", "bad,name": "x", "B": ""}
     argv = terminal_user.wrap_command(["python3", "x.py"], "hermes-tools", env)
-    assert argv[:5] == ["sudo", "-n", "--preserve-env=API_TOKEN,B,PATH", "-u", "hermes-tools"]
-    assert "-E" not in argv and not any("s3cret" in a for a in argv)
-    assert "--preserve-env" not in " ".join(terminal_user.command_prefix("hermes-tools", {}))
+    assert argv[:5] == ["sudo", "-n", "-u", "hermes-tools", terminal_user.HELPER]
+    assert "-E" not in argv
+    assert not any(a.startswith("--preserve-env") for a in argv)
+    assert not any("s3cret" in a or "API_TOKEN" in a for a in argv)
+
+
+def test_run_quiet_uses_minimal_env_without_gateway_secrets(monkeypatch):
+    """With env_keep += "*" in sudoers, run_quiet must pass a minimal env so
+    gateway secrets in os.environ are never forwarded to hermes-tools cleanup shells."""
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "gw-secret-token")
+    monkeypatch.setenv("DATABASE_URL", "postgres://secret")
+    captured = {}
+
+    def fake_run(argv, **kwargs):
+        captured["argv"] = argv
+        captured["env"] = kwargs.get("env")
+
+    monkeypatch.setattr(terminal_user.subprocess, "run", fake_run)
+    terminal_user.run_quiet("hermes-tools", "kill -15 -- -123")
+    assert captured["env"] is not None
+    assert "TELEGRAM_BOT_TOKEN" not in captured["env"]
+    assert "DATABASE_URL" not in captured["env"]
+    assert captured["env"].get("PATH") == "/usr/bin:/bin"
 
 
 def _sudo_ok() -> bool:

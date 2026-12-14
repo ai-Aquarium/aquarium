@@ -227,7 +227,10 @@ def test_cli_projects_actor_can_only_be_the_ticket_person():
 
 def test_sudoers_keeps_the_ticket_for_the_helper():
     rule = (REPO / "deploy/sudoers.d/hermes-tools").read_text()
-    keep = next(line for line in rule.splitlines() if "env_keep" in line)
+    keep = next(
+        line for line in rule.splitlines()
+        if not line.lstrip().startswith("#") and "hermes-tools-cli" in line and "env_keep" in line
+    )
     assert pt.ENV_VAR in keep and cli.TICKET_ENV == pt.ENV_VAR
     assert all(name in keep for name in cli.SESSION_ENV)
 

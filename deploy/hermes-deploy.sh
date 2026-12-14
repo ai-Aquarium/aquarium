@@ -421,13 +421,23 @@ if [ -e "$TOOLS_SHIM" ] && ! cmp -s "$TOOLS_SHIM" "$REPO/deploy/hermes-tools-shi
   echo "TOOLS SHIM STALE: $TOOLS_SHIM differs from the reviewed copy at $AFTER. Install it with:"
   echo "    sudo install -m 755 -o root -g root $REPO/deploy/hermes-tools-shim $TOOLS_SHIM"
 fi
+# Sync /etc/sudoers.d/hermes-tools when already installed: terminal_user.py
+# relies on `env_keep += "*"` here instead of `--preserve-env`, so a stale copy
+# silently drops tool-call RPC and principal-ticket env vars after a deploy.
+# Validated with `visudo -cf` before installing; the checkout is root-owned
+# (F13) and this script already runs as root.
 TOOLS_RULE=/etc/sudoers.d/hermes-tools
 if [ -e "$TOOLS_RULE" ] && ! cmp -s "$TOOLS_RULE" "$REPO/deploy/sudoers.d/hermes-tools"; then
-  echo "TOOLS SUDOERS RULE STALE: $TOOLS_RULE differs from the reviewed copy at $AFTER. Install it with:"
-  echo "    sudo visudo -cf $REPO/deploy/sudoers.d/hermes-tools && sudo install -m 440 -o root -g root $REPO/deploy/sudoers.d/hermes-tools $TOOLS_RULE"
+  if visudo -cf "$REPO/deploy/sudoers.d/hermes-tools" >/dev/null 2>&1; then
+    install -m 440 -o root -g root "$REPO/deploy/sudoers.d/hermes-tools" "$TOOLS_RULE"
+    echo "TOOLS SUDOERS RULE synced: $TOOLS_RULE now matches the deployed revision."
+  else
+    echo "TOOLS SUDOERS RULE STALE: $TOOLS_RULE differs from the reviewed copy at $AFTER (visudo check failed). Install it with:"
+    echo "    sudo visudo -cf $REPO/deploy/sudoers.d/hermes-tools && sudo install -m 440 -o root -g root $REPO/deploy/sudoers.d/hermes-tools $TOOLS_RULE"
+  fi
 fi
 
-# The admin command is the one root copy this script installs itself: the web
+# The admin command is also installed by this script itself: the web
 # server reaches every upgrade verb through `sudo -n /usr/local/sbin/aquarium`,
 # so a stale copy breaks Settings → Software upgrade silently (a helper that
 # predates a new verb answers ok:true without its part — seen live as four

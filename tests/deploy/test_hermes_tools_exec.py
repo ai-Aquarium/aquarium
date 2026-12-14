@@ -8,6 +8,7 @@ handed, and cannot read the gateway's /proc/<pid>/environ or hermes's home.
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -26,7 +27,8 @@ def test_helper_refuses_the_wrong_user_and_arguments():
 
 def test_rule_switches_to_hermes_tools_never_root():
     text = RULE.read_text()
-    assert "hermes ALL=(hermes-tools) NOPASSWD:SETENV: /usr/local/sbin/hermes-tools-exec" in text
+    assert "hermes ALL=(hermes-tools) NOPASSWD: /usr/local/sbin/hermes-tools-exec" in text
+    assert all("SETENV" not in line for line in text.splitlines() if not line.lstrip().startswith("#"))
     assert "(root)" not in text
 
 
@@ -59,22 +61,59 @@ def test_command_runs_as_hermes_tools_and_cannot_read_the_gateway():
         f"install -m 0440 -o root -g root {RULE} /etc/sudoers.d/hermes-tools"
     )
     subprocess.run(["sudo", "-n", "bash", "-c", setup], check=True)
+    sentinel = f"hermes_sudo_nolog_{os.getpid()}"
+    marker = f"probe_{os.getpid()}"
     inner = (
+        f'# {marker}\n'
         'id -un; echo "env=$PASSED"; '
         'cat /proc/$PPID/environ >/dev/null 2>&1 && echo parent-readable || echo parent-blocked; '
         'ls /home/hermes >/dev/null 2>&1 && echo home-readable || echo home-blocked'
     )
+    # Pass the script on stdin so the outer test `sudo -u hermes bash` never
+    # carries the sentinel value in its own logged argv; only the inner
+    # `sudo -n -u hermes-tools /usr/local/sbin/hermes-tools-exec` sees it in its env.
+    hermes_script = (
+        f"export PASSED={sentinel}; "
+        f"cd /tmp && sudo -n -u hermes-tools /usr/local/sbin/hermes-tools-exec bash -c '{inner}'"
+    )
     out = subprocess.run(
-        ["sudo", "-n", "-u", "hermes", "env", "PASSED=kept", "bash", "-c",
-         f"cd /tmp && sudo -n --preserve-env=PASSED,PATH -u hermes-tools /usr/local/sbin/hermes-tools-exec bash -c '{inner}'"],
+        ["sudo", "-n", "-u", "hermes", "bash"],
+        input=hermes_script,
         capture_output=True, text=True, check=True,
     ).stdout.split()
-    assert out == ["hermes-tools", "env=kept", "parent-blocked", "home-blocked"]
+    assert out == ["hermes-tools", f"env={sentinel}", "parent-blocked", "home-blocked"]
+
+    # Verify the inner sudo call did not write ENV=... or the sentinel value to the system log.
+    log_sources = []
+    if shutil.which("journalctl"):
+        j = subprocess.run(
+            ["sudo", "-n", "journalctl", "-n", "40", "_COMM=sudo", "--no-pager"],
+            capture_output=True, text=True, check=False,
+        )
+        if j.returncode == 0 and j.stdout.strip():
+            log_sources.append(j.stdout)
+    auth_log = Path("/var/log/auth.log")
+    if auth_log.exists():
+        tail = subprocess.run(
+            ["sudo", "-n", "tail", "-n", "40", str(auth_log)],
+            capture_output=True, text=True, check=False,
+        )
+        if tail.returncode == 0 and tail.stdout.strip():
+            log_sources.append(tail.stdout)
+    for log_text in log_sources:
+        assert sentinel not in log_text, log_text
+        exec_lines = [
+            line for line in log_text.splitlines()
+            if "/usr/local/sbin/hermes-tools-exec" in line and marker in line
+        ]
+        assert all("ENV=" not in line for line in exec_lines), exec_lines
 
 
 def test_rule_keeps_path_and_process_group():
     text = RULE.read_text()
-    assert "Defaults!/usr/local/sbin/hermes-tools-exec !use_pty, !secure_path" in text
+    assert 'Defaults!/usr/local/sbin/hermes-tools-exec !use_pty, !secure_path, env_keep += "*"' in text
     deploy = (REPO / "deploy/hermes-deploy.sh").read_text()
+    assert "TOOLS SUDOERS RULE synced" in deploy
     assert "TOOLS SUDOERS RULE STALE" in deploy
+    assert 'visudo -cf "$REPO/deploy/sudoers.d/hermes-tools"' in deploy
     assert "usermod -aG hermes-tools hermes" in (REPO / "deploy/hermes-tools-setup").read_text()
