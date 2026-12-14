@@ -559,17 +559,18 @@ def _check_detached_project_run(
         texts.append(script_str)
         try:
             from hermes_constants import get_hermes_home
+            from tools.path_security import validate_within_dir
 
-            candidates = [
-                get_hermes_home() / "scripts" / script_str.strip(),
-                Path(script_str).expanduser(),
-            ]
-            for script_path in candidates:
-                if script_path.is_file():
-                    texts.append(
-                        script_path.read_text(encoding="utf-8", errors="ignore")[:65536]
-                    )
-                    break
+            scripts_dir = get_hermes_home() / "scripts"
+            script_path = scripts_dir / script_str.strip()
+            if (
+                not script_str.strip().startswith(("/", "~"))
+                and validate_within_dir(script_path, scripts_dir) is None
+                and script_path.is_file()
+            ):
+                texts.append(
+                    script_path.read_text(encoding="utf-8", errors="ignore")[:65536]
+                )
         except OSError:
             pass
     for text in texts:
