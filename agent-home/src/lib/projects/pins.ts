@@ -43,6 +43,7 @@ export function subscribeProjectPins(fn: Listener): () => void {
 export function resetProjectPinsCache(): void {
   cache = null;
   inFlight = null;
+  toggles = Promise.resolve();
 }
 
 function parse(data: Partial<ProjectPinsResponse>): { pins: string[]; projects: PinnedProject[] } {
@@ -95,11 +96,19 @@ export async function saveProjectPins(pins: string[]): Promise<{ ok: boolean; pi
   }
 }
 
-/** Pin a project at the end of the list, or unpin it. */
+let toggles: Promise<unknown> = Promise.resolve();
+
+/** Pin a project at the end of the list, or unpin it. Toggles run one after
+ * another, each from the list the previous save returned, so quick clicks on
+ * several projects all stick. */
 export function toggleProjectPin(projectId: string): Promise<{ ok: boolean; pins: string[] }> {
-  const current = cache?.pins ?? [];
-  const next = current.includes(projectId)
-    ? current.filter((id) => id !== projectId)
-    : [...current, projectId];
-  return saveProjectPins(next);
+  const run = toggles.then(() => {
+    const current = cache?.pins ?? [];
+    const next = current.includes(projectId)
+      ? current.filter((id) => id !== projectId)
+      : [...current, projectId];
+    return saveProjectPins(next);
+  });
+  toggles = run.catch(() => undefined);
+  return run;
 }
