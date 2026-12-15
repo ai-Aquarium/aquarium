@@ -113,6 +113,14 @@ describe("nextAction priority", () => {
     expect(h.needsPerson).toBe(true);
   });
 
+  it("(a) a running run held at its checkpoint asks for Continue, not stalled", () => {
+    const held = run({ run_no: 2, status: "running", started_at: NOW - 7_200, ended_at: null, awaiting_continue: true, checkpoint_title: "Lock inputs" });
+    const h = hero(project({ runs: [held] }), board(card({ status: "todo" })));
+    expect(h.state).toBe("waiting");
+    expect(h.primary.intent).toEqual({ kind: "continue_run", runNo: 2 });
+    expect(h.why).toContain("Lock inputs");
+  });
+
   it("(a) a stalled run is never reported as fine", () => {
     const p = project({ runs: [RUNNING] });
     const h = hero(p, board(card({ status: "blocked", title: "Waiting on tone" })));

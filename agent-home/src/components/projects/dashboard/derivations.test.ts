@@ -54,6 +54,12 @@ describe("standSteps", () => {
     expect(states(p, board(), playbook(), NOW).iteration).toEqual(["attention", "waiting for you"]);
   });
 
+  it("a running run held at its checkpoint needs you, not stalled", () => {
+    const held = run({ run_no: 2, status: "running", started_at: NOW - 7_200, ended_at: null, awaiting_continue: true });
+    const p = project({ runs: [held] });
+    expect(states(p, board(card({ status: "todo" })), playbook(), NOW).iteration).toEqual(["attention", "waiting for you"]);
+  });
+
   it("a failed last run is attention, never done", () => {
     const p = project({ runs: [run({ status: "failed" })] });
     expect(states(p, board(), playbook(), NOW).iteration).toEqual(["attention", "failed"]);
@@ -117,6 +123,21 @@ describe("progress bars", () => {
       ["needs", 2],
     ]);
     expect(cardsBar(null)).toBeNull();
+  });
+
+  it("cardsBar with the project counts only the current run's cards", () => {
+    const p = project({ runs: [run({ run_no: 1 }), RUNNING] });
+    const bar = cardsBar(
+      board(
+        card({ id: "old1", status: "done", run_no: 1 }),
+        card({ id: "old2", status: "done", run_no: 1 }),
+        card({ id: "new1", status: "done", run_no: 2 }),
+        card({ id: "new2", status: "todo", run_no: 2 }),
+        card({ id: "new3", status: "triage", run_no: 2 }),
+      ),
+      p,
+    );
+    expect(bar?.summary).toBe("1 of 3 cards done");
   });
 });
 

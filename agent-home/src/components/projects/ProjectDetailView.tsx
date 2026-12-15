@@ -101,6 +101,7 @@ import type {
   ProjectUsage,
 } from "@/types";
 import { useTimeLabel } from "@/components/projects/useTimeLabel";
+import { currentRunTasks } from "@/components/projects/dashboard/derive";
 
 const HEALTH_TONE: Record<ProjectHealth, Tone> = {
   ok: "success",
@@ -432,10 +433,10 @@ export function ProjectDetailView({
       </div>
     ) : null;
   const inputGroups = groupInputLinks(project.links);
-  const cardCount =
-    board?.columns.reduce((n, column) => n + column.tasks.length, 0) ??
-    project.card_rollup?.total ??
-    0;
+  // The current run's cards, not every run's (12 cards for a 6-step run 2).
+  const cardCount = board
+    ? currentRunTasks(project, board).length
+    : (project.card_rollup?.total ?? 0);
   const leftMeta: Record<ProjectLeftTab, LeftTabMeta> = {
     requirements: {
       pill: inputCount(inputGroups) ? String(inputCount(inputGroups)) : undefined,

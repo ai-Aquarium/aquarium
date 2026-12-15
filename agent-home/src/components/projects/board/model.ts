@@ -16,6 +16,7 @@ import type {
   ProjectDetail,
   ProjectRunBrief,
 } from "@/types";
+import { heldAtCheckpoint } from "@/components/projects/dashboard/derive";
 
 // ── Lanes ──────────────────────────────────────────────────────────────────
 
@@ -412,7 +413,12 @@ export function openRunState(
   if (context) return null;
   const brief = (runs ?? []).find((r) => r.status === "running" || r.status === "waiting");
   if (!brief) return null;
-  return { runNo: brief.run_no, status: brief.status, stalled: null, readyCount: 0 };
+  return {
+    runNo: brief.run_no,
+    status: heldAtCheckpoint(brief) ? "waiting" : brief.status,
+    stalled: null,
+    readyCount: 0,
+  };
 }
 
 export interface LaneEmpty {

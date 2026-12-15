@@ -7,6 +7,7 @@ import {
   blockedCards,
   clarifyOf,
   firstUnmet,
+  heldAtCheckpoint,
   isUserStoppedBlockCard,
   isUserStoppedRun,
   latestRun,
@@ -15,8 +16,8 @@ import {
   plural,
   quoteTitles,
   runProgressFromBoard,
-  runStalled,
   runsNewestFirst,
+  runStalled,
   spanLabel,
   stoppedRunStepCounts,
   suggestScopeFirst,
@@ -372,13 +373,15 @@ export function needsYouItems({
   const runs = runsNewestFirst(project);
 
   // (a) runs
-  for (const run of runs.filter((r) => r.status === "waiting")) {
+  for (const run of runs.filter(heldAtCheckpoint)) {
     items.push({
       key: `run:waiting:${run.run_no}`,
       group: "run",
       tone: "warning",
       title: `Run ${run.run_no} is waiting for you at a checkpoint`,
-      detail: "The agent paused for your review before going on.",
+      detail: run.checkpoint_title
+        ? `Review “${run.checkpoint_title}”, then continue. Nothing has failed.`
+        : "The agent paused for your review before going on.",
       action: {
         label: `Continue run ${run.run_no}`,
         pendingLabel: "Continuing…",

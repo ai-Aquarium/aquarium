@@ -34,6 +34,7 @@ import {
 import { RunBadge } from "./RunBadge";
 import type { RunChipTone } from "./runLabels";
 import { useHydrated } from "@/lib/use-hydrated";
+import { heldAtCheckpoint } from "@/components/projects/dashboard/derive";
 
 /** Scrolled past this many pixels, the bar folds to one line. */
 export const COLLAPSE_AFTER_PX = 160;
@@ -741,7 +742,7 @@ export function LiveStatusBar({
                   aria-selected={on}
                   data-run={r.run_no}
                   data-appmcp-hint="Follows this run in the live bar; Stop acts on it only"
-                  title={r.status === "waiting" ? `R${r.run_no} is waiting for you` : `R${r.run_no} is running`}
+                  title={heldAtCheckpoint(r) ? `R${r.run_no} is waiting for you` : `R${r.run_no} is running`}
                   onClick={() => {
                     if (!on) setFollowed(r.run_no);
                   }}
@@ -752,7 +753,7 @@ export function LiveStatusBar({
                   }`}
                 >
                   R{r.run_no}
-                  {r.status === "waiting" ? " · needs you" : ""}
+                  {heldAtCheckpoint(r) ? " · needs you" : ""}
                 </button>
               );
             })}

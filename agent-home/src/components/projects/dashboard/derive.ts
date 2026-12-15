@@ -37,6 +37,37 @@ export function latestRun(project: ProjectDetail): ProjectRunBrief | null {
   return runsNewestFirst(project)[0] ?? null;
 }
 
+/** True when a run is paused for a person to pass its checkpoint. */
+export function heldAtCheckpoint(
+  run: Pick<ProjectRunBrief, "status" | "awaiting_continue"> | null | undefined,
+): boolean {
+  if (!run) return false;
+  return run.status === "waiting" || (run.status === "running" && run.awaiting_continue === true);
+}
+
+/** The run the card counts describe: the open one, else the latest. */
+export function currentRun(project: ProjectDetail): ProjectRunBrief | null {
+  return openRun(project) ?? latestRun(project);
+}
+
+/**
+ * The current run's cards, plus cards added by hand since it started.
+ * Every card when no run exists or no card carries a run number.
+ */
+export function currentRunTasks(
+  project: ProjectDetail,
+  board: ProjectBoardView | null,
+): ProjectBoardTask[] {
+  const tasks = boardTasks(board).filter(
+    (t) => t.project_id == null || t.project_id === project.id,
+  );
+  const run = currentRun(project);
+  if (!run || !tasks.some((t) => t.run_no != null)) return tasks;
+  return tasks.filter((t) =>
+    t.run_no != null ? t.run_no === run.run_no : t.created_at >= run.started_at,
+  );
+}
+
 /** True when a run was stopped or cancelled by a user (never a real failure). */
 export function isUserStoppedRun(
   run: Pick<ProjectRunBrief, "status" | "stopped_by"> | null | undefined,
@@ -110,6 +141,7 @@ export function runStalled(
   board: ProjectBoardView | null,
   now: number = nowSeconds(),
 ): boolean {
+  if (heldAtCheckpoint(run)) return false;
   if (typeof run.stalled === "boolean") return run.status === "running" && run.stalled;
   if (run.status !== "running" || !board) return false;
   const tasks = boardTasks(board);

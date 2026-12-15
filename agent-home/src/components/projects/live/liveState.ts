@@ -211,10 +211,20 @@ export function liveState(
   let done: number;
   let inProgress: number;
   let countScope: "run" | "board";
+  const openRunTasks = open
+    ? tasks.filter((t) => t.run_no === open.run_no && t.status !== "archived")
+    : [];
   if (detail && runCards.length > 0) {
     total = runCards.length;
     done = runCards.filter((c) => c.status === "done").length;
     inProgress = runCards.filter((c) => c.status === "running").length;
+    countScope = "run";
+  } else if (openRunTasks.length > 0) {
+    // Before the run row loads: this run's board cards, never the whole
+    // board (an earlier run's finished cards would inflate the count).
+    total = openRunTasks.length;
+    done = openRunTasks.filter((t) => t.status === "done").length;
+    inProgress = openRunTasks.filter((t) => t.status === "running").length;
     countScope = "run";
   } else {
     total = project.card_rollup.total;
@@ -291,11 +301,12 @@ export function liveState(
   }
 
   const busy = running.length > 0 || inlineRunning;
-  const checkpoint = detail?.checkpoint_wait?.checkpoint_title ?? null;
+  const checkpoint =
+    detail?.checkpoint_wait?.checkpoint_title ?? open.checkpoint_title ?? null;
   const held =
     open.status === "waiting" ||
     open.status === "blocked" ||
-    (detail?.awaiting_continue === true && !busy);
+    ((detail?.awaiting_continue ?? open.awaiting_continue) === true && !busy);
   if (held) {
     return make(
       "needs_you",

@@ -607,6 +607,32 @@ def _runs_brief(
     return out
 
 
+def _mark_checkpoint_holds(conn, project, runs_brief: list[dict]) -> None:
+    """Flag open brief rows held at a checkpoint (§7.1). The row keeps
+    saying ``running`` while it waits for Continue, so without this the
+    page reads a paused run as working, or as stalled."""
+    open_rows = [r for r in runs_brief if r.get("status") in ("running", "waiting")]
+    if not open_rows:
+        return
+    with _board_conn(project) as bconn:
+        for row in open_rows:
+            run = projects_db.get_project_run(conn, project.id, row["run_no"])
+            if run is None:
+                continue
+            cards = []
+            for rc in projects_db.get_run_cards(conn, run["id"]):
+                task = kanban_db.get_task(bconn, rc["task_id"])
+                cards.append({
+                    "task_id": rc["task_id"],
+                    "step_key": rc.get("step_key"),
+                    "status": task.status if task else None,
+                    "title": task.title if task else None,
+                })
+            info = projects_run.checkpoint_wait_info(conn, project, run, cards)
+            row["awaiting_continue"] = info is not None
+            row["checkpoint_title"] = info.get("checkpoint_title") if info else None
+
+
 # ---------------------------------------------------------------------------
 # Payload helpers
 # ---------------------------------------------------------------------------
@@ -1878,6 +1904,7 @@ def _detail_sync(project, principal, *, include_address: bool) -> dict:
         health = _full_health(conn, project, rollup, profiles)
         project_ref = _project_refs([project]).get(project.id)
         runs_brief = _runs_brief(conn, project.id, project_ref=project_ref)
+        _mark_checkpoint_holds(conn, project, runs_brief)
         score = _derived_score(conn, project.id)
         # ``next_run_at`` is a display cache (§3.2): refreshed on read,
         # the cron store stays authoritative.
