@@ -4,7 +4,7 @@ import { useState } from "react";
 
 import { useProjectPins } from "@/components/projects/useProjectPins";
 import { useT } from "@/i18n";
-import { toggleProjectPin } from "@/lib/projects/pins";
+import { setProjectPinned } from "@/lib/projects/pins";
 
 /**
  * Pin / unpin one project to the Home "Projects" bar. Hidden until the pins
@@ -40,7 +40,7 @@ export function ProjectPinButton({
         event.preventDefault();
         event.stopPropagation();
         setBusy(true);
-        void toggleProjectPin(projectId).finally(() => setBusy(false));
+        void setProjectPinned(projectId, !pinned).finally(() => setBusy(false));
       }}
       className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs transition-opacity disabled:opacity-50 lg:!min-h-0 ${
         pinned

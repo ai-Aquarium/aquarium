@@ -79,6 +79,37 @@ describe("ProjectPinButton", () => {
     expect(screen.getByRole("button", { name: "Unpin A from Home" })).toBeTruthy();
   });
 
+  it("keeps a project pinned when two of its Pin buttons are clicked before the first save returns", async () => {
+    const puts: string[][] = [];
+    let saved: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        if (init?.method === "PUT") {
+          const pins = (JSON.parse(String(init.body)) as { pins: string[] }).pins;
+          puts.push(pins);
+          await new Promise((resolve) => setTimeout(resolve, 10));
+          saved = pins;
+        }
+        return json({ pins: saved, projects: [] });
+      }),
+    );
+    render(
+      <>
+        <ProjectPinButton projectId="a" name="A" />
+        <ProjectPinButton projectId="a" name="A" />
+      </>,
+    );
+    await screen.findAllByRole("button", { name: "Pin A to Home" });
+    const [card, header] = screen.getAllByRole("button", { name: "Pin A to Home" });
+    await act(async () => {
+      fireEvent.click(card);
+      fireEvent.click(header);
+    });
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "Unpin A from Home" })).toHaveLength(2));
+    expect(puts).toEqual([["a"]]);
+  });
+
   it("stays hidden when the server has no project pins", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => json({}, 404)));
     const { container } = render(<ProjectPinButton projectId="p8" name="GP report" />);
