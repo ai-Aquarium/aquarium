@@ -79,6 +79,7 @@ import {
   type SheetPart,
 } from "@/components/projects/tabs/sections";
 import { groupInputLinks, inputCount } from "@/components/projects/inputs/inputKinds";
+import { revisionState } from "@/components/projects/playbook/revisions";
 import { boardTasks } from "@/components/projects/board/model";
 import type { CoAuthorContext } from "@/components/projects/chat/ProjectChatPanel";
 import { SettingsTab } from "@/components/projects/tabs/SettingsTab";
@@ -393,7 +394,12 @@ export function ProjectDetailView({
         onNavigate={selectTab}
       />
     ) : null;
-  const showUnderstanding = !clarifyOverlay && leftTab === "plan" && Boolean(planUnderstanding);
+  const activePlanRev = playbook?.active?.rev ?? null;
+  const planAwaitingApproval =
+    !playbook?.active ||
+    (playbook.revisions ?? []).some((r) => revisionState(r, activePlanRev) === "proposed");
+  const showUnderstanding =
+    !clarifyOverlay && leftTab === "plan" && planAwaitingApproval && Boolean(planUnderstanding);
   const clarifySummary =
     scopeActions.draftRefusal || showUnderstanding ? (
       <div className="flex flex-col gap-2">
