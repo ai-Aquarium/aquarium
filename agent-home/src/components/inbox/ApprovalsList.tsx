@@ -8,6 +8,8 @@ export interface ApprovalsListProps {
   notifications: Notification[];
   busyId: string | null;
   onAnswer: (item: Notification, value: string) => unknown;
+  /** Pass a project run's checkpoint (the run page's Continue). */
+  onContinue?: (item: Notification) => unknown;
 }
 
 /**
@@ -19,6 +21,7 @@ export function ApprovalsList({
   notifications,
   busyId,
   onAnswer,
+  onContinue,
 }: ApprovalsListProps) {
   if (notifications.length === 0) {
     return (
@@ -64,7 +67,14 @@ export function ApprovalsList({
               </code>
             ) : null}
 
-            {pending ? (
+            {pending && item.project ? (
+              <ProjectApprovalActions
+                item={item}
+                busy={busy}
+                onAnswer={onAnswer}
+                onContinue={onContinue}
+              />
+            ) : pending ? (
               <div className="flex flex-wrap gap-2" data-appmcp-deny="consent">
                 {item.kind === "approval" ? (
                   <>
@@ -119,6 +129,60 @@ export function ApprovalsList({
         );
       })}
     </section>
+  );
+}
+
+const PRIMARY_BTN =
+  "inline-flex min-h-11 flex-1 items-center justify-center rounded-xl bg-[var(--color-accent)] px-4 py-2 text-sm font-medium text-[var(--color-accent-fg)] disabled:opacity-50";
+const SECONDARY_BTN =
+  "inline-flex min-h-11 flex-1 items-center justify-center rounded-xl border border-[var(--color-border)] px-4 py-2 text-sm disabled:opacity-50";
+
+/**
+ * A project run's approval is a pointer to the run, not a yes/no question:
+ * Approve/Deny would only remove it from the list. A checkpoint offers the
+ * run's own Continue; every kind opens what it is about, and Dismiss is the
+ * way out of one that no longer matters.
+ */
+function ProjectApprovalActions({
+  item,
+  busy,
+  onAnswer,
+  onContinue,
+}: {
+  item: Notification;
+  busy: boolean;
+  onAnswer: ApprovalsListProps["onAnswer"];
+  onContinue: ApprovalsListProps["onContinue"];
+}) {
+  const project = item.project!;
+  const isCard = project.kind === "waiting_on_you" && Boolean(project.task_id);
+  return (
+    <div className="flex flex-wrap gap-2">
+      {project.kind === "checkpoint" && onContinue ? (
+        <ActionButton
+          disabled={busy}
+          busyLabel="Continuing…"
+          onAction={() => onContinue(item)}
+          className={PRIMARY_BTN}
+        >
+          Continue
+        </ActionButton>
+      ) : null}
+      <a
+        href={project.href}
+        className={project.kind === "checkpoint" && onContinue ? SECONDARY_BTN : PRIMARY_BTN}
+      >
+        {isCard ? "Open card" : "Open run"}
+      </a>
+      <ActionButton
+        disabled={busy}
+        busyLabel="Dismissing…"
+        onAction={() => onAnswer(item, "dismissed")}
+        className={SECONDARY_BTN}
+      >
+        Dismiss
+      </ActionButton>
+    </div>
   );
 }
 

@@ -173,6 +173,56 @@ describe("ApprovalsList", () => {
     expect(html).not.toContain(">Acknowledge<");
   });
 
+  it("offers Continue, Open run and Dismiss on a run checkpoint, not Approve/Deny", () => {
+    const html = renderToStaticMarkup(
+      <ApprovalsList
+        notifications={[
+          {
+            ...APPROVAL,
+            command: "",
+            project: { slug: "digest", run_no: 3, kind: "checkpoint", href: "/projects/digest/runs/3" },
+          },
+        ]}
+        busyId={null}
+        onAnswer={() => {}}
+        onContinue={() => {}}
+      />,
+    );
+    expect(html).toContain(">Continue<");
+    expect(html).toContain('href="/projects/digest/runs/3"');
+    expect(html).toContain(">Open run<");
+    expect(html).toContain(">Dismiss<");
+    expect(html).not.toContain(">Approve<");
+    expect(html).not.toContain(">Deny<");
+  });
+
+  it("opens the card of a waiting-on-you run approval", () => {
+    const html = renderToStaticMarkup(
+      <ApprovalsList
+        notifications={[
+          {
+            ...APPROVAL,
+            command: "",
+            project: {
+              slug: "digest",
+              run_no: 4,
+              kind: "waiting_on_you",
+              task_id: "t_abc",
+              href: "/projects/digest/cards/t_abc",
+            },
+          },
+        ]}
+        busyId={null}
+        onAnswer={() => {}}
+        onContinue={() => {}}
+      />,
+    );
+    expect(html).toContain('href="/projects/digest/cards/t_abc"');
+    expect(html).toContain(">Open card<");
+    expect(html).not.toContain(">Continue<");
+    expect(html).not.toContain(">Approve<");
+  });
+
   it("renders an empty state", () => {
     const html = renderToStaticMarkup(
       <ApprovalsList notifications={[]} busyId={null} onAnswer={() => {}} />,

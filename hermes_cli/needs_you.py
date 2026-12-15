@@ -224,6 +224,24 @@ def parse_project_key(dedupe_key: Optional[str]) -> Optional[dict]:
     }
 
 
+def project_approval_link(dedupe_key: Optional[str]) -> Optional[dict]:
+    """Where a run approval points, for surfaces that list raw notifications.
+
+    ``None`` for anything that is not a run approval. A waiting card links
+    to the card, every other kind to the run.
+    """
+    parsed = parse_project_key(dedupe_key)
+    if not parsed:
+        return None
+    slug, run_no, kind, suffix = (
+        parsed["slug"], parsed["run_no"], parsed["kind"], parsed["suffix"],
+    )
+    link = {"slug": slug, "run_no": run_no, "kind": kind}
+    if kind == "waiting_on_you" and suffix:
+        return {**link, "task_id": suffix, "href": project_href(slug, "cards", suffix)}
+    return {**link, "href": project_href(slug, "runs", run_no)}
+
+
 ARRIVAL_PREFIX = "arrival:"
 _ARRIVAL_MARK = "|" + ARRIVAL_PREFIX
 #: Dedupe-key base of the in-app alert a profile-scoped triage raises when it
@@ -362,6 +380,8 @@ def notification_entries(notifications: Iterable[Any], user_id: str) -> list[dic
             href = "/inbox"
             severity = "approval" if n.kind == "approval" else "fyi"
         actions = [_open_action(href)]
+        if parsed and source != "card_wait":
+            actions = [_open_action(href, "Open run")]
         if n.reversible and n.kind == "approval":
             endpoint = f"/api/comms/notifications/{quote(n.id, safe='')}/answer"
             actions = [

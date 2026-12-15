@@ -232,13 +232,11 @@ def test_reconcile_never_fails_a_run_parked_at_a_checkpoint(stores):
         r.get("action") == "awaiting_continue" and r.get("run_no") == run["run_no"]
         for r in results
     )
-    # `start_run()` itself already raised a generic notice ("this playbook
-    # has checkpoints") the moment the run began — before anyone could
-    # know whether s1 would ever actually be reached. The *live* one,
-    # raised once the checkpoint genuinely engaged (by on_card_settled
-    # during kanban_db.complete_task above, and re-detected here by the
-    # sweep against this non-deduping fake store), is the last call and
-    # must quote the checkpoint card's own comment.
+    # `start_run()` raises nothing for a playbook's checkpoints; the
+    # approval is raised once the checkpoint genuinely engaged (by
+    # on_card_settled during kanban_db.complete_task above, and re-detected
+    # here by the sweep against this non-deduping fake store), and must
+    # quote the checkpoint card's own comment.
     assert APPROVALS.calls, "the checkpoint hold must raise a live approval"
     live_calls = [c for c in APPROVALS.calls if "Two questions for you" in c["body"]]
     assert live_calls, "the live checkpoint notice was never raised"

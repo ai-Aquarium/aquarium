@@ -24,6 +24,7 @@ cost is queryable — never stored (§6).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import contextvars
 import datetime as _dt
 import json
@@ -32,7 +33,7 @@ import os
 import re
 import time
 import uuid
-from typing import Any, Callable, Dict, List, Optional, Sequence
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence
 
 from hermes_cli import kanban_db, projects_clarify_context, projects_db, run_activity
 
@@ -1096,6 +1097,7 @@ def close_run(
             projects_schedule.maybe_raise_schedule_resume(pconn, run=closed)
         except Exception:
             log.debug("projects: schedule_resume check failed", exc_info=True)
+    _expire_closed_run_approvals(pconn, closed)
     return closed
 
 
@@ -1129,6 +1131,43 @@ async def _push_approval(*, title: str, body: str, url: str, tag: str) -> None:
         await send_push(tag, title=title, body=body, url=url)
     except Exception:
         log.debug("projects: push notification for %r failed", tag, exc_info=True)
+
+
+#: Every run approval's dedupe key starts with this (``needs_you.parse_project_key``).
+RUN_APPROVAL_PREFIX = "proj:"
+
+_ENDED_RUN_STATUSES = ("done", "failed", "cancelled")
+
+
+def run_approval_key(
+    slug: str, run_no: Any, kind: str, suffix: Optional[str] = None
+) -> str:
+    """``proj:<slug>:run:<n>:<kind>[:<suffix>]`` — one hold of one run."""
+    key = f"{RUN_APPROVAL_PREFIX}{slug}:run:{run_no}:{kind}"
+    return f"{key}:{suffix}" if suffix else key
+
+
+async def _open_approval_store():
+    from hermes_cli.config import load_config
+    from hermes_cli.datastore import get_store
+
+    resolved = load_config() or {}
+    app_store = get_store("supabase-app", "prod", config=resolved)
+    store = _approval_store(app_store, config=resolved)
+    await store.initialize()
+    return store
+
+
+def _run_coroutine(make: Callable[[], Any]) -> Any:
+    """Run ``make()`` to completion from sync code, even on an event-loop thread."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(make())
+    import concurrent.futures
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(lambda: asyncio.run(make())).result()
 
 
 def raise_approval(
@@ -1166,19 +1205,11 @@ def raise_approval(
         )
     run_no = run.get("run_no")
     link = url or f"/projects/{project.slug}/runs/{run_no}"
-    dedupe_key = f"proj:{project.slug}:run:{run_no}:{kind}"
-    if dedupe_suffix:
-        dedupe_key = f"{dedupe_key}:{dedupe_suffix}"
+    dedupe_key = run_approval_key(project.slug, run_no, kind, dedupe_suffix)
     title = f"Project '{project.name}' run {run_no} needs you ({kind})"
 
     async def _raise() -> None:
-        from hermes_cli.config import load_config
-        from hermes_cli.datastore import get_store
-
-        resolved = load_config() or {}
-        app_store = get_store("supabase-app", "prod", config=resolved)
-        store = _approval_store(app_store, config=resolved)
-        await store.initialize()
+        store = await _open_approval_store()
         result = await store.create(
             kind="approval",
             target_user_id=target,
@@ -1202,6 +1233,172 @@ def raise_approval(
             project.slug, run.get("run_no"), reason, exc_info=True,
         )
         raise
+
+
+def _run_approval_is_stale(pconn, parsed: dict, board, memo: dict) -> bool:
+    """Whether the hold one run approval asks about is gone.
+
+    Each kind is held by something on the run or its board; once that
+    clears the approval is a question nobody can answer any more:
+
+    - any kind: the project or run no longer exists, or the run ended
+      (``stalled_run`` is the exception — it *reports* the run's failure, so
+      it lasts while the run stays failed, and goes once it is resumed);
+    - ``budget``: the run is no longer ``waiting`` on its budget stop;
+    - ``checkpoint``: no checkpoint holds the run, or a different one does
+      (the un-suffixed "this run has checkpoints" notice from older
+      versions always yields to the live per-step one);
+    - ``waiting_on_you``: the card no longer waits on a person.
+    """
+    slug, run_no, kind, suffix = (
+        parsed["slug"], parsed["run_no"], parsed["kind"], parsed["suffix"],
+    )
+    projects = memo.setdefault("projects", {})
+    if slug not in projects:
+        projects[slug] = projects_db.get_project(pconn, slug)
+    project = projects[slug]
+    if project is None:
+        return True
+    runs = memo.setdefault("runs", {})
+    if (slug, run_no) not in runs:
+        runs[(slug, run_no)] = projects_db.get_project_run(pconn, project.id, run_no)
+    run = runs[(slug, run_no)]
+    if run is None:
+        return True
+    status = run.get("status")
+    if kind == "stalled_run":
+        return status != "failed"
+    if status in _ENDED_RUN_STATUSES:
+        return True
+    if kind == "budget":
+        return status != "waiting"
+    if kind == "checkpoint":
+        waits = memo.setdefault("checkpoints", {})
+        if (slug, run_no) not in waits:
+            bconn = board(project)
+            waits[(slug, run_no)] = checkpoint_wait_info(
+                pconn, project, run, run_cards_brief(pconn, bconn, run)
+            )
+        info = waits[(slug, run_no)]
+        return info is None or info.get("checkpoint_step_key") != suffix
+    if kind == "waiting_on_you" and suffix:
+        task = kanban_db.get_task(board(project), suffix)
+        return task is None or not _is_human_wait(task)
+    return False
+
+
+def stale_run_approval_keys(pconn, keys: Iterable[str], *, bconn=None) -> set:
+    """The run-approval dedupe keys among ``keys`` whose hold is gone.
+
+    ``bconn`` is the board the keys' runs live on when the caller already
+    holds it; otherwise each project's board is opened as needed. A key
+    that cannot be judged (a read failed) is kept: hiding a real hold is
+    worse than showing a stale one for one more sweep.
+    """
+    from hermes_cli.needs_you import parse_project_key
+
+    stale: set = set()
+    memo: dict = {}
+    with contextlib.ExitStack() as stack:
+        boards: dict = {}
+
+        def board(project):
+            if bconn is not None:
+                return bconn
+            name = project.board_slug or None
+            if name not in boards:
+                boards[name] = stack.enter_context(
+                    kanban_db.connect_closing(board=name)
+                )
+            return boards[name]
+
+        for key in keys:
+            parsed = parse_project_key(key)
+            if parsed is None:
+                continue
+            try:
+                if _run_approval_is_stale(pconn, parsed, board, memo):
+                    stale.add(key)
+            except Exception:  # noqa: BLE001 — unsure means keep it
+                log.debug("projects: could not judge approval %s", key, exc_info=True)
+    return stale
+
+
+def without_stale_run_approvals(items: Sequence[Any]) -> List[Any]:
+    """``items`` (notifications) minus run approvals whose hold is gone.
+
+    The read-side guard: a list is never wrong just because the write that
+    expires the row has not happened yet. Fails open (returns everything).
+    """
+    keys = [
+        getattr(i, "dedupe_key", None) or "" for i in items
+    ]
+    if not any(k.startswith(RUN_APPROVAL_PREFIX) for k in keys):
+        return list(items)
+    try:
+        with projects_db.connect_closing() as pconn:
+            stale = stale_run_approval_keys(pconn, keys)
+    except Exception:  # noqa: BLE001
+        log.warning("projects: could not check run approvals", exc_info=True)
+        return list(items)
+    return [i for i, k in zip(items, keys) if k not in stale]
+
+
+def expire_stale_run_approvals(
+    pconn,
+    *,
+    project: Optional[projects_db.Project] = None,
+    run_no: Optional[int] = None,
+    bconn=None,
+) -> List[str]:
+    """Settle as ``expired`` the pending run approvals whose hold is gone.
+
+    Scoped to one run (``project`` + ``run_no``), one project, or every
+    project. Called when a run's state moves (Continue, a card settling,
+    the run closing) and by the periodic sweep, which also clears rows
+    left by older versions. Never raises: the approval is a pointer to the
+    run, and a failed settle must not fail the run transition behind it.
+    """
+    prefix = RUN_APPROVAL_PREFIX
+    if project is not None:
+        prefix = f"{RUN_APPROVAL_PREFIX}{project.slug}:run:"
+        if run_no is not None:
+            prefix = f"{prefix}{run_no}:"
+
+    async def _pending() -> List[str]:
+        store = await _open_approval_store()
+        rows = await store.list_pending_with_key_prefix(prefix)
+        return [r.dedupe_key for r in rows if r.dedupe_key]
+
+    try:
+        pending = _run_coroutine(_pending)
+        if not pending:
+            return []
+        stale = sorted(stale_run_approval_keys(pconn, pending, bconn=bconn))
+        if not stale:
+            return []
+
+        async def _expire() -> int:
+            store = await _open_approval_store()
+            return await store.expire_pending(stale)
+
+        _run_coroutine(_expire)
+    except Exception:  # noqa: BLE001
+        log.warning(
+            "projects: could not expire stale run approvals (%s)", prefix,
+            exc_info=True,
+        )
+        return []
+    log.info("projects: expired %d stale run approval(s): %s", len(stale), stale)
+    return stale
+
+
+def _expire_closed_run_approvals(pconn, closed: Optional[dict]) -> None:
+    if not closed:
+        return
+    project = projects_db.get_project(pconn, closed["project_id"])
+    if project is not None:
+        expire_stale_run_approvals(pconn, project=project, run_no=closed["run_no"])
 
 
 _COST_AMOUNT_RE = re.compile(r"amount_usd=([0-9]*\.?[0-9]+)")
@@ -1542,14 +1739,8 @@ def start_run(
         autonomy=autonomy,
         held=held,
     )
-    if autonomy != "manual" and held:
-        raise_approval(
-            project,
-            run,
-            f"run {run['run_no']}: checkpoint step(s) "
-            f"{sorted({s['key'] for s in steps if s.get('checkpoint')})} "
-            "hold their successors until you continue",
-        )
+    # No approval yet for the playbook's checkpoints: one is raised when a
+    # checkpoint actually holds the run (notify_if_awaiting_checkpoint).
 
     session_info: Dict[str, Any] = {}
     if made["inline"]:
@@ -1639,6 +1830,9 @@ def continue_run(
         projects_db.update_project_run(pconn, run["id"], status="running")
         updated = projects_db.get_project_run_by_id(pconn, run["id"])
     unblocked = release_blocked_checkpoints(pconn, bconn, run=run, steps=steps)
+    expire_stale_run_approvals(
+        pconn, project=project, run_no=run["run_no"], bconn=bconn
+    )
     return {
         "run": updated, "promoted": promoted, "unblocked": unblocked,
         "budget_gate": None,
@@ -1773,6 +1967,9 @@ def resume_run(
     promoted = promote_run_cards(
         bconn, pconn, project=project, run_id=reopened["id"], steps=steps,
         autonomy=autonomy, held=held, force_held=True,
+    )
+    expire_stale_run_approvals(
+        pconn, project=project, run_no=reopened["run_no"], bconn=bconn
     )
     return {
         "run": projects_db.get_project_run_by_id(pconn, reopened["id"]),
@@ -2661,6 +2858,7 @@ def projects_db_close_and_fetch(
             projects_schedule.maybe_raise_schedule_resume(pconn, run=closed)
         except Exception:
             log.debug("projects: schedule_resume check failed", exc_info=True)
+    _expire_closed_run_approvals(pconn, closed)
     return closed
 
 
