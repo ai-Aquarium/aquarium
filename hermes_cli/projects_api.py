@@ -78,6 +78,8 @@ from hermes_state import (
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/registry/projects")
+#: Outside the ``/{slug}`` namespace, so a project whose slug is ``pins`` stays reachable.
+pins_router = APIRouter(prefix="/api/registry/project-pins")
 
 _DEFAULT_LIMIT = 50
 _MAX_LIMIT = 200
@@ -1767,7 +1769,7 @@ def _project_pins_sync(principal, enrolled: frozenset, pins: list[str]) -> dict:
     return {"pins": [p.id for p, _ in readable], "projects": tiles}
 
 
-@router.get("/pins")
+@pins_router.get("")
 async def get_project_pins_route(request: Request) -> dict[str, Any]:
     """The signed-in person's pinned projects, in pin order."""
     from hermes_cli.user_prefs import get_project_pins
@@ -1778,7 +1780,7 @@ async def get_project_pins_route(request: Request) -> dict[str, Any]:
     return await asyncio.to_thread(_project_pins_sync, principal, enrolled, saved)
 
 
-@router.put("/pins")
+@pins_router.put("")
 async def put_project_pins_route(request: Request) -> dict[str, Any]:
     """Save the signed-in person's pinned projects (ordered, de-duplicated,
     max 50). Ids the caller cannot read are dropped."""

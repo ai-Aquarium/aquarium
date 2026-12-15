@@ -2744,12 +2744,12 @@ export class HermesApiClient {
 
   /** The signed-in person's ordered pinned projects (Home "Projects" bar). */
   async myProjectPins(): Promise<ProjectPinsResponse> {
-    return this.request("/api/registry/projects/pins");
+    return this.request("/api/registry/project-pins");
   }
 
   /** Save the signed-in person's ordered pinned projects. */
   async setMyProjectPins(pins: string[]): Promise<ProjectPinsResponse> {
-    return this.request("/api/registry/projects/pins", {
+    return this.request("/api/registry/project-pins", {
       method: "PUT",
       json: { pins },
     });
