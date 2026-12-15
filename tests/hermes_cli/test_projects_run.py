@@ -393,6 +393,41 @@ def _continue(project_id, run):
             return projects_run.continue_run(conn, bconn, project=fresh, run=run)
 
 
+@pytest.mark.parametrize("checkpoint_status", ["archived", None])
+def test_continue_releases_successors_of_an_archived_or_cardless_checkpoint(
+    stores, checkpoint_status
+):
+    """An archived checkpoint counts as finished, like the board's own
+    readiness check; one with no card (an inline step) never blocks
+    Continue forever."""
+    project, _ = _make_project(max_in_progress=4)
+    _save_playbook(project.id)
+    with projects_db.connect_closing() as conn:
+        projects_db.activate_playbook_rev(conn, project.id, 1)
+    result = _start(project.id)
+    approve = result["cards"]["approve"]
+    with kanban_db.connect_closing() as bconn:
+        for key in ("gather", "draft"):
+            bconn.execute(
+                "UPDATE tasks SET status = 'done' WHERE id = ?",
+                (result["cards"][key],),
+            )
+        bconn.execute(
+            "UPDATE tasks SET status = 'archived' WHERE id = ?", (approve,)
+        )
+        bconn.commit()
+    if checkpoint_status is None:
+        with projects_db.connect_closing() as conn:
+            conn.execute(
+                "DELETE FROM project_run_cards WHERE task_id = ?", (approve,)
+            )
+            conn.commit()
+
+    out = _continue(project.id, result["run"])
+
+    assert result["cards"]["send"] in out["promoted"]
+
+
 def test_continue_releases_a_blocked_review_checkpoint(stores):
     """Production 2026-10-22: the review card blocked itself asking for
     Continue, and Continue left it blocked until the card's Make ready."""
