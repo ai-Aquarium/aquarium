@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 
 import { useT } from "@/i18n";
 
@@ -19,6 +19,7 @@ export function ChatUnderstandingCard({
 }) {
   const t = useT("projects");
   const [open, setOpen] = useState(false);
+  const titleId = useId();
   const text = understanding.trim();
   if (!text) return null;
 
@@ -30,6 +31,7 @@ export function ChatUnderstandingCard({
       <h2 className="text-sm font-semibold text-[var(--color-fg)]">
         <button
           type="button"
+          id={titleId}
           aria-expanded={open}
           data-appmcp-hint={open ? "Hide the agent's summary of the project" : "Show the agent's summary of the project"}
           onClick={() => setOpen((v) => !v)}
@@ -43,7 +45,13 @@ export function ChatUnderstandingCard({
       </h2>
       {open ? (
         <>
-          <p className="mt-1.5 whitespace-pre-wrap text-sm text-[var(--color-fg)]/90">
+          {/* Focusable so keyboard users can scroll a long summary (Safari skips unfocusable scroll boxes). */}
+          <p
+            role="region"
+            aria-labelledby={titleId}
+            tabIndex={0}
+            className="mt-1.5 max-h-48 overflow-y-auto whitespace-pre-wrap rounded text-sm text-[var(--color-fg)]/90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-accent)]"
+          >
             {text}
           </p>
           {onSuggestEdit ? (

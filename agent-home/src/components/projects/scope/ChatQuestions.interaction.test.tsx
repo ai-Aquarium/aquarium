@@ -182,6 +182,8 @@ describe("ProjectDetailView — scope questions in middle Project chat", () => {
     expect(within(card).queryByText("Four MOUs for legal, in Word and PDF.")).toBeNull();
     fireEvent.click(toggle);
     expect(within(card).getByText("Four MOUs for legal, in Word and PDF.")).toBeTruthy();
+    const summary = within(card).getByRole("region", { name: /What I understood/ });
+    expect(summary.getAttribute("tabindex")).toBe("0");
     expect(within(card).queryByRole("button", { name: /Confirm/ })).toBeNull();
     expect(screen.queryByText("Here’s what I understood")).toBeNull();
   });
