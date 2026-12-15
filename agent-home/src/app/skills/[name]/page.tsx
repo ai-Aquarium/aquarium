@@ -30,7 +30,6 @@ export default async function Page({
       title={name}
       subtitle={skill?.description || undefined}
       labels={{ [`/skills/${encodeURIComponent(name)}`]: name }}
-      wide
     >
       <SkillPage
         key={`${profile}:${name}`}

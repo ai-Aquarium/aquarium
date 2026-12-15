@@ -40,7 +40,6 @@ export default async function Page({
     <MobileShell
       title={t("pages.skillEdit.title", { name })}
       labels={{ [`/skills/${encodeURIComponent(name)}`]: name }}
-      wide
     >
       <SkillEditor
         key={`${profile}:${name}:${draft?.id ?? ""}`}

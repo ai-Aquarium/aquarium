@@ -26,7 +26,6 @@ export default async function Page({ params }: { params: Promise<{ section: stri
       subtitle={t("pageSubtitle")}
       info={<InfoTip label={t("pageInfoLabel")}>{t("pageInfo")}</InfoTip>}
       labels={{ "/settings/in-out": ts("entry.in-out") }}
-      wide
     >
       <div data-component="ConnectGooglePage" className="flex flex-col gap-6">
         {principal.is_owner ? <GoogleClientSetup /> : <InlineAlert tone="info">{t("ownerOnly")}</InlineAlert>}

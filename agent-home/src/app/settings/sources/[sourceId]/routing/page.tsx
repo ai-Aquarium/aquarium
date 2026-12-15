@@ -37,7 +37,6 @@ export default async function Page({ params }: { params: Promise<{ sourceId: str
       title={t("routing.title")}
       subtitle={t("routing.subtitle")}
       info={<InfoTip label={t("routing.infoLabel")}>{t("routing.info")}</InfoTip>}
-      wide
     >
       {error ? (
         <div data-component="RecentRoutingError">

@@ -63,7 +63,6 @@ export default async function Page({
     <MobileShell
       title="Memory"
       subtitle={t("pages.memory.subtitle")}
-      wide
       actions={
         noPrincipal || error || !summary || !first ? null : (
           <MemoryHeaderActions />

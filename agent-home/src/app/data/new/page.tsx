@@ -16,7 +16,7 @@ export default async function Page() {
     canAddSite = false;
   }
   return (
-    <MobileShell title={t("add.title")} subtitle={t("add.subtitle")} wide>
+    <MobileShell title={t("add.title")} subtitle={t("add.subtitle")}>
       <AddDataSource canAddSite={canAddSite} isOwner={principal.is_owner} />
     </MobileShell>
   );

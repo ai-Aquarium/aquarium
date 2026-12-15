@@ -38,7 +38,6 @@ export default async function Page() {
       title={t("title")}
       subtitle={t("subtitle")}
       info={<InfoTip label={t("infoLabel")}>{t("info")}</InfoTip>}
-      wide
     >
       <WorkQueueView initialSnapshot={initialSnapshot} initialError={initialError} />
     </MobileShell>

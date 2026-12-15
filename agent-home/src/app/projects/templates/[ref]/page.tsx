@@ -23,7 +23,7 @@ export default async function Page({ params }: { params: Promise<{ ref: string }
   }
   if (!template) {
     return (
-      <MobileShell title="Project template" back={{ href: "/projects", label: "Projects" }} wide>
+      <MobileShell title="Project template" back={{ href: "/projects", label: "Projects" }}>
         <div className="rounded-[var(--radius-lg)] border border-[var(--color-border)] bg-[var(--color-surface)] p-4 text-sm text-[var(--color-danger)]">
           {message}
         </div>
@@ -34,7 +34,6 @@ export default async function Page({ params }: { params: Promise<{ ref: string }
     <MobileShell
       title={template.name}
       back={{ href: `/profiles/${encodeURIComponent(template.owner_profile)}`, label: template.owner_profile }}
-      wide
     >
       <TemplateDetail template={template} />
     </MobileShell>

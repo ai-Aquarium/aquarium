@@ -6,7 +6,7 @@ import { getT } from "@/i18n/server";
 export default async function Loading() {
   const t = await getT("sources");
   return (
-    <MobileShell title={t("routing.title")} subtitle={t("routing.subtitle")} wide>
+    <MobileShell title={t("routing.title")} subtitle={t("routing.subtitle")}>
       <PageSkeleton rows={5} />
     </MobileShell>
   );

@@ -53,18 +53,13 @@ const getCachedMyProfiles = unstable_cache(
  *
  * Navigation is the Coral floating launcher (`CoralHost`) — one component on
  * every viewport, no tab bar, no sidebar. The shell provides the sticky
- * safe-area header, the centred content column, and mounts Coral once.
- *
- * - **Phone (base):** a single phone-width column.
- * - **Tablet (`md`):** the content column widens so it stops looking like a
- *   phone stuck in the middle of the screen.
- * - **Desktop (`lg`+):** the content area fills the remaining width (centred,
- *   with a comfortable max) — a real responsive webapp, not a phone frame.
+ * safe-area header, the full-width content area, and mounts Coral once.
+ * The content uses the whole viewport width on every screen size, with side
+ * padding only, so multi-column pages (Project Detail, the memory map) get
+ * all the room the screen has.
  *
  * Feature panels render into `children`. `showCoral={false}` (e.g. the login
- * page) drops the launcher and its reserved space. `wide` lifts the desktop
- * max width for panels that lay out side-by-side columns (the memory map next
- * to its list) — at `max-w-5xl` both columns are too narrow to be readable.
+ * page) drops the launcher and its reserved space.
  * `fill` pins the shell to the viewport height and makes `children` a flex
  * column that fills it, for panels with their own scroller (the chat thread).
  */
@@ -72,7 +67,6 @@ export async function MobileShell({
   title,
   children,
   showCoral = true,
-  wide = false,
   fill = false,
   actions,
   bare = false,
@@ -88,7 +82,6 @@ export async function MobileShell({
   title: ReactNode;
   children: ReactNode;
   showCoral?: boolean;
-  wide?: boolean;
   /** Fill the viewport height: `children` get a `flex-1 min-h-0` column. */
   fill?: boolean;
   /** Optional action elements rendered in the header bar, right-aligned next to the title. */
@@ -177,7 +170,6 @@ export async function MobileShell({
     return (
       <ShellFrame
         title={title}
-        wide={wide}
         fill={fill}
         headerEnd={actions ? <div className="flex shrink-0 items-center gap-2">{actions}</div> : null}
       >
@@ -188,7 +180,6 @@ export async function MobileShell({
   return (
     <ShellFrame
       title={title}
-      wide={wide}
       fill={fill}
       clearLauncher
       chatChrome={chatChrome}

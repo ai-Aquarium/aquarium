@@ -39,16 +39,13 @@ describe("MobileShell", () => {
     expect(html).toContain("safe-top");
   });
 
-  it("carries the adaptive breakpoints so it widens past a phone column", async () => {
+  it("uses the full screen width on every viewport", async () => {
     const html = await renderShell({
       title: "Home",
       showCoral: false,
       children: <p>panel</p>,
     });
-    // Tablet widens the column; desktop keeps the centred wide layout.
-    expect(html).toContain("md:max-w-2xl");
-    expect(html).toContain("lg:max-w-none");
-    expect(html).toContain("lg:max-w-5xl");
+    expect(html).not.toMatch(/max-w-(md|2xl|5xl|7xl)/);
   });
 
   it("renders optional actions in the header alongside the title", async () => {

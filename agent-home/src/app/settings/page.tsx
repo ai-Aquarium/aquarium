@@ -29,7 +29,6 @@ export default async function Page() {
       title={t("title")}
       subtitle={t("subtitle")}
       info={<InfoTip label={t("infoLabel")}>{t("info")}</InfoTip>}
-      wide
     >
       <SettingsView
         canManageMembers={principal.is_owner || principal.role === "admin"}

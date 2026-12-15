@@ -10,7 +10,7 @@ import { getT } from "@/i18n/server";
 export default async function Loading() {
   const t = await getT("system");
   return (
-    <MobileShell title={t("cards.skills.name")} wide>
+    <MobileShell title={t("cards.skills.name")}>
       <PageSkeleton rows={3} />
     </MobileShell>
   );

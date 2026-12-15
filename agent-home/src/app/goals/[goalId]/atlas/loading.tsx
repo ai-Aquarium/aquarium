@@ -14,7 +14,6 @@ export default async function Loading() {
       title={t("title")}
       subtitle={t("subtitle")}
       info={<InfoTip label={t("info")}>{t("infoBody")}</InfoTip>}
-      wide
     >
       <PageSkeleton rows={5} label={t("loading")} />
     </MobileShell>

@@ -22,7 +22,7 @@ export default async function Page() {
   }
 
   return (
-    <MobileShell title="All chats" wide fill>
+    <MobileShell title="All chats" fill>
       {error ? (
         <div data-component="ChatError" className="mx-auto w-full max-w-lg">
           <ErrorState kind="error" details={error} />

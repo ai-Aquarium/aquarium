@@ -50,7 +50,6 @@ export default async function Page() {
     <MobileShell
       title={t("title")}
       subtitle={t("subtitle")}
-      wide
       actions={
         canCreate ? (
           <Link

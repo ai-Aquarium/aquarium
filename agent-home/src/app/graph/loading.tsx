@@ -18,7 +18,6 @@ export default async function Loading() {
       title={t("cards.graph.name")}
       subtitle={t("graph.subtitle")}
       info={<InfoTip label={t("graph.info")}>{t("graph.infoBody")}</InfoTip>}
-      wide
     >
       <PageSkeleton label={t("graph.loading")}>
         <GraphSkeleton />

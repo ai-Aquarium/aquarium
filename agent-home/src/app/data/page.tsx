@@ -49,7 +49,6 @@ export default async function Page() {
       title={t("title")}
       subtitle={t("subtitle")}
       info={<InfoTip label={t("info")}>{t("infoBody")}</InfoTip>}
-      wide
       actions={
         <Link href="/data/new" className="rounded-full bg-[var(--color-accent)] px-4 py-1.5 text-sm font-medium text-[var(--color-accent-fg)]">
           {t("list.add")}

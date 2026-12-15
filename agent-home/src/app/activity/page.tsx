@@ -39,7 +39,6 @@ export default async function Page({
       title={t("entry.activity")}
       subtitle={t("activity.subtitle")}
       info={<InfoTip label={t("activity.infoLabel")}>{t("activity.info")}</InfoTip>}
-      wide
     >
       {error ? (
         <div data-component="ActivityError">

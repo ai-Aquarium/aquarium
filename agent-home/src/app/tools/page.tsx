@@ -51,7 +51,6 @@ export default async function Page() {
   return (
     <MobileShell
       title={t("title")}
-      wide
       actions={
         <Link
           href={buildAppUrl(ts("pages.tools.buildPrompt"))}

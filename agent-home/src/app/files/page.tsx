@@ -55,7 +55,6 @@ export default async function Page() {
       title={tf("title")}
       subtitle={ts("files.subtitle")}
       info={<InfoTip label={ts("files.infoLabel")}>{ts("files.info")}</InfoTip>}
-      wide
     >
       <FilesTabs />
       {noPrincipal ? (

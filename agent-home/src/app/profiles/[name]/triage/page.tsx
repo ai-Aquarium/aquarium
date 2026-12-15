@@ -37,7 +37,6 @@ export default async function Page({
         </InfoTip>
       }
       back={back}
-      wide
     >
       <TriageSkillsView key={profile} profile={profile} initialKind={isTriageTab(kind) ? kind : "email"} />
     </MobileShell>

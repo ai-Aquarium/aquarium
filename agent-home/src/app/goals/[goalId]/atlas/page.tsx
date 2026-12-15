@@ -53,7 +53,6 @@ export default async function Page({
         title={t("title")}
         subtitle={t("subtitle")}
         info={<InfoTip label={t("info")}>{t("infoBody")}</InfoTip>}
-        wide
       >
         <LoadError component="GoalAtlasError" title={t("loadError")} details={error} />
       </MobileShell>
@@ -64,7 +63,6 @@ export default async function Page({
       title={t("title")}
       subtitle={t("subtitle")}
       info={<InfoTip label={t("info")}>{t("infoBody")}</InfoTip>}
-      wide
       titleSrOnly
     >
       <AtlasClient payload={payload} agent={agent} />
