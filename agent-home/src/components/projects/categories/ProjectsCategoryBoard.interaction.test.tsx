@@ -13,6 +13,8 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/projects/monday-digest",
   useRouter: () => router,
 }));
+// Pins read their own endpoint; this suite counts only the board's requests.
+vi.mock("@/components/projects/ProjectPinButton", () => ({ ProjectPinButton: () => null }));
 
 import { ProjectsList } from "@/components/projects/ProjectsList";
 import { PROJECT_DRAG_TYPE } from "@/components/projects/categories/ProjectCategoryCard";

@@ -165,49 +165,62 @@ def set_project_view_mode(user_id: str, device: str, mode: str) -> Dict[str, str
 #: Maximum pinned internal tools kept per person.
 MAX_TOOL_PINS = 50
 
+#: Maximum pinned projects kept per person.
+MAX_PROJECT_PINS = 50
 
-def _clean_tool_pins(pins: Any) -> list[str]:
+
+def _clean_pins(pins: Any, cap: int, what: str) -> list[str]:
+    """Validate and de-duplicate an ordered pin list, keeping the first ``cap``."""
     if not isinstance(pins, list):
-        raise ValueError("pins must be a list of tool ids")
+        raise ValueError(f"pins must be a list of {what} ids")
     out: list[str] = []
     seen: set[str] = set()
     for raw in pins:
         if not isinstance(raw, str):
-            raise ValueError("each pin must be a string tool id")
-        tid = raw.strip()
-        if not tid or tid in seen:
+            raise ValueError(f"each pin must be a string {what} id")
+        pid = raw.strip()
+        if not pid or pid in seen:
             continue
-        seen.add(tid)
-        out.append(tid)
-        if len(out) >= MAX_TOOL_PINS:
+        seen.add(pid)
+        out.append(pid)
+        if len(out) >= cap:
             break
     return out
+
+
+def _read_pins(user_id: str, key: str, cap: int) -> list[str]:
+    raw = read_prefs(user_id).get(key)
+    if not isinstance(raw, list):
+        return []
+    return _clean_pins([item for item in raw if isinstance(item, str)], cap, "pin")
 
 
 def get_tool_pins(user_id: str) -> list[str]:
     """The saved ordered list of pinned tool ids for this person."""
-    raw = read_prefs(user_id).get("tool_pins")
-    if not isinstance(raw, list):
-        return []
-    out: list[str] = []
-    seen: set[str] = set()
-    for item in raw:
-        if not isinstance(item, str):
-            continue
-        tid = item.strip()
-        if not tid or tid in seen:
-            continue
-        seen.add(tid)
-        out.append(tid)
-        if len(out) >= MAX_TOOL_PINS:
-            break
-    return out
+    return _read_pins(user_id, "tool_pins", MAX_TOOL_PINS)
 
 
 def set_tool_pins(user_id: str, pins: Any) -> list[str]:
     """Save the ordered, de-duplicated list of pinned tool ids (max 50)."""
-    cleaned = _clean_tool_pins(pins)
+    cleaned = _clean_pins(pins, MAX_TOOL_PINS, "tool")
     _write(user_id, {"tool_pins": cleaned})
+    return cleaned
+
+
+def clean_project_pins(pins: Any) -> list[str]:
+    """Validate a project pin list without saving it (raises ``ValueError``)."""
+    return _clean_pins(pins, MAX_PROJECT_PINS, "project")
+
+
+def get_project_pins(user_id: str) -> list[str]:
+    """The saved ordered list of pinned project ids for this person."""
+    return _read_pins(user_id, "project_pins", MAX_PROJECT_PINS)
+
+
+def set_project_pins(user_id: str, pins: Any) -> list[str]:
+    """Save the ordered, de-duplicated list of pinned project ids (max 50)."""
+    cleaned = clean_project_pins(pins)
+    _write(user_id, {"project_pins": cleaned})
     return cleaned
 
 

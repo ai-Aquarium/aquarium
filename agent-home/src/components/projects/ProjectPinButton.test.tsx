@@ -1,0 +1,56 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { resetProjectPinsCache } from "@/lib/projects/pins";
+import { ProjectPinButton } from "./ProjectPinButton";
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+describe("ProjectPinButton", () => {
+  beforeEach(() => resetProjectPinsCache());
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  it("pins at the end of the list, then unpins, sharing one read across buttons", async () => {
+    const calls: { method: string; body?: unknown }[] = [];
+    let saved = ["other"];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        const method = init?.method ?? "GET";
+        const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+        calls.push({ method, body });
+        if (method === "PUT") saved = (body as { pins: string[] }).pins;
+        return json({ pins: saved, projects: [] });
+      }),
+    );
+    render(
+      <>
+        <ProjectPinButton projectId="p8" name="GP report" />
+        <ProjectPinButton projectId="other" name="Other" />
+      </>,
+    );
+    const pin = await screen.findByRole("button", { name: "Pin GP report to Home" });
+    expect(calls.filter((c) => c.method === "GET")).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Unpin Other from Home" }).getAttribute("aria-pressed")).toBe("true");
+
+    await act(async () => fireEvent.click(pin));
+    await waitFor(() => expect(calls.at(-1)).toEqual({ method: "PUT", body: { pins: ["other", "p8"] } }));
+    const unpin = await screen.findByRole("button", { name: "Unpin GP report from Home" });
+
+    await act(async () => fireEvent.click(unpin));
+    await waitFor(() => expect(calls.at(-1)).toEqual({ method: "PUT", body: { pins: ["other"] } }));
+    await screen.findByRole("button", { name: "Pin GP report to Home" });
+  });
+
+  it("stays hidden when the server has no project pins", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => json({}, 404)));
+    const { container } = render(<ProjectPinButton projectId="p8" name="GP report" />);
+    await waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalled());
+    expect(container.querySelector("button")).toBeNull();
+  });
+});

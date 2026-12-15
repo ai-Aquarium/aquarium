@@ -1723,6 +1723,82 @@ async def pinned_models_route(request: Request) -> dict[str, Any]:
     return {"pinned": await asyncio.to_thread(_pinned_models_sync, principal, enrolled)}
 
 
+def _project_pins_sync(principal, enrolled: frozenset, pins: list[str]) -> dict:
+    """The caller's pins narrowed to projects it can read, plus a tile for
+    each pinned project that isn't archived (the Home "Projects" bar).
+    An archived project keeps its pin, so it comes back when restored."""
+    with projects_db.connect_closing() as conn:
+        by_id = {p.id: p for p in projects_db.list_projects(conn, include_archived=True)}
+        readable = []
+        for pid in pins:
+            p = by_id.get(pid)
+            if p is None:
+                continue
+            role = _member_role_sync(conn, p.id, principal.user_id)
+            profiles = projects_db.get_project_profiles(conn, p.id)
+            if _can_read(p, role, principal, enrolled, profiles):
+                readable.append((p, profiles))
+        refs = _project_refs([p for p, _ in readable])
+        tiles = []
+        for p, profiles in readable:
+            if getattr(p, "archived", 0) or p.status == "archived":
+                continue
+            with _board_conn(p) as bconn:
+                rollup = _card_rollup_sync(bconn, p.id, principal)
+            latest = projects_db.list_project_runs(conn, p.id, limit=1)
+            tiles.append(
+                {
+                    "id": p.id,
+                    "slug": p.slug,
+                    "ref": refs.get(p.id),
+                    "name": p.name,
+                    "status": p.status,
+                    "health": _full_health(conn, p, rollup, profiles),
+                    "output_rollup": _output_rollup(
+                        projects_db.get_project_outputs(conn, p.id)
+                    ),
+                    "latest_run": (
+                        {"run_no": latest[0]["run_no"], "status": latest[0]["status"]}
+                        if latest
+                        else None
+                    ),
+                }
+            )
+    return {"pins": [p.id for p, _ in readable], "projects": tiles}
+
+
+@router.get("/pins")
+async def get_project_pins_route(request: Request) -> dict[str, Any]:
+    """The signed-in person's pinned projects, in pin order."""
+    from hermes_cli.user_prefs import get_project_pins
+
+    principal = await _principal_write(request)
+    enrolled = frozenset(await _enrolled_profiles(principal.user_id))
+    saved = await asyncio.to_thread(get_project_pins, principal.user_id)
+    return await asyncio.to_thread(_project_pins_sync, principal, enrolled, saved)
+
+
+@router.put("/pins")
+async def put_project_pins_route(request: Request) -> dict[str, Any]:
+    """Save the signed-in person's pinned projects (ordered, de-duplicated,
+    max 50). Ids the caller cannot read are dropped."""
+    from hermes_cli.user_prefs import clean_project_pins, set_project_pins
+
+    principal = await _principal_write(request)
+    try:
+        body = await request.json()
+    except Exception:
+        body = None
+    try:
+        wanted = clean_project_pins(body.get("pins") if isinstance(body, dict) else None)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    enrolled = frozenset(await _enrolled_profiles(principal.user_id))
+    payload = await asyncio.to_thread(_project_pins_sync, principal, enrolled, wanted)
+    await asyncio.to_thread(set_project_pins, principal.user_id, payload["pins"])
+    return payload
+
+
 @router.get("/doctor")
 async def doctor_route(request: Request) -> dict[str, Any]:
     principal = await _principal_read(request)

@@ -9,6 +9,7 @@ import { useActivityFinished } from "@/components/ui/useActivityFinished";
 import { useActivityRunning } from "@/components/ui/useActivityRunning";
 import { useStatusSummary } from "@/components/ui/useStatusSummary";
 import { useToolPins } from "@/components/tools/useToolPins";
+import { useProjectPins } from "@/components/projects/useProjectPins";
 import type { ToolsHealthResponse } from "@/components/tools/toolsModel";
 import { useIdleRedirect } from "@/lib/aquarium/useIdleRedirect";
 import { useNeedsYou } from "@/lib/landing/needsYou";
@@ -25,7 +26,7 @@ import { switchSessionProfile } from "@/components/ProfileSwitcher";
 import { UNDO_MS, useUndoToast } from "@/components/ui/UndoToast";
 import { useT } from "@/i18n";
 import type { ProfileRole } from "@/lib/api/my-profiles";
-import type { IncomingItem, ProfileSummary, Role, Tool } from "@/types";
+import type { IncomingItem, ProfileSummary, ProjectPinsResponse, Role, Tool } from "@/types";
 
 import { AgentPicker } from "./AgentPicker";
 import { ChatsDrawer, ChatsSidebar, useLeftPanelTab, type LeftTabsSlot } from "./chats";
@@ -36,7 +37,7 @@ import { LandingChatView } from "./LandingChatView";
 import { LandingComposer } from "./LandingComposer";
 import { IncomingsPanel, LandingIncomingView } from "./incomings";
 import { LandingLayout } from "./LandingLayout";
-import { ToolsView, TopBarView } from "./topbar";
+import { ProjectsView, ToolsView, TopBarView } from "./topbar";
 import { targetProfileParam, useLandingAgents } from "./useLandingAgents";
 import { useLandingPanels } from "./useLandingPanels";
 import { LandingWorkPanel, type NeedsYouFeed } from "./work";
@@ -72,6 +73,7 @@ export function LandingClient({
   tools,
   toolHealth,
   initialToolPins,
+  initialProjectPins,
 }: {
   profiles: ProfileSummary[];
   currentProfile: string;
@@ -87,11 +89,14 @@ export function LandingClient({
   toolHealth?: ToolsHealthResponse["health"];
   /** Initial server-read pins (null/undefined falls back to client fetch). */
   initialToolPins?: string[] | null;
+  /** Initial server-read project pins (null/undefined falls back to client fetch). */
+  initialProjectPins?: ProjectPinsResponse | null;
 }) {
   const status = useStatusSummary();
   const activity = useActivityRunning();
   const finished = useActivityFinished(activity.items);
   const toolPins = useToolPins(initialToolPins);
+  const projectPins = useProjectPins(initialProjectPins);
   const [sessionProfile, setSessionProfile] = useState(currentProfile);
   const { agents, leftProfile, setLeftProfile, rightProfile, setRightProfile } =
     useLandingAgents(profiles, sessionProfile);
@@ -417,6 +422,7 @@ export function LandingClient({
               accountRoles={accountRoles}
               currentProfile={sessionProfile}
             />
+            {projectPins.available ? <ProjectsView projects={projectPins.projects} /> : null}
             {toolPins.available && tools && tools.length > 0 ? (
               <ToolsView tools={tools} health={toolHealth} pins={toolPins.pins} />
             ) : null}

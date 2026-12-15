@@ -185,6 +185,18 @@
       "cancelled": "cancelled {time} ago"
     }
   },
+  "projectsBar": {
+    "label": "Projects",
+    "listLabel": "Pinned projects",
+    "scrollLeft": "Scroll pinned projects left",
+    "scrollRight": "Scroll pinned projects right",
+    "editPins": "Edit pins",
+    "state": {
+      "running": "Running",
+      "needsYou": "Needs you",
+      "idle": "Idle"
+    }
+  },
   "toolsBar": {
     "label": "Tools",
     "listLabel": "Pinned tools",

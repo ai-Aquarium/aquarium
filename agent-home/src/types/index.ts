@@ -4220,6 +4220,26 @@ export interface ToolPinsResponse {
   pins: string[];
 }
 
+/** One tile of the Home "Projects" bar (a pinned, readable, unarchived project). */
+export interface PinnedProject {
+  id: string;
+  slug: string;
+  /** Short ref (`P8`); absent on an older backend. */
+  ref?: string | null;
+  name: string;
+  status: ProjectStatus;
+  health: ProjectHealth;
+  output_rollup?: ProjectOutputRollup;
+  latest_run?: { run_no: number; status: ProjectRunStatus } | null;
+}
+
+/** `GET`/`PUT /api/me/project-pins`: ordered pinned project ids (archived
+ * ones included) and a tile for each one that isn't archived. */
+export interface ProjectPinsResponse {
+  pins: string[];
+  projects: PinnedProject[];
+}
+
 /** `GET /api/activity/running` (BFF) — the activity bar's payload. */
 /**
  * `GET /api/activity/scheduled` — what is set to start later, scoped like the

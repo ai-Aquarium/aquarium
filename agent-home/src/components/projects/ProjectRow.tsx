@@ -7,6 +7,7 @@ import {
 } from "@/components/projects/format";
 import { outputsLabel } from "@/components/projects/outputsLabel";
 import { projectNextStep } from "@/components/projects/projectNextStep";
+import { ProjectPinButton } from "@/components/projects/ProjectPinButton";
 import { ProjectCategoryTag } from "@/components/projects/categories/ProjectCategoryTag";
 import { ScheduledCardsBadge } from "@/components/projects/ScheduledCardsBadge";
 import { RefBadge } from "@/components/refs/RefBadge";
@@ -119,6 +120,7 @@ export function ProjectCardBody({
         <Pill tone={HEALTH_TONE[project.health]}>
           {HEALTH_LABEL[project.health]}
         </Pill>
+        <ProjectPinButton projectId={project.id} name={project.name} className="-my-1" />
       </div>
 
       <div className="mt-1 flex flex-wrap items-center gap-1.5">

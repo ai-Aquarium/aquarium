@@ -419,6 +419,10 @@
     "failed": "無法開始。",
     "unavailable": "你無法存取這個專案。"
   },
+  "pin": {
+    "pin": "將 {name} 釘選到首頁",
+    "unpin": "從首頁取消釘選 {name}"
+  },
   "steps": {
     "aria": "項目步驟",
     "requirements": "需求",
