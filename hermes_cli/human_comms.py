@@ -38,7 +38,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Literal, Optional, TypeVar
@@ -690,6 +690,64 @@ class NotificationStore:
                 clean,
             )
             return row is not None
+
+        return await self._with_connection(_run, connection)
+
+    # -- system settling (no principal) -------------------------------------
+
+    async def list_pending_with_key_prefix(
+        self,
+        prefix: str,
+        *,
+        connection: "Optional[asyncpg.Connection]" = None,
+    ) -> list[Notification]:
+        """Pending rows whose dedupe key starts with ``prefix``, oldest first.
+
+        A system read for the sweeps that settle items whose cause has gone
+        (a finished project run's checkpoint); never returned to a user.
+        """
+        if not prefix:
+            raise ValueError("prefix is required")
+
+        async def _read(conn: "asyncpg.Connection") -> list[Notification]:
+            rows = await conn.fetch(
+                f"SELECT {_SELECT_COLUMNS} FROM {NOTIFICATIONS_TABLE} "
+                "WHERE status = 'pending' AND starts_with(dedupe_key, $1) "
+                "ORDER BY created_at",
+                prefix,
+            )
+            return [Notification._from_row(r) for r in rows]
+
+        return await self._with_connection(_read, connection)
+
+    async def expire_pending(
+        self,
+        dedupe_keys: Iterable[str],
+        *,
+        via: Surface = "system",
+        connection: "Optional[asyncpg.Connection]" = None,
+    ) -> int:
+        """Settle still-pending rows with these dedupe keys as ``expired``.
+
+        For an item whose question no longer exists (the run it asked about
+        ended). Answered rows are untouched. Returns how many rows expired.
+        """
+        keys = sorted({k for k in dedupe_keys if k})
+        if not keys:
+            return 0
+
+        async def _run(conn: "asyncpg.Connection") -> int:
+            rows = await conn.fetch(
+                f"""
+                UPDATE {NOTIFICATIONS_TABLE}
+                SET status = 'expired', answered_via = $2, answered_at = NOW()
+                WHERE status = 'pending' AND dedupe_key = ANY($1::text[])
+                RETURNING id
+                """,
+                keys,
+                via,
+            )
+            return len(rows)
 
         return await self._with_connection(_run, connection)
 

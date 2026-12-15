@@ -118,6 +118,25 @@ export function InboxView({
     }
   }
 
+  async function continueRun(item: Notification) {
+    const project = item.project;
+    if (!project) return;
+    setBusy(item.id);
+    setError(null);
+    setNotice(null);
+    try {
+      await postJson(
+        `/api/projects/${encodeURIComponent(project.slug)}/runs/${project.run_no}/continue`,
+      );
+      setNotice(`Run ${project.run_no} continued.`);
+      await refreshNotifications();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "The run could not continue.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
   async function refreshChanges() {
     try {
       const res = await fetch("/api/comms/changes", { cache: "no-store" });
@@ -292,6 +311,7 @@ export function InboxView({
               notifications={notifications}
               busyId={busy}
               onAnswer={(item, value) => exclusive(() => answer(item, value))}
+              onContinue={(item) => exclusive(() => continueRun(item))}
             />
           ) : (
             <ChangesList

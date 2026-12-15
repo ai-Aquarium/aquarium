@@ -328,3 +328,34 @@ async def test_negative_access_private_item(postgres_dsn: str) -> None:
     assert [n.id for n in await ntf.list_pending(_owner())] == [nid]
     answered = await ntf.answer(nid, _owner(), answer="approved", via="telegram")
     assert answered.newly_answered is True
+
+
+@pytest.mark.asyncio
+async def test_system_expire_settles_only_pending_rows_by_key(postgres_dsn: str) -> None:
+    """The run-approval sweep: list pending rows by key prefix, expire some."""
+    await _reset(postgres_dsn)
+    ntf = _ntf(postgres_dsn)
+    for key in ("proj:a:run:1:checkpoint:s1", "proj:a:run:12:budget", "proj:ab:run:1:budget", "todo:x"):
+        await ntf.create(
+            kind="approval", target_user_id="alice", title=key,
+            reversible=False, dedupe_key=key,
+        )
+    answered = await ntf.create(
+        kind="approval", target_user_id="alice", title="answered",
+        reversible=False, dedupe_key="proj:a:run:1:budget",
+    )
+    await ntf.answer(answered.notification.id, _owner(), answer="approved", via="web")
+
+    listed = await ntf.list_pending_with_key_prefix("proj:a:run:1:")
+    assert [n.dedupe_key for n in listed] == ["proj:a:run:1:checkpoint:s1"]
+
+    expired = await ntf.expire_pending(
+        ["proj:a:run:1:checkpoint:s1", "proj:a:run:1:budget", "proj:a:run:12:budget"]
+    )
+    assert expired == 2
+    left = {n.dedupe_key for n in await ntf.list_pending(_owner())}
+    assert left == {"proj:ab:run:1:budget", "todo:x"}
+    settled = await ntf.get_by_dedupe_key("proj:a:run:1:budget", _owner())
+    assert settled is not None and settled.status == "answered"
+    gone = await ntf.get_by_dedupe_key("proj:a:run:12:budget", _owner())
+    assert gone is not None and gone.status == "expired" and gone.answered_via == "system"

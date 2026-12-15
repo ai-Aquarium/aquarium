@@ -5219,10 +5219,16 @@ async def comms_list_notifications(request: Request):
         items = await ntf.list_pending(principal, kind=kind)
     except RuntimeError:
         return _comms_unconfigured_payload("notifications")
+    from hermes_cli import needs_you as ny, projects_run
+
+    items = await asyncio.to_thread(projects_run.without_stale_run_approvals, items)
     return {
         "configured": True,
         "principal": principal.user_id,
-        "notifications": [i.as_dict() for i in items],
+        "notifications": [
+            {**i.as_dict(), "project": ny.project_approval_link(i.dedupe_key)}
+            for i in items
+        ],
     }
 
 
@@ -14082,6 +14088,11 @@ async def needs_you(request: Request):
         # pipeline so their dedupe keys still cover the waits they stand for;
         # finalize() drops them before counts, push and the response.
         pending = await ntf.list_pending(principal, include_snoozed=True)
+        from hermes_cli import projects_run
+
+        pending = await asyncio.to_thread(
+            projects_run.without_stale_run_approvals, pending
+        )
         items.extend(ny.notification_entries(pending, principal.user_id))
         for other in sorted(others):
             items.extend(ny.mark_foreign(ny.notification_entries(pending, other), other))

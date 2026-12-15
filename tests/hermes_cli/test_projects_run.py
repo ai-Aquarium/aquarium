@@ -18,6 +18,8 @@ Behaviour contracts, not change detectors:
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 from hermes_cli import kanban_db, projects_db, projects_run
@@ -31,17 +33,43 @@ GUIDE_CFG = {
 
 
 class _FakeApprovalStore:
-    """Records the ``NotificationStore.create`` kwargs (the H1 seam)."""
+    """Records the ``NotificationStore.create`` kwargs (the H1 seam) and
+    keeps each dedupe key's status, so settling can be asserted."""
 
     def __init__(self):
         self.calls: list = []
+        self.status: dict = {}
+
+    def clear(self):
+        self.calls.clear()
+        self.status.clear()
 
     async def initialize(self):
         pass
 
     async def create(self, **kwargs):
         self.calls.append(kwargs)
+        if kwargs.get("dedupe_key"):
+            self.status[kwargs["dedupe_key"]] = "pending"
         return object()
+
+    async def list_pending_with_key_prefix(self, prefix):
+        return [
+            SimpleNamespace(dedupe_key=k)
+            for k, v in self.status.items()
+            if v == "pending" and k.startswith(prefix)
+        ]
+
+    async def expire_pending(self, keys):
+        n = 0
+        for k in keys:
+            if self.status.get(k) == "pending":
+                self.status[k] = "expired"
+                n += 1
+        return n
+
+    def pending(self):
+        return {k for k, v in self.status.items() if v == "pending"}
 
 
 APPROVALS = _FakeApprovalStore()
@@ -52,7 +80,7 @@ def stores(tmp_path, monkeypatch):
     """Isolated projects + kanban stores with deterministic host seams."""
     monkeypatch.setenv("HERMES_PROJECTS_DB", str(tmp_path / "projects.db"))
     monkeypatch.setenv("HERMES_KANBAN_DB", str(tmp_path / "kanban.db"))
-    APPROVALS.calls.clear()
+    APPROVALS.clear()
     monkeypatch.setattr(
         "hermes_cli.datastore.get_store", lambda *a, **k: object()
     )
@@ -1184,10 +1212,11 @@ def test_run_requires_an_active_project_and_a_playbook(stores):
 # ---------------------------------------------------------------------------
 
 
-def test_checkpoint_and_budget_approvals_raise_through_the_fg10_store(stores):
-    """H1: a supervised checkpoint AND a budget stop both raise through
-    ``NotificationStore.create`` — owner-targeted, irreversible (C6 never
-    auto-answers), deduped per run."""
+def test_budget_approval_raises_through_the_fg10_store_and_checkpoints_wait(stores):
+    """H1: a budget stop raises through ``NotificationStore.create`` —
+    owner-targeted, irreversible (C6 never auto-answers), deduped per run.
+    A playbook's checkpoint raises nothing at start: its approval comes when
+    the checkpoint actually holds the run."""
     project, _ = _make_project(budget=5.0)
     _save_playbook(project.id)  # STEPS carries the 'approve' checkpoint
     with projects_db.connect_closing() as conn:
@@ -1196,10 +1225,7 @@ def test_checkpoint_and_budget_approvals_raise_through_the_fg10_store(stores):
     assert result["run"]["status"] == "waiting"  # the budget stop holds it
     by_key = {c["dedupe_key"]: c for c in APPROVALS.calls}
     slug = project.slug
-    assert set(by_key) == {
-        f"proj:{slug}:run:1:checkpoint",
-        f"proj:{slug}:run:1:budget",
-    }
+    assert set(by_key) == {f"proj:{slug}:run:1:budget"}
     for call in APPROVALS.calls:
         assert call["kind"] == "approval"
         assert call["target_user_id"] == "leo"
@@ -1213,12 +1239,12 @@ def test_a_broken_approval_surface_fails_the_run(stores, monkeypatch):
         raise RuntimeError("approval store offline")
 
     monkeypatch.setattr(projects_run, "_approval_store", _boom)
-    project, _ = _make_project()
+    project, _ = _make_project(budget=5.0)
     _save_playbook(project.id)
     with projects_db.connect_closing() as conn:
         projects_db.activate_playbook_rev(conn, project.id, 1)
     with pytest.raises(RuntimeError, match="approval store offline"):
-        _start(project.id)
+        _start(project.id, cost_reader=lambda trace: 12.5)
 
 
 def test_a_project_without_an_owner_cannot_raise_approvals(stores):
@@ -2056,3 +2082,97 @@ def test_closing_run_leaves_outputs_alone_when_nothing_matches(stores):
             )
         assert projects_db.get_output_deliveries(conn, run_id=run["id"]) == []
     assert "delivered no required output" in closed["outcome"]
+
+
+# ---------------------------------------------------------------------------
+# Run approvals settle when their hold is gone
+# ---------------------------------------------------------------------------
+
+
+def _raise_live_checkpoint(project_id, run):
+    with projects_db.connect_closing() as conn:
+        with kanban_db.connect_closing() as bconn:
+            fresh = projects_db.get_project(conn, project_id)
+            assert projects_run.notify_if_awaiting_checkpoint(
+                conn, bconn, project=fresh, run=run
+            )
+
+
+def test_continue_expires_the_checkpoint_approval(stores):
+    project, _ = _make_project(max_in_progress=4)
+    result = _block_checkpoint(project.id)
+    _raise_live_checkpoint(project.id, result["run"])
+    key = f"proj:{project.slug}:run:1:checkpoint:approve"
+    assert APPROVALS.pending() == {key}
+
+    _continue(project.id, result["run"])
+
+    assert APPROVALS.status[key] == "expired"
+
+
+def test_closing_a_run_expires_its_approvals_but_not_the_failure_notice(stores):
+    project, _ = _make_project(max_in_progress=4)
+    result = _block_checkpoint(project.id)
+    run = result["run"]
+    _raise_live_checkpoint(project.id, run)
+    projects_run.raise_approval(project, run, "budget", kind="budget")
+    with projects_db.connect_closing() as conn:
+        closed = projects_run.close_run(conn, run=run, status="failed", outcome="stalled")
+    projects_run.raise_approval(project, closed, "auto-failed", kind="stalled_run")
+    slug = project.slug
+    assert APPROVALS.pending() == {f"proj:{slug}:run:1:stalled_run"}
+    assert APPROVALS.status[f"proj:{slug}:run:1:checkpoint:approve"] == "expired"
+    assert APPROVALS.status[f"proj:{slug}:run:1:budget"] == "expired"
+
+
+def test_sweep_expires_rows_of_ended_runs_and_keeps_live_holds(stores):
+    """Rows left by older versions: a cancelled run's checkpoint, a done
+    card's waiting-on-you, a project that is gone, the un-suffixed
+    "this run has checkpoints" notice. The live per-step hold stays."""
+    project, _ = _make_project(max_in_progress=4)
+    result = _block_checkpoint(project.id)
+    slug = project.slug
+    live = f"proj:{slug}:run:1:checkpoint:approve"
+    gather = result["cards"]["gather"]
+    for key in (
+        f"proj:{slug}:run:1:checkpoint",
+        live,
+        f"proj:{slug}:run:1:waiting_on_you:{gather}",
+        f"proj:{slug}:run:9:checkpoint:x",
+        "proj:no-such-project:run:1:checkpoint",
+        "todo:td1",
+    ):
+        APPROVALS.status[key] = "pending"
+    with projects_db.connect_closing() as conn:
+        expired = projects_run.expire_stale_run_approvals(conn)
+    assert APPROVALS.pending() == {live, "todo:td1"}
+    assert set(expired) == {
+        f"proj:{slug}:run:1:checkpoint",
+        f"proj:{slug}:run:1:waiting_on_you:{gather}",
+        f"proj:{slug}:run:9:checkpoint:x",
+        "proj:no-such-project:run:1:checkpoint",
+    }
+
+
+def test_a_waiting_card_keeps_its_approval_until_it_stops_waiting(stores):
+    project, _ = _make_project(max_in_progress=4)
+    result = _block_checkpoint(project.id)
+    approve = result["cards"]["approve"]
+    key = f"proj:{project.slug}:run:1:waiting_on_you:{approve}"
+    with projects_db.connect_closing() as conn:
+        assert projects_run.stale_run_approval_keys(conn, [key]) == set()
+        with kanban_db.connect_closing() as bconn:
+            assert kanban_db.unblock_task(bconn, approve)
+        assert projects_run.stale_run_approval_keys(conn, [key]) == {key}
+
+
+def test_lists_drop_stale_run_approvals_before_the_sweep_runs(stores):
+    project, _ = _make_project(max_in_progress=4)
+    result = _block_checkpoint(project.id)
+    slug = project.slug
+    live = SimpleNamespace(dedupe_key=f"proj:{slug}:run:1:checkpoint:approve")
+    ended = SimpleNamespace(dedupe_key="proj:no-such-project:run:1:checkpoint")
+    other = SimpleNamespace(dedupe_key=None)
+    assert result["run"]["status"] == "running"
+    kept = projects_run.without_stale_run_approvals([live, ended, other])
+    assert kept == [live, other]

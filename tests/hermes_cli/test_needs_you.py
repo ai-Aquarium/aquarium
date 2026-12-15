@@ -43,6 +43,19 @@ def _notif(id, *, target="leo", dedupe_key=None, kind="approval", reversible=Fal
 # ---------------------------------------------------------------------------
 
 
+def test_project_approval_link_points_at_the_run_or_card():
+    assert ny.project_approval_link("todo:x") is None
+    assert ny.project_approval_link(None) is None
+    assert ny.project_approval_link("proj:digest:run:3:checkpoint:step-2") == {
+        "slug": "digest", "run_no": 3, "kind": "checkpoint",
+        "href": "/projects/digest/runs/3",
+    }
+    assert ny.project_approval_link("proj:digest:run:4:waiting_on_you:t_abc") == {
+        "slug": "digest", "run_no": 4, "kind": "waiting_on_you",
+        "task_id": "t_abc", "href": "/projects/digest/cards/t_abc",
+    }
+
+
 def test_notifications_map_to_sources_with_deep_links():
     rows = ny.notification_entries([
         _notif("n1", dedupe_key="proj:digest:run:3:checkpoint:step-2"),

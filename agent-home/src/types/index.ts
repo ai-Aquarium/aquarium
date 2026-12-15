@@ -715,6 +715,18 @@ export interface Notification {
   delivered: boolean;
   created_at: string | null;
   answered_at: string | null;
+  /** Set when the item is a project run's approval: where it points. */
+  project?: ProjectApprovalLink | null;
+}
+
+/** The run (or card) a project-run approval is about. */
+export interface ProjectApprovalLink {
+  slug: string;
+  run_no: number;
+  /** `checkpoint`, `budget`, `waiting_on_you`, `stalled_run`, … */
+  kind: string;
+  task_id?: string;
+  href: string;
 }
 
 /** The C2-scoped FG-10 notifications inbox from `/api/comms/notifications`. */

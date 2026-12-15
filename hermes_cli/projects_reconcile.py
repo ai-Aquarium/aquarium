@@ -104,6 +104,11 @@ def _on_card_settled(bconn, task_id: str) -> List[str]:
             projects_run.maybe_close_completed_run(
                 pconn, bconn, project=project, run=run
             )
+        # The card that settled may have been the one a waiting-on-you or
+        # checkpoint approval was about: settle what no longer applies.
+        projects_run.expire_stale_run_approvals(
+            pconn, project=project, run_no=run["run_no"], bconn=bconn
+        )
         return promoted
 
 
@@ -228,6 +233,11 @@ def reconcile_all_open_runs(now: Optional[int] = None) -> List[Dict[str, Any]]:
                     continue
                 if outcome:
                     results.append(outcome)
+        # Approvals whose hold is gone — runs that ended, cards that moved
+        # on, rows left by older versions that never settled them.
+        expired = projects_run.expire_stale_run_approvals(pconn)
+        if expired:
+            results.append({"action": "approvals_expired", "keys": expired})
     return results
 
 
