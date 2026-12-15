@@ -26,6 +26,7 @@ import { AddToProjectSheet } from "@/components/projects/AddToProjectSheet";
 import { EditBriefSheet } from "@/components/projects/EditBriefSheet";
 import { ProjectCategoryTag } from "@/components/projects/categories/ProjectCategoryTag";
 import { useProjectCategories } from "@/components/projects/categories/useProjectCategories";
+import { ProjectPinButton } from "@/components/projects/ProjectPinButton";
 import { ProjectLifecycleMenu } from "@/components/projects/ProjectLifecycleMenu";
 import { ProjectStatusHeader } from "@/components/projects/ProjectStatusHeader";
 import { RefBadge } from "@/components/refs/RefBadge";
@@ -671,6 +672,7 @@ export function ProjectDetailView({
                     {t("steps.startRun")}
                   </button>
                 ) : null}
+                <ProjectPinButton projectId={project.id} name={project.name} />
                 <ProjectLifecycleMenu
                   project={project}
                   callerUserId={callerUserId}

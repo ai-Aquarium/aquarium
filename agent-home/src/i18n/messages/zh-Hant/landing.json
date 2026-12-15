@@ -185,6 +185,18 @@
       "cancelled": "{time}前已取消"
     }
   },
+  "projectsBar": {
+    "label": "專案",
+    "listLabel": "已釘選的專案",
+    "scrollLeft": "向左捲動已釘選的專案",
+    "scrollRight": "向右捲動已釘選的專案",
+    "editPins": "編輯釘選",
+    "state": {
+      "running": "執行中",
+      "needsYou": "需要你處理",
+      "idle": "閒置"
+    }
+  },
   "toolsBar": {
     "label": "工具",
     "listLabel": "已釘選的工具",

@@ -424,6 +424,8 @@ SIGNED_IN = {
     "GET /api/registry/projects/doctor",
     "GET /api/registry/projects/running-cards",
     "GET /api/registry/projects/pinned-models",
+    "GET /api/registry/projects/pins",
+    "PUT /api/registry/projects/pins",
     "GET /api/registry/projects/{slug}",
     "GET /api/registry/projects/{slug}/memory-counts",
     "PATCH /api/registry/projects/{slug}",

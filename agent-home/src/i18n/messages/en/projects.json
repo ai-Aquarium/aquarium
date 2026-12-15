@@ -419,6 +419,10 @@
     "failed": "Couldn't start it.",
     "unavailable": "This project isn't available to you."
   },
+  "pin": {
+    "pin": "Pin {name} to Home",
+    "unpin": "Unpin {name} from Home"
+  },
   "steps": {
     "aria": "Project steps",
     "requirements": "Requirements",

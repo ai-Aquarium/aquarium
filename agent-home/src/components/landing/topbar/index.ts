@@ -4,6 +4,7 @@ export { NeedsYouBadge } from "./NeedsYouBadge";
 export { RunningView } from "./RunningView";
 export { FinishedView } from "./FinishedView";
 export { ToolsView } from "./ToolsView";
+export { ProjectsView } from "./ProjectsView";
 export { ScheduledButton, SCHEDULED_HREF, scheduledTooltip } from "./ScheduledButton";
 export { AttentionBanner } from "./AttentionBanner";
 export { AccountMenu } from "./AccountMenu";

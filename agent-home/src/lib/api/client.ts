@@ -51,6 +51,7 @@ import type {
   ActivityItem,
   FinishedItemKind,
   ToolPinsResponse,
+  ProjectPinsResponse,
   GoogleClientCheck,
   GoogleClientSaveResult,
   GoogleClientStatus,
@@ -2739,6 +2740,19 @@ export class HermesApiClient {
     if (opts.limit !== undefined) p.set("limit", String(opts.limit));
     const qs = p.toString();
     return this.request(`/api/registry/projects${qs ? `?${qs}` : ""}`);
+  }
+
+  /** The signed-in person's ordered pinned projects (Home "Projects" bar). */
+  async myProjectPins(): Promise<ProjectPinsResponse> {
+    return this.request("/api/registry/projects/pins");
+  }
+
+  /** Save the signed-in person's ordered pinned projects. */
+  async setMyProjectPins(pins: string[]): Promise<ProjectPinsResponse> {
+    return this.request("/api/registry/projects/pins", {
+      method: "PUT",
+      json: { pins },
+    });
   }
 
   /** Running kanban cards across the caller's active projects (status strip). */

@@ -201,6 +201,8 @@
   "PUT /api/me/creature": "signed-in",
   "GET /api/me/tool-pins": "signed-in",
   "PUT /api/me/tool-pins": "signed-in",
+  "GET /api/me/project-pins": "signed-in",
+  "PUT /api/me/project-pins": "signed-in",
   "DELETE /api/projects/[slug]": "signed-in",
   "GET /api/projects/[slug]": "signed-in",
   "GET /api/projects/[slug]/memory-counts": "signed-in",

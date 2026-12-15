@@ -42,6 +42,9 @@ vi.mock("@/lib/landing/needsYou", () => ({
 }));
 vi.mock("./topbar", () => ({
   TopBarView: () => <div data-component="TopBar" />,
+  ProjectsView: ({ projects }: { projects: unknown[] }) =>
+    projects.length ? <div data-component="ProjectsView" /> : null,
+  ToolsView: () => <div data-component="ToolsView" />,
 }));
 vi.mock("./work", () => ({ LandingWorkPanel: () => <div data-component="LandingWorkPanel" /> }));
 
@@ -239,5 +242,44 @@ describe("LandingClient inline chat", () => {
     expect(window.location.search).toBe("?chat=s-flaky");
     expect(inline()).toBeTruthy();
     expect(push).not.toHaveBeenCalled();
+  });
+});
+
+describe("LandingClient pinned bars", () => {
+  beforeEach(() => install());
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  it("puts the pinned Projects bar above the pinned Tools bar", () => {
+    render(
+      <LandingClient
+        profiles={profiles}
+        currentProfile="default"
+        tools={[{ id: "app-1" }] as never}
+        initialToolPins={["app-1"]}
+        initialProjectPins={{
+          pins: ["p8"],
+          projects: [{ id: "p8", slug: "gp", ref: "P8", name: "GP", status: "active", health: "ok" }],
+        }}
+      />,
+    );
+    const projects = document.querySelector('[data-component="ProjectsView"]');
+    const tools = document.querySelector('[data-component="ToolsView"]');
+    expect(projects).not.toBeNull();
+    expect(tools).not.toBeNull();
+    expect(projects!.compareDocumentPosition(tools!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("shows no Projects bar when nothing is pinned", () => {
+    render(
+      <LandingClient
+        profiles={profiles}
+        currentProfile="default"
+        initialProjectPins={{ pins: [], projects: [] }}
+      />,
+    );
+    expect(document.querySelector('[data-component="ProjectsView"]')).toBeNull();
   });
 });
