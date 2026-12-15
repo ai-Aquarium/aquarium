@@ -45,36 +45,48 @@ export function JobDetailsPanel({
   const [state, setState] = useState<DetailState>({ status: "loading" });
   const [name, setName] = useState(job.name);
   const [schedule, setSchedule] = useState(job.schedule ?? "");
+  const [loadedSchedule, setLoadedSchedule] = useState(job.schedule ?? "");
   const [prompt, setPrompt] = useState("");
+  const [loadedPrompt, setLoadedPrompt] = useState("");
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+
+  const jobId = job.id;
+  const jobProfile = job.profile;
 
   useEffect(() => {
     const ctrl = new AbortController();
     (async () => {
       try {
-        const res = await fetch(cronJobUrl(job), { cache: "no-store", signal: ctrl.signal });
+        const res = await fetch(cronJobUrl({ id: jobId, profile: jobProfile }), {
+          cache: "no-store",
+          signal: ctrl.signal,
+        });
         if (!res.ok) {
           const body = (await res.json().catch(() => null)) as { detail?: string } | null;
           setState({ status: "error", detail: body?.detail || String(res.status) });
           return;
         }
         const record = (await res.json()) as CronJob;
+        const initialSchedule =
+          (typeof record.schedule_display === "string" && record.schedule_display) ||
+          job.schedule ||
+          "";
+        const initialPrompt = typeof record.prompt === "string" ? record.prompt : "";
         setState({ status: "ready", record });
         setName(record.name || job.name);
-        setSchedule(
-          (typeof record.schedule_display === "string" && record.schedule_display) ||
-            job.schedule ||
-            "",
-        );
-        setPrompt(typeof record.prompt === "string" ? record.prompt : "");
+        setSchedule(initialSchedule);
+        setLoadedSchedule(initialSchedule);
+        setPrompt(initialPrompt);
+        setLoadedPrompt(initialPrompt);
       } catch (err) {
         if (ctrl.signal.aborted) return;
         setState({ status: "error", detail: err instanceof Error ? err.message : String(err) });
       }
     })();
     return () => ctrl.abort();
-  }, [job]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- refetch only when the expanded job identity changes, never on poll object churn
+  }, [jobId, jobProfile]);
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
@@ -84,9 +96,14 @@ export function JobDetailsPanel({
       const updates: Record<string, unknown> = {
         name: name.trim() || job.name,
       };
-      if (schedule.trim()) updates.schedule = schedule.trim();
-      if (prompt.trim()) updates.prompt = prompt;
-      const res = await fetch(cronJobUrl(job), {
+      const trimmedSchedule = schedule.trim();
+      if (trimmedSchedule && trimmedSchedule !== loadedSchedule.trim()) {
+        updates.schedule = trimmedSchedule;
+      }
+      if (prompt !== loadedPrompt && prompt.trim()) {
+        updates.prompt = prompt;
+      }
+      const res = await fetch(cronJobUrl({ id: jobId, profile: jobProfile }), {
         method: "PUT",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ updates }),
@@ -98,6 +115,14 @@ export function JobDetailsPanel({
       }
       const updated = (await res.json()) as CronJob;
       setState({ status: "ready", record: updated });
+      const nextSchedule =
+        (typeof updated.schedule_display === "string" && updated.schedule_display) ||
+        trimmedSchedule;
+      const nextPrompt = typeof updated.prompt === "string" ? updated.prompt : prompt;
+      setLoadedSchedule(nextSchedule);
+      setSchedule(nextSchedule);
+      setLoadedPrompt(nextPrompt);
+      setPrompt(nextPrompt);
       onSaved();
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : String(err));

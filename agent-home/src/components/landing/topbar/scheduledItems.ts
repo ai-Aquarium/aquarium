@@ -19,9 +19,18 @@ export function isPausedScheduled(item: ScheduledItem): boolean {
   return item.state === "paused";
 }
 
+/** Whether a cron job originated from a project schedule that is now detached. */
+export function isDetachedProjectJob(item: ScheduledItem): boolean {
+  return item.kind === "job" && Boolean(item.project_id);
+}
+
 /** Whether a paused job was left behind by an archived project. */
 export function isArchivedProjectPaused(item: ScheduledItem): boolean {
-  return isPausedScheduled(item) && /project\s+archived/i.test(item.paused_reason ?? "");
+  return (
+    isPausedScheduled(item) &&
+    isDetachedProjectJob(item) &&
+    /^project\s+archived\b/i.test((item.paused_reason ?? "").trim())
+  );
 }
 
 const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];

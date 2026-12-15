@@ -916,6 +916,12 @@ def scheduled_summary(
                 elif not admin and owner != mine:
                     continue
                 job_id = str(job.get("id") or "").strip()
+                origin = job.get("origin") if isinstance(job.get("origin"), dict) else None
+                origin_project_id = (
+                    str(origin.get("project_id") or origin.get("project_slug") or "").strip() or None
+                    if origin and origin.get("kind") == "project"
+                    else None
+                )
                 all_items.append(
                     _scheduled_item(
                         "job",
@@ -925,6 +931,7 @@ def scheduled_summary(
                         next_run_at=None if paused else _iso_epoch(job.get("next_run_at")),
                         profile=profile,
                         owner_user_id=owner,
+                        project_id=origin_project_id,
                         last_run_at=_iso_epoch(job.get("last_run_at")),
                         last_status=job.get("last_status"),
                         paused=paused,

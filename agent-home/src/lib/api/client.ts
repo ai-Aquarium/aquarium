@@ -829,7 +829,7 @@ export class HermesApiClient {
   async updateCronJob(jobId: string, updates: Record<string, unknown>): Promise<CronJob> {
     return this.request(`/api/cron/jobs/${encodeURIComponent(jobId)}`, {
       method: "PUT",
-      body: JSON.stringify({ updates }),
+      json: { updates },
     });
   }
 
@@ -837,7 +837,7 @@ export class HermesApiClient {
   async pauseCronJob(jobId: string, reason?: string): Promise<CronJob> {
     return this.request(`/api/cron/jobs/${encodeURIComponent(jobId)}/pause`, {
       method: "POST",
-      body: reason ? JSON.stringify({ reason }) : undefined,
+      ...(reason ? { json: { reason } } : {}),
     });
   }
 

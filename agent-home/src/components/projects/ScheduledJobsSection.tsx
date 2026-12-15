@@ -10,6 +10,7 @@ import {
   fmtPausedSince,
   formatHumanSchedule,
   isArchivedProjectPaused,
+  isDetachedProjectJob,
   isPausedScheduled,
   SCHEDULED_JOBS_ANCHOR,
   sortPaused,
@@ -656,16 +657,18 @@ function JobRow({
             <>
               {paused ? (
                 <>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    data-action="resume-job"
-                    data-appmcp-hint={`Resume paused scheduled job ${job.name}`}
-                    onClick={onResume}
-                    className="rounded-[var(--radius-sm)] border border-[var(--color-border)] px-2 py-1 text-xs font-medium text-[var(--color-fg)] hover:bg-[var(--color-surface-2)] disabled:opacity-40"
-                  >
-                    {t("scheduled.jobs.resume")}
-                  </button>
+                  {!isDetachedProjectJob(job) ? (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      data-action="resume-job"
+                      data-appmcp-hint={`Resume paused scheduled job ${job.name}`}
+                      onClick={onResume}
+                      className="rounded-[var(--radius-sm)] border border-[var(--color-border)] px-2 py-1 text-xs font-medium text-[var(--color-fg)] hover:bg-[var(--color-surface-2)] disabled:opacity-40"
+                    >
+                      {t("scheduled.jobs.resume")}
+                    </button>
+                  ) : null}
                   <button
                     type="button"
                     disabled={busy}
