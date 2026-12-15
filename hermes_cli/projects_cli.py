@@ -62,7 +62,7 @@ class _Api:
     gets the router's 403 exactly like any session-less caller.
     """
 
-    def __init__(self, principal, *, as_human: bool = False):
+    def __init__(self, principal, *, as_human: bool = False, chat_turn: Optional[dict] = None):
         from fastapi import FastAPI
         from fastapi.testclient import TestClient
 
@@ -77,15 +77,23 @@ class _Api:
             # never automatic.
             return principal.user_id
 
+        async def _turn(request):
+            # The chat turn whose requester ticket verified (``run`` only):
+            # the router still checks it is that person's own project chat.
+            return chat_turn
+
         self._saved = (
             projects_api._principal_read,  # noqa: SLF001 - same package
             projects_api._principal_write,  # noqa: SLF001 - same package
             projects_api._interactive_subject,  # noqa: SLF001 - same package
+            projects_api._chat_turn,  # noqa: SLF001 - same package
         )
         projects_api._principal_read = _as  # noqa: SLF001
         projects_api._principal_write = _as  # noqa: SLF001
         if as_human:
             projects_api._interactive_subject = _subject  # noqa: SLF001
+        if chat_turn:
+            projects_api._chat_turn = _turn  # noqa: SLF001
         app = FastAPI()
         app.include_router(projects_api.router)
         app.include_router(project_templates_api.router)
@@ -98,6 +106,7 @@ class _Api:
             projects_api._principal_read,  # noqa: SLF001
             projects_api._principal_write,  # noqa: SLF001
             projects_api._interactive_subject,  # noqa: SLF001
+            projects_api._chat_turn,  # noqa: SLF001
         ) = self._saved
 
     def request(
@@ -1284,6 +1293,24 @@ def _draft_actor(actor: Optional[str]) -> Optional[str]:
     return user
 
 
+def _run_turn(actor: Optional[str]) -> tuple[Optional[str], Optional[dict]]:
+    """``(actor, chat turn)`` for ``run``. Inside a chat turn the principal
+    ticket names the person who asked, and the turn is theirs: the router
+    lets it make a plan active only in that person's own project chat."""
+    from hermes_cli import principal_ticket
+
+    ticket = _session_env(principal_ticket.ENV_VAR)
+    if not ticket:
+        return actor, None
+    user = _ticket_user(ticket)
+    if not user:
+        raise PermissionError("this turn's principal ticket is not valid")
+    if actor and actor != user:
+        raise PermissionError("--actor must be the person this chat turn runs for")
+    session_id = _session_env("HERMES_SESSION_ID")
+    return user, ({"user_id": user, "session_id": session_id} if session_id else None)
+
+
 def _cmd_playbook_draft(api: _Api, args) -> int:
     """``playbook <slug> draft [show|set|patch-step|remove-step|discard|save]``
     — the acting person's working draft (co-create in the project chat)."""
@@ -1592,18 +1619,36 @@ def _cmd_run(api: _Api, args) -> int:
     body: dict[str, Any] = {"trigger": args.trigger}
     if args.playbook_rev:
         body["playbook_rev"] = args.playbook_rev
+    if args.from_draft:
+        body["from_draft"] = True
+    elif args.activate:
+        body["activate"] = True
+    if args.note:
+        body["note"] = args.note
     resp = api.request("POST", f"/{slug}/runs", json_body=body)
     if resp.status_code != 200:
         return _fail(resp)
     data = resp.json()
+    card = run_card_line(slug, data)
     if args.json:
+        if card:
+            data["card"] = card
         _print_json(data)
         return 0
     if data.get("status") == "waiting_for_slot":
         print(data.get("detail") or f"{slug}: the run waits for a free slot.")
         return 0
     run = data.get("run") or {}
-    print(f"Run {run.get('run_no')} opened [{run.get('status')}] on {slug}.")
+    if data.get("activated_rev") is not None:
+        print(
+            f"Plan v{data['activated_rev']} is active"
+            + (" (made active now)." if data.get("plan_changed") else " (it already was).")
+        )
+    ref = f" ({data['run_ref']})" if data.get("run_ref") else ""
+    print(
+        f"Run {run.get('run_no')}{ref} opened [{run.get('status')}] on {slug}, "
+        f"using plan v{run.get('playbook_rev')}."
+    )
     cards = data.get("cards") or []
     if cards:
         print(f"  {len(cards)} card(s) on the board.")
@@ -1617,7 +1662,21 @@ def _cmd_run(api: _Api, args) -> int:
         )
     if data.get("budget_gate"):
         print(f"  budget gate: {data['budget_gate']}")
+    if card:
+        print(card)
     return 0
+
+
+def run_card_line(slug: str, data: dict) -> Optional[str]:
+    """The line an agent ends its reply with after starting a run; agent-home
+    draws the run card: ``[run card: <slug> <run ref> v<rev> activated?]``."""
+    run = data.get("run") or {}
+    if not data.get("run_ref") or run.get("playbook_rev") is None:
+        return None
+    parts = [slug, str(data["run_ref"]), f"v{run['playbook_rev']}"]
+    if data.get("plan_changed"):
+        parts.append("activated")
+    return f"[run card: {' '.join(parts)}]"
 
 
 def _run_dry(api: _Api, slug: str, *, playbook_rev: Optional[int]) -> int:
@@ -1771,8 +1830,15 @@ async def _dispatch(args: argparse.Namespace) -> int:
         except PermissionError as exc:
             print(f"projects: playbook draft: {exc}", file=sys.stderr)
             return 2
+    chat_turn = None
+    if args.projects_command == "run":
+        try:
+            actor, chat_turn = _run_turn(actor)
+        except PermissionError as exc:
+            print(f"projects: run: {exc}", file=sys.stderr)
+            return 2
     principal = await _resolve_principal(actor)
-    api = _Api(principal, as_human=getattr(args, "as_human", False))
+    api = _Api(principal, as_human=getattr(args, "as_human", False), chat_turn=chat_turn)
     try:
         verb = args.projects_command
         if verb == "list":
@@ -2122,6 +2188,15 @@ def register_projects_subparser(
         choices=["schedule", "manual", "event", "review"],
     )
     run.add_argument("--playbook-rev", type=int, default=None)
+    run.add_argument(
+        "--from-draft", action="store_true",
+        help="save your working draft as a revision, make it active and run it",
+    )
+    run.add_argument(
+        "--activate", action="store_true",
+        help="make --playbook-rev active and run it",
+    )
+    run.add_argument("--note", default=None, help="why this run (shown on it)")
     run.add_argument("--dry-run", action="store_true")
     run.add_argument("--json", **json_flag)
 

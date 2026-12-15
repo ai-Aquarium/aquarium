@@ -100,7 +100,8 @@ hermes projects --actor <user> playbook <slug> draft [show|set <json>|patch-step
                                  |remove-step <key>|discard] [--expected-version N] [--json]
 hermes projects guidance  <slug> [list|add "<body>" [--kind directive|feedback]|retire <id>|activate <id>] [--json]
 hermes projects run       <slug> [--trigger schedule|manual|event|review]
-                                 [--playbook-rev N] [--dry-run] [--json]
+                                 [--playbook-rev N [--activate]] [--from-draft]
+                                 [--note TEXT] [--dry-run] [--json]
 hermes projects runs      <slug> [--limit 10] [--json]
 hermes projects retro     <slug> <run_no> [--write] [--propose KIND=BODY]… [--json]
 hermes projects summarise <slug>          # rolling "where this stands" — reads stdin
@@ -148,7 +149,8 @@ mandatory long brief typed as a shell argument is a brief nobody writes.
 and the only place that compiles guidance, instantiates the playbook and opens
 a run row. `--dry-run` prints the cards it *would* create and the compiled
 guidance block — the single most useful thing a user can do before turning a
-schedule on.
+schedule on. Anything else is not a run: a script you write and execute in the
+terminal is never "Run N", whatever it reproduces.
 
 Guidance added with `guidance add` applies **from the next run**, never the
 current one — say so when you add one. The list is capped; when it is full,
@@ -211,7 +213,8 @@ activate`, `score` and `outputs accept` all answer a session-less caller
 with a 403, and a checkpoint card holds its successors until a human
 releases it. Your move when a project needs one of these is to ask the user,
 never to claim `--as-human` yourself — that flag is the operator's, for the
-moment they are making the judgement in person. Autonomy only ever moves
+moment they are making the judgement in person. The one exception is rule
+4d: a lead or admin asking you, in the project's own chat, to run it. Autonomy only ever moves
 down from `supervised`, and only with the user's explicit say-so.
 
 ### 4b. Outgoing messages are proposed, never sent — a person approves each one
@@ -272,7 +275,31 @@ draft; a viewer has none.
    from your last read; on a 409 read again and redo the change.
 4. Tell them what you changed in a sentence. Saving is theirs: **Save**
    turns the draft into a proposed revision, and Make active stays a human
-   act (rule 4).
+   act (rule 4) — unless they ask you to run it (rule 4d).
+
+### 4d. "Run it" in the project chat means a real recorded run
+
+When the person asks you in the project's chat to run the project (do a run,
+run it on the new data, "set up Run 2"), open a formal run with
+`hermes projects run <slug>`; never reproduce the steps in the terminal.
+
+1. Check first: `hermes projects show <slug>` and `hermes projects runs <slug>`
+   for the active plan and the last run, and `draft show` for their draft.
+2. If the plan must change for this run, change their draft (rule 4c), then
+   `hermes projects run <slug> --from-draft`: it saves the draft as a new
+   revision, makes it active and starts the run, in one step. If the plan
+   is fine, plain `hermes projects run <slug>`. To rerun an older revision,
+   `--playbook-rev N` (add `--activate` if it was never active).
+3. Activation works only for a lead or admin, only in their own project
+   chat and only in the turn they asked for the run. On a 403, tell them
+   to press **Make active** on the Plan page (or ask a lead), then run it.
+   Never start a run they did not ask for, and never activate a plan to
+   start one.
+4. Reply with what the command printed: whether the plan changed, the
+   active revision, the run's ref (`P8-R2`) and that it runs on its
+   project page. End the reply with the `[run card: …]` line `run`
+   printed, on its own line; the app draws it as the run card (Open run).
+   Checkpoints, scoring and accepting outputs stay theirs.
 
 ### 5. Read the last run's retro and score before starting work
 

@@ -134,6 +134,13 @@ PLAYBOOK_DRAFT = {
 }
 
 
+def _project_arg(pos):
+    if len(pos) != 1:
+        raise Refused("needs exactly one project slug or ref")
+    if not _NAME.fullmatch(pos[0]):
+        raise Refused("the project must be its slug or ref")
+
+
 def _playbook_args(pos):
     if not pos:
         raise Refused("`hermes projects playbook` needs a project")
@@ -296,8 +303,11 @@ COMMANDS = {
     }},
     # Start a project from chat and propose its playbook, as the chatting person
     # (ticket -> --actor; an --actor given must be that person). The host is the
-    # chat's profile. Off: --as-human, --host-profile, delete/archive/restore,
-    # activate, run, members. ``outputs`` is the exception to the ticket rule:
+    # chat's profile. ``run`` opens a real recorded run; with --from-draft or
+    # --activate it also makes that plan active, which the router allows only
+    # for a lead/admin asking in the project's own chat (HERMES_SESSION_*).
+    # Off: --as-human, --host-profile, --trigger, delete/archive/restore,
+    # activate, members. ``outputs`` is the exception to the ticket rule:
     # a kanban worker carrying HERMES_KANBAN_TASK files its card's delivery as
     # the box owner (the env marker is an intent check, not a boundary — every
     # caller here already runs inside the same hermes-tools shell).
@@ -309,6 +319,10 @@ COMMANDS = {
         "schedule": {ARGS: _schedule_args, "--reason": V, "--json": F},
         "playbook": {ARGS: _playbook_args, "--note": V, "--after": V,
                      "--expected-version": _NUM, "--from-rev": _NUM, "--json": F},
+        "show": {ARGS: _project_arg, "--json": F},
+        "runs": {ARGS: _project_arg, "--limit": _NUM, "--json": F},
+        "run": {ARGS: _project_arg, "--from-draft": F, "--activate": F,
+                "--playbook-rev": _NUM, "--note": V, "--dry-run": F, "--json": F},
         "outputs": {ARGS: _outputs_args, "--spec": V, "--optional": F,
                     "--recurring": F, "--ref": V, "--note": V, "--task": V,
                     "--run": V, "--json": F},
@@ -549,8 +563,8 @@ def _without_option(argv, name):
 
 
 def session_args(path, environ):
-    """The chat env a ``projects create`` runs in (checked), else nothing."""
-    if path != ["projects", "create"]:
+    """The chat env a ``projects create``/``run`` runs in (checked), else nothing."""
+    if path not in (["projects", "create"], ["projects", "run"]):
         return {}
     return {k: environ[k] for k, pattern in SESSION_ENV.items()
             if environ.get(k) and pattern.fullmatch(environ[k])}
