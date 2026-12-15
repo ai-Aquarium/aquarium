@@ -157,9 +157,11 @@ function ProjectApprovalActions({
   const project = item.project!;
   const isCard = project.kind === "waiting_on_you" && Boolean(project.task_id);
   return (
-    <div className="flex flex-wrap gap-2" data-appmcp-deny="consent">
+    <div className="flex flex-wrap gap-2">
       {project.kind === "checkpoint" && onContinue ? (
         <ActionButton
+          data-appmcp-deny="consent"
+          data-appmcp-hint="Pass this project run's checkpoint so its next steps start"
           disabled={busy}
           busyLabel="Continuing…"
           onAction={() => onContinue(item)}
@@ -170,11 +172,14 @@ function ProjectApprovalActions({
       ) : null}
       <a
         href={project.href}
+        data-appmcp-hint={isCard ? "Open the project card this approval is about" : "Open the project run this approval is about"}
         className={project.kind === "checkpoint" && onContinue ? SECONDARY_BTN : PRIMARY_BTN}
       >
         {isCard ? "Open card" : "Open run"}
       </a>
       <ActionButton
+        data-appmcp-deny="consent"
+        data-appmcp-hint="Dismiss this project approval without changing the run"
         disabled={busy}
         busyLabel="Dismissing…"
         onAction={() => onAnswer(item, "dismissed")}
