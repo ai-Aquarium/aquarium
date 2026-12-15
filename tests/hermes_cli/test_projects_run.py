@@ -313,6 +313,13 @@ def test_continue_releases_checkpoint_successors(stores):
         projects_db.activate_playbook_rev(conn, project.id, 1)
     result = _start(project.id)
     run = result["run"]
+    with kanban_db.connect_closing() as bconn:
+        for key in ("gather", "draft", "approve"):
+            bconn.execute(
+                "UPDATE tasks SET status = 'done' WHERE id = ?",
+                (result["cards"][key],),
+            )
+        bconn.commit()
     with projects_db.connect_closing() as conn:
         with kanban_db.connect_closing() as bconn:
             fresh = projects_db.get_project(conn, project.id)
@@ -321,7 +328,39 @@ def test_continue_releases_checkpoint_successors(stores):
             )
     assert result["cards"]["send"] in out["promoted"]
     with kanban_db.connect_closing() as bconn:
-        assert kanban_db.get_task(bconn, result["cards"]["send"]).status == "todo"
+        # Its checkpoint is done, so it is ready at once.
+        assert kanban_db.get_task(bconn, result["cards"]["send"]).status in ("todo", "ready")
+
+
+def test_continue_keeps_successors_of_an_unreviewed_checkpoint(stores):
+    """One Continue passes only the checkpoints a person could review: a
+    successor of a checkpoint still working stays held, or it would start
+    the moment that checkpoint finishes, with no review."""
+    project, _ = _make_project(max_in_progress=4)
+    _save_playbook(project.id, steps=[
+        {"key": "a", "title": "Review A", "mode": "card", "checkpoint": True},
+        {"key": "b", "title": "Review B", "mode": "card", "checkpoint": True},
+        {"key": "c", "title": "After A", "mode": "card", "depends_on": ["a"]},
+        {"key": "d", "title": "After B", "mode": "card", "depends_on": ["b"]},
+    ])
+    with projects_db.connect_closing() as conn:
+        projects_db.activate_playbook_rev(conn, project.id, 1)
+    result = _start(project.id)
+    with kanban_db.connect_closing() as bconn:
+        bconn.execute(
+            "UPDATE tasks SET status = 'done' WHERE id = ?", (result["cards"]["a"],)
+        )
+        bconn.execute(
+            "UPDATE tasks SET status = 'running' WHERE id = ?", (result["cards"]["b"],)
+        )
+        bconn.commit()
+
+    out = _continue(project.id, result["run"])
+
+    assert result["cards"]["c"] in out["promoted"]
+    assert result["cards"]["d"] not in out["promoted"]
+    with kanban_db.connect_closing() as bconn:
+        assert kanban_db.get_task(bconn, result["cards"]["d"]).status == "triage"
 
 
 def _block_checkpoint(project_id):
@@ -387,6 +426,8 @@ def test_continue_leaves_a_checkpoint_waiting_on_an_approval(stores):
     out = _continue(project.id, result["run"])
 
     assert out["unblocked"] == []
+    assert out["awaiting_approval"] == [approve]
+    assert result["cards"]["send"] not in out["promoted"]
     with kanban_db.connect_closing() as bconn:
         assert kanban_db.get_task(bconn, approve).status == "blocked"
 
@@ -1146,6 +1187,13 @@ def test_resume_re_promotes_a_checkpoint_successor_stuck_in_triage(stores):
     result = _start(project.id)
     run = result["run"]
     send_id = result["cards"]["send"]
+    with kanban_db.connect_closing() as bconn:
+        for key in ("gather", "draft", "approve"):
+            bconn.execute(
+                "UPDATE tasks SET status = 'done' WHERE id = ?",
+                (result["cards"][key],),
+            )
+        bconn.commit()
 
     with projects_db.connect_closing() as conn:
         with kanban_db.connect_closing() as bconn:

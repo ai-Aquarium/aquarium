@@ -58,8 +58,12 @@ export function confirmedText(intent: DashIntent, data: unknown): string {
     return typeof n === "number" ? n : null;
   })();
   switch (intent.kind) {
-    case "continue_run":
-      return `Run ${intent.runNo} is going again.`;
+    case "continue_run": {
+      const waiting = (data as { awaiting_approval?: unknown } | null)?.awaiting_approval;
+      return Array.isArray(waiting) && waiting.length > 0
+        ? `Run ${intent.runNo} is still paused: its checkpoint step is waiting for a tool approval.`
+        : `Run ${intent.runNo} is going again.`;
+    }
     case "resume_run":
       return `Run ${intent.runNo} resumed.`;
     case "retry_task":

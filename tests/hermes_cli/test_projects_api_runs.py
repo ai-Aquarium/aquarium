@@ -500,7 +500,14 @@ def test_continue_releases_the_checkpoint_and_cancel_never_kills(env):
     status_of = {c["task_id"]: c["status"] for c in resp.json()["cards"]}
     assert status_of[send_id] == "triage"
 
-    # …until the human continues.
+    # …until the checkpoint is done and the human continues.
+    with kanban_db.connect_closing() as bconn:
+        for key in ("gather", "approve"):
+            bconn.execute(
+                "UPDATE tasks SET status = 'done' WHERE id = ?",
+                (started["cards"][key],),
+            )
+        bconn.commit()
     resp = client.post(
         f"/api/registry/projects/{project['slug']}/runs/1/continue", json={}
     )

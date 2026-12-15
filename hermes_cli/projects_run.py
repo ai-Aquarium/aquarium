@@ -921,6 +921,7 @@ def promote_run_cards(
     autonomy: str,
     held: set,
     force_held: bool = False,
+    keep_held: frozenset = frozenset(),
 ) -> List[str]:
     """Move this run's triage cards to ``todo`` per §4.
 
@@ -932,7 +933,9 @@ def promote_run_cards(
       completion — autonomy never waives FG-10).
 
     ``force_held`` is set by the human "continue" act, which passes the
-    checkpoint and releases its successors.
+    checkpoint and releases its successors. ``keep_held`` names held steps
+    that stay held even then: successors of a checkpoint the human has not
+    reviewed yet (:func:`continue_run`).
 
     A card the board's unblock-loop breaker parked in ``triage``
     (:func:`kanban_db.is_block_loop_parked`) is never promoted here in any
@@ -1003,7 +1006,7 @@ def promote_run_cards(
         key = key_of.get(rc["task_id"]) or rc.get("step_key")
         if key is None or key not in by_key:
             continue
-        if key in held and not force_held:
+        if key in held and (not force_held or key in keep_held):
             continue
         if status_by_task.get(rc["task_id"]) != "triage":
             continue
@@ -1809,14 +1812,27 @@ def continue_run(
     cost_reader: Optional[Callable] = None,
 ) -> Dict[str, Any]:
     """The human passes a checkpoint or answers a budget stop (§12):
-    release the held successors, move a blocked checkpoint card back to
-    ready, and resume a ``waiting`` run."""
+    release the held successors of the checkpoints they reviewed, move a
+    blocked checkpoint card back to ready, and resume a ``waiting`` run.
+
+    Only checkpoints the human could have reviewed are passed: ``done``
+    ones, and ``blocked`` ones this Continue releases. A successor of any
+    other checkpoint stays held — releasing it early would let it start as
+    soon as that checkpoint finishes, with no review. A checkpoint blocked
+    on a pending tool approval is not passed; it is returned in
+    ``awaiting_approval`` so the caller can say the run is still held."""
     if run["status"] in ("done", "failed", "cancelled"):
         raise ValueError(f"run {run['run_no']} is already {run['status']}")
     playbook = projects_db.get_playbook(pconn, project.id, rev=run["playbook_rev"])
     steps = (playbook or {}).get("steps") or []
     autonomy = project.autonomy or "supervised"
     held = set() if autonomy == "autonomous" else held_step_keys(steps)
+    keep_held: frozenset = frozenset()
+    awaiting_approval: List[str] = []
+    if held:
+        keep_held, awaiting_approval = _unreviewed_checkpoint_holds(
+            bconn, steps, run_cards_brief(pconn, bconn, run)
+        )
     promoted = promote_run_cards(
         bconn,
         pconn,
@@ -1826,6 +1842,7 @@ def continue_run(
         autonomy=autonomy,
         held=held,
         force_held=True,
+        keep_held=keep_held,
     )
     updated = run
     if run["status"] == "waiting":
@@ -1833,7 +1850,7 @@ def continue_run(
         if gate:
             return {
                 "run": run, "promoted": promoted, "unblocked": [],
-                "budget_gate": gate,
+                "budget_gate": gate, "awaiting_approval": awaiting_approval,
             }
         projects_db.update_project_run(pconn, run["id"], status="running")
         updated = projects_db.get_project_run_by_id(pconn, run["id"])
@@ -1843,8 +1860,39 @@ def continue_run(
     )
     return {
         "run": updated, "promoted": promoted, "unblocked": unblocked,
-        "budget_gate": None,
+        "budget_gate": None, "awaiting_approval": awaiting_approval,
     }
+
+
+def _unreviewed_checkpoint_holds(
+    bconn, steps: Sequence[dict], cards: List[dict]
+) -> tuple:
+    """``(held step keys a Continue must not release, checkpoint task ids
+    blocked on a pending tool approval)`` for :func:`continue_run`."""
+    checkpoints = {s["key"] for s in steps if s.get("checkpoint")}
+    status_of: Dict[str, Optional[str]] = {}
+    for c in cards:
+        key = c.get("step_key")
+        if key and (c.get("status") != "archived" or key not in status_of):
+            status_of[key] = c.get("status")
+    blocked = [
+        c for c in cards
+        if c.get("step_key") in checkpoints and c.get("status") == "blocked"
+    ]
+    pending = (
+        kanban_db.list_task_approvals(bconn, [c["task_id"] for c in blocked])
+        if blocked else {}
+    )
+    awaiting = [c["task_id"] for c in blocked if pending.get(c["task_id"])]
+    passed = {k for k in checkpoints if status_of.get(k) == "done"} | {
+        c["step_key"] for c in blocked if not pending.get(c["task_id"])
+    }
+    keep = frozenset(
+        s["key"]
+        for s in steps
+        if (set(s.get("depends_on") or []) & checkpoints) - passed
+    )
+    return keep, awaiting
 
 
 def release_blocked_checkpoints(
