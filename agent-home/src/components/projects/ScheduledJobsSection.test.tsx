@@ -180,4 +180,102 @@ describe("ScheduledJobsSection", () => {
     expect(rows[2].textContent).toContain("Paused");
     expect(rows[2].querySelector('[data-testid="job-paused-reason"]')?.textContent).toBe("Paused pending test run");
   });
+
+  it("supports filtering paused jobs, resuming/deleting paused jobs, and cleaning up archived-project jobs", async () => {
+    const refresh = vi.fn();
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    setState({
+      refresh,
+      scheduled: {
+        ...SUMMARY,
+        paused: 1,
+        items: [
+          ...SUMMARY.items!,
+          job("arch-1", {
+            name: "Project: Folder Bridge mirror",
+            schedule: "every 1440m",
+            state: "paused",
+            next_run_at: null,
+            paused_at: NOW / 1000 - 31 * 86400,
+            paused_reason: "project archived",
+          }),
+        ],
+      },
+    });
+    render(<ScheduledJobsSection canSeeRuns />);
+
+    // Human-readable schedule for "every 1440m"
+    const archRow = document.querySelector('[data-id="arch-1"]')!;
+    expect(archRow.textContent).toContain("Daily");
+    expect(archRow.textContent).toContain("Archived projects");
+
+    // Clicking the paused filter isolates the paused row
+    fireEvent.click(document.querySelector('[data-action="filter-jobs-paused"]')!);
+    expect([...document.querySelectorAll('[data-component="ScheduledJobRow"]')].map((r) => r.getAttribute("data-id"))).toEqual([
+      "arch-1",
+    ]);
+
+    // Resume calls POST /api/cron/jobs/arch-1/resume?agent=writer and refreshes
+    fireEvent.click(within(archRow as HTMLElement).getByRole("button", { name: "Resume" }));
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith("/api/cron/jobs/arch-1/resume?agent=writer", { method: "POST" }),
+    );
+    expect(refresh).toHaveBeenCalled();
+
+    // Clean up archived button deletes archived-project jobs after confirmation
+    fireEvent.click(document.querySelector('[data-action="cleanup-archived-jobs"]')!);
+    fireEvent.click(document.querySelector('[data-action="confirm-cleanup-archived"]')!);
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith("/api/cron/jobs/arch-1?agent=writer", { method: "DELETE" }),
+    );
+  });
+
+  it("offers Run now, Pause with reason, Edit, and Delete in the active row overflow menu", async () => {
+    const refresh = vi.fn();
+    const fetchMock = vi.fn(async () =>
+      new Response(JSON.stringify({ id: "soon", name: "Inbox sweep", prompt: "Check mail", runs: [] }), { status: 200 }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    setState({ refresh, scheduled: SUMMARY });
+    render(<ScheduledJobsSection canSeeRuns />);
+
+    // Open overflow menu for "Inbox sweep" and trigger Run now
+    fireEvent.click(screen.getByRole("button", { name: "More actions for Inbox sweep" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Run now" }));
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith("/api/cron/jobs/soon/trigger?agent=writer", { method: "POST" }),
+    );
+
+    // Pause with reason
+    fireEvent.click(screen.getByRole("button", { name: "More actions for Inbox sweep" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Pause" }));
+    fireEvent.change(screen.getByLabelText("Optional pause reason"), { target: { value: "maintenance" } });
+    fireEvent.click(document.querySelector('[data-action="confirm-pause-job"]')!);
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith("/api/cron/jobs/soon/pause?agent=writer", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ reason: "maintenance" }),
+      }),
+    );
+
+    // Delete requires confirmation
+    fireEvent.click(screen.getByRole("button", { name: "More actions for Inbox sweep" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
+    fireEvent.click(document.querySelector('[data-action="confirm-delete-job"]')!);
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith("/api/cron/jobs/soon?agent=writer", { method: "DELETE" }),
+    );
+  });
+
+  it("formats raw cron expressions into human-readable labels", async () => {
+    const { formatHumanSchedule } = await import("@/components/landing/topbar/scheduledItems");
+    expect(formatHumanSchedule("*/15 * * * *")).toEqual({ label: "Every 15 min", raw: "*/15 * * * *" });
+    expect(formatHumanSchedule("0 0 * * *")).toEqual({ label: "Daily · 00:00", raw: "0 0 * * *" });
+    expect(formatHumanSchedule("10 0 * * *")).toEqual({ label: "Daily · 00:10", raw: "10 0 * * *" });
+    expect(formatHumanSchedule("0 0 1 6 *")).toEqual({ label: "Yearly Jun 1 · 00:00", raw: "0 0 1 6 *" });
+    expect(formatHumanSchedule("every 1440m")).toEqual({ label: "Daily", raw: "every 1440m" });
+    expect(formatHumanSchedule("every day at 09:00")).toEqual({ label: "every day at 09:00", raw: null });
+  });
 });
