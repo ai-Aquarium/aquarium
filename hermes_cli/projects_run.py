@@ -1884,9 +1884,14 @@ def _unreviewed_checkpoint_holds(
         if blocked else {}
     )
     awaiting = [c["task_id"] for c in blocked if pending.get(c["task_id"])]
-    passed = {k for k in checkpoints if status_of.get(k) == "done"} | {
-        c["step_key"] for c in blocked if not pending.get(c["task_id"])
-    }
+    # Finished (``done``, or ``archived`` as the board's readiness check
+    # also counts it), released now, or with no card at all (an inline
+    # step) — the last keeps the pre-#1409 release instead of a hold no
+    # Continue could ever lift.
+    passed = {
+        k for k in checkpoints
+        if k not in status_of or status_of[k] in ("done", "archived")
+    } | {c["step_key"] for c in blocked if not pending.get(c["task_id"])}
     keep = frozenset(
         s["key"]
         for s in steps
