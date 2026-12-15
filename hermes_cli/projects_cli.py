@@ -1629,7 +1629,10 @@ def _cmd_run(api: _Api, args) -> int:
     if resp.status_code != 200:
         return _fail(resp)
     data = resp.json()
+    card = run_card_line(slug, data)
     if args.json:
+        if card:
+            data["card"] = card
         _print_json(data)
         return 0
     if data.get("status") == "waiting_for_slot":
@@ -1659,7 +1662,21 @@ def _cmd_run(api: _Api, args) -> int:
         )
     if data.get("budget_gate"):
         print(f"  budget gate: {data['budget_gate']}")
+    if card:
+        print(card)
     return 0
+
+
+def run_card_line(slug: str, data: dict) -> Optional[str]:
+    """The line an agent ends its reply with after starting a run; agent-home
+    draws the run card: ``[run card: <slug> <run ref> v<rev> activated?]``."""
+    run = data.get("run") or {}
+    if not data.get("run_ref") or run.get("playbook_rev") is None:
+        return None
+    parts = [slug, str(data["run_ref"]), f"v{run['playbook_rev']}"]
+    if data.get("plan_changed"):
+        parts.append("activated")
+    return f"[run card: {' '.join(parts)}]"
 
 
 def _run_dry(api: _Api, slug: str, *, playbook_rev: Optional[int]) -> int:

@@ -297,7 +297,9 @@ run it on the new data, "set up Run 2"), open a formal run with
    start one.
 4. Reply with what the command printed: whether the plan changed, the
    active revision, the run's ref (`P8-R2`) and that it runs on its
-   project page. Checkpoints, scoring and accepting outputs stay theirs.
+   project page. End the reply with the `[run card: …]` line `run`
+   printed, on its own line; the app draws it as the run card (Open run).
+   Checkpoints, scoring and accepting outputs stay theirs.
 
 ### 5. Read the last run's retro and score before starting work
 

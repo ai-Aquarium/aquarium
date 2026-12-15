@@ -973,6 +973,8 @@ def test_run_from_draft_in_the_askers_chat_turn(env, tmp_path, monkeypatch, caps
     out = capsys.readouterr().out
     assert "Plan v2 is active (made active now)." in out
     assert "Run 1 (" in out and "using plan v2" in out
+    assert out.strip().splitlines()[-1].startswith(f"[run card: {slug} P")
+    assert out.strip().endswith("-R1 v2 activated]")
     # The seam is the CLI process's only: restored once the command ends.
     assert projects_api._chat_turn is not None
     import asyncio
