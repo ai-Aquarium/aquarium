@@ -291,6 +291,22 @@ def _cwd_marker(session_id: str) -> str:
 # ---------------------------------------------------------------------------
 
 
+#: ``export -p`` minus the per-turn vars. A chat turn's requester ticket and
+#: ``HERMES_SESSION_*`` reach every command through its process env; were they
+#: saved in the snapshot, sourcing it would put an earlier turn's (expired)
+#: ticket back over the current one. Pure bash, so a backend without grep works.
+_TURN_SCOPED_EXPORTS = ("HERMES_PRINCIPAL_TICKET", "HERMES_SESSION_")
+_EXPORT_DUMP = (
+    "while IFS= read -r __hermes_l; do case $__hermes_l in "
+    + "|".join(
+        f'"declare -x {name}"*' if name.endswith("_") else
+        f'"declare -x {name}="*|"declare -x {name}"'
+        for name in _TURN_SCOPED_EXPORTS
+    )
+    + ") ;; *) printf '%s\\n' \"$__hermes_l\" ;; esac; done < <(export -p)"
+)
+
+
 class BaseEnvironment(ABC):
     """Common interface and unified execution flow for all Hermes backends.
 
@@ -401,7 +417,7 @@ class BaseEnvironment(ABC):
         # with ``$BASHPID`` left outside the quotes so it still expands.
         _snap_tmp = shlex.quote(self._snapshot_path + ".tmp.") + "$BASHPID"
         bootstrap = (
-            f"export -p > {_snap_tmp}\n"
+            f"{_EXPORT_DUMP} > {_snap_tmp}\n"
             # Dump function definitions, filtering out private (``_``-prefixed)
             # helpers — mainly bash-completion internals (``_git``, ``_make``…)
             # — by NAME, not by line.  A naive ``declare -f | grep -vE '^_[^_]'``
@@ -538,7 +554,7 @@ class BaseEnvironment(ABC):
         # orphaned (cleaned up wholesale in LocalEnvironment.cleanup too).
         if self._snapshot_ready:
             parts.append(
-                f"{{ export -p > {_snap_tmp} && mv -f {_snap_tmp} {_quoted_snap}; }} "
+                f"{{ {_EXPORT_DUMP} > {_snap_tmp} && mv -f {_snap_tmp} {_quoted_snap}; }} "
                 f"2>/dev/null || rm -f {_snap_tmp} 2>/dev/null || true"
             )
 

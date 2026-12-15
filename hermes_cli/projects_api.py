@@ -4894,6 +4894,43 @@ async def remove_my_playbook_draft_step_route(request: Request, key: str) -> dic
     return await _patch_draft_step(request, key, remove=True)
 
 
+def _save_draft_sync(project, principal, profiles, accessible, note, expected) -> dict:
+    """Save *principal*'s draft as a proposed revision and drop the draft."""
+    with projects_db.connect_closing() as conn:
+        draft = projects_db.get_playbook_draft(conn, project.id, principal.user_id)
+        if draft is None:
+            raise HTTPException(status_code=404, detail="you have no working draft")
+        if not draft["steps"]:
+            raise HTTPException(
+                status_code=422, detail="the draft has no steps yet"
+            )
+        cleaned = _checked_steps(draft["steps"], profiles, accessible)
+        base = projects_db.get_playbook(
+            conn, project.id, int(draft.get("base_rev") or 0) or None,
+            include_discarded=True,
+        ) if draft.get("base_rev") else None
+        if base is not None:
+            cleaned = projects_db.carry_step_assignments(cleaned, base.get("steps"))
+        try:
+            rev = projects_db.save_playbook_draft(
+                conn,
+                project_id=project.id,
+                user_id=principal.user_id,
+                steps=cleaned,
+                note=note,
+                # The steps checked above are this version's: an edit
+                # landing meanwhile is a conflict, never half-saved.
+                expected_version=(
+                    expected if expected is not None else int(draft["version"])
+                ),
+            )
+        except projects_db.DraftConflict as exc:
+            raise _draft_conflict(exc)
+    if rev is None:
+        raise HTTPException(status_code=404, detail="you have no working draft")
+    return {"rev": rev, "active": False, "base_rev": draft.get("base_rev") or None}
+
+
 @router.post("/{slug}/playbook/drafts/me/save")
 async def save_my_playbook_draft_route(request: Request) -> dict[str, Any]:
     """Save the caller's draft as a proposed revision (§7.2) and drop the
@@ -4909,43 +4946,10 @@ async def save_my_playbook_draft_route(request: Request) -> dict[str, Any]:
         body = {}
     expected = _expected_version(body)
     accessible = await _accessible_profiles(principal, project)
-
-    def _save_sync() -> dict:
-        with projects_db.connect_closing() as conn:
-            draft = projects_db.get_playbook_draft(conn, project.id, principal.user_id)
-            if draft is None:
-                raise HTTPException(status_code=404, detail="you have no working draft")
-            if not draft["steps"]:
-                raise HTTPException(
-                    status_code=422, detail="the draft has no steps yet"
-                )
-            cleaned = _checked_steps(draft["steps"], profiles, accessible)
-            base = projects_db.get_playbook(
-                conn, project.id, int(draft.get("base_rev") or 0) or None,
-                include_discarded=True,
-            ) if draft.get("base_rev") else None
-            if base is not None:
-                cleaned = projects_db.carry_step_assignments(cleaned, base.get("steps"))
-            try:
-                rev = projects_db.save_playbook_draft(
-                    conn,
-                    project_id=project.id,
-                    user_id=principal.user_id,
-                    steps=cleaned,
-                    note=body.get("note"),
-                    # The steps checked above are this version's: an edit
-                    # landing meanwhile is a conflict, never half-saved.
-                    expected_version=(
-                        expected if expected is not None else int(draft["version"])
-                    ),
-                )
-            except projects_db.DraftConflict as exc:
-                raise _draft_conflict(exc)
-        if rev is None:
-            raise HTTPException(status_code=404, detail="you have no working draft")
-        return {"rev": rev, "active": False, "base_rev": draft.get("base_rev") or None}
-
-    return await asyncio.to_thread(_save_sync)
+    return await asyncio.to_thread(
+        _save_draft_sync, project, principal, profiles, accessible,
+        body.get("note"), expected,
+    )
 
 
 @router.delete("/{slug}/playbook/drafts/{user_id}")
@@ -5635,18 +5639,61 @@ async def get_run_route(request: Request, run_no: int) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail="run not found")
 
 
+async def _chat_turn(request: Request) -> Optional[dict]:
+    """The chat turn an agent's ``hermes projects run`` comes from:
+    ``{"user_id", "session_id"}``. Only the in-process CLI sets it, once the
+    turn's requester ticket verified; an HTTP caller never has one."""
+    return None
+
+
+async def _project_chat_session(request: Request, project, principal) -> Optional[str]:
+    """The session id when this call is the principal's own turn in the
+    project's chat, else None."""
+    turn = await _chat_turn(request)
+    if not turn or turn.get("user_id") != principal.user_id:
+        return None
+    sid = str(turn.get("session_id") or "")
+    from hermes_cli import projects_chat_api
+
+    ok = await asyncio.to_thread(
+        projects_chat_api.is_project_chat, project.id, principal.user_id, sid
+    )
+    return sid if ok else None
+
+
+def _refuse_never_active_rev(project, rev: int) -> None:
+    with projects_db.connect_closing() as conn:
+        plan = projects_db.get_playbook(conn, project.id, rev)
+    if plan is not None and not plan.get("active") and not plan.get("activated_at"):
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"plan v{rev} was never made active; make it active first "
+                "(or run with --activate from the project chat)"
+            ),
+        )
+
+
 @router.post("/{slug}/runs")
 async def start_run_route(request: Request) -> dict[str, Any]:
     """Start a run now. ``trigger`` defaults to ``manual``; the CLI's
     ``run`` verb (step 9) passes ``schedule``/``event``/``review`` through
     the same gate — the cron job fires ``hermes projects run <slug>
     --trigger schedule`` (§3.2). An optional ``playbook_rev`` repeats an
-    old method — "do exactly what worked last time" (§7.2)."""
-    project, _role, _profiles, principal = await _require_write(
+    old method — "do exactly what worked last time" (§7.2).
+
+    ``from_draft`` saves the caller's working draft as a revision, and
+    ``activate`` (with ``playbook_rev``) takes a given one; either makes that
+    revision active in the run's own transaction. Making a plan active is a
+    lead's or admin's act: a person in the app, or the agent in the turn that
+    person started in the project's own chat when they asked for the run."""
+    project, role, profiles, principal = await _require_write(
         request, judgement=True
     )
     _refuse_if_archived(project, "running it")
     body = await request.json() if request.headers.get("content-length") else {}
+    if not isinstance(body, dict):
+        body = {}
     accessible = await _accessible_profiles(principal, project)
     trigger = str(body.get("trigger") or "manual").strip()
     if trigger not in projects_db.VALID_RUN_TRIGGERS:
@@ -5654,21 +5701,70 @@ async def start_run_route(request: Request) -> dict[str, Any]:
             status_code=422,
             detail=f"trigger must be one of {sorted(projects_db.VALID_RUN_TRIGGERS)}",
         )
+    from_draft = body.get("from_draft") is True
+    activate = from_draft or body.get("activate") is True
+    rev = body.get("playbook_rev")
+    human = bool(await _interactive_subject(request))
+    chat_session: Optional[str] = None
+    if activate:
+        if trigger != "manual":
+            raise HTTPException(
+                status_code=422, detail="only a manual run makes a plan active"
+            )
+        if not _can_write(project, role, principal):
+            raise HTTPException(
+                status_code=403,
+                detail="only a project lead or an admin makes a plan active",
+            )
+        if not human:
+            chat_session = await _project_chat_session(request, project, principal)
+            if not chat_session:
+                raise HTTPException(
+                    status_code=403,
+                    detail=(
+                        "making a plan active is a human act: the agent may do it "
+                        "only when the person asks for the run in the project's "
+                        "own chat"
+                    ),
+                )
+        if from_draft:
+            saved = await asyncio.to_thread(
+                _save_draft_sync, project, principal, profiles, accessible,
+                body.get("plan_note"), _expected_version(body),
+            )
+            rev = saved["rev"]
+        elif rev is None:
+            raise HTTPException(status_code=422, detail="activate needs playbook_rev")
+    elif rev is not None and not human:
+        await asyncio.to_thread(_refuse_never_active_rev, project, int(rev))
+    note = body.get("note")
+    if chat_session and not str(note or "").strip():
+        who = getattr(principal, "display", "") or principal.user_id
+        note = f"Started from the project chat at {who}'s request"
 
     def _start_sync() -> dict:
         with projects_db.connect_closing() as conn:
+            was_active = None
+            if activate:
+                current = projects_db.get_playbook(conn, project.id)
+                was_active = current.get("rev") if current else None
+                if projects_db.get_playbook(conn, project.id, rev=rev) is not None:
+                    _attach_plan_profiles_sync(
+                        conn, project.id, rev, principal, accessible
+                    )
             with _board_conn(project) as bconn:
                 try:
-                    return projects_run.start_run(
+                    result = projects_run.start_run(
                         conn,
                         bconn,
                         project=project,
                         trigger=trigger,
                         triggered_by=principal.user_id,
-                        playbook_rev=body.get("playbook_rev"),
+                        playbook_rev=rev,
                         batch_id=body.get("batch_id"),
-                        note=body.get("note"),
+                        note=note,
                         accessible=accessible,
+                        activate=activate,
                     )
                 except projects_run.AssigneeNotAccessible as exc:
                     raise HTTPException(status_code=403, detail=str(exc))
@@ -5676,10 +5772,36 @@ async def start_run_route(request: Request) -> dict[str, Any]:
                     return {"status": "waiting_for_slot", "detail": str(exc)}
                 except projects_db.RunAlreadyOpen as exc:
                     raise HTTPException(status_code=409, detail=str(exc))
+                except projects_db.FirstRunRefused as exc:
+                    raise HTTPException(
+                        status_code=404 if exc.not_found else 409, detail=str(exc)
+                    )
                 except ValueError as exc:
                     detail = str(exc)
                     status = 409 if "no playbook" in detail or "no profiles" in detail else 422
                     raise HTTPException(status_code=status, detail=detail)
+            if activate and was_active != rev:
+                projects_db.record_project_activity(
+                    conn, project.id, "playbook_activated",
+                    actor=principal.user_id,
+                    detail={
+                        "rev": rev,
+                        "via": "project chat" if chat_session else "run",
+                        **({"by": "agent"} if chat_session else {}),
+                    },
+                )
+                projects_schedule.apply_pending_schedule(
+                    conn, project=project, changed_by=principal.user_id
+                )
+        if activate:
+            result["activated_rev"] = rev
+            result["plan_changed"] = was_active != rev
+        run = result.get("run") or {}
+        if run.get("run_no"):
+            result["run_ref"] = short_refs.run_ref(
+                _project_refs([project]).get(project.id), run["run_no"]
+            )
+        return result
 
     return await asyncio.to_thread(_start_sync)
 

@@ -1572,8 +1572,8 @@ def start_run(
 
     ``first_only`` opens run 1 or refuses (:class:`projects_db.FirstRunTaken`)
     before anything reaches the board.
-    ``activate`` (with ``first_only`` and ``playbook_rev``) makes the revision
-    and a ``planning`` project active in run 1's own transaction.
+    ``activate`` (with ``playbook_rev``) makes the revision and a
+    ``planning`` project active in the run's own transaction.
 
     The run pins its ``playbook_rev`` (§7.2), compiles the guidance block
     once (§5.1), instantiates the playbook onto the board, promotes per

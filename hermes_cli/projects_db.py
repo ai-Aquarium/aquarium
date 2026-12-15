@@ -4192,8 +4192,8 @@ def open_project_run(
     ``max_active_runs`` runs ``running`` or ``waiting``; checked inside the
     write transaction so two concurrent starts cannot overshoot the limit. ``first_only`` opens run 1 or
     nothing (:class:`FirstRunTaken`), checked in the same transaction.
-    ``activate`` (with ``first_only``) also makes ``playbook_rev`` and the
-    project active there (:func:`_start_first_run_locked`)."""
+    ``activate`` also makes ``playbook_rev`` and the project active there
+    (:func:`_start_first_run_locked`)."""
     if trigger not in VALID_RUN_TRIGGERS:
         raise ValueError(f"trigger must be one of {sorted(VALID_RUN_TRIGGERS)}")
     if not str(profile or "").strip():
@@ -4209,8 +4209,8 @@ def open_project_run(
                 raise FirstRunTaken(int(taken["n"]))
         check_active_run_room(conn, project_id)
         if activate:
-            if not first_only or playbook_rev is None:
-                raise ValueError("activate opens a first run of a given revision")
+            if playbook_rev is None:
+                raise ValueError("activate opens a run of a given revision")
             _start_first_run_locked(conn, project_id, int(playbook_rev))
         row = conn.execute(
             "SELECT COALESCE(MAX(run_no), 0) AS m FROM project_runs "
@@ -4422,7 +4422,7 @@ class FirstRunRefused(ValueError):
 
 def _start_first_run_locked(conn: sqlite3.Connection, project_id: str, rev: int) -> None:
     """Make *rev* active and a planning project active, in the transaction
-    that opens run 1, so a refused start leaves both as they were."""
+    that opens the run, so a refused start leaves both as they were."""
     row = conn.execute(
         "SELECT slug, status, archived FROM projects WHERE id = ?", (project_id,)
     ).fetchone()
@@ -4432,7 +4432,7 @@ def _start_first_run_locked(conn: sqlite3.Connection, project_id: str, rev: int)
     if state not in ("planning", "active"):
         raise FirstRunRefused(
             f"project {row['slug']} is '{state}': only a planning or active "
-            "project starts its first run"
+            "project starts a run"
         )
     plan = conn.execute(
         "SELECT active FROM project_playbook WHERE project_id = ? AND rev = ? "

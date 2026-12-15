@@ -718,7 +718,10 @@ def project_context(conn, project, user_id: Optional[str] = None) -> str:
             lines.append(f"  Retro: {_short(run['retro'], CONTEXT_FIELD_CHARS)}")
     lines.append(
         f"Use `hermes projects … {project.slug}` to read or change this project; "
-        "a playbook you save is a proposal until a person makes it active."
+        "a playbook you save is a proposal until a person makes it active. "
+        f"When the person asks you to run it, `hermes projects run {project.slug}` "
+        "opens a real recorded run (add `--from-draft` to run their draft); "
+        "never call terminal work a run."
     )
     if user_id:
         lines.append(
@@ -931,6 +934,25 @@ def _canonical_sid(db, links: list[dict], profile: str, user_id: str) -> Optiona
             if sid:
                 return sid
     return None
+
+
+def is_project_chat(project_id: str, user_id: str, session_id: str) -> bool:
+    """Whether *session_id* is *user_id*'s own chat on this project (the group
+    chat or their private one), or the continuation compression forked."""
+    if not session_id:
+        return False
+    links = _chat_links(project_id, user_id) + _chat_links(project_id, user_id, CHAT_LABEL)
+    for link in links:
+        db = _session_db(link["profile"])
+        if db is None:
+            continue
+        try:
+            sid = _owned_sid(db, link["ref"], user_id)
+            if sid and session_id in _session_chain(db, sid):
+                return True
+        finally:
+            db.close()
+    return False
 
 
 def _visible_turns(db, sid: str) -> bool:

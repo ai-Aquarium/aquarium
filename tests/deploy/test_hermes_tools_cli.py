@@ -161,7 +161,6 @@ def test_allowed(argv, path):
     ["projects", "delete", "p"],
     ["projects", "archive", "p"],
     ["projects", "restore", "p"],
-    ["projects", "run", "p"],
     ["projects", "members", "p", "--add", "x"],
     ["projects", "list"],
     # outputs: list/add/deliver only — accept is a human's act
@@ -633,3 +632,36 @@ def test_projects_schedule_and_create_schedule_allowlist():
     ):
         with pytest.raises(cli.Refused):
             cli.check(bad)
+
+
+def test_projects_run_show_and_runs_allowlist():
+    for argv, path in (
+        (["projects", "show", "p8", "--json"], ["projects", "show"]),
+        (["projects", "runs", "P8", "--limit", "5"], ["projects", "runs"]),
+        (["projects", "run", "p8"], ["projects", "run"]),
+        (["projects", "run", "p8", "--from-draft", "--note", "1207 report", "--json"],
+         ["projects", "run"]),
+        (["projects", "run", "p8", "--playbook-rev", "3", "--activate"], ["projects", "run"]),
+        (["projects", "run", "p8", "--dry-run"], ["projects", "run"]),
+    ):
+        assert cli.check(argv) == path
+    # A chat turn starts manual runs only, never as the operator.
+    for bad in (
+        ["projects", "run"],
+        ["projects", "run", "p8", "extra"],
+        ["projects", "run", "p8", "--trigger", "schedule"],
+        ["projects", "--as-human", "run", "p8"],
+        ["projects", "run", "p8", "--as-human"],
+        ["projects", "playbook", "p8", "activate", "3"],
+        ["projects", "show"],
+        ["projects", "run", "../p8"],
+    ):
+        with pytest.raises(cli.Refused):
+            cli.check(bad)
+
+
+def test_projects_run_carries_the_chat_session():
+    env = {"HERMES_SESSION_ID": "home_1_abc", "OTHER": "x"}
+    assert cli.session_args(["projects", "run"], env) == {"HERMES_SESSION_ID": "home_1_abc"}
+    assert cli.session_args(["projects", "runs"], env) == {}
+    assert cli.session_args(["projects", "run"], {"HERMES_SESSION_ID": "a b"}) == {}

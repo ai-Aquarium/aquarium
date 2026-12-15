@@ -908,3 +908,90 @@ def test_create_help_defines_all_three_cadences():
     help_text = create_parser.format_help()
     for term in ("one_off", "repeatable", "standing", "--schedule"):
         assert term in help_text
+
+
+# ---------------------------------------------------------------------------
+# run --from-draft — "run it", asked in the project chat
+# ---------------------------------------------------------------------------
+
+
+def _runnable(monkeypatch, tmp_path):
+    from hermes_cli import projects_run, projects_schedule
+
+    class _Store:
+        async def initialize(self):
+            pass
+
+        async def create(self, **kwargs):
+            return object()
+
+    monkeypatch.setattr(projects_schedule, "_host_profile_cron_dir", lambda p: tmp_path / "cron")
+    monkeypatch.setattr("hermes_cli.datastore.get_store", lambda *a, **k: object())
+    monkeypatch.setattr(projects_run, "_approval_store", lambda s, *, config: _Store())
+    monkeypatch.setattr(projects_run, "_enabled_toolsets_for_profile", lambda p: ["web"])
+    monkeypatch.setattr(projects_run, "_available_skill_names", lambda p: [])
+
+
+def _with_draft(run, capsys, tmp_path) -> str:
+    from hermes_cli import projects_db
+
+    slug = _create(run, capsys, tmp_path)
+    spec = tmp_path / "v1.json"
+    spec.write_text(json.dumps({"body": "v1", "steps": [{"key": "pull", "title": "Pull"}]}))
+    assert run("playbook", slug, "save", str(spec)) == 0
+    with projects_db.connect_closing() as conn:
+        project = projects_db.get_project(conn, slug)
+        projects_db.put_playbook_draft(
+            conn, project_id=project.id, user_id="leo",
+            steps=[{"key": "pull", "title": "Pull"}, {"key": "send", "title": "Send",
+                                                       "depends_on": ["pull"]}],
+        )
+    capsys.readouterr()
+    return slug
+
+
+def test_run_from_draft_in_the_askers_chat_turn(env, tmp_path, monkeypatch, capsys):
+    from hermes_cli import projects_chat_api
+
+    run, _capsys = env
+    _runnable(monkeypatch, tmp_path)
+    slug = _with_draft(run, capsys, tmp_path)
+
+    async def _resolve(actor):
+        assert actor == "leo"
+        return OWNER
+
+    monkeypatch.setattr(projects_cli, "_resolve_principal", _resolve)
+    monkeypatch.setenv("HERMES_PRINCIPAL_TICKET", "v1.ticket")
+    monkeypatch.setattr(projects_cli, "_ticket_user", lambda t: "leo" if t == "v1.ticket" else None)
+    monkeypatch.setenv("HERMES_SESSION_ID", "home_1_chat")
+    monkeypatch.setattr(
+        projects_chat_api, "is_project_chat",
+        lambda pid, uid, sid: (uid, sid) == ("leo", "home_1_chat"),
+    )
+    assert run("run", slug, "--from-draft") == 0
+    out = capsys.readouterr().out
+    assert "Plan v2 is active (made active now)." in out
+    assert "Run 1 (" in out and "using plan v2" in out
+    # The seam is the CLI process's only: restored once the command ends.
+    assert projects_api._chat_turn is not None
+    import asyncio
+
+    assert asyncio.run(projects_api._chat_turn(None)) is None
+
+
+def test_run_from_draft_outside_a_chat_turn_is_refused(env, tmp_path, monkeypatch, capsys):
+    run, _capsys = env
+    _runnable(monkeypatch, tmp_path)
+    slug = _with_draft(run, capsys, tmp_path)
+    monkeypatch.delenv("HERMES_PRINCIPAL_TICKET", raising=False)
+    assert run("run", slug, "--from-draft") == 1
+    assert "human act" in capsys.readouterr().err
+
+
+def test_run_refuses_an_invalid_ticket(env, tmp_path, monkeypatch, capsys):
+    run, _capsys = env
+    monkeypatch.setenv("HERMES_PRINCIPAL_TICKET", "v1.forged")
+    monkeypatch.setattr(projects_cli, "_ticket_user", lambda t: None)
+    assert run("run", "anything", "--from-draft") == 2
+    assert "not valid" in capsys.readouterr().err
