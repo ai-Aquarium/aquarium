@@ -98,15 +98,19 @@ export async function saveProjectPins(pins: string[]): Promise<{ ok: boolean; pi
 
 let toggles: Promise<unknown> = Promise.resolve();
 
-/** Pin a project at the end of the list, or unpin it. Toggles run one after
+/** Pin a project at the end of the list, or unpin it. Saves run one after
  * another, each from the list the previous save returned, so quick clicks on
- * several projects all stick. */
-export function toggleProjectPin(projectId: string): Promise<{ ok: boolean; pins: string[] }> {
+ * several projects all stick. `pin` is what the clicked button showed, so a
+ * second click from a button that still shows the old state repeats the
+ * action instead of reversing it. */
+export function setProjectPinned(
+  projectId: string,
+  pin: boolean,
+): Promise<{ ok: boolean; pins: string[] }> {
   const run = toggles.then(() => {
     const current = cache?.pins ?? [];
-    const next = current.includes(projectId)
-      ? current.filter((id) => id !== projectId)
-      : [...current, projectId];
+    if (current.includes(projectId) === pin) return { ok: true, pins: current };
+    const next = pin ? [...current, projectId] : current.filter((id) => id !== projectId);
     return saveProjectPins(next);
   });
   toggles = run.catch(() => undefined);
