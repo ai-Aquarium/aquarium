@@ -157,7 +157,7 @@ function ProjectApprovalActions({
   const project = item.project!;
   const isCard = project.kind === "waiting_on_you" && Boolean(project.task_id);
   return (
-    <div className="flex flex-wrap gap-2">
+    <div className="flex flex-wrap gap-2" data-appmcp-deny="consent">
       {project.kind === "checkpoint" && onContinue ? (
         <ActionButton
           disabled={busy}
