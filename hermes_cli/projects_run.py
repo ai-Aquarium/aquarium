@@ -33,7 +33,7 @@ import os
 import re
 import time
 import uuid
-from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from hermes_cli import kanban_db, projects_clarify_context, projects_db, run_activity
 
@@ -726,6 +726,89 @@ def card_outputs_section(
     return "\n".join(lines)
 
 
+RUN_CONTEXT_MAX_CHARS = 5000
+_RUN_CONTEXT_PLAN_CHARS = 3000
+_RUN_CONTEXT_NOTE_CHARS = 1000
+_RUN_CONTEXT_HANDOFF_CHARS = 1200
+_RUN_CONTEXT_MAX_DIRECTIVES = 10
+_RUN_CONTEXT_LOOKBACK_RUNS = 5
+
+
+def _clip(text: str, limit: int) -> str:
+    text = (text or "").strip()
+    if len(text) <= limit:
+        return text
+    return text[:limit].rstrip() + "\n…[truncated]"
+
+
+def previous_step_handoffs(
+    pconn, bconn, *, project_id: str, run_no: int
+) -> Dict[str, Tuple[int, str]]:
+    """``step_key -> (run_no, summary)``: the newest completed handoff each
+    step left in one of the last few runs before ``run_no``."""
+    found: Dict[str, Tuple[int, str]] = {}
+    earlier = [
+        r for r in projects_db.list_project_runs(
+            pconn, project_id, limit=_RUN_CONTEXT_LOOKBACK_RUNS + 1
+        )
+        if int(r["run_no"]) < int(run_no)
+    ][:_RUN_CONTEXT_LOOKBACK_RUNS]
+    for prev in earlier:
+        for rc in projects_db.get_run_cards(pconn, prev["id"]):
+            key = rc.get("step_key")
+            if not key or key in found:
+                continue
+            done = [
+                r for r in kanban_db.list_runs(bconn, rc["task_id"])
+                if r.outcome == "completed" and (r.summary or "").strip()
+            ]
+            if done:
+                done.sort(key=lambda r: r.ended_at or r.started_at or 0)
+                found[key] = (int(prev["run_no"]), done[-1].summary.strip())
+    return found
+
+
+def run_context_section(
+    *,
+    playbook_body: str,
+    run_note: Optional[str],
+    directives: Sequence[dict],
+    handoff: Optional[Tuple[int, str]] = None,
+) -> str:
+    """What every card of a run shares, for the card's body: a fresh worker
+    sees only its card, so without this it re-discovers the plan's paths and
+    rules on its own. Fixed when the card is written, never refreshed."""
+    parts: List[str] = []
+    note = _clip(run_note or "", _RUN_CONTEXT_NOTE_CHARS)
+    if note:
+        parts.append(f"### This run only\n{note}")
+    plan = _clip(playbook_body, _RUN_CONTEXT_PLAN_CHARS)
+    if plan:
+        parts.append(f"### The plan\n{plan}")
+    active = [d for d in directives if d.get("active")][:_RUN_CONTEXT_MAX_DIRECTIVES]
+    if active:
+        parts.append(
+            "### Standing instructions (newest first)\n"
+            + "\n".join(f"{i}. {d['body'].strip()}" for i, d in enumerate(active, 1))
+        )
+    if handoff:
+        prev_no, summary = handoff
+        parts.append(
+            f"### This step's handoff in run {prev_no}\n"
+            "_What the previous run learnt here — reuse it, re-verify what "
+            "may have changed._\n"
+            + _clip(summary, _RUN_CONTEXT_HANDOFF_CHARS)
+        )
+    if not parts:
+        return ""
+    return _clip(
+        "## Run context\n"
+        "_Shared by every card of this run. Use it instead of searching for "
+        "paths, scripts or rules._\n\n" + "\n\n".join(parts),
+        RUN_CONTEXT_MAX_CHARS,
+    )
+
+
 _MATCH_STOPWORDS = frozenset(
     "a an and the of for per to in on by with from at or each all every "
     "file files output outputs final copy version working draft repro".split()
@@ -829,6 +912,8 @@ def instantiate_run_cards(
     created_by: str,
     card_toolsets: Optional[Dict[str, List[str]]] = None,
     owner_user_id: Optional[str] = None,
+    playbook_body: str = "",
+    run_note: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Write every step as a card carrying ``project_id`` + parent links,
     then record the run → card mapping (§7.1). Cards are always CREATED in
@@ -850,6 +935,10 @@ def instantiate_run_cards(
     host = host_profile_name(pconn, project.id)
     outputs = projects_db.get_project_outputs(pconn, project.id)
     depended_on = {d for s in steps for d in (s.get("depends_on") or [])}
+    directives = projects_db.list_project_directives(pconn, project.id)
+    handoffs = previous_step_handoffs(
+        pconn, bconn, project_id=project.id, run_no=run_no
+    )
 
     for step in steps:
         if step.get("mode") == "inline":
@@ -860,6 +949,12 @@ def instantiate_run_cards(
         outputs_note = card_outputs_section(
             project, outputs, last_step=step["key"] not in depended_on
         )
+        context_note = run_context_section(
+            playbook_body=playbook_body,
+            run_note=run_note,
+            directives=directives,
+            handoff=handoffs.get(step["key"]),
+        )
         tid = kanban_db.create_task(
             bconn,
             title=step["title"],
@@ -867,6 +962,7 @@ def instantiate_run_cards(
                 f"{body}\n\n(project: {project.slug} · run {run_no} · "
                 f"step `{step['key']}`)"
                 + (f"\n\n{outputs_note}" if outputs_note else "")
+                + (f"\n\n{context_note}" if context_note else "")
             ).strip(),
             assignee=assignee,
             created_by=created_by,
@@ -1735,6 +1831,8 @@ def start_run(
         created_by=triggered_by or "projects",
         card_toolsets=card_toolsets,
         owner_user_id=triggered_by or project.owner_user_id,
+        playbook_body=playbook.get("body") or "",
+        run_note=run.get("note"),
     )
     held = held_step_keys(steps)
     autonomy = project.autonomy or "supervised"
@@ -2590,6 +2688,8 @@ def move_run_onto_revision(
         steps=new_steps, created_by=run.get("triggered_by") or "projects",
         card_toolsets=_card_toolsets(pconn, project, new_steps),
         owner_user_id=run.get("triggered_by") or project.owner_user_id,
+        playbook_body=playbook.get("body") or "",
+        run_note=run.get("note"),
     )
     for step in new_steps:
         child = created["cards"].get(step["key"])
