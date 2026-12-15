@@ -292,18 +292,39 @@ def _cwd_marker(session_id: str) -> str:
 
 
 #: ``export -p`` minus the per-turn vars. A chat turn's requester ticket and
-#: ``HERMES_SESSION_*`` reach every command through its process env; were they
-#: saved in the snapshot, sourcing it would put an earlier turn's (expired)
-#: ticket back over the current one. Pure bash, so a backend without grep works.
-_TURN_SCOPED_EXPORTS = ("HERMES_PRINCIPAL_TICKET", "HERMES_SESSION_")
+#: its session vars (``gateway.session_context._VAR_MAP``) reach every command
+#: through its process env; were they saved in the snapshot, sourcing it would
+#: put an earlier turn's (expired) ticket back over the current one. Exact
+#: names only, so a user's own ``HERMES_SESSION_FOO`` still persists. Pure
+#: POSIX sh (``declare -x`` or ``export`` lines), so a backend without grep or
+#: process substitution works.
+_TURN_SCOPED_EXPORTS = (
+    "HERMES_PRINCIPAL_TICKET",
+    "HERMES_SESSION_ID",
+    "HERMES_SESSION_KEY",
+    "HERMES_SESSION_PLATFORM",
+    "HERMES_SESSION_SOURCE",
+    "HERMES_SESSION_PROFILE",
+    "HERMES_SESSION_CHAT_ID",
+    "HERMES_SESSION_CHAT_NAME",
+    "HERMES_SESSION_THREAD_ID",
+    "HERMES_SESSION_MESSAGE_ID",
+    "HERMES_SESSION_USER_ID",
+    "HERMES_SESSION_USER_NAME",
+    "HERMES_CRON_AUTO_DELIVER_PLATFORM",
+    "HERMES_CRON_AUTO_DELIVER_CHAT_ID",
+    "HERMES_CRON_AUTO_DELIVER_THREAD_ID",
+)
 _EXPORT_DUMP = (
-    "while IFS= read -r __hermes_l; do case $__hermes_l in "
+    # Braced, so the caller's ``> tmp.$BASHPID`` expands in this shell, not in
+    # the pipeline's subshell (whose $BASHPID differs from the ``mv``'s).
+    "{ export -p | while IFS= read -r __hermes_l; do case $__hermes_l in "
     + "|".join(
-        f'"declare -x {name}"*' if name.endswith("_") else
-        f'"declare -x {name}="*|"declare -x {name}"'
+        f'"{kw} {name}="*|"{kw} {name}"'
         for name in _TURN_SCOPED_EXPORTS
+        for kw in ("declare -x", "export")
     )
-    + ") ;; *) printf '%s\\n' \"$__hermes_l\" ;; esac; done < <(export -p)"
+    + ") ;; *) printf '%s\\n' \"$__hermes_l\" ;; esac; done; }"
 )
 
 
