@@ -14,6 +14,7 @@ loaded) so this module never imports ``cli`` at import time -> no import cycle.
 
 from __future__ import annotations
 
+import os
 import sys
 
 from rich.markup import escape as _escape
@@ -438,6 +439,18 @@ class CLIAgentSetupMixin:
             # Route agent status output through prompt_toolkit so ANSI escape
             # sequences aren't garbled by patch_stdout's StdoutProxy (#2262).
             self.agent._print_fn = _cprint
+            # A board worker (`hermes chat -q "work kanban task <id>"`) relays
+            # its reasoning and tool names to the project page. Attached here
+            # so every single-query path gets it — the dispatcher does not
+            # pass -Q — and so does an agent rebuilt mid-run.
+            _kanban_task_id = os.environ.get("HERMES_KANBAN_TASK", "").strip()
+            if _kanban_task_id:
+                try:
+                    from hermes_cli.card_activity import attach_worker_relay
+
+                    attach_worker_relay(self.agent, _kanban_task_id)
+                except Exception:
+                    logger.debug("Card activity relay not attached", exc_info=True)
             # Hydrate credits notices at session OPEN (parity with the TUI), so a
             # depletion / usage-band warning shows before the first message. The
             # notice_callback is bound above → _on_notice renders the line. Idempotent
