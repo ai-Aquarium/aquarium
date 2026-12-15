@@ -43,7 +43,7 @@ export function ChatUnderstandingCard({
       </h2>
       {open ? (
         <>
-          <p className="mt-1.5 max-h-48 overflow-y-auto whitespace-pre-wrap text-sm text-[var(--color-fg)]/90">
+          <p className="mt-1.5 whitespace-pre-wrap text-sm text-[var(--color-fg)]/90">
             {text}
           </p>
           {onSuggestEdit ? (
