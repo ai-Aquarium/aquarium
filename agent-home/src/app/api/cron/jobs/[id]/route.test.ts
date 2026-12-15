@@ -91,4 +91,24 @@ describe("cron job admin BFF routes", () => {
     expect(del.status).toBe(200);
     expect(client.deleteCronJob).toHaveBeenCalledWith("job-1");
   });
+
+  it("sends application/json content-type for updateCronJob and pauseCronJob with reason", async () => {
+    const { HermesApiClient } = await import("@/lib/api/client");
+    const fetchMock = vi.fn<(url: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(
+      async () => new Response(JSON.stringify({ id: "job-1" }), { status: 200 }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const api = new HermesApiClient({ baseUrl: "http://upstream.test" });
+      await api.updateCronJob("job-1", { name: "Renamed" });
+      await api.pauseCronJob("job-1", "maintenance");
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      for (const [, init] of fetchMock.mock.calls) {
+        const headers = new Headers(init?.headers);
+        expect(headers.get("content-type")).toBe("application/json");
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

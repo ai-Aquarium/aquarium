@@ -181,7 +181,7 @@ describe("ScheduledJobsSection", () => {
     expect(rows[2].querySelector('[data-testid="job-paused-reason"]')?.textContent).toBe("Paused pending test run");
   });
 
-  it("supports filtering paused jobs, resuming/deleting paused jobs, and cleaning up archived-project jobs", async () => {
+  it("supports filtering paused jobs, resuming standalone paused jobs, hiding Resume on detached project jobs, and cleaning up only archived-project jobs", async () => {
     const refresh = vi.fn();
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
@@ -189,46 +189,117 @@ describe("ScheduledJobsSection", () => {
       refresh,
       scheduled: {
         ...SUMMARY,
-        paused: 1,
+        paused: 2,
         items: [
           ...SUMMARY.items!,
           job("arch-1", {
             name: "Project: Folder Bridge mirror",
             schedule: "every 1440m",
+            project_id: "proj-archived-1",
             state: "paused",
             next_run_at: null,
             paused_at: NOW / 1000 - 31 * 86400,
             paused_reason: "project archived",
+          }),
+          job("standalone-paused", {
+            name: "Manual check",
+            schedule: "0 9 * * *",
+            project_id: null,
+            state: "paused",
+            next_run_at: null,
+            paused_at: NOW / 1000 - 2 * 86400,
+            paused_reason: "waiting on project archived review",
           }),
         ],
       },
     });
     render(<ScheduledJobsSection canSeeRuns />);
 
-    // Human-readable schedule for "every 1440m"
+    // Human-readable schedule for "every 1440m" and archived link only on detached project job
     const archRow = document.querySelector('[data-id="arch-1"]')!;
     expect(archRow.textContent).toContain("Daily");
     expect(archRow.textContent).toContain("Archived projects");
+    // Detached project schedule must NOT show Resume (fire_project_schedule rejects it)
+    expect(within(archRow as HTMLElement).queryByRole("button", { name: "Resume" })).toBeNull();
 
-    // Clicking the paused filter isolates the paused row
+    // Standalone paused job with similar reason keeps Resume and is NOT treated as archived-project orphan
+    const standaloneRow = document.querySelector('[data-id="standalone-paused"]')!;
+    expect(standaloneRow.textContent).not.toContain("Archived projects");
+
+    // Clicking the paused filter isolates the paused rows
     fireEvent.click(document.querySelector('[data-action="filter-jobs-paused"]')!);
     expect([...document.querySelectorAll('[data-component="ScheduledJobRow"]')].map((r) => r.getAttribute("data-id"))).toEqual([
+      "standalone-paused",
       "arch-1",
     ]);
 
-    // Resume calls POST /api/cron/jobs/arch-1/resume?agent=writer and refreshes
-    fireEvent.click(within(archRow as HTMLElement).getByRole("button", { name: "Resume" }));
+    // Resume on standalone paused job calls POST /api/cron/jobs/standalone-paused/resume?agent=writer
+    fireEvent.click(within(standaloneRow as HTMLElement).getByRole("button", { name: "Resume" }));
     await waitFor(() =>
-      expect(fetchMock).toHaveBeenCalledWith("/api/cron/jobs/arch-1/resume?agent=writer", { method: "POST" }),
+      expect(fetchMock).toHaveBeenCalledWith("/api/cron/jobs/standalone-paused/resume?agent=writer", { method: "POST" }),
     );
     expect(refresh).toHaveBeenCalled();
 
-    // Clean up archived button deletes archived-project jobs after confirmation
+    // Clean up archived deletes ONLY arch-1 (not standalone-paused)
     fireEvent.click(document.querySelector('[data-action="cleanup-archived-jobs"]')!);
     fireEvent.click(document.querySelector('[data-action="confirm-cleanup-archived"]')!);
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith("/api/cron/jobs/arch-1?agent=writer", { method: "DELETE" }),
     );
+    expect(fetchMock).not.toHaveBeenCalledWith("/api/cron/jobs/standalone-paused?agent=writer", { method: "DELETE" });
+  });
+
+  it("preserves unsaved edits across activity polling and omits unchanged schedule on save", async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === "PUT") {
+        return new Response(
+          JSON.stringify({ id: "soon", name: "Renamed sweep", schedule_display: "once at 2026-12-20", prompt: "Check mail" }),
+          { status: 200 },
+        );
+      }
+      return new Response(
+        JSON.stringify({ id: "soon", name: "Inbox sweep", schedule_display: "once at 2026-12-20", prompt: "Check mail", runs: [] }),
+        { status: 200 },
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    setState({ scheduled: SUMMARY });
+    const { rerender } = render(<ScheduledJobsSection canSeeRuns />);
+
+    // Open Edit for "Inbox sweep"
+    fireEvent.click(screen.getByRole("button", { name: "More actions for Inbox sweep" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Edit" }));
+    await waitFor(() => expect(screen.getByDisplayValue("Check mail")).toBeTruthy());
+
+    // Type a new name
+    const nameInput = screen.getByDisplayValue("Inbox sweep");
+    fireEvent.change(nameInput, { target: { value: "Renamed sweep" } });
+
+    // Simulate an activity poll delivering a brand-new job object reference
+    setState({
+      scheduled: {
+        ...SUMMARY,
+        items: SUMMARY.items!.map((item) => ({ ...item })),
+      },
+    });
+    rerender(<ScheduledJobsSection canSeeRuns />);
+
+    // Unsaved edit must still be intact and no duplicate GET fired
+    expect((screen.getByDisplayValue("Renamed sweep") as HTMLInputElement).value).toBe("Renamed sweep");
+    const getCalls = fetchMock.mock.calls.filter(
+      ([url, init]) => String(url) === "/api/cron/jobs/soon?agent=writer" && !init?.method,
+    );
+    expect(getCalls).toHaveLength(1);
+
+    // Save without touching schedule -> PUT payload omits schedule
+    fireEvent.click(document.querySelector('[data-action="save-job-edit"]')!);
+    await waitFor(() => {
+      const putCall = fetchMock.mock.calls.find(([, init]) => init?.method === "PUT");
+      expect(putCall).toBeTruthy();
+      expect(JSON.parse(String(putCall![1]?.body))).toEqual({
+        updates: { name: "Renamed sweep" },
+      });
+    });
   });
 
   it("offers Run now, Pause with reason, Edit, and Delete in the active row overflow menu", async () => {
