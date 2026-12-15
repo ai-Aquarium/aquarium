@@ -18,7 +18,12 @@ import {
   confirmedState,
   openState,
 } from "@/components/projects/scope/__fixtures__/clarify";
-import type { ClarifyState } from "@/types";
+import type { ClarifyState, ProjectPlaybookResponse } from "@/types";
+
+function proposedPlaybook(): ProjectPlaybookResponse {
+  const draft = { ...playbook().active!, active: 0, activated_at: null };
+  return { active: null, revisions: [draft] };
+}
 
 afterEach(() => {
   cleanup();
@@ -159,7 +164,7 @@ describe("ProjectDetailView — scope questions in middle Project chat", () => {
           },
         })}
         board={board()}
-        playbook={playbook()}
+        playbook={proposedPlaybook()}
         directives={null}
         callerUserId="yan"
         isInstanceAdmin={false}
@@ -172,7 +177,10 @@ describe("ProjectDetailView — scope questions in middle Project chat", () => {
     expect(chatPanel).not.toBeNull();
     const card = chatPanel.querySelector('[data-component="ChatUnderstandingCard"]') as HTMLElement;
     expect(card).not.toBeNull();
-    expect(within(card).getByText("What I understood")).toBeTruthy();
+    const toggle = within(card).getByRole("button", { name: /What I understood/ });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(within(card).queryByText("Four MOUs for legal, in Word and PDF.")).toBeNull();
+    fireEvent.click(toggle);
     expect(within(card).getByText("Four MOUs for legal, in Word and PDF.")).toBeTruthy();
     expect(within(card).queryByRole("button", { name: /Confirm/ })).toBeNull();
     expect(screen.queryByText("Here’s what I understood")).toBeNull();
@@ -206,7 +214,37 @@ describe("ProjectDetailView — scope questions in middle Project chat", () => {
     const chatPanel = container.querySelector('[data-component="ProjectChatEmbedded"]') as HTMLElement;
     const card = chatPanel.querySelector('[data-component="ChatUnderstandingCard"]') as HTMLElement;
     expect(card).not.toBeNull();
+    fireEvent.click(within(card).getByRole("button", { name: /What I understood/ }));
     expect(within(card).getByText("Four MOUs for legal, in Word and PDF.")).toBeTruthy();
+  });
+
+  it("drops the agent's understanding from Project chat once the plan is active", async () => {
+    stubWorkspaceFetch(confirmedState());
+
+    const { container } = render(
+      <ProjectDetailView
+        project={project({
+          clarify: {
+            status: "confirmed",
+            round: 1,
+            open_count: 0,
+            answered_count: 2,
+            understanding: "Four MOUs for legal, in Word and PDF.",
+            confirmed_at: 1713400000,
+          },
+        })}
+        board={board()}
+        playbook={playbook()}
+        directives={null}
+        callerUserId="yan"
+        isInstanceAdmin={false}
+        initialTab="plan"
+      />,
+    );
+    await flush();
+
+    const chatPanel = container.querySelector('[data-component="ProjectChatEmbedded"]') as HTMLElement;
+    expect(chatPanel.querySelector('[data-component="ChatUnderstandingCard"]')).toBeNull();
   });
 
   it("keeps a refused draft alert visible in Project chat after questions unmount", async () => {
