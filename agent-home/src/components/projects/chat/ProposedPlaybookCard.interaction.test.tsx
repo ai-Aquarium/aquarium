@@ -34,7 +34,7 @@ describe("ProposedPlaybookCard", () => {
     expect(r.getByText("Proposed")).toBeTruthy();
     expect(r.container.textContent).toContain("+1 steps (Flag outliers) · 2 changed");
     expect(r.getByText("v4 → v5")).toBeTruthy();
-    const editFirst = r.getByRole("link", { name: "Edit first" });
+    const editFirst = r.getByRole("link", { name: "Review" });
     expect(editFirst.getAttribute("href")).toBe("/projects/digest?tab=plan&rev=5");
   });
 
@@ -42,7 +42,7 @@ describe("ProposedPlaybookCard", () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ rev: 5, active: true })));
     vi.stubGlobal("fetch", fetchMock);
     const r = render(<ProposedPlaybookCard slug="digest" proposal={proposal} />);
-    fireEvent.click(r.getByRole("button", { name: "Save as v5" }));
+    fireEvent.click(r.getByRole("button", { name: "Make v5 active" }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe("/api/projects/digest/playbook/5/activate");
@@ -52,7 +52,10 @@ describe("ProposedPlaybookCard", () => {
   it("has no activate button once the revision is active", () => {
     const r = render(<ProposedPlaybookCard slug="digest" proposal={{ ...proposal, active: true }} />);
     expect(r.getByText("Active")).toBeTruthy();
-    expect(r.queryByRole("button", { name: "Save as v5" })).toBeNull();
+    expect(r.queryByRole("button", { name: "Make v5 active" })).toBeNull();
+    expect(r.getByRole("link", { name: "Open plan" }).getAttribute("href")).toBe(
+      "/projects/digest?tab=plan&rev=5",
+    );
   });
 
   it("discards the revision through the DELETE route", async () => {

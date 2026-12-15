@@ -8,10 +8,12 @@ import { DataAnswerFooter } from "@/components/chat/DataAnswerFooter";
 import { OptionCards } from "@/components/chat/OptionCards";
 import { ProjectCard } from "@/components/chat/ProjectCard";
 import { ReplyReader } from "@/components/chat/ReplyReader";
+import { RunCard } from "@/components/chat/RunCard";
 import { RichText } from "@/components/chat/RichText";
 import { splitDataAnswer } from "@/lib/chat/data-answer";
 import { splitOptionCards } from "@/lib/chat/option-cards";
 import { splitProjectCards } from "@/lib/chat/project-card";
+import { splitRunCards } from "@/lib/chat/run-card";
 import { mediaRefPath, unescapeLinkLabel } from "@/lib/chat/media-ref";
 import {
   splitCompactionContent,
@@ -194,14 +196,16 @@ export const MessageBubble = memo(function MessageBubble({
   const split = splitCompactionContent(message.content ?? "");
   const data = isUser ? null : splitDataAnswer(split.display);
   const cardsSplit = isUser ? null : splitProjectCards(data?.text ?? split.display);
-  const reply = cardsSplit ? splitOptionCards(cardsSplit.text) : null;
+  const runsSplit = cardsSplit ? splitRunCards(cardsSplit.text) : null;
+  const reply = runsSplit ? splitOptionCards(runsSplit.text) : null;
   const content = reply ? reply.text : stripRefMentions(stripInjectedContext(split.display));
   const projectCards = cardsSplit?.cards ?? [];
+  const runCards = runsSplit?.cards ?? [];
   const options = reply?.options ?? [];
   const dataAnswer = data?.answer ?? null;
   const reasoning = isUser ? "" : (message.reasoning ?? "").trim();
 
-  if (content === "" && reasoning === "" && !dataAnswer && projectCards.length === 0 && options.length === 0) {
+  if (content === "" && reasoning === "" && !dataAnswer && projectCards.length === 0 && runCards.length === 0 && options.length === 0) {
     // Summary-only row (or a user turn that was just the context line): no
     // bubble at all — at most the compaction divider.
     return split.hadCompaction ? <CompactionDivider /> : null;
@@ -219,6 +223,9 @@ export const MessageBubble = memo(function MessageBubble({
       {options.length > 0 ? <OptionCards options={options} /> : null}
       {projectCards.map((card) => (
         <ProjectCard key={card.slug} card={card} />
+      ))}
+      {runCards.map((card) => (
+        <RunCard key={card.ref} card={card} />
       ))}
       {dataAnswer && !big ? <DataAnswerFooter answer={dataAnswer} onMaximizedChange={setSqlMaximized} /> : null}
     </>

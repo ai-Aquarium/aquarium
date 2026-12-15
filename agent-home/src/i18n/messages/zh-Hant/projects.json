@@ -313,8 +313,9 @@
         "activate": "設為生效",
         "activating": "設定中…",
         "failed": "無法設為生效。",
-        "saveAs": "另存為 v{rev}",
-        "editFirst": "先編輯",
+        "saveAs": "將 v{rev} 設為使用中",
+        "editFirst": "檢視",
+        "openPlan": "開啟計劃",
         "discard": "捨棄",
         "discarding": "捨棄中…",
         "unchanged": "{count} 個步驟未變"
@@ -408,6 +409,10 @@
     }
   },
   "chatCard": {
+    "runStarted": "第 {run} 次執行已開始",
+    "runPlan": "使用計劃 v{rev}",
+    "runPlanActivated": "使用計劃 v{rev}，已為此次執行設為使用中",
+    "openRun": "開啟執行",
     "proposed": "已提議劇本 v{rev}",
     "active": "劇本 v{rev} 已啟用",
     "noPlaybook": "尚無劇本",
