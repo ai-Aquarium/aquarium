@@ -14,6 +14,7 @@ import { Pill } from "@/components/ui/Pill";
 import type { ProjectRunBrief, ProjectRunStatus } from "@/types";
 import { useTimeLabel } from "@/components/projects/useTimeLabel";
 import { useConfirm } from "@/components/ui/useConfirm";
+import { heldAtCheckpoint } from "@/components/projects/dashboard/derive";
 
 const RUN_TONE: Record<
   ProjectRunStatus,
@@ -99,7 +100,12 @@ export function RunsPanel({
                   <Pill tone={RUN_TONE[run.status]}>{run.status}</Pill>
                 </Link>
                 {live && !archived ? (
-                  <RunRowActions slug={slug} runNo={run.run_no} status={run.status} />
+                  <RunRowActions
+                    slug={slug}
+                    runNo={run.run_no}
+                    status={run.status}
+                    canContinue={heldAtCheckpoint(run)}
+                  />
                 ) : null}
               </li>
             );

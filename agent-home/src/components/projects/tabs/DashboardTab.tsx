@@ -46,7 +46,7 @@ export function DashboardTab({
         <WhereItStands
           steps={standSteps(project, board, playbook)}
           outputs={outputsBar(project)}
-          cards={cardsBar(board)}
+          cards={cardsBar(board, project)}
         />
         <RequirementsCard
           summary={requirementsSummary(project, directives)}

@@ -4,6 +4,7 @@
  * run for the runs strip. Pure, so every case is testable without a DOM.
  */
 import type { ProjectDetail, ProjectOutputWithDeliveries, ProjectRunBrief } from "@/types";
+import { heldAtCheckpoint } from "@/components/projects/dashboard/derive";
 
 const OPEN = new Set(["running", "waiting", "blocked"]);
 
@@ -92,6 +93,7 @@ export function runChips(project: ProjectDetail, max = 3): RunChip[] {
   }
   return runs.reverse().map((run) => {
     const n = run.run_no;
+    if (heldAtCheckpoint(run)) return { runNo: n, text: "waiting on you", tone: "attention" };
     if (run.status === "running") return { runNo: n, text: "live", tone: "live" };
     if (run.status === "waiting") return { runNo: n, text: "waiting on you", tone: "attention" };
     if (run.status === "blocked") return { runNo: n, text: "blocked", tone: "danger" };

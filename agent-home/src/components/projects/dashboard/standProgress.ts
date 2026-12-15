@@ -4,7 +4,9 @@ import {
   awaitingAcceptance,
   boardTasks,
   clarifyOf,
+  currentRunTasks,
   hasInputs,
+  heldAtCheckpoint,
   latestRun,
   nowSeconds,
   openRun,
@@ -52,7 +54,7 @@ export function standSteps(
   let iterSub: string;
   let iterState: StepState;
   if (open) {
-    if (open.status === "waiting") {
+    if (heldAtCheckpoint(open)) {
       iterSub = "waiting for you";
       iterState = "attention";
     } else if (runStalled(open, board, now)) {
@@ -188,10 +190,17 @@ export interface CardsBar {
   total: number;
 }
 
-/** The board's cards as done / ready-or-working / needs you. */
-export function cardsBar(board: ProjectBoardView | null): CardsBar | null {
+/**
+ * The cards as done / ready-or-working / needs you — the current run's
+ * only when `project` is given, so an earlier run's finished cards don't
+ * inflate "This iteration".
+ */
+export function cardsBar(
+  board: ProjectBoardView | null,
+  project?: ProjectDetail,
+): CardsBar | null {
   if (!board) return null;
-  const tasks = boardTasks(board);
+  const tasks = project ? currentRunTasks(project, board) : boardTasks(board);
   const done = tasks.filter((t) => t.status === "done").length;
   const needs = tasks.filter((t) => t.status === "blocked" || t.status === "triage").length;
   const working = tasks.length - done - needs;

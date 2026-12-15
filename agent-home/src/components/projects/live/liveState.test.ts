@@ -112,6 +112,29 @@ describe("liveState", () => {
     expect(s.running[0].stepIndex).toBeNull();
   });
 
+  it("counts only the open run's cards before the run row loads", () => {
+    const s = liveState(
+      PROJECT(),
+      BOARD(
+        CARD({ id: "o1", status: "done", run_no: 2 }),
+        CARD({ id: "o2", status: "done", run_no: 2 }),
+        CARD({ id: "n1", status: "done", run_no: 3 }),
+        CARD({ id: "n2", status: "todo", run_no: 3 }),
+      ),
+    );
+    expect([s.done, s.total, s.countScope]).toEqual([1, 2, "run"]);
+  });
+
+  it("is Needs you from the brief's checkpoint hold before the run row loads", () => {
+    const s = liveState(
+      PROJECT({ runs: [BRIEF({ awaiting_continue: true, checkpoint_title: "Lock inputs" })] }),
+      BOARD(CARD({ id: "n2", status: "todo", run_no: 3 })),
+    );
+    expect(s.kind).toBe("needs_you");
+    expect(s.primary).toEqual({ kind: "continue", runNo: 3 });
+    expect(s.nextForYou).toContain("Lock inputs");
+  });
+
   it("ignores another project's cards and a card listed twice", () => {
     const c = CARD({ id: "t1" });
     const s = liveState(

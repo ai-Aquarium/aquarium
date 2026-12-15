@@ -2948,6 +2948,11 @@ export interface ProjectRunBrief {
   /** Started from Task mode: Start approved every card of the run, so
    * cards still in triage are queued for a slot, not waiting on a person. */
   auto_approve?: boolean;
+  /** An open run paused at a checkpoint until a lead presses Continue
+   * (its status still says `running`). */
+  awaiting_continue?: boolean;
+  /** The checkpoint card's title while `awaiting_continue`. */
+  checkpoint_title?: string | null;
   /**
    * §8.2: present only when it diverges from `score_user` by ≥2 —
    * presence IS the learning signal.

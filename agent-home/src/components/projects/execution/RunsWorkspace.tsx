@@ -11,7 +11,7 @@ import {
   sendFailure,
   type OutboundDecisionKind,
 } from "@/components/projects/CardApprovals";
-import { isUserStoppedRun } from "@/components/projects/dashboard/derive";
+import { heldAtCheckpoint, isUserStoppedRun } from "@/components/projects/dashboard/derive";
 import { ComparePanel } from "@/components/projects/execution/ComparePanel";
 import { RunReport } from "@/components/projects/execution/RunReport";
 import {
@@ -295,6 +295,7 @@ function RunListRail({
             const on = run.run_no === selected;
             const checked = ticked.includes(run.run_no);
             const live = isLiveRun(run.status);
+            const shown = heldAtCheckpoint(run) ? "waiting" : run.status;
             const progress = live
               ? runProgressFromBoard(run.run_no, board, liveRunCount === 1)
               : null;
@@ -326,12 +327,12 @@ function RunListRail({
                       <span className="text-sm font-semibold">
                         R{run.run_no}
                       </span>
-                      <Pill tone={RUN_TONE[run.status]}>
+                      <Pill tone={RUN_TONE[shown]}>
                         <span
                           aria-hidden
-                          className={`h-1.5 w-1.5 rounded-full ${STATUS_DOT[run.status]}`}
+                          className={`h-1.5 w-1.5 rounded-full ${STATUS_DOT[shown]}`}
                         />
-                        {isUserStoppedRun(run) ? t("status.stoppedByYou") : t(`status.${run.status}`)}
+                        {isUserStoppedRun(run) ? t("status.stoppedByYou") : t(`status.${shown}`)}
                       </Pill>
                       {run.score_user != null ? (
                         <span className="ml-auto inline-flex items-center gap-0.5 text-xs font-semibold text-[var(--color-warn-text)]">

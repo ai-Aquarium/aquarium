@@ -881,6 +881,40 @@ def test_run_reports_awaiting_continue_once_checkpoint_is_done(env):
     assert body["checkpoint_wait"] is None
 
 
+def test_detail_brief_flags_a_run_held_at_its_checkpoint(env):
+    """The project detail's run brief carries the checkpoint hold, so the
+    page can say "waiting for you" instead of reading the ``running`` row
+    as working or stalled."""
+    project = _active_project(env)
+    client, _state = env
+    client.patch(
+        f"/api/registry/projects/{project['slug']}", json={"max_in_progress": 3}
+    )
+    _save_and_activate_playbook(env, project)
+    started = client.post(
+        f"/api/registry/projects/{project['slug']}/runs", json={}
+    ).json()
+    gather_id, approve_id = started["cards"]["gather"], started["cards"]["approve"]
+
+    brief = client.get(f"/api/registry/projects/{project['slug']}").json()["runs"][0]
+    assert brief["awaiting_continue"] is False
+
+    with kanban_db.connect_closing() as bconn:
+        assert kanban_db.complete_task(bconn, gather_id, result="ok")
+        bconn.execute("UPDATE tasks SET status = 'running' WHERE id = ?", (approve_id,))
+        assert kanban_db.complete_task(bconn, approve_id, result="looks good")
+
+    brief = client.get(f"/api/registry/projects/{project['slug']}").json()["runs"][0]
+    assert brief["status"] == "running"
+    assert brief["awaiting_continue"] is True
+    assert brief["checkpoint_title"]
+
+    client.post(f"/api/registry/projects/{project['slug']}/runs/1/continue", json={})
+    brief = client.get(f"/api/registry/projects/{project['slug']}").json()["runs"][0]
+    assert brief["awaiting_continue"] is False
+    assert brief["checkpoint_title"] is None
+
+
 def test_run_reports_completion_and_card_attempt_history(env):
     """The page needs a % and a reason, not just ``running``: done cards
     count whole, a working card half; a card's earlier crashed/protocol-
