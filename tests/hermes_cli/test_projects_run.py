@@ -2176,3 +2176,36 @@ def test_lists_drop_stale_run_approvals_before_the_sweep_runs(stores):
     assert result["run"]["status"] == "running"
     kept = projects_run.without_stale_run_approvals([live, ended, other])
     assert kept == [live, other]
+
+
+def test_parallel_checkpoints_each_keep_their_approval(stores):
+    project, _ = _make_project(max_in_progress=4)
+    _save_playbook(project.id, steps=[
+        {"key": "a", "title": "Review A", "mode": "card", "checkpoint": True},
+        {"key": "b", "title": "Review B", "mode": "card", "checkpoint": True},
+        {"key": "c", "title": "After A", "mode": "card", "depends_on": ["a"]},
+        {"key": "d", "title": "After B", "mode": "card", "depends_on": ["b"]},
+    ])
+    with projects_db.connect_closing() as conn:
+        projects_db.activate_playbook_rev(conn, project.id, 1)
+    result = _start(project.id)
+    with kanban_db.connect_closing() as bconn:
+        for key in ("a", "b"):
+            task_id = result["cards"][key]
+            bconn.execute("UPDATE tasks SET status = 'running' WHERE id = ?", (task_id,))
+            bconn.commit()
+            assert kanban_db.block_task(bconn, task_id, reason="Review", kind="needs_input")
+    keys = [f"proj:{project.slug}:run:1:checkpoint:{k}" for k in ("a", "b", "c")]
+    with projects_db.connect_closing() as conn:
+        stale = projects_run.stale_run_approval_keys(conn, keys)
+    assert stale == {keys[2]}
+
+
+def test_a_card_missing_from_the_board_keeps_its_approval(stores):
+    """Unknown is not gone: a card not on the board opened for the project
+    (it moved boards) must not expire the approval about it."""
+    project, _ = _make_project(max_in_progress=4)
+    _block_checkpoint(project.id)
+    key = f"proj:{project.slug}:run:1:waiting_on_you:t_elsewhere"
+    with projects_db.connect_closing() as conn:
+        assert projects_run.stale_run_approval_keys(conn, [key]) == set()

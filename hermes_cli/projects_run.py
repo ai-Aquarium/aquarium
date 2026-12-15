@@ -556,6 +556,7 @@ def checkpoint_wait_info(
     checkpoint_key = causing[0] if causing else None
     return {
         "checkpoint_step_key": checkpoint_key,
+        "checkpoint_step_keys": causing,
         "checkpoint_task_id": task_of.get(checkpoint_key),
         "checkpoint_title": title_of.get(checkpoint_key),
         "held_step_keys": held_keys,
@@ -1245,10 +1246,13 @@ def _run_approval_is_stale(pconn, parsed: dict, board, memo: dict) -> bool:
       (``stalled_run`` is the exception — it *reports* the run's failure, so
       it lasts while the run stays failed, and goes once it is resumed);
     - ``budget``: the run is no longer ``waiting`` on its budget stop;
-    - ``checkpoint``: no checkpoint holds the run, or a different one does
-      (the un-suffixed "this run has checkpoints" notice from older
-      versions always yields to the live per-step one);
+    - ``checkpoint``: its step no longer holds the run (the un-suffixed
+      "this run has checkpoints" notice from older versions always yields
+      to the live per-step one);
     - ``waiting_on_you``: the card no longer waits on a person.
+
+    A card or card list that cannot be found on the board opened for the
+    project (it moved boards) keeps the approval: unknown is not gone.
     """
     slug, run_no, kind, suffix = (
         parsed["slug"], parsed["run_no"], parsed["kind"], parsed["suffix"],
@@ -1275,15 +1279,19 @@ def _run_approval_is_stale(pconn, parsed: dict, board, memo: dict) -> bool:
     if kind == "checkpoint":
         waits = memo.setdefault("checkpoints", {})
         if (slug, run_no) not in waits:
-            bconn = board(project)
-            waits[(slug, run_no)] = checkpoint_wait_info(
-                pconn, project, run, run_cards_brief(pconn, bconn, run)
-            )
-        info = waits[(slug, run_no)]
-        return info is None or info.get("checkpoint_step_key") != suffix
+            cards = run_cards_brief(pconn, board(project), run)
+            if not any(c.get("status") for c in cards):
+                waits[(slug, run_no)] = None
+            else:
+                info = checkpoint_wait_info(pconn, project, run, cards)
+                waits[(slug, run_no)] = set(
+                    (info or {}).get("checkpoint_step_keys") or ()
+                )
+        holding = waits[(slug, run_no)]
+        return holding is not None and suffix not in holding
     if kind == "waiting_on_you" and suffix:
         task = kanban_db.get_task(board(project), suffix)
-        return task is None or not _is_human_wait(task)
+        return task is not None and not _is_human_wait(task)
     return False
 
 
