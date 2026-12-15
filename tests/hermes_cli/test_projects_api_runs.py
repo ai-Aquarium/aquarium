@@ -712,6 +712,25 @@ def test_detail_brief_keeps_an_old_waiting_run(env):
     assert held["run_no"] == 1  # the oldest run, still in the brief
 
 
+def test_detail_brief_keeps_an_old_running_run(env):
+    """A checkpoint hold keeps the row ``running``, so an old open run
+    must stay in the brief too, or its Continue disappears."""
+    project = _active_project(env)
+    client, _state = env
+    with projects_db.connect_closing() as conn:
+        held = projects_db.open_project_run(
+            conn, project_id=project["id"], trigger="manual", profile="default",
+        )
+        projects_db.update_project_run(conn, held["id"], status="running")
+        for _ in range(5):
+            run = projects_db.open_project_run(
+                conn, project_id=project["id"], trigger="manual", profile="default",
+            )
+            projects_db.update_project_run(conn, run["id"], status="done")
+    detail = client.get(f"/api/registry/projects/{project['slug']}").json()
+    assert held["run_no"] in [r["run_no"] for r in detail["runs"]]
+
+
 def test_detail_deliveries_name_their_run(env):
     """Each delivery in the detail read carries its run's number, so the
     page can say "Run 11's workbook" instead of a run-less count."""
