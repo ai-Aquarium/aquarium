@@ -562,19 +562,21 @@ def _runs_brief(
     """The last N runs as one-line rows (§12 detail). Cost stays fail-open
     and lives on the run-detail read, not here.
 
-    A ``waiting`` run is never truncated out (F5): the header's Continue
-    affordance must find it however old it is, so the newest one is
-    appended when it fell out of the window.
+    An open run is never truncated out (F5): the header's Continue
+    affordance must find it however old it is — a checkpoint hold keeps
+    saying ``running`` — so every open run outside the window is appended.
     """
     rows = projects_db.list_project_runs(conn, project_id, limit=limit)
     batch_titles = {
         b["id"]: b["title"]
         for b in projects_db.list_iteration_batches(conn, project_id)
     }
-    if not any(r.get("status") == "waiting" for r in rows):
-        waiting = projects_db.latest_waiting_run(conn, project_id)
-        if waiting is not None:
-            rows = [*rows, waiting]
+    shown = {r["run_no"] for r in rows}
+    for open_row in projects_db.list_open_project_runs(conn, project_id):
+        if open_row["run_no"] not in shown:
+            full = projects_db.get_project_run(conn, project_id, open_row["run_no"])
+            if full is not None:
+                rows = [*rows, full]
     out = []
     for r in rows:
         duration = None
