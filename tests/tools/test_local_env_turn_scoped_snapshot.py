@@ -36,12 +36,16 @@ def test_each_command_sees_the_current_turns_ticket(bound_ticket, monkeypatch):
         with open(env._snapshot_path, encoding="utf-8") as fh:
             assert "HERMES_PRINCIPAL_TICKET" not in fh.read()
         _bind("v1.new.2.sig")
-        out = env.execute("echo T=$HERMES_PRINCIPAL_TICKET; export KEEP=1")["output"]
+        out = env.execute(
+            "echo T=$HERMES_PRINCIPAL_TICKET; export KEEP=1 HERMES_SESSION_MINE=2"
+        )["output"]
         assert "T=v1.new.2.sig" in out
         _bind("v1.newer.3.sig")
-        out = env.execute("echo T=$HERMES_PRINCIPAL_TICKET K=$KEEP")["output"]
+        out = env.execute(
+            "echo T=$HERMES_PRINCIPAL_TICKET K=$KEEP M=$HERMES_SESSION_MINE"
+        )["output"]
         # The current ticket wins; the user's own exports still persist.
-        assert "T=v1.newer.3.sig K=1" in out
+        assert "T=v1.newer.3.sig K=1 M=2" in out
         with open(env._snapshot_path, encoding="utf-8") as fh:
             assert "HERMES_PRINCIPAL_TICKET" not in fh.read()
     finally:
