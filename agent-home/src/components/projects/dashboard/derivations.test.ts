@@ -257,6 +257,10 @@ describe("mutationSteps", () => {
     expect(confirmedText({ kind: "approve_cards", taskIds: ["a"], startRun: false }, {})).toBe("Approved 1 card.");
     expect(confirmedText({ kind: "start_run" }, { run_no: 4 })).toBe("Run 4 started.");
     expect(confirmedText({ kind: "start_run" }, null)).toBe("Run started.");
+    expect(confirmedText({ kind: "continue_run", runNo: 2 }, { awaiting_approval: [] })).toBe("Run 2 is going again.");
+    expect(confirmedText({ kind: "continue_run", runNo: 2 }, { awaiting_approval: ["t1"] })).toMatch(
+      /still paused: its checkpoint step is waiting for a tool approval/,
+    );
   });
 });
 
