@@ -329,3 +329,72 @@ def test_run_job_script_path_traversal_still_blocked(hermes_env):
     ok, output = _run_job_script("/etc/passwd")
     assert ok is False
     assert "Blocked" in output or "outside" in output
+
+
+# ---------------------------------------------------------------------------
+# Project schedules fire their run directly, never through an agent
+# ---------------------------------------------------------------------------
+
+
+def _project_job(hermes_env):
+    from cron.jobs import create_job
+
+    return create_job(
+        prompt="hermes projects run weekly-digest --trigger schedule",
+        schedule="every 60m",
+        deliver="local",
+        origin={"kind": "project", "project_id": "p_1", "project_slug": "weekly-digest"},
+    )
+
+
+def test_run_job_project_schedule_opens_the_run_without_an_agent(hermes_env):
+    from cron.scheduler import SILENT_MARKER, run_job
+    from hermes_cli import projects_schedule
+
+    job = _project_job(hermes_env)
+    fired = {}
+
+    def _fire(j, principal=None):
+        fired["id"] = j["id"]
+        return {"status": "opened", "run": {"run_no": 3}, "cards": ["t1", "t2"]}
+
+    with patch.object(projects_schedule, "fire_project_schedule", _fire), \
+            patch("run_agent.AIAgent") as ai_mock:
+        success, doc, final_response, error = run_job(job)
+
+    ai_mock.assert_not_called()
+    assert fired == {"id": job["id"]}
+    assert (success, final_response, error) == (True, SILENT_MARKER, None)
+    assert "run 3 opened with 2 card(s)" in doc
+
+
+def test_run_job_project_schedule_waiting_is_a_quiet_success(hermes_env):
+    from cron.scheduler import SILENT_MARKER, run_job
+    from hermes_cli import projects_schedule
+
+    job = _project_job(hermes_env)
+    with patch.object(
+        projects_schedule,
+        "fire_project_schedule",
+        lambda j, p=None: {"status": "waiting_for_slot", "detail": "run 2 is still open"},
+    ):
+        success, doc, final_response, error = run_job(job)
+
+    assert (success, final_response, error) == (True, SILENT_MARKER, None)
+    assert "run 2 is still open" in doc
+
+
+def test_run_job_project_schedule_refusal_is_a_failure(hermes_env):
+    from cron.scheduler import run_job
+    from hermes_cli import projects_schedule
+
+    def _refuse(j, principal=None):
+        raise projects_schedule.SchedulePreconditionError("project p_1 no longer exists")
+
+    job = _project_job(hermes_env)
+    with patch.object(projects_schedule, "fire_project_schedule", _refuse):
+        success, doc, final_response, error = run_job(job)
+
+    assert success is False
+    assert error == "project p_1 no longer exists"
+    assert "not run" in doc

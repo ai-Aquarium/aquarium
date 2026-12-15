@@ -1215,3 +1215,65 @@ def doctor_findings(
         _add("waiting_on_you", detail)
 
     return findings
+
+
+def fire_project_schedule(job: dict, principal=None) -> dict:
+    """Open the scheduled run a project's cron job stands for (§3.2).
+
+    The scheduler calls this in its own process instead of handing the
+    job's ``hermes projects run <slug> --trigger schedule`` prompt to an
+    agent: the agent's restricted terminal refuses ``projects run``, and a
+    mechanical fire needs no model turn. ``principal`` is the job's
+    resolved owner (``None`` on a single-user install); the run is opened
+    under the same rules as ``POST /{slug}/runs`` with ``trigger=schedule``.
+
+    Returns ``{"status": "opened", "run": …}`` or
+    ``{"status": "waiting_for_slot", "detail": …}``; raises
+    :class:`SchedulePreconditionError` when the job may not open a run.
+    """
+    from hermes_cli import kanban_db, projects_run
+
+    origin = job.get("origin") if isinstance(job.get("origin"), dict) else {}
+    ref = origin.get("project_id") or origin.get("project_slug")
+    if not ref:
+        raise SchedulePreconditionError("the job names no project")
+    with projects_db.connect_closing() as conn:
+        project = projects_db.get_project(conn, str(ref))
+    if project is None:
+        raise SchedulePreconditionError(f"project {ref} no longer exists")
+    if project.cron_job_id != job.get("id"):
+        raise SchedulePreconditionError(
+            f"this job is no longer project {project.slug}'s schedule"
+        )
+    if project.archived:
+        raise SchedulePreconditionError(
+            f"project {project.slug} is archived — restore it before it runs"
+        )
+
+    accessible = None
+    triggered_by = getattr(project, "owner_user_id", None)
+    if principal is not None:
+        from cron.scheduler import _run_coro
+        from hermes_cli import profile_capabilities
+
+        triggered_by = principal.user_id
+        accessible = _run_coro(
+            profile_capabilities.accessible_profile_names(principal, project=project)
+        )
+
+    with projects_db.connect_closing() as conn:
+        with kanban_db.connect_closing(board=project.board_slug or None) as bconn:
+            try:
+                result = projects_run.start_run(
+                    conn,
+                    bconn,
+                    project=project,
+                    trigger="schedule",
+                    triggered_by=triggered_by,
+                    accessible=accessible,
+                )
+            except projects_run.ScheduledRunWaiting as exc:
+                return {"status": "waiting_for_slot", "detail": str(exc)}
+            except ValueError as exc:
+                raise SchedulePreconditionError(str(exc)) from exc
+    return {"status": "opened", **result}

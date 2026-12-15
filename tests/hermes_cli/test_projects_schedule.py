@@ -653,3 +653,100 @@ def test_standing_frequency_warning_detects_english_and_chinese_frequencies():
         )
         is None
     )
+
+
+# ---------------------------------------------------------------------------
+# Firing — the scheduler opens the run itself, no agent turn (§3.2)
+# ---------------------------------------------------------------------------
+
+
+def _scheduled_job(cron_dir, project):
+    job = next(j for j in _jobs(cron_dir) if j["id"] == project.cron_job_id)
+    return job
+
+
+def _wired_project(**updates):
+    project = _repeatable_project(**updates)
+    _activate(project.id)
+    _set_schedule(project)
+    with projects_db.connect_closing() as conn:
+        return projects_db.get_project(conn, project.id)
+
+
+def _runs(pid):
+    with projects_db.connect_closing() as conn:
+        return projects_db.list_project_runs(conn, pid)
+
+
+def test_fire_opens_a_scheduled_run_as_the_owner(stores):
+    _tmp, cron_dir = stores
+    project = _wired_project()
+
+    result = projects_schedule.fire_project_schedule(_scheduled_job(cron_dir, project))
+
+    assert result["status"] == "opened"
+    assert result["run"]["trigger"] == "schedule"
+    assert result["run"]["triggered_by"] == "leo"
+    assert result["cards"]
+    assert [r["trigger"] for r in _runs(project.id)] == ["schedule"]
+
+
+def test_fire_waits_while_a_run_is_open(stores):
+    _tmp, cron_dir = stores
+    project = _wired_project(max_active_runs=1)
+    job = _scheduled_job(cron_dir, project)
+    projects_schedule.fire_project_schedule(job)
+
+    result = projects_schedule.fire_project_schedule(job)
+
+    assert result["status"] == "waiting_for_slot"
+    assert len(_runs(project.id)) == 1
+
+
+def test_fire_refuses_a_job_that_is_not_the_projects_schedule(stores):
+    _tmp, cron_dir = stores
+    project = _wired_project()
+    job = dict(_scheduled_job(cron_dir, project), id="someotherjob")
+
+    with pytest.raises(projects_schedule.SchedulePreconditionError, match="no longer"):
+        projects_schedule.fire_project_schedule(job)
+    assert _runs(project.id) == []
+
+
+def test_fire_refuses_an_archived_or_missing_project(stores):
+    _tmp, cron_dir = stores
+    project = _wired_project()
+    job = _scheduled_job(cron_dir, project)
+    with projects_db.connect_closing() as conn:
+        conn.execute("UPDATE projects SET archived = 1 WHERE id = ?", (project.id,))
+        conn.commit()
+
+    with pytest.raises(projects_schedule.SchedulePreconditionError, match="archived"):
+        projects_schedule.fire_project_schedule(job)
+
+    gone = dict(job, origin={"kind": "project", "project_id": "p_missing"})
+    with pytest.raises(projects_schedule.SchedulePreconditionError, match="no longer exists"):
+        projects_schedule.fire_project_schedule(gone)
+    assert _runs(project.id) == []
+
+
+def test_fire_uses_the_principals_profile_access(stores, monkeypatch):
+    from types import SimpleNamespace
+
+    from hermes_cli import profile_capabilities
+
+    _tmp, cron_dir = stores
+    project = _wired_project()
+    seen = {}
+
+    async def _names(principal, *, project=None):
+        seen["user"] = principal.user_id
+        return ["research"]
+
+    monkeypatch.setattr(profile_capabilities, "accessible_profile_names", _names)
+    result = projects_schedule.fire_project_schedule(
+        _scheduled_job(cron_dir, project), SimpleNamespace(user_id="leo")
+    )
+
+    assert seen == {"user": "leo"}
+    assert result["run"]["triggered_by"] == "leo"
