@@ -2292,3 +2292,75 @@ def test_a_card_missing_from_the_board_keeps_its_approval(stores):
     key = f"proj:{project.slug}:run:1:waiting_on_you:t_elsewhere"
     with projects_db.connect_closing() as conn:
         assert projects_run.stale_run_approval_keys(conn, [key]) == set()
+
+
+# ---------------------------------------------------------------------------
+# Run context — what every card of a run shares
+# ---------------------------------------------------------------------------
+
+
+def _complete_with_summary(task_id, summary):
+    with kanban_db.connect_closing() as bconn:
+        bconn.execute("UPDATE tasks SET status = 'ready' WHERE id = ?", (task_id,))
+        assert kanban_db.complete_task(bconn, task_id, summary=summary)
+
+
+def test_every_card_carries_the_plan_note_and_standing_instructions(stores):
+    project, _ = _make_project(max_in_progress=4)
+    with projects_db.connect_closing() as conn:
+        projects_db.save_playbook_rev(
+            conn, project_id=project.id,
+            body="Scripts live in /srv/digest; use ./venv/bin/python.",
+            steps=STEPS, created_by="leo",
+        )
+        projects_db.activate_playbook_rev(conn, project.id, 1)
+        projects_db.add_project_directive(
+            conn, project_id=project.id, kind="directive",
+            body="Always cc legal", author_user_id="leo",
+        )
+    result = _start(project.id, note="target 20261221")
+    with kanban_db.connect_closing() as bconn:
+        bodies = [
+            kanban_db.get_task(bconn, tid).body
+            for tid in result["cards"].values()
+        ]
+    assert len(bodies) == len(STEPS)
+    for body in bodies:
+        assert "## Run context" in body
+        assert "Scripts live in /srv/digest" in body
+        assert "target 20261221" in body
+        assert "Always cc legal" in body
+        assert "handoff in run" not in body
+
+
+def test_a_card_carries_its_step_handoff_from_the_previous_run(stores):
+    project, _ = _make_project(max_in_progress=4)
+    _save_playbook(project.id)
+    with projects_db.connect_closing() as conn:
+        projects_db.activate_playbook_rev(conn, project.id, 1)
+    first = _start(project.id)
+    _complete_with_summary(
+        first["cards"]["gather"], "Arrivals are in /srv/in/arrivals.csv (41 rows)."
+    )
+    with projects_db.connect_closing() as conn:
+        projects_db.update_project_run(conn, first["run"]["id"], status="done")
+    second = _start(project.id)
+    with kanban_db.connect_closing() as bconn:
+        gather = kanban_db.get_task(bconn, second["cards"]["gather"]).body
+        draft = kanban_db.get_task(bconn, second["cards"]["draft"]).body
+    assert "This step's handoff in run 1" in gather
+    assert "/srv/in/arrivals.csv" in gather
+    assert "/srv/in/arrivals.csv" not in draft
+
+
+def test_run_context_is_capped_and_empty_when_there_is_nothing_to_share():
+    assert projects_run.run_context_section(
+        playbook_body="", run_note=None, directives=[],
+    ) == ""
+    huge = projects_run.run_context_section(
+        playbook_body="x" * 50_000, run_note="n" * 50_000,
+        directives=[{"active": True, "body": "d" * 50_000}] * 30,
+        handoff=(3, "h" * 50_000),
+    )
+    assert len(huge) <= projects_run.RUN_CONTEXT_MAX_CHARS + 20
+    assert "### This run only" in huge and "### The plan" in huge
