@@ -515,10 +515,17 @@ project.host_profile = 'research'
                       workdir: project.primary_path }
                     │
                     ▼  the gateway's cron ticker fires it
-   `hermes projects run <slug>` → open a project_runs row → instantiate the
-   active playbook's steps as cards (§7) → return; the kanban dispatcher does
-   the work from there.
+   the scheduler opens the run itself, as the job's owner (no agent turn)
+   → open a project_runs row → instantiate the active playbook's steps as
+   cards (§7) → return; the kanban dispatcher does the work from there.
 ```
+
+The `prompt` names the CLI verb for readability and for the detached-job
+check, but a job whose `origin.kind` is `project` never reaches an agent:
+`cron/scheduler.py` calls `projects_schedule.fire_project_schedule`, which
+opens the run under the same rules as `POST /{slug}/runs` with
+`trigger=schedule`. The agent's restricted terminal refuses
+`hermes projects run`, so an agent-driven fire could never open the run.
 
 Two consequences to implement deliberately:
 

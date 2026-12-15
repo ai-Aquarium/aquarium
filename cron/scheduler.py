@@ -2486,6 +2486,43 @@ def _finish_cron_trace(trace, ledger, context, job_id: str) -> None:
             logger.debug("Job '%s': interaction trace reset failed", job_id, exc_info=True)
 
 
+def _run_project_schedule(
+    job: dict, job_name: str, principal
+) -> tuple[bool, str, str, Optional[str]]:
+    """A project's schedule fires its run directly (FG-32 §3.2), with no
+    model turn: the agent's terminal refuses ``hermes projects run``."""
+    from hermes_cli import projects_schedule
+
+    job_id = job["id"]
+    now_iso = _hermes_now().strftime("%Y-%m-%d %H:%M:%S")
+    head = (
+        f"# Cron Job: {job_name}\n\n"
+        f"**Job ID:** {job_id}\n"
+        f"**Run Time:** {now_iso}\n"
+        f"**Mode:** project schedule\n"
+    )
+    try:
+        result = projects_schedule.fire_project_schedule(job, principal)
+    except Exception as exc:
+        logger.warning("Job '%s': project run not opened: %s", job_name, exc)
+        return False, f"{head}**Status:** not run\n\n{exc}\n", "", str(exc)
+    if result.get("status") == "waiting_for_slot":
+        detail = result.get("detail") or "the run waits for a free slot"
+        logger.info("Job '%s': %s", job_name, detail)
+        return True, f"{head}**Status:** waiting for a free slot\n\n{detail}\n", SILENT_MARKER, None
+    run = result.get("run") or {}
+    cards = result.get("cards") or []
+    logger.info(
+        "Job '%s': opened run %s with %d card(s)", job_name, run.get("run_no"), len(cards)
+    )
+    return (
+        True,
+        f"{head}**Status:** run {run.get('run_no')} opened with {len(cards)} card(s)\n",
+        SILENT_MARKER,
+        None,
+    )
+
+
 def run_job(job: dict) -> tuple[bool, str, str, Optional[str]]:
     """
     Execute a single cron job.
@@ -2500,6 +2537,10 @@ def run_job(job: dict) -> tuple[bool, str, str, Optional[str]]:
     if _refused:
         logger.warning("Job '%s': %s", job_name, _refused)
         return False, f"# Cron Job: {job_name}\n\n**Not run:** {_refused}\n", "", _refused
+
+    origin = job.get("origin")
+    if isinstance(origin, dict) and origin.get("kind") == "project":
+        return _run_project_schedule(job, job_name, _principal)
 
     # ---------------------------------------------------------------
     # no_agent short-circuit — the script IS the job, no LLM involvement.
