@@ -313,8 +313,9 @@
         "activate": "Make active",
         "activating": "Activating…",
         "failed": "Couldn't make it active.",
-        "saveAs": "Save as v{rev}",
-        "editFirst": "Edit first",
+        "saveAs": "Make v{rev} active",
+        "editFirst": "Review",
+        "openPlan": "Open plan",
         "discard": "Discard",
         "discarding": "Discarding…",
         "unchanged": "{count} steps unchanged"
@@ -408,6 +409,10 @@
     }
   },
   "chatCard": {
+    "runStarted": "Run {run} started",
+    "runPlan": "Uses plan v{rev}",
+    "runPlanActivated": "Uses plan v{rev}, made active for this run",
+    "openRun": "Open run",
     "proposed": "Playbook v{rev} proposed",
     "active": "Playbook v{rev} active",
     "noPlaybook": "No playbook yet",

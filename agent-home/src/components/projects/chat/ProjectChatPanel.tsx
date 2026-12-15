@@ -1088,10 +1088,10 @@ export function ProposedPlaybookCard({
         <a
           href={`/projects/${encodeURIComponent(slug)}?tab=plan&rev=${proposal.rev}`}
           data-action="review-proposal"
-          data-appmcp-hint="Open this proposal in the plan step to adjust before saving"
+          data-appmcp-hint="Open this revision in the plan step"
           className="inline-flex min-h-[44px] items-center rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface)] px-3 text-xs font-medium hover:bg-[var(--color-surface-2)]"
         >
-          {t("dock.chat.proposal.editFirst")}
+          {proposal.active ? t("dock.chat.proposal.openPlan") : t("dock.chat.proposal.editFirst")}
         </a>
         {proposal.active ? null : (
           <button
