@@ -14781,6 +14781,10 @@ class CronJobUpdate(BaseModel):
     updates: dict
 
 
+class CronJobPauseBody(BaseModel):
+    reason: Optional[str] = None
+
+
 def _cron_optional_text(value: Any, *, strip_trailing_slash: bool = False) -> Optional[str]:
     if value is None:
         return None
@@ -15204,11 +15208,16 @@ async def update_cron_job(job_id: str, body: CronJobUpdate, profile: Optional[st
 
 
 @app.post("/api/cron/jobs/{job_id}/pause", dependencies=_ADMIN)
-async def pause_cron_job(job_id: str, profile: Optional[str] = None):
+async def pause_cron_job(
+    job_id: str,
+    profile: Optional[str] = None,
+    body: Optional[CronJobPauseBody] = None,
+):
     selected = profile or _find_cron_job_profile(job_id)
     if not selected:
         raise HTTPException(status_code=404, detail="Job not found")
-    job = _call_cron_for_profile(selected, "pause_job", job_id)
+    reason = body.reason.strip() if body and body.reason else None
+    job = _call_cron_for_profile(selected, "pause_job", job_id, reason=reason)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
     return job

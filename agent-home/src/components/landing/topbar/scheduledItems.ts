@@ -19,6 +19,94 @@ export function isPausedScheduled(item: ScheduledItem): boolean {
   return item.state === "paused";
 }
 
+/** Whether a paused job was left behind by an archived project. */
+export function isArchivedProjectPaused(item: ScheduledItem): boolean {
+  return isPausedScheduled(item) && /project\s+archived/i.test(item.paused_reason ?? "");
+}
+
+const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const DOW_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+function pad2(n: number): string {
+  return String(n).padStart(2, "0");
+}
+
+/**
+ * Turn raw cron expressions and `every Nm` intervals into human-readable
+ * labels while keeping already-human strings untouched. Returns `raw` only
+ * when it differs from `label` so callers can show it as a tooltip.
+ */
+export function formatHumanSchedule(schedule: string | null | undefined): {
+  label: string;
+  raw: string | null;
+} {
+  const s = (schedule ?? "").trim();
+  if (!s) return { label: "—", raw: null };
+
+  // "every 1440m", "every 60m", "every 15m", "every 30s"
+  const everyMatch = /^every\s+(\d+)\s*([smhd])$/i.exec(s);
+  if (everyMatch) {
+    const n = Number(everyMatch[1]);
+    const unit = everyMatch[2].toLowerCase();
+    let label = s;
+    if (unit === "m") {
+      if (n === 1440) label = "Daily";
+      else if (n > 1440 && n % 1440 === 0) label = `Every ${n / 1440}d`;
+      else if (n >= 60 && n % 60 === 0) label = n === 60 ? "Hourly" : `Every ${n / 60}h`;
+      else label = `Every ${n} min`;
+    } else if (unit === "h") {
+      if (n === 24) label = "Daily";
+      else if (n === 1) label = "Hourly";
+      else label = `Every ${n}h`;
+    } else if (unit === "d") {
+      label = n === 1 ? "Daily" : `Every ${n}d`;
+    } else if (unit === "s") {
+      label = `Every ${n}s`;
+    }
+    return { label, raw: label !== s ? s : null };
+  }
+
+  // Standard 5-field cron: "min hour dom month dow"
+  const parts = s.split(/\s+/);
+  if (parts.length === 5) {
+    const [min, hr, dom, mon, dow] = parts;
+    if (/^\*\/(\d+)$/.test(min) && hr === "*" && dom === "*" && mon === "*" && dow === "*") {
+      const n = Number(min.slice(2));
+      return { label: `Every ${n} min`, raw: s };
+    }
+    if (/^\d+$/.test(min) && /^\*\/(\d+)$/.test(hr) && dom === "*" && mon === "*" && dow === "*") {
+      const n = Number(hr.slice(2));
+      return { label: n === 1 ? "Hourly" : `Every ${n}h`, raw: s };
+    }
+    if (/^\d+$/.test(min) && hr === "*" && dom === "*" && mon === "*" && dow === "*") {
+      const m = Number(min);
+      return { label: m === 0 ? "Hourly" : `Hourly at :${pad2(m)}`, raw: s };
+    }
+    if (/^\d+$/.test(min) && /^\d+$/.test(hr)) {
+      const time = `${pad2(Number(hr))}:${pad2(Number(min))}`;
+      if (dom === "*" && mon === "*" && dow === "*") {
+        return { label: `Daily · ${time}`, raw: s };
+      }
+      if (dom === "*" && mon === "*" && /^\d$/.test(dow)) {
+        const d = DOW_NAMES[Number(dow) % 7];
+        return { label: `Weekly ${d} · ${time}`, raw: s };
+      }
+      if (dom === "*" && mon === "*" && dow === "1-5") {
+        return { label: `Weekdays · ${time}`, raw: s };
+      }
+      if (/^\d+$/.test(dom) && mon === "*" && dow === "*") {
+        return { label: `Monthly day ${dom} · ${time}`, raw: s };
+      }
+      if (/^\d+$/.test(dom) && /^\d+$/.test(mon) && dow === "*") {
+        const mName = MONTH_NAMES[Number(mon) - 1];
+        if (mName) return { label: `Yearly ${mName} ${dom} · ${time}`, raw: s };
+      }
+    }
+  }
+
+  return { label: s, raw: null };
+}
+
 /** Soonest first, nothing-scheduled last, then by name (the API's order, re-applied). */
 export function sortScheduled(items: readonly ScheduledItem[]): ScheduledItem[] {
   return [...items].sort((a, b) => {

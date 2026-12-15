@@ -820,6 +820,48 @@ export class HermesApiClient {
     return this.request(`/api/cron/jobs/${encodeURIComponent(jobId)}/runs?limit=${limit}`);
   }
 
+  /** Read one cron job's full record (owner/admin upstream). */
+  async cronJob(jobId: string): Promise<CronJob> {
+    return this.request(`/api/cron/jobs/${encodeURIComponent(jobId)}`);
+  }
+
+  /** Update fields on a cron job (owner/admin upstream). */
+  async updateCronJob(jobId: string, updates: Record<string, unknown>): Promise<CronJob> {
+    return this.request(`/api/cron/jobs/${encodeURIComponent(jobId)}`, {
+      method: "PUT",
+      body: JSON.stringify({ updates }),
+    });
+  }
+
+  /** Pause a cron job, optionally recording why (owner/admin upstream). */
+  async pauseCronJob(jobId: string, reason?: string): Promise<CronJob> {
+    return this.request(`/api/cron/jobs/${encodeURIComponent(jobId)}/pause`, {
+      method: "POST",
+      body: reason ? JSON.stringify({ reason }) : undefined,
+    });
+  }
+
+  /** Resume a paused cron job (owner/admin upstream). */
+  async resumeCronJob(jobId: string): Promise<CronJob> {
+    return this.request(`/api/cron/jobs/${encodeURIComponent(jobId)}/resume`, {
+      method: "POST",
+    });
+  }
+
+  /** Trigger a cron job immediately (owner/admin upstream). */
+  async triggerCronJob(jobId: string): Promise<CronJob> {
+    return this.request(`/api/cron/jobs/${encodeURIComponent(jobId)}/trigger`, {
+      method: "POST",
+    });
+  }
+
+  /** Permanently delete a cron job (owner/admin upstream). */
+  async deleteCronJob(jobId: string): Promise<{ ok: boolean }> {
+    return this.request(`/api/cron/jobs/${encodeURIComponent(jobId)}`, {
+      method: "DELETE",
+    });
+  }
+
   /** Configured MCP servers for the bound profile. */
   async mcpServers(): Promise<McpServersResponse> {
     return this.request("/api/mcp/servers");
