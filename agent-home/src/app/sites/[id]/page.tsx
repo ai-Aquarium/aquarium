@@ -49,14 +49,14 @@ export default async function Page({
   } catch (err) {
     if (err instanceof HermesApiError && err.status === 404) notFound();
     return (
-      <MobileShell title={t("title")} wide>
+      <MobileShell title={t("title")}>
         <ErrorState kind="error" details={err instanceof Error ? err.message : String(err)} />
       </MobileShell>
     );
   }
 
   return (
-    <MobileShell title={loaded.site.name} wide labels={{ [`/sites/${id}`]: loaded.site.name }}>
+    <MobileShell title={loaded.site.name} labels={{ [`/sites/${id}`]: loaded.site.name }}>
       <SiteDetail
         site={loaded.site}
         designs={loaded.designs}

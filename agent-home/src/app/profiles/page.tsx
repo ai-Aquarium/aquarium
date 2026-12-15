@@ -39,7 +39,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ o
   }
 
   return (
-    <MobileShell title={t("cards.profiles.name")} subtitle={t("pages.profiles.subtitle")} wide>
+    <MobileShell title={t("cards.profiles.name")} subtitle={t("pages.profiles.subtitle")}>
       <ProfilesView initialProfiles={profiles} providers={providers} error={error} />
     </MobileShell>
   );

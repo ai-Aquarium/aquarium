@@ -55,7 +55,6 @@ export default async function Page() {
           <CapacityRefresh />
         </div>
       }
-      wide
     >
       {capacity === null ? (
         <div data-component="CapacityError">

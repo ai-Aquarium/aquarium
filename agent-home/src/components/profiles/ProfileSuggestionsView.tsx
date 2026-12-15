@@ -69,7 +69,7 @@ export function ProfileSuggestionsView({
   // install has no suggestions yet); only a load failure renders without it.
   if (open.length === 0 && reviewed.length === 0) {
     return (
-      <div data-component="ProfileSuggestionsView" className="mx-auto max-w-2xl space-y-4 pb-24 lg:pb-8">
+      <div data-component="ProfileSuggestionsView" className="space-y-4 pb-24 lg:pb-8">
         <p
           data-component="SuggestionsEmpty"
           className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4 text-sm text-[var(--color-muted)]"
@@ -83,7 +83,7 @@ export function ProfileSuggestionsView({
   }
 
   return (
-    <div data-component="ProfileSuggestionsView" className="mx-auto max-w-2xl space-y-4 pb-24 lg:pb-8">
+    <div data-component="ProfileSuggestionsView" className="space-y-4 pb-24 lg:pb-8">
       {open.length > 0 ? (
         <>
           <SuggestionCard key={open[0].id} suggestion={open[0]} isOwner={isOwner} />

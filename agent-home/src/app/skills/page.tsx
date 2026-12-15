@@ -49,7 +49,7 @@ export default async function Page({
       : null;
 
   return (
-    <MobileShell title={t("cards.skills.name")} subtitle={t("pages.skills.subtitle")} wide>
+    <MobileShell title={t("cards.skills.name")} subtitle={t("pages.skills.subtitle")}>
       <SkillsView
         key={`${profile}:${view ?? ""}`}
         profiles={profiles.map((p) => p.name)}

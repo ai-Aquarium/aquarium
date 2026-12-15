@@ -3,14 +3,13 @@ import type { ReactNode } from "react";
 import { KeyboardViewport } from "@/lib/use-keyboard-viewport";
 
 /**
- * The page frame of {@link MobileShell}: sticky title bar, centred column and
+ * The page frame of {@link MobileShell}: sticky title bar, full-width content and
  * launcher clearance. Kept free of server-only data so a client boundary
  * (`app/error.tsx`) can draw the same frame; MobileShell fills the slots.
  */
 export function ShellFrame({
   title,
   children,
-  wide = false,
   fill = false,
   clearLauncher = false,
   headerEnd,
@@ -22,7 +21,6 @@ export function ShellFrame({
 }: {
   title: ReactNode;
   children: ReactNode;
-  wide?: boolean;
   fill?: boolean;
   /** Reserve bottom space for the floating launcher. */
   clearLauncher?: boolean;
@@ -42,13 +40,12 @@ export function ShellFrame({
    */
   chatChrome?: boolean;
 }) {
-  const contentWidth = wide ? "lg:max-w-7xl" : "lg:max-w-5xl";
   return (
     <div
       data-component="MobileShell"
       data-chat-chrome={chatChrome || undefined}
       className={`${fill ? "h-dvh" : "min-h-dvh"} bg-[var(--color-bg)]`}>
-      <div className={`mx-auto flex ${fill ? "h-dvh" : "min-h-dvh"} w-full max-w-md flex-col md:max-w-2xl lg:max-w-none`}>
+      <div className={`flex ${fill ? "h-dvh" : "min-h-dvh"} w-full flex-col`}>
         {topBar ? (
           <div
             data-chat-chrome={chatChrome ? "collapsible" : undefined}
@@ -62,7 +59,7 @@ export function ShellFrame({
             className="sticky top-0 z-20 border-b border-[var(--color-border)] bg-[var(--color-bg)]/90 px-4 py-3 backdrop-blur lg:px-8"
             style={{ paddingTop: "calc(var(--safe-top) + 0.75rem)" }}
           >
-            <div className={`mx-auto flex w-full max-w-2xl items-center justify-between gap-2 ${contentWidth}`}>
+            <div className="flex w-full items-center justify-between gap-2">
               <h1 className="text-base font-semibold tracking-tight lg:text-lg">
                 {title}
               </h1>
@@ -83,7 +80,7 @@ export function ShellFrame({
           }`}
         >
           <div
-            className={`mx-auto w-full max-w-2xl ${contentWidth} ${
+            className={`w-full ${
               fill ? "flex min-h-0 flex-1 flex-col" : ""
             }`}
           >

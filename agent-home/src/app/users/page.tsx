@@ -83,7 +83,6 @@ export default async function Page({
       title={t("entry.people")}
       subtitle={t("users.subtitle")}
       info={<InfoTip label={t("users.infoLabel")}>{t("users.info")}</InfoTip>}
-      wide
     >
       {error ? (
         <div data-component="UsersError">

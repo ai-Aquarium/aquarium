@@ -47,7 +47,6 @@ describe("route loading states", () => {
   ])("/%s loads with a skeleton in its own layout (%s), tabs and header", (route, skeleton) => {
     const src = readFileSync(join(APP, route, "loading.tsx"), "utf8");
     expect(src).toContain(`<${skeleton}`);
-    expect(src).toMatch(/<MobileShell[\s\S]*\bwide\b/);
     if (route.startsWith("files")) expect(src).toContain("<FilesTabs");
   });
 });

@@ -64,7 +64,7 @@ export default async function Page({
   if (infos.status !== "fulfilled") {
     const message = infos.reason instanceof Error ? infos.reason.message : "Failed to load profiles";
     return (
-      <MobileShell title="Agent profile" back={{ href: "/profiles", label: "Agent profiles" }} wide>
+      <MobileShell title="Agent profile" back={{ href: "/profiles", label: "Agent profiles" }}>
         <div className="rounded-[var(--radius-lg)] border border-[var(--color-border)] bg-[var(--color-surface)] p-4 text-sm text-[var(--color-danger)]">
           {message}
         </div>
@@ -97,7 +97,6 @@ export default async function Page({
     <MobileShell
       title={profile.name}
       back={{ href: "/profiles", label: "Agent profiles" }}
-      wide
     >
       <ProfilePage
         profile={profile}

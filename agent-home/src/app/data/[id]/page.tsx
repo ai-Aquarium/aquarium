@@ -37,14 +37,14 @@ export default async function Page({
   } catch (err) {
     if (err instanceof HermesApiError && err.status === 404) notFound();
     return (
-      <MobileShell title={t("title")} wide>
+      <MobileShell title={t("title")}>
         <ErrorState kind="error" details={err instanceof Error ? err.message : String(err)} />
       </MobileShell>
     );
   }
   const name = loaded.doc.source.name;
   return (
-    <MobileShell title={name} wide labels={{ [`/data/${id}`]: name }} info={<InfoTip label={t("info")}>{t("infoBody")}</InfoTip>}>
+    <MobileShell title={name} labels={{ [`/data/${id}`]: name }} info={<InfoTip label={t("info")}>{t("infoBody")}</InfoTip>}>
       <DataSourceDetail
         doc={loaded.doc}
         versions={loaded.versions}

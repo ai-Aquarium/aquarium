@@ -129,7 +129,7 @@ export function LandingIncomingView({
         </span>
       </div>
 
-      <article className="mx-auto flex w-full max-w-2xl flex-col gap-3 rounded-[var(--radius-xl)] border border-[var(--color-border)] bg-[var(--color-surface)] p-4 lg:p-5">
+      <article className="flex w-full flex-col gap-3 rounded-[var(--radius-xl)] border border-[var(--color-border)] bg-[var(--color-surface)] p-4 lg:p-5">
         <header className="flex items-start gap-3">
           <span
             aria-hidden

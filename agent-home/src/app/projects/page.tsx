@@ -114,7 +114,6 @@ export default async function Page({
           {t("newProject")}
         </Link>
       }
-      wide
     >
       {error ? (
         <ProjectsLoadError component="ProjectsPageError" details={`Couldn't load your projects (${error}).`} />

@@ -61,7 +61,6 @@ export default async function Page() {
       actions={
         (list && !viewerOnly(list)) || noAccess?.kind === "none" ? <RegisterSourceLink /> : undefined
       }
-      wide
     >
       {list ? (
         <SourcesView initial={list} initialConflicts={conflicts} initialConflictsFailed={conflictsFailed} />

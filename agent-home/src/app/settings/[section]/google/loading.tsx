@@ -10,7 +10,7 @@ import { getT } from "@/i18n/server";
 export default async function Loading() {
   const t = await getT("googleClient");
   return (
-    <MobileShell title={t("pageTitle")} subtitle={t("pageSubtitle")} wide>
+    <MobileShell title={t("pageTitle")} subtitle={t("pageSubtitle")}>
       <PageSkeleton rows={3} />
     </MobileShell>
   );

@@ -35,7 +35,7 @@ export default async function Page({
 
   const t = await getT("settings");
   return (
-    <MobileShell title={`Trace ${traceId.slice(0, 12)}`} subtitle={t("trace.subtitle")} wide>
+    <MobileShell title={`Trace ${traceId.slice(0, 12)}`} subtitle={t("trace.subtitle")}>
       {error ? (
         <div data-component="TraceDetailError">
           <ErrorState kind="error" details={error} />

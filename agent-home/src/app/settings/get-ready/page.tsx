@@ -61,7 +61,6 @@ export default async function Page() {
       title={t("entry.get-ready")}
       subtitle={data ? tg(data.can_manage ? "introManager" : "introPerson") : t("getReady.subtitle")}
       info={<InfoTip label={t("getReady.infoLabel")}>{t("getReady.info")}</InfoTip>}
-      wide
     >
       {data ? (
         <GetReadyView initial={data} extras={extras} />

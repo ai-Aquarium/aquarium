@@ -43,7 +43,6 @@ export default async function Page() {
       title={t("cards.graph.name")}
       subtitle={t("graph.subtitle")}
       info={<InfoTip label={t("graph.info")}>{t("graph.infoBody")}</InfoTip>}
-      wide
     >
       {error ? (
         <LoadError component="GtsError" title={t("graph.loadError")} details={error} />

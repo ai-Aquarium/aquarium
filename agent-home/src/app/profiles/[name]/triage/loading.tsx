@@ -3,7 +3,7 @@ import { PageSkeleton } from "@/components/ui/PageSkeleton";
 
 export default function Loading() {
   return (
-    <MobileShell title="My triage skills" wide>
+    <MobileShell title="My triage skills">
       <PageSkeleton rows={4} />
     </MobileShell>
   );

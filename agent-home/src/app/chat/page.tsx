@@ -104,7 +104,6 @@ export default async function Page({
   return (
     <MobileShell
       title={activeTitle}
-      wide
       fill
       chatChrome
       actions={error ? null : <ChatHeaderActions />}

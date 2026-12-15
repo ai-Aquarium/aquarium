@@ -54,7 +54,6 @@ export default async function Page({
       title={t("cards.models.name")}
       subtitle={t("pages.models.subtitle")}
       info={<InfoTip label={t("pages.models.info")}>{t("pages.models.infoBody")}</InfoTip>}
-      wide
     >
       {error || !data ? (
         <LoadError component="ModelsError" title={t("pages.models.loadError")} details={error ?? "no data"} />

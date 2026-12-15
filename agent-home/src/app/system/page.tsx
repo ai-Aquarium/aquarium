@@ -122,7 +122,6 @@ export default async function Page() {
       title={t("title")}
       subtitle={t("subtitle")}
       info={<InfoTip label={t("info")}>{t("infoBody")}</InfoTip>}
-      wide
     >
       <SystemHubAdvanced
         groups={groups}

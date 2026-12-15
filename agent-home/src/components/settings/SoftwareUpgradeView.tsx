@@ -1209,7 +1209,7 @@ function JobPanel({
           {t("reconnecting")}
         </div>
       ) : null}
-      <section className={`${CARD} mx-auto max-w-3xl`}>
+      <section className={CARD}>
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="text-sm font-semibold">
             {job.running

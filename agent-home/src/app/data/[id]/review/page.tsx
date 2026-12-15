@@ -24,14 +24,14 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
   } catch (err) {
     if (err instanceof HermesApiError && err.status === 404) notFound();
     return (
-      <MobileShell title={t("review.title")} wide>
+      <MobileShell title={t("review.title")}>
         <ErrorState kind="error" details={err instanceof Error ? err.message : String(err)} />
       </MobileShell>
     );
   }
   const name = loaded.doc.source.name;
   return (
-    <MobileShell title={t("review.title")} subtitle={name} wide labels={{ [`/data/${id}`]: name }}>
+    <MobileShell title={t("review.title")} subtitle={name} labels={{ [`/data/${id}`]: name }}>
       <ReviewDraft doc={loaded.doc} directory={loaded.directory} />
     </MobileShell>
   );

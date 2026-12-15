@@ -67,14 +67,14 @@ export function StatusStrip() {
         <div
           role="alert"
           data-component="LowStorageWarning"
-          className="mx-auto mb-1.5 w-full max-w-2xl rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-[12px] text-amber-700 dark:text-amber-300 lg:max-w-5xl"
+          className="mb-1.5 w-full rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-[12px] text-amber-700 dark:text-amber-300"
         >
           Upload storage is running low: {fmtGb(lowStorage.free_bytes)} free of{" "}
           {fmtGb(lowStorage.total_bytes)}. Free up space or add disk before large uploads
           start failing.
         </div>
       ) : null}
-      <div className="mx-auto flex w-full max-w-2xl items-center gap-2 lg:max-w-5xl">
+      <div className="flex w-full items-center gap-2">
         <Link href="/capacity" className={chip} title={t("status.cpuTitle")}>
           <span className="font-medium text-[var(--color-fg)]">{t("status.cpu")}</span>
           {fmtPct(summary?.cpu_pct ?? null)}

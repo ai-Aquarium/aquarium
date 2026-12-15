@@ -67,7 +67,6 @@ export default async function Page({
     <MobileShell
       title={data ? data.tool.display_name || data.tool.name : t("title")}
       labels={data ? { [`/tools/${encodeURIComponent(name)}`]: data.tool.display_name || data.tool.name } : undefined}
-      wide
     >
       <div className="pb-24 lg:pb-8">
         {data ? (

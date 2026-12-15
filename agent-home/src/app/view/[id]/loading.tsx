@@ -6,7 +6,7 @@ import { getT } from "@/i18n/server";
 export default async function Loading() {
   const t = await getT("fileViewer");
   return (
-    <MobileShell title={t("title")} back={{ href: "/files", label: "Files" }} wide fill>
+    <MobileShell title={t("title")} back={{ href: "/files", label: "Files" }} fill>
       <div className="flex min-h-[420px] flex-1 items-center justify-center rounded-[var(--radius-lg)] border border-[var(--color-border)] bg-[var(--color-surface)] p-4">
         <PanelLoading label={t("opening")} rows={3} className="w-full max-w-sm" />
       </div>

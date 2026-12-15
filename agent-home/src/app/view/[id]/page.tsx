@@ -56,7 +56,6 @@ export default async function Page({
       title={file?.filename ?? t("title")}
       subtitle={subtitle}
       back={back}
-      wide
       fill
       actions={showing ? <HtmlViewerActions id={file!.id} className="hidden sm:flex" /> : null}
     >

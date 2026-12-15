@@ -111,7 +111,7 @@ export function Maximizable({
   children,
   className = "",
   maximizedClassName = "",
-  bodyClassName = "mx-auto w-full max-w-4xl gap-2",
+  bodyClassName = "w-full gap-2",
   maximized: controlled,
   defaultMaximized = false,
   onMaximizedChange,

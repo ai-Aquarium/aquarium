@@ -96,7 +96,6 @@ export default async function Page({
           project.name
         )
       }
-      wide
       titleSrOnly
     >
       <ProjectDetailView
