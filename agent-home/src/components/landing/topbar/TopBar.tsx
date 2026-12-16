@@ -43,6 +43,17 @@ export interface TopBarProps {
    * and the bar carries the Coral menu button in place of the floating one.
    */
   compact?: boolean;
+  /**
+   * The small ▴/▾ tab under the logo that shows or hides the Running,
+   * Finished and pinned bars. Omitted: the bars always show and there is no tab.
+   */
+  bars?: { open: boolean; onToggle: () => void };
+  /** Pinned Projects / Tools bars, shown after Finished. */
+  pinned?: ReactNode;
+  /** Whether `pinned` has a bar to show; with Running and Finished, decides the tab. */
+  hasPinned?: boolean;
+  /** Leave the bars below the header to a separate `TopBarStrips` (inner pages). */
+  stripsOutside?: boolean;
 }
 
 export interface TopBarData {
@@ -73,6 +84,10 @@ export function TopBarView({
   accountRoles,
   currentProfile,
   compact = false,
+  bars,
+  pinned,
+  hasPinned = false,
+  stripsOutside = false,
 }: TopBarProps & TopBarData) {
   const build = buildInfo(status.summary);
   const barRef = useAutoFit<HTMLElement>();
@@ -82,12 +97,13 @@ export function TopBarView({
     activity.scheduled && (activity.scheduled.total > 0 || (activity.scheduled.paused ?? 0) > 0)
       ? activity.scheduled
       : null;
+  const hasBars = hasTopBars(activity, finished, hasPinned);
   return (
     <div data-component="TopBar" data-build-mismatch={build.buildMismatch || undefined}>
       <header
         ref={barRef}
         data-testid="top-bar-row"
-        className="flex h-14 items-center gap-1.5 border-b border-[var(--color-border)] bg-[var(--color-bg)] px-2.5 sm:gap-3 sm:px-4 lg:gap-4"
+        className="relative flex h-14 items-center gap-1.5 border-b border-[var(--color-border)] bg-[var(--color-bg)] px-2.5 sm:gap-3 sm:px-4 lg:gap-4"
       >
         <div data-component="brand" className="flex shrink-0 items-center gap-2">
           <Link href="/" aria-label={`${name} home`} data-action="home" className="flex items-center gap-2 rounded-[var(--radius-md)]">
@@ -97,6 +113,20 @@ export function TopBarView({
             </span>
           </Link>
         </div>
+        {bars && hasBars ? (
+          <button
+            type="button"
+            data-action="toggle-top-bars"
+            data-appmcp-hint="Show or hide the Running, Finished and pinned bars"
+            aria-expanded={bars.open}
+            aria-label={bars.open ? "Hide running, finished and pinned bars" : "Show running, finished and pinned bars"}
+            title={bars.open ? "Hide running, finished and pinned bars" : "Show running, finished and pinned bars"}
+            onClick={bars.onToggle}
+            className="absolute bottom-0 left-[calc(0.625rem+2px)] z-10 inline-flex h-3.5 w-5 translate-y-1/2 items-center justify-center rounded-full border border-[var(--color-border)] bg-[var(--color-surface)] text-[8px] leading-none text-[var(--color-muted)] hover:bg-[var(--color-surface-2)] hover:text-[var(--color-fg)] sm:left-[calc(1rem+2px)]"
+          >
+            <span aria-hidden="true">{bars.open ? "▴" : "▾"}</span>
+          </button>
+        ) : null}
         <div data-fit-hide="health" className="hidden min-w-0 lg:flex">
           <HealthPill variant="bar" status={status} activity={activity} />
         </div>
@@ -137,14 +167,63 @@ export function TopBarView({
         )}
       </header>
       <ViewingBanner />
-      <RunningView
-        items={activity.items}
-        now={activity.now}
-        stale={activity.stale}
-        className={compact ? "hidden lg:flex" : "flex"}
-      />
-      {finished ? (
-        <FinishedView items={finished.items} now={finished.now} stale={finished.stale} />
+      {stripsOutside ? null : (
+        <TopBarStrips
+          activity={activity}
+          finished={finished}
+          needsYou={needsYou}
+          onOpenNeedsYou={onOpenNeedsYou}
+          compact={compact}
+          open={bars?.open ?? true}
+          pinned={pinned}
+        />
+      )}
+    </div>
+  );
+}
+
+/** Whether any bar under the header (Running, Finished, pinned) has something to show. */
+export function hasTopBars(
+  activity: ActivityRunningState,
+  finished: ActivityFinishedState | undefined,
+  hasPinned: boolean,
+): boolean {
+  return hasPinned || activity.items.some((i) => i.status === "running") || (finished?.items.length ?? 0) > 0;
+}
+
+/**
+ * The bars under the top bar: Running, Finished and the pinned bars while
+ * `open` (each hides itself when empty), then the phone attention strip.
+ */
+export function TopBarStrips({
+  activity,
+  finished,
+  needsYou,
+  onOpenNeedsYou,
+  compact = false,
+  open = true,
+  pinned,
+}: Pick<TopBarData, "activity" | "finished" | "needsYou"> & {
+  onOpenNeedsYou?: () => void;
+  compact?: boolean;
+  open?: boolean;
+  pinned?: ReactNode;
+}) {
+  return (
+    <>
+      {open ? (
+        <>
+          <RunningView
+            items={activity.items}
+            now={activity.now}
+            stale={activity.stale}
+            className={compact ? "hidden lg:flex" : "flex"}
+          />
+          {finished ? (
+            <FinishedView items={finished.items} now={finished.now} stale={finished.stale} />
+          ) : null}
+          {pinned}
+        </>
       ) : null}
       {compact ? (
         <AttentionStrip
@@ -163,7 +242,7 @@ export function TopBarView({
           className="lg:hidden"
         />
       )}
-    </div>
+    </>
   );
 }
 

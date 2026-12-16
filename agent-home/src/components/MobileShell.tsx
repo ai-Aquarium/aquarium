@@ -6,7 +6,7 @@ import { LeadChatHost } from "@/components/coral/LeadChatHost";
 import { ProfileScope } from "@/components/ProfileScope";
 import { ProfileSwitcher } from "@/components/ProfileSwitcher";
 import { PageHeader } from "@/components/shell/PageHeader";
-import { ShellTopBar } from "@/components/shell/ShellTopBar";
+import { ShellTopBar, ShellTopBarProvider, ShellTopBarStrips } from "@/components/shell/ShellTopBar";
 import { ShellFrame } from "@/components/ShellFrame";
 import { accountName as accountNameOf } from "@/lib/auth/account-name";
 import { getPrincipal } from "@/lib/auth/principal";
@@ -178,11 +178,17 @@ export async function MobileShell({
     );
   }
   return (
+    <ShellTopBarProvider
+      accountRole={accountRole}
+      hideProjectsPage={hiddenApps.includes("projects")}
+      hideTools={hiddenApps.includes("tools")}
+    >
     <ShellFrame
       title={title}
       fill={fill}
       clearLauncher
       chatChrome={chatChrome}
+      belowHeader={<ShellTopBarStrips compact={chatChrome} />}
       topBar={
         <ShellTopBar
           compact={chatChrome}
@@ -227,5 +233,6 @@ export async function MobileShell({
     >
       <ProfileScope current={sessionProfile} followLink={followProfileLink}>{children}</ProfileScope>
     </ShellFrame>
+    </ShellTopBarProvider>
   );
 }

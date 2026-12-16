@@ -40,7 +40,11 @@ vi.mock("@/lib/landing/needsYou", () => ({
     bySeverity: { blocking: 0 },
   }),
 }));
-vi.mock("../../topbar", () => ({ TopBarView: () => <div data-component="TopBar" /> }));
+vi.mock("../../topbar", () => ({
+  TopBarView: () => <div data-component="TopBar" />,
+  useTopBarsOpen: () => ({ open: true, onToggle: () => {} }),
+  hasPinnedTools: () => false,
+}));
 vi.mock("../../work", () => ({ LandingWorkPanel: () => <div data-component="LandingWorkPanel" /> }));
 vi.mock("@/components/projects/AddToProjectSheet", () => ({
   AddToProjectSheet: ({ prefill }: { prefill: { ref: string } }) => (

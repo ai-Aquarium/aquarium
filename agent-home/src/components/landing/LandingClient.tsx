@@ -37,7 +37,7 @@ import { LandingChatView } from "./LandingChatView";
 import { LandingComposer } from "./LandingComposer";
 import { IncomingsPanel, LandingIncomingView } from "./incomings";
 import { LandingLayout } from "./LandingLayout";
-import { ProjectsView, ToolsView, TopBarView } from "./topbar";
+import { hasPinnedTools, ProjectsView, ToolsView, TopBarView, useTopBarsOpen } from "./topbar";
 import { targetProfileParam, useLandingAgents } from "./useLandingAgents";
 import { useLandingPanels } from "./useLandingPanels";
 import { LandingWorkPanel, type NeedsYouFeed } from "./work";
@@ -97,6 +97,9 @@ export function LandingClient({
   const finished = useActivityFinished(activity.items);
   const toolPins = useToolPins(initialToolPins);
   const projectPins = useProjectPins(initialProjectPins);
+  const topBars = useTopBarsOpen("home");
+  const showToolsBar = toolPins.available && hasPinnedTools(tools, toolPins.pins);
+  const showProjectsBar = projectPins.available && projectPins.projects.length > 0;
   const [sessionProfile, setSessionProfile] = useState(currentProfile);
   const { agents, leftProfile, setLeftProfile, rightProfile, setRightProfile } =
     useLandingAgents(profiles, sessionProfile);
@@ -421,11 +424,17 @@ export function LandingClient({
               accountRole={accountRole}
               accountRoles={accountRoles}
               currentProfile={sessionProfile}
+              bars={topBars}
+              hasPinned={showProjectsBar || showToolsBar}
+              pinned={
+                <>
+                  {showProjectsBar ? <ProjectsView projects={projectPins.projects} /> : null}
+                  {showToolsBar && tools ? (
+                    <ToolsView tools={tools} health={toolHealth} pins={toolPins.pins} />
+                  ) : null}
+                </>
+              }
             />
-            {projectPins.available ? <ProjectsView projects={projectPins.projects} /> : null}
-            {toolPins.available && tools && tools.length > 0 ? (
-              <ToolsView tools={tools} health={toolHealth} pins={toolPins.pins} />
-            ) : null}
           </>
         }
         sidebarHeader={agentHeader}

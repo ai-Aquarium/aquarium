@@ -37,9 +37,12 @@ const DOT: Record<TileState, string> = {
 export function ProjectsView({
   projects,
   className = "flex",
+  editPins = true,
 }: {
   projects: PinnedProject[];
   className?: string;
+  /** Show "Edit pins"; off for roles whose Projects page is hidden. */
+  editPins?: boolean;
 }) {
   const t = useT("landing");
   const scroller = useRef<HTMLDivElement | null>(null);
@@ -148,6 +151,7 @@ export function ProjectsView({
       >
         <span aria-hidden>›</span>
       </button>
+      {editPins ? (
       <Link
         href="/projects"
         data-action="edit-project-pins"
@@ -156,6 +160,7 @@ export function ProjectsView({
       >
         {t("projectsBar.editPins")}
       </Link>
+      ) : null}
     </div>
   );
 }
