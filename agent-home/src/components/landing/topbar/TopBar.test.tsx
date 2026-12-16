@@ -58,6 +58,60 @@ describe("TopBarView", () => {
     expect(document.querySelector('[data-component="AttentionBanner"][data-blocking]')).toBeTruthy();
   });
 
+  it("has no bars tab without a bars prop, and shows every bar", () => {
+    render(<TopBarView status={mockStatus()} activity={mockActivity()} needsYou={needsYou} pinned={<div data-component="Pinned" />} />);
+    expect(screen.queryByRole("button", { name: /running, finished and pinned bars/ })).toBeNull();
+    expect(document.querySelector('[data-component="Pinned"]')).toBeTruthy();
+  });
+
+  it("puts a small arrow tab under the logo that hides and shows the bars", () => {
+    const onToggle = vi.fn();
+    const { rerender } = render(
+      <TopBarView
+        status={mockStatus()}
+        activity={mockActivity()}
+        needsYou={needsYou}
+        bars={{ open: true, onToggle }}
+        pinned={<div data-component="Pinned" />}
+        hasPinned
+      />,
+    );
+    const tab = screen.getByRole("button", { name: "Hide running, finished and pinned bars" });
+    expect(tab.textContent).toBe("▴");
+    expect(tab.getAttribute("aria-expanded")).toBe("true");
+    expect(tab.closest('[data-testid="top-bar-row"]')).toBeTruthy();
+    expect(screen.getByTestId("running-count")).toBeTruthy();
+    fireEvent.click(tab);
+    expect(onToggle).toHaveBeenCalledOnce();
+    rerender(
+      <TopBarView
+        status={mockStatus()}
+        activity={mockActivity()}
+        needsYou={needsYou}
+        bars={{ open: false, onToggle }}
+        pinned={<div data-component="Pinned" />}
+        hasPinned
+      />,
+    );
+    const closed = screen.getByRole("button", { name: "Show running, finished and pinned bars" });
+    expect(closed.textContent).toBe("▾");
+    expect(screen.queryByTestId("running-count")).toBeNull();
+    expect(document.querySelector('[data-component="Pinned"]')).toBeNull();
+    expect(document.querySelector('[data-component="AttentionBanner"]')).toBeTruthy();
+  });
+
+  it("hides the tab when every bar is empty", () => {
+    render(
+      <TopBarView
+        status={mockStatus()}
+        activity={mockActivity({ items: [] })}
+        needsYou={needsYou}
+        bars={{ open: false, onToggle: () => {} }}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: /running, finished and pinned bars/ })).toBeNull();
+  });
+
   it("places ScheduledButton in the top bar between HealthPill and Aquarium dashboard, and renders RunningView below", () => {
     render(
       <TopBarView status={mockStatus()} activity={mockActivity({ scheduled: MOCK_SCHEDULED })} needsYou={needsYou} />,

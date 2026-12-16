@@ -1,4 +1,7 @@
-export { TopBar, TopBarView, type TopBarProps, type TopBarData } from "./TopBar";
+export { TopBar, TopBarView, TopBarStrips, hasTopBars, type TopBarProps, type TopBarData } from "./TopBar";
+export { useTopBarsOpen } from "./useTopBarsOpen";
+export { usePinnedTools } from "./usePinnedTools";
+export { hasPinnedTools } from "./hasPinnedTools";
 export { HealthPill, HealthReadings } from "./HealthPill";
 export { NeedsYouBadge } from "./NeedsYouBadge";
 export { RunningView } from "./RunningView";

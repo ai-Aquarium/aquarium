@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const push = vi.fn();
@@ -41,7 +42,14 @@ vi.mock("@/lib/landing/needsYou", () => ({
   }),
 }));
 vi.mock("./topbar", () => ({
-  TopBarView: () => <div data-component="TopBar" />,
+  TopBarView: ({ pinned, bars }: { pinned?: ReactNode; bars?: { open: boolean } }) => (
+    <div data-component="TopBar" data-bars-open={String(bars?.open)}>
+      {bars?.open ? pinned : null}
+    </div>
+  ),
+  useTopBarsOpen: (scope: string) => ({ open: scope === "home", onToggle: () => {} }),
+  hasPinnedTools: (tools: { id: string }[] | undefined, pins: string[]) =>
+    !!tools?.some((t) => pins.includes(t.id)),
   ProjectsView: ({ projects }: { projects: unknown[] }) =>
     projects.length ? <div data-component="ProjectsView" /> : null,
   ToolsView: () => <div data-component="ToolsView" />,
@@ -270,6 +278,11 @@ describe("LandingClient pinned bars", () => {
     expect(projects).not.toBeNull();
     expect(tools).not.toBeNull();
     expect(projects!.compareDocumentPosition(tools!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("expands the bars by default on Home", () => {
+    render(<LandingClient profiles={profiles} currentProfile="default" />);
+    expect(document.querySelector('[data-component="TopBar"]')!.getAttribute("data-bars-open")).toBe("true");
   });
 
   it("shows no Projects bar when nothing is pinned", () => {
