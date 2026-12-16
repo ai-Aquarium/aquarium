@@ -149,6 +149,8 @@ That's the whole thing. No prompt, no skill, no model.
 
 The "silent when empty" behavior is the key to the classic watchdog pattern: the script is free to run every minute, but the channel only sees a message when something actually needs attention.
 
+A job that fails on two runs in a row also raises one **Needs you** item for its owner (the person who created it, or the install owner), with the last error. A successful run resets the count. Exit non-zero when the script's result is unusable, not only when it crashes: an exit 0 is a success, so a bad result that exits 0 reaches nobody.
+
 ## Script Rules
 
 Scripts must live in `~/.hermes/scripts/`. This is enforced at both job-creation time and run time — absolute paths, `~/` expansion, and path-traversal patterns (`../`) are rejected. The same directory is shared with the pre-check script gate used by LLM jobs.
@@ -176,6 +178,8 @@ hermes cron create "30m"             # one-shot: run once in 30 minutes
 ```
 
 See the [cron feature reference](/user-guide/features/cron) for the full syntax.
+
+When the agent creates or updates a job, the `cronjob` reply lists `next_runs` (the next three fire times, with weekday) and `each_run_executes` (the exact command and the user it runs as). Check those times against when the script's input actually arrives.
 
 ## Delivery Targets
 

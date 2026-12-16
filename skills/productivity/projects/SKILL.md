@@ -200,7 +200,10 @@ record.
 `outputs add` is proposable by the agent; `outputs accept` will refuse you
 ("accepting an output is a human act — no verified session"). Deliver what
 you made — `outputs deliver <id> --ref <where it lives>` — then ask the user
-to accept it. A file in your scratch workspace is deleted when the card
+to accept it. Delivering the same ref with the same note again (outside a run, or in the
+same run) records nothing and prints "Already delivered"; give each period's
+result a note naming the period, and pass `--force` only to record a repeat
+on purpose. A file in your scratch workspace is deleted when the card
 completes: deliver its path and the server delivers a kept copy instead (or
 refuses a path that no longer exists), or publish it to Files and deliver the
 download URL. List the file in `kanban_complete(artifacts=[...])` too — that alone does not deliver it. A run card's body lists the project's outputs with their ids under "Project outputs"; the run's last step delivers every output the run produced. When a run closes, a reported file whose name shares a word with exactly one undelivered output's title is delivered to it automatically; anything else stays unlinked. A run that produced nothing must close `no_output` rather than

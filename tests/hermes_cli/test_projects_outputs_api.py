@@ -993,3 +993,44 @@ def test_a_delivered_files_download_link_is_titled_after_its_output(env):
     item = {a["id"]: a for a in _artifacts(env, project["slug"])}[f"d:{did}"]
     assert item["title"] == output["title"]
     assert item["href"] == url
+
+
+def test_redelivering_the_same_file_and_note_records_nothing(env):
+    """A scheduled script that reruns on the same input must not add a second
+    version; a new note (new period) or ``force`` does."""
+    client, _state, tmp = env
+    project = _project(env)
+    output_id = project["outputs"][0]["id"]
+    url = f"/api/registry/projects/{project['slug']}/outputs/{output_id}/deliver"
+    report = tmp / "ws" / "bm" / "report.xlsx"
+    report.parent.mkdir(parents=True)
+    report.write_bytes(b"x")
+    body = {"link_ref": str(report), "note": "20261214, 70.09%"}
+
+    resp = client.post(url, json=body)
+    assert resp.status_code == 200, resp.text
+    first = resp.json()
+    again = client.post(url, json=dict(body, note=" 20261214, 70.09% ")).json()
+    assert again["duplicate"] is True
+    assert again["delivery_id"] == first["delivery_id"]
+    with projects_db.connect_closing() as conn:
+        assert len(projects_db.get_output_deliveries(conn, output_id=output_id)) == 1
+
+    newer = client.post(url, json=dict(body, note="20261221, 71.00%")).json()
+    forced = client.post(url, json=dict(body, force=True)).json()
+    assert not newer.get("duplicate") and not forced.get("duplicate")
+    with projects_db.connect_closing() as conn:
+        assert len(projects_db.get_output_deliveries(conn, output_id=output_id)) == 3
+
+
+def test_same_file_in_a_new_run_is_a_new_version(env):
+    client, _state, _tmp = env
+    project = _project(env)
+    output_id = project["outputs"][0]["id"]
+    url = f"/api/registry/projects/{project['slug']}/outputs/{output_id}/deliver"
+    body = {"link_kind": "url", "link_ref": "https://x.test/r.pdf", "note": "weekly"}
+    run1 = _run(project, [])
+    client.post(url, json=dict(body, run_id=run1["id"]))
+    assert client.post(url, json=dict(body, run_id=run1["id"])).json()["duplicate"]
+    run2 = _run(project, [])
+    assert not client.post(url, json=dict(body, run_id=run2["id"])).json().get("duplicate")

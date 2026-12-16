@@ -179,6 +179,8 @@ SKILLS_GUIDANCE = (
     "skill with skill_manage so you can reuse it next time.\n"
     "When using a skill and finding it outdated, incomplete, or wrong, "
     "patch it immediately with skill_manage(action='patch') — don't wait to be asked. "
+    "When a patch replaces a path, step or rule, rewrite that section and search "
+    "the whole skill for the old value so no other line contradicts the fix. "
     "Skills that aren't maintained become liabilities."
 )
 

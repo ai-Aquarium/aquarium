@@ -11,6 +11,8 @@ access than the agent's own terminal.
 
 from __future__ import annotations
 
+import getpass
+import sys
 from pathlib import Path
 from typing import Optional
 
@@ -66,3 +68,19 @@ def where_scripts_go() -> str:
             f"{agent_user()!r}, like your terminal."
         )
     return f"Scripts go in {scripts_dir()}/ and are named by filename only."
+
+
+def run_preview(raw: str) -> str:
+    """The command the scheduler will run for *raw*, and as which user."""
+    path = workspace_script(raw)
+    user = agent_user() if path is not None else ""
+    if path is None:
+        candidate = Path((raw or "").strip()).expanduser()
+        path = candidate if candidate.is_absolute() else scripts_dir() / candidate
+    if not user:
+        try:
+            user = getpass.getuser()
+        except Exception:
+            user = "the gateway user"
+    interpreter = "bash" if path.suffix.lower() in {".sh", ".bash"} else sys.executable
+    return f"{interpreter} {path} (as {user})"

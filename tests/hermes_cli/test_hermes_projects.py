@@ -172,6 +172,28 @@ def test_outputs_deliver_outside_a_card_sends_no_card(env, tmp_path, capsys, mon
     assert rows[0]["run_id"] is None
 
 
+def test_outputs_deliver_twice_records_once_unless_forced(env, tmp_path, capsys, monkeypatch):
+    """A scheduled script rerun on the same week must not add a version."""
+    from hermes_cli import projects_db
+
+    run, _capsys = env
+    slug = _create(run, capsys, tmp_path)
+    with projects_db.connect_closing() as conn:
+        project = projects_db.get_project(conn, slug)
+        oid = projects_db.get_project_outputs(conn, project.id)[0]["id"]
+
+    monkeypatch.delenv("HERMES_KANBAN_TASK", raising=False)
+    argv = ("outputs", slug, "deliver", oid, "--ref", "https://docs.example/w51",
+            "--note", "20261214")
+    assert run(*argv) == 0
+    capsys.readouterr()
+    assert run(*argv) == 0
+    assert "Already delivered" in capsys.readouterr().out
+    assert run(*argv, "--force") == 0
+    with projects_db.connect_closing() as conn:
+        assert len(projects_db.get_output_deliveries(conn, output_id=oid)) == 2
+
+
 def test_outputs_deliver_a_shared_workdir_file(env, tmp_path, capsys, monkeypatch):
     """A run's shared working dir (``auction-work``) sits under the kanban
     home but outside the board's managed roots — the artifacts read serves

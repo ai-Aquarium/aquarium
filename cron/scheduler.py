@@ -238,6 +238,7 @@ _LEGACY_HOME_TARGET_ENV_VARS = {
     "QQBOT_HOME_CHANNEL": "QQ_HOME_CHANNEL",
 }
 
+from cron.failure_alerts import alert_if_failing
 from cron.jobs import (
     get_due_jobs,
     mark_job_run,
@@ -3479,11 +3480,13 @@ def run_one_job(job: dict, *, adapters=None, loop=None, verbose: bool = False) -
             mark_job_run(job["id"], success, error, delivery_error=delivery_error, status=_status_override)
         else:
             mark_job_run(job["id"], success, error, delivery_error=delivery_error)
+        alert_if_failing(job["id"])
         return True
 
     except Exception as e:
         logger.error("Error processing job %s: %s", job['id'], e)
         mark_job_run(job["id"], False, str(e))
+        alert_if_failing(job["id"])
         return False
 
 

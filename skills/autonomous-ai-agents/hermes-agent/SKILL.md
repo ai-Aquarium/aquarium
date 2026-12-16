@@ -739,6 +739,10 @@ the `cronjob` tool, the `hermes cron` CLI (`list`, `add`, `edit`,
   `skip_memory=True` by default, and cron deliveries are framed with a
   header/footer instead of being mirrored into the target gateway
   session (keeps role alternation intact).
+- **Feedback:** create/update replies list `next_runs` and
+  `each_run_executes`; a job that fails twice in a row raises a Needs-you
+  item for its owner. Before calling a recurring job done, follow the
+  `scheduling-recurring-jobs` skill.
 
 User docs: https://hermes-agent.nousresearch.com/docs/user-guide/features/cron
 
