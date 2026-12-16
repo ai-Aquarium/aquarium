@@ -561,12 +561,19 @@ def _check_detached_project_run(
             from hermes_constants import get_hermes_home
             from tools.path_security import validate_within_dir
 
+            from cron.script_paths import workspace_script
+
             scripts_dir = get_hermes_home() / "scripts"
             script_path = scripts_dir / script_str.strip()
-            if (
-                not script_str.strip().startswith(("/", "~"))
-                and validate_within_dir(script_path, scripts_dir) is None
-                and script_path.is_file()
+            workspace_path = workspace_script(script_str)
+            if workspace_path is not None:
+                script_path = workspace_path
+            if script_path.is_file() and (
+                workspace_path is not None
+                or (
+                    not script_str.strip().startswith(("/", "~"))
+                    and validate_within_dir(script_path, scripts_dir) is None
+                )
             ):
                 texts.append(
                     script_path.read_text(encoding="utf-8", errors="ignore")[:65536]
@@ -589,37 +596,56 @@ def _validate_cron_script_path(script: Optional[str]) -> Optional[str]:
     """Validate a cron job script path at the API boundary.
 
     Scripts must be relative paths that resolve within HERMES_HOME/scripts/.
-    Absolute paths and ~ expansion are rejected to prevent arbitrary script
-    execution via prompt injection.
+    Absolute and ~ paths are rejected to prevent arbitrary script execution
+    via prompt injection — except, on boxes where the agent's terminal runs
+    as its own user, the full path of a script in HERMES_HOME/workspaces/
+    (it then runs as that user; see ``cron.script_paths``).
 
     Returns an error string if blocked, else None (valid).
     """
     if not script or not script.strip():
         return None  # empty/None = clearing the field, always OK
 
-    from hermes_constants import get_hermes_home
+    from cron.script_paths import (
+        agent_user,
+        scripts_dir as _scripts_dir,
+        where_scripts_go,
+        workspace_script,
+    )
 
     raw = script.strip()
 
-    # Reject absolute paths and ~ expansion at the API boundary.
-    # Only relative paths within ~/.hermes/scripts/ are allowed.
+    workspace_path = workspace_script(raw)
+    if workspace_path is not None:
+        if not workspace_path.is_file():
+            return (
+                f"Script not found: {workspace_path}. Write the script first, "
+                "then schedule it."
+            )
+        return None
+
     if raw.startswith(("/", "~")) or (len(raw) >= 2 and raw[1] == ":"):
         return (
-            f"Script path must be relative to ~/.hermes/scripts/. "
-            f"Got absolute or home-relative path: {raw!r}. "
-            f"Place scripts in ~/.hermes/scripts/ and use just the filename."
+            f"Script path must be relative to {_scripts_dir()}/. "
+            f"Got absolute or home-relative path: {raw!r}. {where_scripts_go()}"
         )
 
     # Validate containment after resolution
     from tools.path_security import validate_within_dir
 
-    scripts_dir = get_hermes_home() / "scripts"
+    scripts_dir = _scripts_dir()
     scripts_dir.mkdir(parents=True, exist_ok=True)
     containment_error = validate_within_dir(scripts_dir / raw, scripts_dir)
     if containment_error:
         return (
             f"Script path escapes the scripts directory via traversal: {raw!r}"
         )
+
+    # The agent cannot write to the scripts folder on a box whose terminal
+    # runs as another user, so a missing script there would never appear and
+    # the job would fail on every tick.
+    if agent_user() and not (scripts_dir / raw).is_file():
+        return f"Script not found: {scripts_dir / raw}. {where_scripts_go()}"
 
     return None
 
@@ -1122,7 +1148,7 @@ Important safety rule: cron-run sessions should not recursively schedule more cr
             },
             "script": {
                 "type": "string",
-                "description": f"Optional path to a script that runs each tick. In the default mode its stdout is injected into the agent's prompt as context (data-collection / change-detection pattern). With no_agent=True, the script IS the job and its stdout is delivered verbatim (classic watchdog pattern). Relative paths resolve under {display_hermes_home()}/scripts/. ``.sh``/``.bash`` extensions run via bash, everything else via Python. On update, pass empty string to clear."
+                "description": f"Optional path to a script that runs each tick. In the default mode its stdout is injected into the agent's prompt as context (data-collection / change-detection pattern). With no_agent=True, the script IS the job and its stdout is delivered verbatim (classic watchdog pattern). Relative paths resolve under {display_hermes_home()}/scripts/ (the owner's folder). If your terminal runs as its own user and cannot write there, save the script under {display_hermes_home()}/workspaces/ and pass its full path; it then runs as your terminal's user. Write the script before scheduling it. ``.sh``/``.bash`` extensions run via bash, everything else via Python. On update, pass empty string to clear."
             },
             "no_agent": {
                 "type": "boolean",
