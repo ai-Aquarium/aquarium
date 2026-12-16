@@ -16,6 +16,7 @@ import json
 import logging
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -1916,25 +1917,34 @@ def _run_job_script(script_path: str) -> tuple[bool, str]:
         (success, output) — on failure *output* contains the error message so the
         LLM can report the problem to the user.
     """
+    from cron.script_paths import agent_user, workspace_script
+
     scripts_dir = _get_hermes_home() / "scripts"
     scripts_dir.mkdir(parents=True, exist_ok=True)
     scripts_dir_resolved = scripts_dir.resolve()
 
-    raw = Path(script_path).expanduser()
-    if raw.is_absolute():
-        path = raw.resolve()
+    # A script in the agent's workspaces runs as the agent's terminal user
+    # (``terminal.run_as``), never with the gateway's rights.
+    run_as = ""
+    path = workspace_script(script_path)
+    if path is not None:
+        run_as = agent_user()
     else:
-        path = (scripts_dir / raw).resolve()
+        raw = Path(script_path).expanduser()
+        if raw.is_absolute():
+            path = raw.resolve()
+        else:
+            path = (scripts_dir / raw).resolve()
 
-    # Guard against path traversal, absolute path injection, and symlink
-    # escape — scripts MUST reside within HERMES_HOME/scripts/.
-    try:
-        path.relative_to(scripts_dir_resolved)
-    except ValueError:
-        return False, (
-            f"Blocked: script path resolves outside the scripts directory "
-            f"({scripts_dir_resolved}): {script_path!r}"
-        )
+        # Guard against path traversal, absolute path injection, and symlink
+        # escape — scripts MUST reside within HERMES_HOME/scripts/.
+        try:
+            path.relative_to(scripts_dir_resolved)
+        except ValueError:
+            return False, (
+                f"Blocked: script path resolves outside the scripts directory "
+                f"({scripts_dir_resolved}): {script_path!r}"
+            )
 
     if not path.exists():
         return False, f"Script not found: {path}"
@@ -1966,6 +1976,18 @@ def _run_job_script(script_path: str) -> tuple[bool, str]:
         argv = [_bash, str(path)]
     else:
         argv = [sys.executable, str(path)]
+
+    if run_as:
+        from tools import terminal_user
+
+        try:
+            prefix = terminal_user.command_prefix(run_as)
+        except terminal_user.RunAsUnavailable as exc:
+            return False, str(exc)
+        if argv[0] == sys.executable:
+            argv = prefix + ["-c", "exec " + shlex.join(argv)]
+        else:
+            argv = prefix + argv[1:]
 
     try:
         from tools.environments.local import _sanitize_subprocess_env

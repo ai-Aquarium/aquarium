@@ -153,6 +153,8 @@ The "silent when empty" behavior is the key to the classic watchdog pattern: the
 
 Scripts must live in `~/.hermes/scripts/`. This is enforced at both job-creation time and run time — absolute paths, `~/` expansion, and path-traversal patterns (`../`) are rejected. The same directory is shared with the pre-check script gate used by LLM jobs.
 
+**When the agent's terminal runs as its own user** (`terminal.run_as`, e.g. `hermes-tools`), the agent cannot write to `~/.hermes/scripts/`, and should not: scripts there run with the gateway's rights. On such a box a job may instead name the full path of a script under `~/.hermes/workspaces/`. That script runs as the `terminal.run_as` user, through the same helper as the agent's terminal, so it never gets more access than the terminal has. Job creation also refuses a script that does not exist yet, so write the script first, then schedule it.
+
 Interpreter choice is by file extension:
 
 | Extension | Interpreter |
