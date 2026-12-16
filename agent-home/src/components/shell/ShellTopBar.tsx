@@ -71,7 +71,7 @@ export function ShellTopBarProvider({
   const bars = useTopBarsOpen("inner");
   const projectPins = useProjectPins();
   const toolPins = useToolPins();
-  const { tools, health: toolHealth } = usePinnedTools(toolPins.pins, !hideTools && toolPins.available);
+  const tools = usePinnedTools(toolPins.pins, !hideTools && toolPins.available);
 
   const showProjects = projectPins.available && projectPins.projects.length > 0;
   const showTools = !hideTools && toolPins.available && hasPinnedTools(tools, toolPins.pins);
@@ -107,7 +107,7 @@ export function ShellTopBarProvider({
     pinned: (
       <>
         {showProjects ? <ProjectsView projects={projectPins.projects} editPins={!hideProjectsPage} /> : null}
-        {showTools ? <ToolsView tools={tools} health={toolHealth} pins={toolPins.pins} /> : null}
+        {showTools ? <ToolsView tools={tools} pins={toolPins.pins} /> : null}
       </>
     ),
   };

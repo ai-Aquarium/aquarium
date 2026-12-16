@@ -2,44 +2,34 @@
 
 import { useEffect, useState } from "react";
 
-import type { ToolsHealthResponse } from "@/components/tools/toolsModel";
 import type { Tool } from "@/types";
 
-export interface PinnedTools {
-  tools: Tool[];
-  health?: ToolsHealthResponse["health"];
-}
-
-const NONE: PinnedTools = { tools: [] };
+const NONE: Tool[] = [];
 
 /**
- * The pinned apps as tool rows with their health (`GET /api/me/tool-pins/tools`)
- * for the pinned Tools bar on inner pages; refetched when the pins change.
- * No tools while disabled, loading or on error.
+ * The pinned apps as tool rows (`GET /api/me/tool-pins/tools`), each carrying
+ * its `health`, for the pinned Tools bar; refetched when the pins change.
+ * `[]` while disabled, loading or on error.
  */
-export function usePinnedTools(pins: string[], enabled: boolean): PinnedTools {
+export function usePinnedTools(pins: string[], enabled: boolean): Tool[] {
   const key = enabled ? pins.join("\n") : "";
-  const [state, setState] = useState<{ key: string; data: PinnedTools }>({ key: "", data: NONE });
+  const [state, setState] = useState<{ key: string; tools: Tool[] }>({ key: "", tools: NONE });
   useEffect(() => {
     if (!key) return;
     let live = true;
     void (async () => {
       try {
         const res = await fetch("/api/me/tool-pins/tools", { cache: "no-store" });
-        const body = res.ok ? ((await res.json()) as { tools?: unknown; health?: unknown }) : null;
-        const tools = Array.isArray(body?.tools) ? (body.tools as Tool[]) : [];
-        const health =
-          body?.health && typeof body.health === "object"
-            ? (body.health as ToolsHealthResponse["health"])
-            : undefined;
-        if (live) setState({ key, data: { tools, health } });
+        const body = res.ok ? ((await res.json()) as { tools?: unknown }) : null;
+        const tools = Array.isArray(body?.tools) ? (body.tools as Tool[]) : NONE;
+        if (live) setState({ key, tools });
       } catch {
-        if (live) setState({ key, data: NONE });
+        if (live) setState({ key, tools: NONE });
       }
     })();
     return () => {
       live = false;
     };
   }, [key]);
-  return key && state.key === key ? state.data : NONE;
+  return key && state.key === key ? state.tools : NONE;
 }

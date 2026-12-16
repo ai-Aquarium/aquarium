@@ -20,8 +20,8 @@ vi.mock("@/components/landing/topbar/ProjectsView", () => ({
   ),
 }));
 vi.mock("@/components/landing/topbar/ToolsView", () => ({
-  ToolsView: ({ tools, health }: { tools: Tool[]; health?: Record<string, unknown> }) => (
-    <div data-component="ToolsView" data-health={health ? Object.keys(health).join(",") : ""}>
+  ToolsView: ({ tools }: { tools: Tool[] }) => (
+    <div data-component="ToolsView" data-health={tools.map((t) => ((t as Tool & { health?: unknown }).health ? "yes" : "no")).join(",")}>
       {tools.map((t) => t.id).join(",")}
     </div>
   ),
@@ -90,7 +90,7 @@ describe("ShellTopBar bars on inner pages", () => {
     state.running = [];
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => new Response(JSON.stringify({ tools: [app], health: { "app-1": { runtime_state: "running" } } }), { status: 200 })),
+      vi.fn(async () => new Response(JSON.stringify({ tools: [{ ...app, health: { runtime_state: "running" } }] }), { status: 200 })),
     );
   });
 
@@ -149,7 +149,7 @@ describe("ShellTopBar bars on inner pages", () => {
     state.tools = { pins: ["app-1"], available: true };
     const { container, unmount } = render(<Shell />);
     await waitFor(() => expect(container.querySelector('[data-component="ToolsView"]')?.textContent).toBe("app-1"));
-    expect(container.querySelector('[data-component="ToolsView"]')!.getAttribute("data-health")).toBe("app-1");
+    expect(container.querySelector('[data-component="ToolsView"]')!.getAttribute("data-health")).toBe("yes");
     unmount();
     const hidden = render(<Shell hideTools />);
     expect(hidden.container.querySelector('[data-component="ToolsView"]')).toBeNull();

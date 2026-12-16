@@ -44,7 +44,7 @@ vi.mock("../../topbar", () => ({
   TopBarView: () => <div data-component="TopBar" />,
   useTopBarsOpen: () => ({ open: true, onToggle: () => {} }),
   hasPinnedTools: () => false,
-  usePinnedTools: () => ({ tools: [] }),
+  usePinnedTools: () => [],
 }));
 vi.mock("../../work", () => ({ LandingWorkPanel: () => <div data-component="LandingWorkPanel" /> }));
 vi.mock("@/components/projects/AddToProjectSheet", () => ({
