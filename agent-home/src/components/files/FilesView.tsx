@@ -3,7 +3,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 
+import { FilePreviewDialog } from "@/components/files/FilePreviewDialog";
 import { isHtmlFile } from "@/lib/http/file-headers";
+import { isPreviewableFile } from "@/lib/http/file-preview";
 import { viewerHref } from "@/lib/nav/viewer-back";
 
 import { BusyRegion } from "@/components/ui/BusyRegion";
@@ -320,6 +322,11 @@ export function FileDetail({
   file: FileAsset;
   onClose: () => void;
 }) {
+  const [viewing, setViewing] = useState(false);
+  const contentUrl = `/api/files/${encodeURIComponent(file.id)}/content`;
+  const downloadUrl = `${contentUrl}?download=1`;
+  const html = isHtmlFile(file.content_type, file.filename);
+  const previewable = !html && isPreviewableFile(file.filename, file.content_type);
   return (
     <div
       data-component="FileDetail"
@@ -364,7 +371,7 @@ export function FileDetail({
         </dl>
 
         <div className="mt-4 flex flex-wrap gap-2 text-xs">
-          {isHtmlFile(file.content_type, file.filename) ? (
+          {html ? (
             <a
               href={viewerHref(file.id, "/files")}
               data-action="open-page"
@@ -372,9 +379,19 @@ export function FileDetail({
             >
               Open page
             </a>
+          ) : previewable ? (
+            <button
+              type="button"
+              data-action="view-file"
+              data-appmcp-hint={`Preview ${file.filename} inline in the browser`}
+              onClick={() => setViewing(true)}
+              className="rounded-lg border border-[var(--color-accent)] px-3 py-1.5 text-[var(--color-accent)]"
+            >
+              View
+            </button>
           ) : (
             <a
-              href={`/api/files/${encodeURIComponent(file.id)}/content`}
+              href={contentUrl}
               target="_blank"
               rel="noopener"
               className="rounded-lg border border-[var(--color-accent)] px-3 py-1.5 text-[var(--color-accent)]"
@@ -383,7 +400,7 @@ export function FileDetail({
             </a>
           )}
           <a
-            href={`/api/files/${encodeURIComponent(file.id)}/content?download=1`}
+            href={downloadUrl}
             className="rounded-lg border border-[var(--color-border)] px-3 py-1.5"
           >
             Download
@@ -406,6 +423,15 @@ export function FileDetail({
           ) : null}
         </div>
       </div>
+      {viewing ? (
+        <FilePreviewDialog
+          title={file.filename}
+          url={contentUrl}
+          downloadUrl={downloadUrl}
+          mime={file.content_type}
+          onClose={() => setViewing(false)}
+        />
+      ) : null}
     </div>
   );
 }

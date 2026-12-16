@@ -31,7 +31,7 @@ const SIX = [
 ];
 
 describe("LatestOutputsShelf", () => {
-  it("shows the 4 newest deliverables/drafts with badge, pill and Download (Open where a tab can show it)", () => {
+  it("shows the 4 newest deliverables/drafts with badge, pill and Download (View where previewable)", () => {
     const html = renderToStaticMarkup(
       <LatestOutputsShelf
         project={PROJECT({ outputs: [OUTPUT({ id: "out_1", status: "in_progress" })] })}
@@ -42,7 +42,7 @@ describe("LatestOutputsShelf", () => {
     const labels = (verb: string) =>
       [...html.matchAll(new RegExp(`aria-label="${verb} ([^"]+)"`, "g"))].map((m) => m[1]);
     expect(labels("Download")).toEqual(["MOU final.docx", "brief.pdf", "outline.md", "plan.md"]);
-    expect(labels("Open")).toEqual(["brief.pdf"]);
+    expect(labels("View")).toEqual(["brief.pdf", "outline.md", "plan.md"]);
     expect(html).not.toContain("notes.md");
     expect(html).toContain("PDF");
     expect(html).toContain("writing");
@@ -84,7 +84,7 @@ describe("LatestOutputsShelf", () => {
     expect(open.getAttribute("href")).toBe("https://example.com/mou-v1.docx");
   });
 
-  it("lays tiles out one per row with Open/Download in their own wrapping group", () => {
+  it("lays tiles out one per row with View/Download in their own wrapping group", () => {
     // At 1440 px the shelf sits in half of the main column; a 2-up grid there
     // squeezed the metadata against the buttons. One tile per row, the text
     // block with a minimum width, and the actions free to wrap below it.
@@ -103,7 +103,7 @@ describe("LatestOutputsShelf", () => {
     expect(tile.className).toContain("flex-wrap");
     const actions = tile.querySelector('[data-component="OutputTileActions"]')!;
     expect(actions.className).toContain("shrink-0");
-    for (const name of [/^Open /, /^Download /]) {
+    for (const name of [/^View /, /^Download /]) {
       const control = [...actions.querySelectorAll("a,button")].find((el) =>
         name.test(el.getAttribute("aria-label") ?? ""),
       )!;

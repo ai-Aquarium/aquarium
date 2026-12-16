@@ -39,7 +39,8 @@ import {
 import { runProgressFromBoard } from "@/components/projects/dashboard/derive";
 import { durationLabel } from "@/components/projects/format";
 import { activeRunLimit } from "@/components/projects/live/liveState";
-import { downloadHref } from "@/components/projects/outputs/OpenArtifact";
+import { FilePreviewDialog } from "@/components/files/FilePreviewDialog";
+import { canPreviewArtifact, downloadHref } from "@/components/projects/outputs/OpenArtifact";
 import { useProjectArtifacts } from "@/components/projects/outputs/useProjectArtifacts";
 import { isLiveRun } from "@/components/projects/panels/RunsPanel";
 import type { ProjectTabProps } from "@/components/projects/tabs/types";
@@ -1026,6 +1027,8 @@ function OutputTile({
   opening?: boolean;
   goneLabel: string;
 }) {
+  const [viewing, setViewing] = useState(false);
+  const previewable = canPreviewArtifact(file);
   const inner = (
     <>
       <span className="flex h-8 w-9 shrink-0 items-center justify-center rounded-md bg-[var(--color-surface-2)] text-[10px] font-bold text-[var(--color-muted)]">
@@ -1045,6 +1048,31 @@ function OutputTile({
   );
   const cls =
     "flex w-full items-center gap-2 rounded-lg border border-[var(--color-border)] p-2 text-left";
+  if (file.href && previewable) {
+    return (
+      <>
+        <button
+          type="button"
+          data-action="view-file"
+          data-appmcp-hint={`Preview ${file.title} inline in the browser`}
+          onClick={() => setViewing(true)}
+          data-component="RunOutputTile"
+          className={`${cls} hover:border-[var(--color-accent)]/50`}
+        >
+          {inner}
+        </button>
+        {viewing ? (
+          <FilePreviewDialog
+            title={file.title}
+            url={file.href}
+            downloadUrl={downloadHref(file.href)}
+            mime={file.mime}
+            onClose={() => setViewing(false)}
+          />
+        ) : null}
+      </>
+    );
+  }
   if (file.href) {
     return (
       <a

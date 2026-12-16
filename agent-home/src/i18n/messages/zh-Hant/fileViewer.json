@@ -13,5 +13,18 @@
   "unavailable.title": "此網頁無法在這裏顯示",
   "unavailable.missing": "檔案已被移除，或你沒有權限存取。",
   "unavailable.notHtml": "此檔案不是網頁，但你仍可以下載。",
-  "unavailable.error": "暫時無法載入此網頁。請稍後再試，或直接下載。"
+  "unavailable.error": "暫時無法載入此網頁。請稍後再試，或直接下載。",
+  "view": "檢視",
+  "preview.viewMode": "檢視模式",
+  "preview.rendered": "排版",
+  "preview.table": "表格",
+  "preview.raw": "原始碼",
+  "preview.maximize": "最大化",
+  "preview.restore": "還原",
+  "preview.close": "關閉",
+  "preview.loading": "正在載入預覽…",
+  "preview.failed": "無法載入預覽（{detail}）。",
+  "preview.unsupported": "瀏覽器不支援此檔案類型的預覽，請下載後於本機開啟。",
+  "preview.truncated": "僅顯示前 2 MB 內容，請下載以檢視完整檔案。",
+  "preview.rowsTruncated": "僅顯示前 500 列，請下載以檢視完整檔案。"
 }

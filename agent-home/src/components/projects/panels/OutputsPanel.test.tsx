@@ -135,11 +135,15 @@ describe("OutputsPanel deliveries", () => {
 
     const dialog = await findByRole("dialog");
     expect(dialog.getAttribute("aria-label")).toBe("Deck.pdf");
-    expect(getByText("View").getAttribute("href")).toBe(
-      "/api/files/file_9/content",
-    );
+    expect(getByText("View").getAttribute("data-action")).toBe("view-file");
     expect(getByText("Download").getAttribute("href")).toBe(
       "/api/files/file_9/content?download=1",
+    );
+    fireEvent.click(getByText("View"));
+    const preview = document.querySelector('[data-component="FilePreviewDialog"]');
+    expect(preview).toBeTruthy();
+    expect(preview?.querySelector("iframe")?.getAttribute("src")).toBe(
+      "/api/files/file_9/content",
     );
   });
 
@@ -166,11 +170,14 @@ describe("OutputsPanel deliveries", () => {
     fireEvent.click(getByLabelText("Open Deck.pdf"));
     await findByRole("dialog");
     const view = getByText("View");
-    expect(view.getAttribute("href")).toBe(
-      "/api/chat/media/content?path=leo%2Fcanva%2F123e4567-e89b-42d3-a456-426614174000-Deck.pdf",
-    );
+    expect(view.getAttribute("data-action")).toBe("view-file");
     expect(getByText("Download").getAttribute("href")).toBe(
       "/api/chat/media/content?path=leo%2Fcanva%2F123e4567-e89b-42d3-a456-426614174000-Deck.pdf&download=1",
+    );
+    fireEvent.click(view);
+    const preview = document.querySelector('[data-component="FilePreviewDialog"]');
+    expect(preview?.querySelector("iframe")?.getAttribute("src")).toBe(
+      "/api/chat/media/content?path=leo%2Fcanva%2F123e4567-e89b-42d3-a456-426614174000-Deck.pdf",
     );
   });
 

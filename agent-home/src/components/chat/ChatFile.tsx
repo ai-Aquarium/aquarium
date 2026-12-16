@@ -4,8 +4,10 @@ import { useEffect, useState } from "react";
 
 import { useT } from "@/i18n";
 import { useMediaProject } from "@/components/chat/MediaProject";
+import { FilePreviewDialog } from "@/components/files/FilePreviewDialog";
 import { mediaDownloadRef, mediaFileName, mediaRef } from "@/lib/chat/media-ref";
 import { inlineTypeForName } from "@/lib/http/file-headers";
+import { isPreviewableFile } from "@/lib/http/file-preview";
 import { newTabRel } from "@/lib/http/link-rel";
 import type { ChatMediaUrlResponse } from "@/types";
 
@@ -22,6 +24,7 @@ import type { ChatMediaUrlResponse } from "@/types";
 export function ChatFile({ path, name }: { path: string; name: string }) {
   const project = useMediaProject();
   const t = useT("fileViewer");
+  const [viewing, setViewing] = useState(false);
   const [resolved, setResolved] = useState<{
     path: string;
     url: string | null;
@@ -57,21 +60,57 @@ export function ChatFile({ path, name }: { path: string; name: string }) {
   if (url) {
     const fileName = mediaFileName(path);
     const opensInline = inlineTypeForName(fileName) !== null;
+    const previewable = isPreviewableFile(fileName);
     const downloadUrl = mediaDownloadRef(path, project);
     return (
       <span data-component="ChatFile" className="inline-flex max-w-full flex-wrap items-center gap-2 align-middle">
-        <a
-          data-action={opensInline ? "open" : "download"}
-          href={opensInline ? url : downloadUrl}
-          target="_blank"
-          rel={newTabRel(url)}
-          download={opensInline ? undefined : fileName}
-          className={`${chip} underline underline-offset-2`}
-        >
-          <span aria-hidden="true">📎</span>
-          <span className="truncate">{name}</span>
-        </a>
-        {opensInline && (
+        {opensInline ? (
+          <a
+            data-action="open"
+            href={url}
+            target="_blank"
+            rel={newTabRel(url)}
+            className={`${chip} underline underline-offset-2`}
+          >
+            <span aria-hidden="true">📎</span>
+            <span className="truncate">{name}</span>
+          </a>
+        ) : previewable ? (
+          <button
+            type="button"
+            data-action="view-file"
+            data-appmcp-hint={`Preview ${name} inline in the browser`}
+            onClick={() => setViewing(true)}
+            className={`${chip} underline underline-offset-2`}
+          >
+            <span aria-hidden="true">📎</span>
+            <span className="truncate">{name}</span>
+          </button>
+        ) : (
+          <a
+            data-action="download"
+            href={downloadUrl}
+            target="_blank"
+            rel={newTabRel(url)}
+            download={fileName}
+            className={`${chip} underline underline-offset-2`}
+          >
+            <span aria-hidden="true">📎</span>
+            <span className="truncate">{name}</span>
+          </a>
+        )}
+        {previewable && (
+          <button
+            type="button"
+            data-action="view-file"
+            data-appmcp-hint={`Preview ${name} inline in the browser`}
+            onClick={() => setViewing(true)}
+            className="mt-1 text-xs text-[var(--color-accent)] underline underline-offset-2"
+          >
+            {t("view")}
+          </button>
+        )}
+        {(opensInline || previewable) && (
           <a
             data-action="download"
             href={downloadUrl}
@@ -82,6 +121,14 @@ export function ChatFile({ path, name }: { path: string; name: string }) {
             {t("download")}
           </a>
         )}
+        {viewing ? (
+          <FilePreviewDialog
+            title={name || fileName}
+            url={url}
+            downloadUrl={downloadUrl}
+            onClose={() => setViewing(false)}
+          />
+        ) : null}
       </span>
     );
   }

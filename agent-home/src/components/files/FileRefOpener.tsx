@@ -2,9 +2,11 @@
 
 import { useState } from "react";
 
+import { FilePreviewDialog } from "@/components/files/FilePreviewDialog";
 import { FileDetail } from "@/components/files/FilesView";
 import { friendlyFileName } from "@/components/projects/panels/LinkRow";
 import { mediaContentRef } from "@/lib/chat/media-ref";
+import { isPreviewableFile } from "@/lib/http/file-preview";
 import type { FileAsset } from "@/types";
 import { useAction } from "@/lib/use-action";
 
@@ -101,7 +103,11 @@ function FileRefFallback({
   target: FileRefTarget;
   onClose: () => void;
 }) {
+  const [viewing, setViewing] = useState(false);
   const name = target.label ?? friendlyFileName(target.ref) ?? target.ref;
+  const contentUrl = mediaContentRef(target.ref);
+  const downloadUrl = `${contentUrl}&download=1`;
+  const previewable = isPreviewableFile(name);
   return (
     <div
       data-component="FileFallbackDetail"
@@ -130,22 +136,42 @@ function FileRefFallback({
           No registry record for this file — opening it straight from storage.
         </p>
         <div className="mt-4 flex flex-wrap gap-2 text-xs">
+          {previewable ? (
+            <button
+              type="button"
+              data-action="view-file"
+              data-appmcp-hint={`Preview ${name} inline in the browser`}
+              onClick={() => setViewing(true)}
+              className="rounded-lg border border-[var(--color-accent)] px-3 py-1.5 text-[var(--color-accent)]"
+            >
+              View
+            </button>
+          ) : (
+            <a
+              href={contentUrl}
+              target="_blank"
+              rel="noopener"
+              className="rounded-lg border border-[var(--color-accent)] px-3 py-1.5 text-[var(--color-accent)]"
+            >
+              View
+            </a>
+          )}
           <a
-            href={mediaContentRef(target.ref)}
-            target="_blank"
-            rel="noopener"
-            className="rounded-lg border border-[var(--color-accent)] px-3 py-1.5 text-[var(--color-accent)]"
-          >
-            View
-          </a>
-          <a
-            href={`${mediaContentRef(target.ref)}&download=1`}
+            href={downloadUrl}
             className="rounded-lg border border-[var(--color-border)] px-3 py-1.5"
           >
             Download
           </a>
         </div>
       </div>
+      {viewing ? (
+        <FilePreviewDialog
+          title={name}
+          url={contentUrl}
+          downloadUrl={downloadUrl}
+          onClose={() => setViewing(false)}
+        />
+      ) : null}
     </div>
   );
 }

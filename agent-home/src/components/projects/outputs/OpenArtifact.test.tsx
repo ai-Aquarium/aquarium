@@ -22,15 +22,23 @@ const FILE = {
 };
 
 describe("OpenArtifact", () => {
-  it("a file served by the app that a tab can show gets a Download beside Open", () => {
+  it("a previewable file served by the app gets View beside Download", () => {
     const href = "/api/projects/p/artifacts/f%3At_1%3Aab/content";
-    const html = renderToStaticMarkup(
+    const pdfHtml = renderToStaticMarkup(
       <OpenArtifact file={{ ...FILE, title: "report.pdf", href }} />,
     );
-    expect(html).toContain(`aria-label="Open report.pdf" class="rounded-lg`);
-    expect(html).toContain(`href="${href}"`);
-    expect(html).toContain(`href="${href}?download=1"`);
-    expect(html).toContain('aria-label="Download report.pdf"');
+    expect(pdfHtml).toContain('data-action="view-file"');
+    expect(pdfHtml).toContain('aria-label="View report.pdf"');
+    expect(pdfHtml).toContain(`href="${href}?download=1"`);
+    expect(pdfHtml).toContain('aria-label="Download report.pdf"');
+
+    const mdHtml = renderToStaticMarkup(
+      <OpenArtifact
+        file={{ ...FILE, title: "due-invoices-scan-2026-12-16.md", href }}
+      />,
+    );
+    expect(mdHtml).toContain('aria-label="View due-invoices-scan-2026-12-16.md"');
+    expect(mdHtml).toContain('aria-label="Download due-invoices-scan-2026-12-16.md"');
   });
 
   it("a served file a tab cannot show (a workbook) has Download only", () => {
