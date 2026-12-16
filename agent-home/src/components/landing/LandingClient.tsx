@@ -37,7 +37,7 @@ import { LandingChatView } from "./LandingChatView";
 import { LandingComposer } from "./LandingComposer";
 import { IncomingsPanel, LandingIncomingView } from "./incomings";
 import { LandingLayout } from "./LandingLayout";
-import { hasPinnedTools, ProjectsView, ToolsView, TopBarView, useTopBarsOpen } from "./topbar";
+import { hasPinnedTools, ProjectsView, ToolsView, TopBarView, usePinnedTools, useTopBarsOpen } from "./topbar";
 import { targetProfileParam, useLandingAgents } from "./useLandingAgents";
 import { useLandingPanels } from "./useLandingPanels";
 import { LandingWorkPanel, type NeedsYouFeed } from "./work";
@@ -100,6 +100,9 @@ export function LandingClient({
   const topBars = useTopBarsOpen("home");
   const showToolsBar = toolPins.available && hasPinnedTools(tools, toolPins.pins);
   const showProjectsBar = projectPins.available && projectPins.projects.length > 0;
+  // Home's server read skips health for a fast first paint; fetch it after,
+  // so a running pinned app's tile opens the app rather than its details.
+  const pinnedHealth = usePinnedTools(toolPins.pins, showToolsBar && !toolHealth).health;
   const [sessionProfile, setSessionProfile] = useState(currentProfile);
   const { agents, leftProfile, setLeftProfile, rightProfile, setRightProfile } =
     useLandingAgents(profiles, sessionProfile);
@@ -430,7 +433,7 @@ export function LandingClient({
                 <>
                   {showProjectsBar ? <ProjectsView projects={projectPins.projects} /> : null}
                   {showToolsBar && tools ? (
-                    <ToolsView tools={tools} health={toolHealth} pins={toolPins.pins} />
+                    <ToolsView tools={tools} health={toolHealth ?? pinnedHealth} pins={toolPins.pins} />
                   ) : null}
                 </>
               }

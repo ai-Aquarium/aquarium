@@ -48,6 +48,7 @@ vi.mock("./topbar", () => ({
     </div>
   ),
   useTopBarsOpen: (scope: string) => ({ open: scope === "home", onToggle: () => {} }),
+  usePinnedTools: () => ({ tools: [] }),
   hasPinnedTools: (tools: { id: string }[] | undefined, pins: string[]) =>
     !!tools?.some((t) => pins.includes(t.id)),
   ProjectsView: ({ projects }: { projects: unknown[] }) =>

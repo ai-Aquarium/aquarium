@@ -98,6 +98,8 @@ export function TopBarView({
       ? activity.scheduled
       : null;
   const hasBars = hasTopBars(activity, finished, hasPinned);
+  // Phone chat shows running work as a pill in the bar, not as a strip.
+  const runningOnly = compact && !hasPinned && (finished?.items.length ?? 0) === 0;
   return (
     <div data-component="TopBar" data-build-mismatch={build.buildMismatch || undefined}>
       <header
@@ -122,7 +124,7 @@ export function TopBarView({
             aria-label={bars.open ? "Hide running, finished and pinned bars" : "Show running, finished and pinned bars"}
             title={bars.open ? "Hide running, finished and pinned bars" : "Show running, finished and pinned bars"}
             onClick={bars.onToggle}
-            className="absolute bottom-0 left-[calc(0.625rem+2px)] z-10 inline-flex h-3.5 w-5 translate-y-1/2 items-center justify-center rounded-full border border-[var(--color-border)] bg-[var(--color-surface)] text-[8px] leading-none text-[var(--color-muted)] hover:bg-[var(--color-surface-2)] hover:text-[var(--color-fg)] sm:left-[calc(1rem+2px)]"
+            className={`absolute bottom-0 left-[calc(0.625rem+2px)] z-10 ${runningOnly ? "hidden lg:inline-flex" : "inline-flex"} h-3.5 w-5 translate-y-1/2 items-center justify-center rounded-full border border-[var(--color-border)] bg-[var(--color-surface)] text-[8px] leading-none text-[var(--color-muted)] hover:bg-[var(--color-surface-2)] hover:text-[var(--color-fg)] sm:left-[calc(1rem+2px)]`}
           >
             <span aria-hidden="true">{bars.open ? "▴" : "▾"}</span>
           </button>
