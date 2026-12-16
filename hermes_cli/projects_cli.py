@@ -1062,13 +1062,21 @@ def _cmd_outputs(api: _Api, args) -> int:
             body["run_id"] = args.run
         if os.environ.get("HERMES_KANBAN_TASK") and os.environ.get("HERMES_PROFILE"):
             body["profile"] = os.environ["HERMES_PROFILE"]
+        if args.force:
+            body["force"] = True
         resp = api.request(
             "POST", f"/{slug}/outputs/{output_id}/deliver", json_body=body
         )
         if resp.status_code != 200:
             return _fail(resp)
+        result = resp.json()
         if args.json:
-            _print_json(resp.json())
+            _print_json(result)
+        elif result.get("duplicate"):
+            print(
+                f"Already delivered: output {output_id} has this file with the "
+                "same note. Nothing recorded. Pass --force to record it again."
+            )
         else:
             print(f"Delivered output {output_id}.")
         return 0
@@ -2054,6 +2062,11 @@ def register_projects_subparser(
     outputs.add_argument(
         "--run", default=None,
         help="Run id it belongs to (default: the card's run)",
+    )
+    outputs.add_argument(
+        "--force", action="store_true",
+        help="deliver: record it even if the same file and note were "
+        "already delivered",
     )
     outputs.add_argument("--json", **json_flag)
 

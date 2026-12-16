@@ -562,6 +562,34 @@ def compute_next_run(schedule: Dict[str, Any], last_run_at: Optional[str] = None
     return None
 
 
+def upcoming_runs(job: Dict[str, Any], count: int = 3) -> List[str]:
+    """The job's next ``count`` fire times, soonest first (ISO strings)."""
+    first = job.get("next_run_at")
+    if not first or job.get("state") == "paused" or not job.get("enabled", True):
+        return []
+    schedule = job.get("schedule") or {}
+    kind = schedule.get("kind")
+    times = [_ensure_aware(datetime.fromisoformat(first))]
+    if kind == "interval":
+        step = timedelta(minutes=schedule.get("minutes") or 0)
+        if step:
+            while len(times) < count:
+                times.append(times[-1] + step)
+    elif kind == "cron" and HAS_CRONITER:
+        try:
+            cron = croniter(schedule["expr"], times[0])
+            while len(times) < count:
+                times.append(cron.get_next(datetime))
+        except Exception:
+            pass
+    times = times[:1] if kind == "once" else times[:count]
+    repeat = job.get("repeat") or {}
+    if repeat.get("times"):
+        left = max(0, int(repeat["times"]) - int(repeat.get("completed") or 0))
+        times = times[:left]
+    return [t.isoformat() for t in times]
+
+
 # =============================================================================
 # Ticker heartbeat (liveness signal for `hermes cron status`)
 # =============================================================================
@@ -1304,6 +1332,10 @@ def mark_job_run(job_id: str, success: bool, error: Optional[str] = None,
                 now = _hermes_now().isoformat()
                 job["last_run_at"] = now
                 job["last_status"] = status if status else ("ok" if success else "error")
+                if job["last_status"] == "error":
+                    job["consecutive_failures"] = int(job.get("consecutive_failures") or 0) + 1
+                elif job["last_status"] == "ok":
+                    job["consecutive_failures"] = 0
                 job["last_error"] = error if (not success or status == "skipped") else None
                 # Track delivery failures separately — cleared on successful delivery
                 job["last_delivery_error"] = delivery_error

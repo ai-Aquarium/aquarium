@@ -9,6 +9,7 @@ import json
 import logging
 import re
 import sys
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
@@ -31,6 +32,7 @@ from cron.jobs import (
     remove_job,
     resolve_job_ref,
     resume_job,
+    upcoming_runs,
     update_job,
 )
 
@@ -684,7 +686,34 @@ def _format_job(job: Dict[str, Any]) -> Dict[str, Any]:
         result["enabled_toolsets"] = job["enabled_toolsets"]
     if job.get("workdir"):
         result["workdir"] = job["workdir"]
+    if job.get("consecutive_failures"):
+        result["consecutive_failures"] = job["consecutive_failures"]
     return result
+
+
+def _run_preview(job: Dict[str, Any]) -> Dict[str, Any]:
+    """When the job fires next and what each fire runs, so the caller can
+    check the schedule against when its input will exist."""
+    from cron.script_paths import run_preview
+
+    runs = [
+        f"{datetime.fromisoformat(t):%a} {datetime.fromisoformat(t).isoformat(timespec='minutes')}"
+        for t in upcoming_runs(job)
+    ]
+    script = job.get("script")
+    if job.get("no_agent") and script:
+        command = run_preview(script)
+    elif script:
+        command = f"{run_preview(script)}, then an agent session with its output"
+    else:
+        command = "an agent session with the job's prompt"
+    preview: Dict[str, Any] = {"next_runs": runs, "each_run_executes": command}
+    if runs:
+        preview["check"] = (
+            "Will the input this job needs exist at each of these times, and "
+            "is it harmless if a run repeats work an earlier run already did?"
+        )
+    return preview
 
 
 def _execute_job_now(job: Dict[str, Any]) -> Dict[str, Any]:
@@ -849,6 +878,7 @@ def cronjob(
                     "deliver": job.get("deliver", "local"),
                     "next_run_at": job["next_run_at"],
                     "job": _format_job(job),
+                    **_run_preview(job),
                     "message": _create_message,
                 },
                 indent=2,
@@ -1067,7 +1097,10 @@ def cronjob(
                 return tool_error("No updates provided.", success=False)
             updated = update_job(job_id, updates)
             _notify_provider_jobs_changed_safe()
-            return json.dumps({"success": True, "job": _format_job(updated)}, indent=2)
+            return json.dumps(
+                {"success": True, "job": _format_job(updated), **_run_preview(updated)},
+                indent=2,
+            )
 
         return tool_error(f"Unknown cron action '{action}'", success=False)
 

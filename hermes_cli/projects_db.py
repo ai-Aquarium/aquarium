@@ -2820,15 +2820,7 @@ def record_output_delivery(
         ).fetchone()
         if output is None:
             raise ValueError(f"unknown output: {output_id!r}")
-        if task_id and not run_id:
-            owner = conn.execute(
-                "SELECT r.id FROM project_run_cards c "
-                "JOIN project_runs r ON r.id = c.run_id "
-                "WHERE c.task_id = ? AND r.project_id = ?",
-                (task_id, output["project_id"]),
-            ).fetchone()
-            if owner is not None:
-                run_id = owner["id"]
+        run_id = _delivery_run_id(conn, output["project_id"], run_id, task_id)
         conn.execute(
             """INSERT INTO project_output_deliveries
                (id, output_id, run_id, task_id, link_kind, link_ref, profile,
@@ -2838,6 +2830,55 @@ def record_output_delivery(
              label, note, _now()),
         )
     return did
+
+
+def _delivery_run_id(
+    conn: sqlite3.Connection, project_id: str,
+    run_id: Optional[str], task_id: Optional[str],
+) -> Optional[str]:
+    if task_id and not run_id:
+        owner = conn.execute(
+            "SELECT r.id FROM project_run_cards c "
+            "JOIN project_runs r ON r.id = c.run_id "
+            "WHERE c.task_id = ? AND r.project_id = ?",
+            (task_id, project_id),
+        ).fetchone()
+        if owner is not None:
+            return owner["id"]
+    return run_id
+
+
+def find_duplicate_delivery(
+    conn: sqlite3.Connection,
+    *,
+    output_id: str,
+    link_ref: Optional[str],
+    note: Optional[str] = None,
+    run_id: Optional[str] = None,
+    task_id: Optional[str] = None,
+) -> Optional[dict]:
+    """The earlier delivery that this one would repeat, if any.
+
+    A repeat is the same pointer with the same note, for the same run (or,
+    outside runs, again outside a run). Re-running a script that already
+    delivered its result then records nothing new. A new run, a new file
+    or a new note is a new version."""
+    if not link_ref:
+        return None
+    output = conn.execute(
+        "SELECT project_id FROM project_outputs WHERE id = ?", (output_id,)
+    ).fetchone()
+    if output is None:
+        return None
+    run_id = _delivery_run_id(conn, output["project_id"], run_id, task_id)
+    row = conn.execute(
+        "SELECT * FROM project_output_deliveries "
+        "WHERE output_id = ? AND link_ref = ? "
+        "AND COALESCE(TRIM(note), '') = ? AND run_id IS ? "
+        "ORDER BY delivered_at DESC, id DESC LIMIT 1",
+        (output_id, link_ref, (note or "").strip(), run_id),
+    ).fetchone()
+    return dict(row) if row is not None else None
 
 
 def get_output_deliveries(

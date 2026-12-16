@@ -2607,6 +2607,19 @@ async def deliver_output(request: Request, output_id: str) -> dict[str, Any]:
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc))
         with projects_db.connect_closing() as conn:
+            if not body.get("force"):
+                earlier = projects_db.find_duplicate_delivery(
+                    conn,
+                    output_id=output_id,
+                    link_ref=link_ref,
+                    note=body.get("note"),
+                    run_id=body.get("run_id"),
+                    task_id=body.get("task_id"),
+                )
+                if earlier is not None:
+                    return {"delivery_id": earlier["id"], "output_id": output_id,
+                            "duplicate": True,
+                            "delivered_at": earlier.get("delivered_at")}
             did = projects_db.record_output_delivery(
                 conn,
                 output_id=output_id,
