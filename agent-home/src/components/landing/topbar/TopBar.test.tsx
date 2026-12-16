@@ -100,6 +100,18 @@ describe("TopBarView", () => {
     expect(document.querySelector('[data-component="AttentionBanner"]')).toBeTruthy();
   });
 
+  it("shows the tab only on wide screens in phone chat when running work is the only bar", () => {
+    const { rerender } = render(
+      <TopBarView compact status={mockStatus()} activity={mockActivity()} needsYou={needsYou} bars={{ open: false, onToggle: () => {} }} />,
+    );
+    const tab = () => screen.getByRole("button", { name: /running, finished and pinned bars/ });
+    expect(tab().className).toContain("hidden lg:inline-flex");
+    rerender(
+      <TopBarView compact status={mockStatus()} activity={mockActivity()} needsYou={needsYou} bars={{ open: false, onToggle: () => {} }} hasPinned />,
+    );
+    expect(tab().className).not.toContain("hidden");
+  });
+
   it("hides the tab when every bar is empty", () => {
     render(
       <TopBarView
