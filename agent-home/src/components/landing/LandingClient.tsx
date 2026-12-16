@@ -100,9 +100,9 @@ export function LandingClient({
   const topBars = useTopBarsOpen("home");
   const showToolsBar = toolPins.available && hasPinnedTools(tools, toolPins.pins);
   const showProjectsBar = projectPins.available && projectPins.projects.length > 0;
-  // Home's server read skips health for a fast first paint; fetch it after,
-  // so a running pinned app's tile opens the app rather than its details.
-  const pinnedHealth = usePinnedTools(toolPins.pins, showToolsBar && !toolHealth).health;
+  // Home's server read skips health for a fast first paint; the rows fetched
+  // after carry it, so a running pinned app's tile opens the app, not details.
+  const pinnedTools = usePinnedTools(toolPins.pins, showToolsBar && !toolHealth);
   const [sessionProfile, setSessionProfile] = useState(currentProfile);
   const { agents, leftProfile, setLeftProfile, rightProfile, setRightProfile } =
     useLandingAgents(profiles, sessionProfile);
@@ -433,7 +433,11 @@ export function LandingClient({
                 <>
                   {showProjectsBar ? <ProjectsView projects={projectPins.projects} /> : null}
                   {showToolsBar && tools ? (
-                    <ToolsView tools={tools} health={toolHealth ?? pinnedHealth} pins={toolPins.pins} />
+                    <ToolsView
+                      tools={pinnedTools.length > 0 ? pinnedTools : tools}
+                      health={toolHealth}
+                      pins={toolPins.pins}
+                    />
                   ) : null}
                 </>
               }
