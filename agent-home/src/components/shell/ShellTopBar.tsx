@@ -1,6 +1,7 @@
 "use client";
 
-import { TopBarView } from "@/components/landing/topbar";
+import { ProjectsView, TopBarView } from "@/components/landing/topbar";
+import { useProjectPins } from "@/components/projects/useProjectPins";
 import { NeedsYouPanel, type NeedsYouFeed } from "@/components/landing/work";
 import { needsYouCount, tallyOf } from "@/components/landing/work/NeedsYouPanel";
 import { useSuggestedTasks } from "@/components/suggested-tasks/useSuggestedTasks";
@@ -16,7 +17,8 @@ import type { Role } from "@/types";
 
 /**
  * The landing top bar on every inner page: same health pill, Needs-you badge
- * (with the tab-title count) and account menu. The badge opens the Needs-you
+ * (with the tab-title count), account menu and pinned Projects bar (not in
+ * the phone chat layout, where the top bar folds away). The badge opens the Needs-you
  * list as a sheet, since inner pages have no right-hand panel.
  */
 export function ShellTopBar({
@@ -41,6 +43,7 @@ export function ShellTopBar({
   const tally = tallyOf(needsYou);
   const [open, setOpen] = useState(false);
   const tn = useT("needsYou");
+  const projectPins = useProjectPins();
 
   const feed: NeedsYouFeed = useMemo(
     () => ({
@@ -76,6 +79,7 @@ export function ShellTopBar({
         accountRoles={accountRoles}
         currentProfile={currentProfile}
       />
+      {!compact && projectPins.available ? <ProjectsView projects={projectPins.projects} /> : null}
       {open ? (
         <Sheet title={tn("heading")} component="NeedsYouSheet" onClose={() => setOpen(false)}>
           <NeedsYouPanel feed={feed} canStart={accountRole !== "viewer"} suggested={suggested} tally={tally} />
