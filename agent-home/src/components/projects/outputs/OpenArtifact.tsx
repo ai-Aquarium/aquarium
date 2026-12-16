@@ -1,10 +1,12 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 
+import { FilePreviewDialog } from "@/components/files/FilePreviewDialog";
 import type { FileRefTarget } from "@/components/files/FileRefOpener";
 import type { ProjectArtifact } from "@/types";
 import { essenceOf, inlineTypeForName, isInlineSafe } from "@/lib/http/file-headers";
+import { isPreviewableFile } from "@/lib/http/file-preview";
 import { newTabRel } from "@/lib/http/link-rel";
 
 export type OpenFile = (target: FileRefTarget) => Promise<void>;
@@ -28,25 +30,64 @@ export function opensInBrowser(
   return isInlineSafe(inlineTypeForName(file.title) ?? inlineTypeForName(file.link_ref));
 }
 
+/** Whether the shared inline FilePreviewDialog can show this app-served file. */
+export function canPreviewArtifact(
+  file: Pick<ProjectArtifact, "title" | "href" | "link_ref"> &
+    Partial<Pick<ProjectArtifact, "mime">>,
+): boolean {
+  if (!file.href?.startsWith("/api/")) return false;
+  return (
+    isPreviewableFile(file.title, file.mime) ||
+    isPreviewableFile(file.link_ref, file.mime)
+  );
+}
+
 /**
- * Open and Download for a produced file (Download only where the file's
- * bytes come through this app; Download alone for an app-served file a
- * browser cannot show, such as a workbook).
+ * View / Open and Download for a produced file:
+ * - App-served previewable files (Markdown, CSV, JSON, text/code, images, PDF,
+ *   audio/video, HTML) get an inline **View** button beside **Download**.
+ * - External URLs (e.g. Google Docs) keep **Open** in a new tab.
+ * - App-served binary files a browser cannot preview (e.g. `.xlsx`, `.docx`)
+ *   get **Download** only.
  */
 export function OpenArtifact(
   props: Parameters<typeof OpenOnly>[0] & { onDownloadFile?: OpenFile },
 ) {
   const { file, onDownloadFile, resolving, className } = props;
-  const open = opensInBrowser(file) ? <OpenOnly {...props} /> : null;
-  const label = `Download ${file.title}`;
+  const [viewing, setViewing] = useState(false);
   const cls =
     className ??
     "rounded-lg border border-[var(--color-border)] px-2.5 py-1 text-xs";
   const href = downloadHref(file.href);
+  const previewable = canPreviewArtifact(file);
+
+  const primary: ReactNode =
+    previewable && file.href ? (
+      <button
+        type="button"
+        data-action="view-file"
+        data-appmcp-hint={`Preview ${file.title} inline in the browser`}
+        aria-label={`View ${file.title}`}
+        onClick={() => setViewing(true)}
+        className={cls}
+      >
+        View
+      </button>
+    ) : opensInBrowser(file) ? (
+      <OpenOnly {...props} />
+    ) : null;
+
+  const label = `Download ${file.title}`;
   let download: ReactNode = null;
   if (href) {
     download = (
-      <a href={href} download aria-label={label} className={cls}>
+      <a
+        href={href}
+        download
+        aria-label={label}
+        data-appmcp-hint={`Download ${file.title}`}
+        className={cls}
+      >
         Download
       </a>
     );
@@ -61,6 +102,7 @@ export function OpenArtifact(
       <button
         type="button"
         aria-label={label}
+        data-appmcp-hint={`Download ${file.title}`}
         onClick={() => void onDownloadFile({ ref, label: file.title })}
         disabled={resolving === ref}
         className={`${cls} disabled:opacity-50`}
@@ -69,15 +111,36 @@ export function OpenArtifact(
       </button>
     );
   }
-  if (!download) return open;
+  const dialog =
+    viewing && file.href ? (
+      <FilePreviewDialog
+        title={file.title}
+        url={file.href}
+        downloadUrl={href}
+        mime={file.mime}
+        onClose={() => setViewing(false)}
+      />
+    ) : null;
+
+  if (!download) {
+    return (
+      <>
+        {primary}
+        {dialog}
+      </>
+    );
+  }
   return (
-    <span
-      data-component="FileActions"
-      className="flex shrink-0 items-center gap-1.5"
-    >
-      {open}
-      {download}
-    </span>
+    <>
+      <span
+        data-component="FileActions"
+        className="flex shrink-0 items-center gap-1.5"
+      >
+        {primary}
+        {download}
+      </span>
+      {dialog}
+    </>
   );
 }
 

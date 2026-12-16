@@ -13,5 +13,18 @@
   "unavailable.title": "This page can't be shown here",
   "unavailable.missing": "The file was removed, or you don't have access to it.",
   "unavailable.notHtml": "This file isn't a web page. You can still download it.",
-  "unavailable.error": "The page couldn't be loaded right now. Try again in a moment, or download it."
+  "unavailable.error": "The page couldn't be loaded right now. Try again in a moment, or download it.",
+  "view": "View",
+  "preview.viewMode": "Preview mode",
+  "preview.rendered": "Rendered",
+  "preview.table": "Table",
+  "preview.raw": "Raw",
+  "preview.maximize": "Maximize",
+  "preview.restore": "Restore",
+  "preview.close": "Close",
+  "preview.loading": "Loading preview…",
+  "preview.failed": "Couldn't load preview ({detail}).",
+  "preview.unsupported": "Preview isn't available for this file type in the browser. Download it to open locally.",
+  "preview.truncated": "Showing the first 2 MB of this file. Download to view the full file.",
+  "preview.rowsTruncated": "Showing the first 500 rows. Download to view the full file."
 }

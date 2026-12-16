@@ -104,7 +104,7 @@ describe("FileDetail", () => {
     const html = renderToStaticMarkup(
       <FileDetail file={asset()} onClose={() => {}} />,
     );
-    expect(html).toContain('href="/api/files/f-1/content"');
+    expect(html).toContain('data-action="view-file"');
     expect(html).toContain('href="/api/files/f-1/content?download=1"');
     // No object key, no signed URL, no path on the box.
     expect(html).not.toContain("leo/telegram/2026-08");

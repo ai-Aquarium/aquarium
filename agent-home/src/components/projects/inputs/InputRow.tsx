@@ -118,9 +118,23 @@ export function InputRow({
             {inputMeta(link, callerUserId, (at) => timeLabel(at, "ago"))}
           </span>
         </div>
+        {onOpen ? (
+          <button
+            type="button"
+            data-action="view-input"
+            data-appmcp-hint={`View ${title}`}
+            onClick={() => onOpen(link)}
+            disabled={opening}
+            aria-label={`View ${title}`}
+            className="shrink-0 text-xs text-[var(--color-accent)] underline disabled:opacity-40"
+          >
+            View
+          </button>
+        ) : null}
         {onDownload ? (
           <button
             type="button"
+            data-appmcp-hint={`Download ${title}`}
             onClick={() => onDownload(link)}
             disabled={opening}
             aria-label={`Download ${title}`}
