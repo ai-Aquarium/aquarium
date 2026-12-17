@@ -13,6 +13,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
+from cron.inputs import PERIODS
 from hermes_constants import display_hermes_home
 
 logger = logging.getLogger(__name__)
@@ -686,6 +687,9 @@ def _format_job(job: Dict[str, Any]) -> Dict[str, Any]:
         result["enabled_toolsets"] = job["enabled_toolsets"]
     if job.get("workdir"):
         result["workdir"] = job["workdir"]
+    if job.get("inputs"):
+        result["inputs"] = job["inputs"]
+        result["input_period"] = job.get("input_period")
     if job.get("consecutive_failures"):
         result["consecutive_failures"] = job["consecutive_failures"]
     return result
@@ -694,12 +698,12 @@ def _format_job(job: Dict[str, Any]) -> Dict[str, Any]:
 def _run_preview(job: Dict[str, Any]) -> Dict[str, Any]:
     """When the job fires next and what each fire runs, so the caller can
     check the schedule against when its input will exist."""
+    from cron.inputs import preview as inputs_preview
     from cron.script_paths import run_preview
+    from hermes_time import now as hermes_now
 
-    runs = [
-        f"{datetime.fromisoformat(t):%a} {datetime.fromisoformat(t).isoformat(timespec='minutes')}"
-        for t in upcoming_runs(job)
-    ]
+    fires = [datetime.fromisoformat(t) for t in upcoming_runs(job)]
+    runs = [f"{t:%a} {t.isoformat(timespec='minutes')}" for t in fires]
     script = job.get("script")
     if job.get("no_agent") and script:
         command = run_preview(script)
@@ -713,6 +717,12 @@ def _run_preview(job: Dict[str, Any]) -> Dict[str, Any]:
             "Will the input this job needs exist at each of these times, and "
             "is it harmless if a run repeats work an earlier run already did?"
         )
+        if script and not job.get("inputs"):
+            preview["check"] += (
+                " Declare `inputs` and `input_period` to see when each input "
+                "arrived in recent periods."
+            )
+    preview.update(inputs_preview(job, fires, hermes_now()))
     return preview
 
 
@@ -782,6 +792,8 @@ def cronjob(
     workdir: Optional[str] = None,
     no_agent: Optional[bool] = None,
     attach_to_session: Optional[bool] = None,
+    inputs: Optional[Union[str, List[str]]] = None,
+    input_period: Optional[str] = None,
     task_id: str = None,
 ) -> str:
     """Unified cron job management tool."""
@@ -860,6 +872,8 @@ def cronjob(
                 no_agent=_no_agent,
                 attach_to_session=attach_to_session,
                 owner_user_id=_creator_user_id(),
+                inputs=inputs,
+                input_period=input_period,
             )
             _notify_provider_jobs_changed_safe()
             _create_message = f"Cron job '{job['name']}' created."
@@ -1062,6 +1076,19 @@ def cronjob(
                 updates["enabled_toolsets"] = enabled_toolsets or None
             if attach_to_session is not None:
                 updates["attach_to_session"] = bool(attach_to_session)
+            if inputs is not None or input_period is not None:
+                from cron import inputs as _inputs
+
+                new_inputs = _inputs.normalize_inputs(inputs)
+                new_period = _inputs.normalize_period(input_period)
+                if new_inputs is not None:
+                    updates["inputs"] = new_inputs or None
+                if new_period is not None:
+                    updates["input_period"] = new_period or None
+                _inputs.check(
+                    updates["inputs"] if "inputs" in updates else job.get("inputs"),
+                    updates["input_period"] if "input_period" in updates else job.get("input_period"),
+                )
             if workdir is not None:
                 # Empty string clears the field (restores old behaviour);
                 # otherwise pass raw — update_job() validates / normalizes.
@@ -1223,6 +1250,16 @@ Important safety rule: cron-run sessions should not recursively schedule more cr
                 "type": "string",
                 "description": "Optional absolute path to run the job from. When set, AGENTS.md / CLAUDE.md / .cursorrules from that directory are injected into the system prompt, and the terminal/file/code_exec tools use it as their working directory — useful for running a job inside a specific project repo. Must be an absolute path that exists. When unset (default), preserves the original behaviour: no project context files, tools use the scheduler's cwd. On update, pass an empty string to clear. Jobs with workdir run sequentially (not parallel) to keep per-job directories isolated."
             },
+            "inputs": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Optional, for a job that processes data which lands in a folder: absolute glob patterns of every file its script reads (data, price lists, master files). {period} (YYYYMMDD of the period's first day), {yyyy}, {mm} and {dd} expand from the period a run processes, e.g. '/data/{yyyy}/{yyyy}-{mm}/{period}/**/orders_*.csv'. The reply then lists when each input arrived in the last 4 periods and warns about runs scheduled before an input usually lands. Requires input_period. On update, pass an empty array to clear."
+            },
+            "input_period": {
+                "type": "string",
+                "enum": list(PERIODS),
+                "description": "Which period a run processes: 'daily', 'monthly', or 'weekly-<mon..sun>' (the weekday the period starts on). Required with inputs."
+            },
             "attach_to_session": {
                 "type": "boolean",
                 "description": "When True, this job becomes CONTINUABLE: the user can reply to its delivery and the agent has the brief in context instead of asking 'what is that?'. On thread-capable platforms (Telegram topics, Discord/Slack threads) a dedicated thread is opened for the job and its replies; on DM-only platforms (WhatsApp/Signal) the brief is mirrored into the origin DM session. Use this for conversational recurring jobs the user will reply to — daily briefings, reminders that kick off follow-up work. Leave unset for fire-and-forget alerts/watchdogs. Overrides the global cron.mirror_delivery config for this one job. Only the origin chat is touched (never fan-out targets); no effect when deliver='local'."
@@ -1282,6 +1319,8 @@ registry.register(
         enabled_toolsets=args.get("enabled_toolsets"),
         workdir=args.get("workdir"),
         no_agent=args.get("no_agent"),
+        inputs=args.get("inputs"),
+        input_period=args.get("input_period"),
         task_id=kw.get("task_id"),
     ))(),
     check_fn=check_cronjob_requirements,

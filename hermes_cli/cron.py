@@ -310,6 +310,8 @@ def cron_create(args):
         script=getattr(args, "script", None),
         workdir=getattr(args, "workdir", None),
         no_agent=getattr(args, "no_agent", False) or None,
+        inputs=getattr(args, "inputs", None),
+        input_period=getattr(args, "input_period", None),
     )
     if not result.get("success"):
         print(color(f"Failed to create job: {result.get('error', 'unknown error')}", Colors.RED))
@@ -327,6 +329,7 @@ def cron_create(args):
     if job_data.get("workdir"):
         print(f"  Workdir: {job_data['workdir']}")
     print(f"  Next run: {result['next_run_at']}")
+    _print_input_warnings(result)
     _warn_if_gateway_not_running()
     return 0
 
@@ -361,6 +364,10 @@ def cron_edit(args):
             if skill not in final_skills:
                 final_skills.append(skill)
 
+    inputs = getattr(args, "inputs", None)
+    input_period = getattr(args, "input_period", None)
+    if getattr(args, "clear_inputs", False):
+        inputs, input_period = [], ""
     result = _cron_api(
         action="update",
         job_id=args.job_id,
@@ -373,6 +380,8 @@ def cron_edit(args):
         script=getattr(args, "script", None),
         workdir=getattr(args, "workdir", None),
         no_agent=getattr(args, "no_agent", None),
+        inputs=inputs,
+        input_period=input_period,
     )
     if not result.get("success"):
         print(color(f"Failed to update job: {result.get('error', 'unknown error')}", Colors.RED))
@@ -392,7 +401,15 @@ def cron_edit(args):
         print("  Mode: no-agent (script stdout delivered directly)")
     if updated.get("workdir"):
         print(f"  Workdir: {updated['workdir']}")
+    _print_input_warnings(result)
     return 0
+
+
+def _print_input_warnings(result: dict) -> None:
+    for line in result.get("warnings") or []:
+        print(color(f"  Warning: {line}", Colors.YELLOW))
+    if result.get("inputs_error"):
+        print(color(f"  Inputs: {result['inputs_error']}", Colors.YELLOW))
 
 
 def _job_action(action: str, job_id: str, success_verb: str) -> int:

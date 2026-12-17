@@ -1,7 +1,7 @@
 ---
 name: scheduling-recurring-jobs
 description: Set up a scheduled job that still works next week.
-version: 1.1.0
+version: 1.2.0
 author: Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -47,14 +47,19 @@ step is not finished until the whole list is re-checked.
    *Done when:* you have a table "input → who makes it → arrival day/time in
    each of the last 4 periods", and you can name the latest one.
 
-2. **Pick the schedule from step 1, then read it back.** `cronjob`
-   create/update returns `next_runs` (the next three fire times with weekday)
-   and `each_run_executes` (the exact command and the user it runs as). For
-   each listed time, say which inputs will exist then and which period the
-   run will process.
-   *Done when:* every one of the next three runs processes a period whose
-   inputs have all arrived (or waits for them, step 6), and none processes
-   the same period as another.
+2. **Pick the schedule from step 1, then read it back.** Pass every input
+   from step 1 as `inputs` (absolute globs; `{period}`, `{yyyy}`, `{mm}`,
+   `{dd}` expand from the period a run processes) with `input_period`.
+   `cronjob` create/update then returns `next_runs` (the next three fire
+   times with weekday), `each_run_executes` (the exact command and the user
+   it runs as), `inputs_arrival` (when each input landed in the last 4
+   periods) and `warnings` for every run that fires before an input usually
+   lands. For each listed time, say which inputs will exist then and which
+   period the run will process.
+   *Done when:* the reply has no `warnings` (or each one is handled by the
+   waiting logic of step 6), every one of the next three runs processes a
+   period whose inputs have all arrived, and none processes the same period
+   as another.
 
 3. **Period boundaries and the calendar.** Find the exact first and last day
    the reference result covers (read its dates; count rows per day at both
@@ -161,7 +166,7 @@ step is not finished until the whole list is re-checked.
 ## Verification
 
 - [ ] Every input listed with its arrival time on 4 past periods (step 1)
-- [ ] `next_runs` checked: each run processes a distinct, fully arrived period
+- [ ] `inputs` declared; `next_runs` checked and no unhandled `warnings`
 - [ ] Window's first/last day match the reference; no hard-coded years/months
 - [ ] `each_run_executes` command run by hand as that user
 - [ ] Two runs in a row leave one delivery
