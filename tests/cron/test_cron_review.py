@@ -141,6 +141,13 @@ def test_reviewer_errors_retry_then_stop(cron_env):
     assert "provider down" in _job(job_id)["review"]["error"]
 
 
+def test_reviewer_refuses_when_the_owner_is_gone(cron_env, monkeypatch):
+    monkeypatch.setattr("cron.scheduler.resolve_run_principal",
+                        lambda owner: (None, "owner u-x is not an active person"))
+    job_id = _create()["job_id"]
+    assert review.review(_job(job_id))["error"] == "owner u-x is not an active person"
+
+
 def test_failed_step_without_findings_still_counts():
     verdict = review.parse_verdict(
         '```json\n{"steps": [{"step": "3", "result": "fail", "evidence": "hard-coded 2026"}], "findings": []}\n```'
@@ -186,7 +193,9 @@ def test_reviewer_is_read_only_and_separate(cron_env, monkeypatch):
 
     monkeypatch.setattr("run_agent.AIAgent", FakeAgent)
     monkeypatch.setattr(review, "_runtime", lambda: ({"provider": "p"}, "model-b"))
-    final, model = review._run_reviewer("prompt")
+    monkeypatch.setattr("cron.scheduler.resolve_run_principal",
+                        lambda owner: (MagicMock(user_id=owner, role="owner"), None))
+    final, model = review._run_reviewer("prompt", {"owner_user_id": "u-leo"})
 
     from hermes_cli import plugins
 
@@ -194,6 +203,7 @@ def test_reviewer_is_read_only_and_separate(cron_env, monkeypatch):
     assert seen["whitelist"] == {"read_file", "search_files"}
     assert seen["kw"]["enabled_toolsets"] == ["file"] and seen["kw"]["skip_memory"]
     assert seen["persist"] is True  # never written into anyone's chat history
+    assert seen["kw"]["internal_user_id"] == "u-leo"  # sees what the job's runs see
     assert plugins._thread_tool_whitelist.allowed is None
 
 
