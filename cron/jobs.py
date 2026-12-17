@@ -939,6 +939,8 @@ def create_job(
     no_agent: bool = False,
     attach_to_session: Optional[bool] = None,
     owner_user_id: Optional[str] = None,
+    inputs: Optional[List[str]] = None,
+    input_period: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Create a new cron job.
@@ -986,11 +988,21 @@ def create_job(
                 and deliver its stdout directly. Empty stdout = silent (no
                 delivery). Requires ``script`` to be set. Ideal for classic
                 watchdogs and periodic alerts that don't need LLM reasoning.
+        inputs: Optional absolute glob patterns for the files the job reads
+                (see ``cron.inputs``); requires ``input_period``.
+        input_period: Which period a run processes: ``daily``,
+                ``weekly-<mon..sun>`` or ``monthly``.
 
     Returns:
         The created job dict
     """
     parsed_schedule = parse_schedule(schedule)
+
+    from cron import inputs as _inputs
+
+    normalized_inputs = _inputs.normalize_inputs(inputs) or None
+    normalized_input_period = _inputs.normalize_period(input_period) or None
+    _inputs.check(normalized_inputs, normalized_input_period)
 
     # Normalize repeat: treat 0 or negative values as None (infinite)
     if repeat is not None and repeat <= 0:
@@ -1071,6 +1083,8 @@ def create_job(
         "base_url": normalized_base_url,
         "script": normalized_script,
         "no_agent": normalized_no_agent,
+        "inputs": normalized_inputs,
+        "input_period": normalized_input_period,
         "context_from": context_from,
         "schedule": parsed_schedule,
         "schedule_display": parsed_schedule.get("display", schedule),

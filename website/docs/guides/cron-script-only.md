@@ -181,6 +181,17 @@ See the [cron feature reference](/user-guide/features/cron) for the full syntax.
 
 When the agent creates or updates a job, the `cronjob` reply lists `next_runs` (the next three fire times, with weekday) and `each_run_executes` (the exact command and the user it runs as). Check those times against when the script's input actually arrives.
 
+A job can also declare the files its script reads, so the reply shows when they actually arrived:
+
+```bash
+hermes cron create "0 12,15,18,21 * * 1" --no-agent --script /path/to/report.sh \
+  --input '/data/{yyyy}/{yyyy}-{mm}/{period}/**/orders_*.csv' \
+  --input '/data/{yyyy}/{yyyy}-{mm}/{period}/**/*prices*.xlsx' \
+  --input-period weekly-mon
+```
+
+`--input-period` (`daily`, `monthly` or `weekly-<mon..sun>`) says which period a run processes; `{period}` (the period's first day as `YYYYMMDD`), `{yyyy}`, `{mm}` and `{dd}` expand from it. A pattern without tokens is grouped by file time. The reply (and `hermes cron create/edit`) then lists `inputs_arrival` — the newest matching file in each of the last four periods and the current one — and a warning for every upcoming run that fires earlier in its period than an input arrived in any of those periods. Files are listed as the user the script runs as. `hermes cron edit <id> --clear-inputs` removes them.
+
 ## Delivery Targets
 
 `--deliver` accepts everything the gateway knows about. Some common shapes:

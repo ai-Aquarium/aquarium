@@ -71,6 +71,20 @@ def build_cron_parser(subparsers, *, cmd_cron: Callable) -> None:
         help="Absolute path for the job to run from. Injects AGENTS.md / CLAUDE.md / .cursorrules from that directory and uses it as the cwd for terminal/file/code_exec tools. Omit to preserve old behaviour (no project context files).",
     )
 
+    cron_create.add_argument(
+        "--input",
+        dest="inputs",
+        action="append",
+        help=(
+            "Absolute glob of a file the job reads; {period}, {yyyy}, {mm}, {dd} "
+            "expand from the period a run processes. Repeatable. Needs --input-period."
+        ),
+    )
+    cron_create.add_argument(
+        "--input-period",
+        help="Period a run processes: daily, monthly, or weekly-<mon..sun>.",
+    )
+
     # cron edit
     cron_edit = cron_subparsers.add_parser(
         "edit", help="Edit an existing scheduled job"
@@ -133,6 +147,22 @@ def build_cron_parser(subparsers, *, cmd_cron: Callable) -> None:
     cron_edit.add_argument(
         "--workdir",
         help="Absolute path for the job to run from (injects AGENTS.md etc. and sets terminal cwd). Pass empty string to clear.",
+    )
+
+    cron_edit.add_argument(
+        "--input",
+        dest="inputs",
+        action="append",
+        help="Replace the job's inputs with these globs. Repeatable.",
+    )
+    cron_edit.add_argument(
+        "--clear-inputs",
+        action="store_true",
+        help="Remove the job's declared inputs and input period.",
+    )
+    cron_edit.add_argument(
+        "--input-period",
+        help="Period a run processes: daily, monthly, or weekly-<mon..sun>.",
     )
 
     # lifecycle actions
