@@ -180,7 +180,7 @@ def review(job: Dict[str, Any], run=None) -> Dict[str, Any]:
     attempts = int(previous.get("attempts") or 0) + 1
     _save(job["id"], {**previous, "state": "running", "fingerprint": fp, "attempts": attempts})
     try:
-        final, model = (run or _run_reviewer)(build_prompt(job))
+        final, model = (run or (lambda prompt: _run_reviewer(prompt, job)))(build_prompt(job))
         verdict = parse_verdict(final)
     except Exception as exc:  # noqa: BLE001
         state = "pending" if attempts < MAX_ATTEMPTS else "error"
@@ -224,10 +224,13 @@ def build_prompt(job: Dict[str, Any]) -> str:
         "Check the job against every numbered step of the Procedure in the "
         f"`{SKILL}` skill below. Use read_file to read the script and every "
         "script or file it calls, and search_files to list the input folders "
-        "and their file times. You cannot run or change anything. For each "
-        "step, decide pass, fail or n/a, and quote the evidence: script lines "
-        "with their line numbers, or folder listings. A step without evidence "
-        "is a fail.\n\n"
+        "and their file times. You cannot run or change anything, so judge "
+        "steps about running (reruns, missing input, simulations) from the "
+        "code paths that handle them. For each step, decide pass, fail or "
+        "n/a, and quote the evidence: script lines with their line numbers, "
+        "or folder listings. A step without evidence is a fail. If a file "
+        "cannot be read, say so in `summary` and stop: that is a reviewer "
+        "problem, not a finding about the job.\n\n"
         f"## The job\n```json\n{json.dumps(shown, indent=1, default=str)}\n```\n\n"
         f"## Scheduler preview\n```json\n{json.dumps(_run_preview(job), indent=1, default=str)}\n```\n\n"
         f"## The `{SKILL}` skill\n{skill or '(skill not found: use the steps you know: every input and when it arrives; schedule after the latest input; period boundaries and calendar; runtime path and user; safe reruns; missing input; failures reach a human; honest backtest; next-period simulation)'}\n\n"
@@ -271,10 +274,16 @@ def _runtime() -> Tuple[Dict[str, Any], str]:
     return rp, model
 
 
-def _run_reviewer(prompt: str) -> Tuple[str, str]:
+def _run_reviewer(prompt: str, job: Dict[str, Any]) -> Tuple[str, str]:
+    """Run the reviewer as the person the job's own runs act for, so its file
+    tools see exactly what a run of the job sees."""
+    from cron.scheduler import resolve_run_principal
     from hermes_cli.plugins import clear_thread_tool_whitelist, set_thread_tool_whitelist
     from run_agent import AIAgent
 
+    principal, refused = resolve_run_principal(job.get("owner_user_id"))
+    if refused:
+        raise RuntimeError(refused)
     rp, model = _runtime()
     agent = AIAgent(
         model=model,
@@ -288,6 +297,9 @@ def _run_reviewer(prompt: str) -> Tuple[str, str]:
         enabled_toolsets=["file"],
         skip_context_files=True,
         skip_memory=True,
+        trusted_local=True,
+        internal_user_id=principal.user_id if principal else None,
+        internal_user_role=principal.role if principal else None,
     )
     agent._persist_disabled = True
     agent._session_db = None
