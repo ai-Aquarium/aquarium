@@ -1,7 +1,7 @@
 ---
 name: scheduling-recurring-jobs
 description: Set up a scheduled job that still works next week.
-version: 1.2.0
+version: 1.3.0
 author: Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -176,3 +176,4 @@ step is not finished until the whole list is re-checked.
 - [ ] Simulated new dates, incl. a month/year boundary; scratch outputs removed
 - [ ] Skill text searched for every replaced value; nothing stale left
 - [ ] Every claim in the report quotes its command output
+- [ ] Told the user the job's `review` state; a `findings` review is fixed, not argued with

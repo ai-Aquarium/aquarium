@@ -2880,6 +2880,17 @@ DEFAULT_CONFIG = {
         # Wrap delivered cron responses with a header (task name) and footer
         # ("The agent cannot see this message").  Set to false for clean output.
         "wrap_response": True,
+        # Independent review of recurring jobs that run a script (cron/review.py):
+        # a separate read-only agent checks each new or changed job against the
+        # scheduling-recurring-jobs skill and sends its findings to Needs you.
+        # Deliveries are marked "Unreviewed" until it passes; review never
+        # stops a job. Empty provider/model = the main model.
+        "review": {
+            "enabled": True,
+            "provider": "",
+            "model": "",
+            "max_turns": 40,
+        },
         # Make cron deliveries CONTINUABLE: a user can reply to a cron brief
         # and the agent has it in context (no "what is Task #2?" amnesia).
         # Default False preserves the historical isolation guarantee (cron

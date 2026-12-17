@@ -687,6 +687,11 @@ def _format_job(job: Dict[str, Any]) -> Dict[str, Any]:
         result["enabled_toolsets"] = job["enabled_toolsets"]
     if job.get("workdir"):
         result["workdir"] = job["workdir"]
+    from cron.review import status as review_status
+
+    review = review_status(job)
+    if review:
+        result["review"] = review
     if job.get("inputs"):
         result["inputs"] = job["inputs"]
         result["input_period"] = job.get("input_period")
