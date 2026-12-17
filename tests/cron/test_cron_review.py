@@ -141,6 +141,13 @@ def test_reviewer_errors_retry_then_stop(cron_env):
     assert "provider down" in _job(job_id)["review"]["error"]
 
 
+def test_reviewer_refuses_when_the_owner_is_gone(cron_env, monkeypatch):
+    monkeypatch.setattr("cron.scheduler.resolve_run_principal",
+                        lambda owner: (None, "owner u-x is not an active person"))
+    job_id = _create()["job_id"]
+    assert review.review(_job(job_id))["error"] == "owner u-x is not an active person"
+
+
 def test_failed_step_without_findings_still_counts():
     verdict = review.parse_verdict(
         '```json\n{"steps": [{"step": "3", "result": "fail", "evidence": "hard-coded 2026"}], "findings": []}\n```'
@@ -157,6 +164,16 @@ def test_prompt_carries_the_checklist_preview_and_job(cron_env):
     assert '"next_runs"' in prompt and '"inputs_arrival"' in prompt
     assert '"script": "report.sh"' in prompt
     assert "its author's claims are not evidence" in prompt
+
+
+def test_prompt_lists_other_jobs_running_the_same_script(cron_env):
+    job = _job(_create(name="weekly-mon")["job_id"])
+    _create(name="weekly-tue", schedule="0 10,14 * * 2")
+    _create(name="other", script="env.sh")
+    prompt = review.build_prompt(job)
+    assert "## Other jobs that run the same script" in prompt
+    assert '"name": "weekly-tue"' in prompt and '"name": "other"' not in prompt
+    assert "## Other jobs" not in review.build_prompt(_job(_create(name="solo", script="solo.sh")["job_id"]))
 
 
 def test_disabled_review_drops_the_mark(cron_env, monkeypatch):
@@ -186,7 +203,9 @@ def test_reviewer_is_read_only_and_separate(cron_env, monkeypatch):
 
     monkeypatch.setattr("run_agent.AIAgent", FakeAgent)
     monkeypatch.setattr(review, "_runtime", lambda: ({"provider": "p"}, "model-b"))
-    final, model = review._run_reviewer("prompt")
+    monkeypatch.setattr("cron.scheduler.resolve_run_principal",
+                        lambda owner: (MagicMock(user_id=owner, role="owner"), None))
+    final, model = review._run_reviewer("prompt", {"owner_user_id": "u-leo"})
 
     from hermes_cli import plugins
 
@@ -194,6 +213,7 @@ def test_reviewer_is_read_only_and_separate(cron_env, monkeypatch):
     assert seen["whitelist"] == {"read_file", "search_files"}
     assert seen["kw"]["enabled_toolsets"] == ["file"] and seen["kw"]["skip_memory"]
     assert seen["persist"] is True  # never written into anyone's chat history
+    assert seen["kw"]["internal_user_id"] == "u-leo"  # sees what the job's runs see
     assert plugins._thread_tool_whitelist.allowed is None
 
 
