@@ -1051,8 +1051,11 @@ def _cmd_outputs(api: _Api, args) -> int:
             )
             return 2
         body = {"link_ref": _absolute_ref(args.ref)}
-        if args.note:
-            body["note"] = args.note
+        from cron.review import delivery_note
+
+        note = delivery_note(args.note)
+        if note:
+            body["note"] = note
         # Run inside a kanban worker, the delivery belongs to that card (and
         # through it, to the card's run).
         task_id = args.task or os.environ.get("HERMES_KANBAN_TASK")

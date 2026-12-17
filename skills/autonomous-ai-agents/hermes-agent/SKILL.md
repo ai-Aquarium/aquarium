@@ -742,7 +742,9 @@ the `cronjob` tool, the `hermes cron` CLI (`list`, `add`, `edit`,
 - **Feedback:** create/update replies list `next_runs` and
   `each_run_executes`; a job that declares `inputs` + `input_period` also
   gets `inputs_arrival` and `warnings` for runs scheduled before an input
-  usually lands; a job that fails twice in a row raises a Needs-you
+  usually lands; a recurring script job is reviewed by a separate read-only
+  agent (`review` in the reply; deliveries marked Unreviewed until it
+  passes, findings go to Needs you); a job that fails twice in a row raises a Needs-you
   item for its owner. Before calling a recurring job done, follow the
   `scheduling-recurring-jobs` skill.
 

@@ -178,6 +178,12 @@ class InProcessCronScheduler(CronScheduler):
             try:
                 cron_tick(verbose=False, adapters=adapters, loop=loop, sync=False)
                 ok = True
+                try:
+                    from cron.review import tick as review_tick
+
+                    review_tick()
+                except Exception as e:
+                    logger.warning("Cron review tick error: %s", e)
             except BaseException as e:
                 # Catch BaseException (not just Exception) so a SystemExit from
                 # a misbehaving provider SDK / agent retry path does not kill

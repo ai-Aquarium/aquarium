@@ -192,6 +192,21 @@ hermes cron create "0 12,15,18,21 * * 1" --no-agent --script /path/to/report.sh 
 
 `--input-period` (`daily`, `monthly` or `weekly-<mon..sun>`) says which period a run processes; `{period}` (the period's first day as `YYYYMMDD`), `{yyyy}`, `{mm}` and `{dd}` expand from it. A pattern without tokens is grouped by file time. The reply (and `hermes cron create/edit`) then lists `inputs_arrival` — the newest matching file in each of the last four periods and the current one — and a warning for every upcoming run that fires earlier in its period than an input arrived in any of those periods. Files are listed as the user the script runs as. `hermes cron edit <id> --clear-inputs` removes them.
 
+### Independent review
+
+A recurring job that runs a script is reviewed by a separate agent: when the job is created, and again whenever its script file, schedule or inputs change. The reviewer runs in its own conversation with only `read_file` and `search_files` (as the job's user). It checks the job against every step of the `scheduling-recurring-jobs` skill and quotes evidence for each one. When it finds problems, the job's owner gets one **Needs you** item listing them. The `cronjob` reply shows the review's `state` (`pending`, `running`, `passed`, `findings` or `error`).
+
+Review never stops a job. Until the review passes, the job's deliveries are marked **Unreviewed**: the delivery header reads `Cronjob Response: <name> (Unreviewed)`, and a project output the script delivers with `hermes projects outputs deliver` gets ` · Unreviewed` appended to its note.
+
+```yaml
+cron:
+  review:
+    enabled: true     # false: no review, no mark
+    provider: ""      # empty = the main model; set both to review with a different model
+    model: ""
+    max_turns: 40
+```
+
 ## Delivery Targets
 
 `--deliver` accepts everything the gateway knows about. Some common shapes:

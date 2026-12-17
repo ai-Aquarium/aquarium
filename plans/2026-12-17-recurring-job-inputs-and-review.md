@@ -1,6 +1,6 @@
 # Recurring jobs: declared inputs + independent review
 
-**Status: proposed** (not implemented). Follows #1417 (workspace cron
+**Status:** PR 1 (declared inputs) merged in #1421; PR 2 (independent review) implemented, read-only (the reviewer does not run the script); PR 3 (scheduler waiting) waits for a week of PR 1 in use. Follows #1417 (workspace cron
 scripts) and #1419 (duplicate-delivery guard, `next_runs` preview, failure
 alerts, `scheduling-recurring-jobs` skill).
 

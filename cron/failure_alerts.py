@@ -73,6 +73,36 @@ async def raise_alert(job: dict, notify: Optional[Notifier] = None) -> bool:
         return False
 
 
+async def notify_owner(job: dict, title: str, body: str, *, dedupe_key: str) -> bool:
+    """One Needs-you item for the job's owner (deduplicated by *dedupe_key*).
+    Never raises."""
+    try:
+        from hermes_cli import needs_you
+        from hermes_cli.datastore import get_store
+        from hermes_cli.human_comms import NotificationStore
+
+        user_id = job.get("owner_user_id") or await _install_owner_id()
+        store = NotificationStore(get_store("supabase-app", "prod"))
+        await store.initialize()
+        result = await store.create(
+            kind="proactive_ask",
+            target_user_id=user_id,
+            title=title,
+            body=body,
+            reversible=False,
+            dedupe_key=dedupe_key,
+            context={"cron_job_id": job.get("id")},
+        )
+        if getattr(result, "created", False) and getattr(result, "deliver_now", True):
+            await needs_you.push_new(
+                user_id, needs_you.notification_entries([result.notification], user_id)
+            )
+        return True
+    except Exception as exc:  # noqa: BLE001
+        logger.info("cron job %s: no Needs-you item (%s)", job.get("id"), exc)
+        return False
+
+
 async def _install_owner_id() -> str:
     from hermes_cli.access import PrincipalStore
     from hermes_cli.datastore import get_store
