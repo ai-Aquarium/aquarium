@@ -214,6 +214,13 @@ def build_prompt(job: Dict[str, Any]) -> str:
         skill = json.loads(skill_view(SKILL, preprocess=False)).get("content") or ""
     except Exception:
         skill = ""
+    from cron.jobs import load_jobs
+
+    siblings = [
+        {"name": j.get("name"), "schedule": j.get("schedule_display"), "enabled": j.get("enabled", True)}
+        for j in load_jobs()
+        if j.get("id") != job.get("id") and j.get("script") and j.get("script") == job.get("script")
+    ]
     shown = {k: job.get(k) for k in (
         "id", "name", "schedule_display", "script", "no_agent", "inputs",
         "input_period", "deliver", "workdir", "prompt",
@@ -233,6 +240,13 @@ def build_prompt(job: Dict[str, Any]) -> str:
         "problem, not a finding about the job.\n\n"
         f"## The job\n```json\n{json.dumps(shown, indent=1, default=str)}\n```\n\n"
         f"## Scheduler preview\n```json\n{json.dumps(_run_preview(job), indent=1, default=str)}\n```\n\n"
+        + (
+            "## Other jobs that run the same script\nJudge the schedule, waiting and "
+            "failure steps across all of them together.\n"
+            f"```json\n{json.dumps(siblings, indent=1, default=str)}\n```\n\n"
+            if siblings else ""
+        )
+        + 
         f"## The `{SKILL}` skill\n{skill or '(skill not found: use the steps you know: every input and when it arrives; schedule after the latest input; period boundaries and calendar; runtime path and user; safe reruns; missing input; failures reach a human; honest backtest; next-period simulation)'}\n\n"
         "## Answer\nEnd your answer with one JSON block, and nothing after it:\n"
         "```json\n"

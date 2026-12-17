@@ -166,6 +166,16 @@ def test_prompt_carries_the_checklist_preview_and_job(cron_env):
     assert "its author's claims are not evidence" in prompt
 
 
+def test_prompt_lists_other_jobs_running_the_same_script(cron_env):
+    job = _job(_create(name="weekly-mon")["job_id"])
+    _create(name="weekly-tue", schedule="0 10,14 * * 2")
+    _create(name="other", script="env.sh")
+    prompt = review.build_prompt(job)
+    assert "## Other jobs that run the same script" in prompt
+    assert '"name": "weekly-tue"' in prompt and '"name": "other"' not in prompt
+    assert "## Other jobs" not in review.build_prompt(_job(_create(name="solo", script="solo.sh")["job_id"]))
+
+
 def test_disabled_review_drops_the_mark(cron_env, monkeypatch):
     monkeypatch.setattr(review, "settings", lambda: {"enabled": False})
     out = _create()
