@@ -1704,6 +1704,8 @@ def test_sync_progress_first_copy_uses_bytes_catch_up_uses_files(h):
     assert h.sync_progress(True, 60, 90, 100, resumed=True)["percent"] == 60
     assert h.sync_progress(True, 7, None, None, resumed=True)["percent"] == 7
     assert h.PROGRESS_RE.match("     9,000,000 100%  855.18MB/s    0:00:00 (xfr#30, to-chk=0/31)")
+    rsync_35 = h.PROGRESS_RE.match("        950,000B  95%    917MB/s    0:00:00 (xfr#19, to-chk=1/21)")
+    assert rsync_35 and rsync_35.groups() == ("95", "1", "21")
     assert not h.PROGRESS_RE.match(">f+++++++++ 2026/100% done.txt")
 
 
