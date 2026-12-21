@@ -5,6 +5,7 @@ store, the skill_manage write path, the loader, and the prompt cache.
 """
 
 import json
+import os
 import threading
 
 import pytest
@@ -239,6 +240,16 @@ class TestDraftsDiffActivate:
         assert not (d / "extra.md").exists()
         sv.activate("demo", "v2", author="user:u")
         assert (d / "extra.md").read_text() == "x"
+
+    @pytest.mark.skipif(not hasattr(os, "geteuid"), reason="POSIX file modes")
+    def test_activate_leaves_older_private_copies_group_readable(self):
+        d = _live()
+        (d / "SKILL.md").chmod(0o600)
+        sv.ensure_baseline("demo")
+        (d / "SKILL.md").write_text(_md(body="newer"), encoding="utf-8")
+        sv.snapshot("demo", author="user:u", source="edit")
+        sv.activate("demo", "v1", author="user:u")
+        assert (d / "SKILL.md").stat().st_mode & 0o044 == 0o044
 
     def test_activate_restores_deleted_live_skill(self):
         import shutil
