@@ -236,7 +236,7 @@ describe("ScheduledJobsSection", () => {
     // Resume on standalone paused job calls POST /api/cron/jobs/standalone-paused/resume?agent=writer
     fireEvent.click(within(standaloneRow as HTMLElement).getByRole("button", { name: "Resume" }));
     await waitFor(() =>
-      expect(fetchMock).toHaveBeenCalledWith("/api/cron/jobs/standalone-paused/resume?agent=writer", { method: "POST" }),
+      expect(fetchMock).toHaveBeenCalledWith("/api/cron/jobs/standalone-paused/resume?agent=writer", expect.objectContaining({ method: "POST" })),
     );
     expect(refresh).toHaveBeenCalled();
 
@@ -244,9 +244,9 @@ describe("ScheduledJobsSection", () => {
     fireEvent.click(document.querySelector('[data-action="cleanup-archived-jobs"]')!);
     fireEvent.click(document.querySelector('[data-action="confirm-cleanup-archived"]')!);
     await waitFor(() =>
-      expect(fetchMock).toHaveBeenCalledWith("/api/cron/jobs/arch-1?agent=writer", { method: "DELETE" }),
+      expect(fetchMock).toHaveBeenCalledWith("/api/cron/jobs/arch-1?agent=writer", expect.objectContaining({ method: "DELETE" })),
     );
-    expect(fetchMock).not.toHaveBeenCalledWith("/api/cron/jobs/standalone-paused?agent=writer", { method: "DELETE" });
+    expect(fetchMock).not.toHaveBeenCalledWith("/api/cron/jobs/standalone-paused?agent=writer", expect.objectContaining({ method: "DELETE" }));
   });
 
   it("preserves unsaved edits across activity polling and omits unchanged schedule on save", async () => {
@@ -315,7 +315,7 @@ describe("ScheduledJobsSection", () => {
     fireEvent.click(screen.getByRole("button", { name: "More actions for Inbox sweep" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Run now" }));
     await waitFor(() =>
-      expect(fetchMock).toHaveBeenCalledWith("/api/cron/jobs/soon/trigger?agent=writer", { method: "POST" }),
+      expect(fetchMock).toHaveBeenCalledWith("/api/cron/jobs/soon/trigger?agent=writer", expect.objectContaining({ method: "POST" })),
     );
 
     // Pause with reason
@@ -324,11 +324,14 @@ describe("ScheduledJobsSection", () => {
     fireEvent.change(screen.getByLabelText("Optional pause reason"), { target: { value: "maintenance" } });
     fireEvent.click(document.querySelector('[data-action="confirm-pause-job"]')!);
     await waitFor(() =>
-      expect(fetchMock).toHaveBeenCalledWith("/api/cron/jobs/soon/pause?agent=writer", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ reason: "maintenance" }),
-      }),
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/cron/jobs/soon/pause?agent=writer",
+        expect.objectContaining({
+          method: "POST",
+          headers: expect.objectContaining({ "content-type": "application/json" }),
+          body: JSON.stringify({ reason: "maintenance" }),
+        }),
+      ),
     );
 
     // Delete requires confirmation
@@ -336,7 +339,7 @@ describe("ScheduledJobsSection", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
     fireEvent.click(document.querySelector('[data-action="confirm-delete-job"]')!);
     await waitFor(() =>
-      expect(fetchMock).toHaveBeenCalledWith("/api/cron/jobs/soon?agent=writer", { method: "DELETE" }),
+      expect(fetchMock).toHaveBeenCalledWith("/api/cron/jobs/soon?agent=writer", expect.objectContaining({ method: "DELETE" })),
     );
   });
 
