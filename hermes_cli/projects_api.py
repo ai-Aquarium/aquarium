@@ -3846,6 +3846,9 @@ async def save_playbook_route(request: Request) -> dict[str, Any]:
                 cleaned = projects_db.carry_step_assignments(
                     cleaned, base.get("steps")
                 )
+        if body.get("auto_fill_toolsets", True):
+            cleaned = _best_effort_fill_step_toolsets(project, cleaned)
+        with projects_db.connect_closing() as conn:
             rev = projects_db.save_playbook_rev(
                 conn,
                 project_id=project.id,
@@ -4200,6 +4203,71 @@ def _call_step_toolsets_model(prompt: str) -> str:
     return response.choices[0].message.content or ""
 
 
+def _step_toolsets_model_available() -> bool:
+    """True when an auxiliary provider is configured for step-toolset narrowing."""
+    try:
+        from agent.auxiliary_client import _get_auxiliary_task_config
+
+        return bool(
+            _get_auxiliary_task_config(_PLAN_DRAFT_TASK).get("provider")
+            or _get_auxiliary_task_config(_PLAN_DRAFT_FALLBACK_TASK).get("provider")
+        )
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _best_effort_fill_step_toolsets(
+    project,
+    steps: list[dict],
+    enabled_toolsets: Optional[list[str]] = None,
+) -> list[dict]:
+    """Narrow card steps that have no ``toolsets`` using the auxiliary model.
+
+    Best-effort: returns *steps* unchanged if every card step already has a
+    tool list, the project already sets ``project.toolsets``, no auxiliary
+    provider is configured, or the model call fails.
+    """
+    if (getattr(project, "toolsets", None) or "").strip():
+        return steps
+    missing = [
+        s for s in steps if s.get("mode") != "inline" and not s.get("toolsets")
+    ]
+    if not missing:
+        return steps
+    if (
+        getattr(_call_step_toolsets_model, "__module__", None) == __name__
+        and not _step_toolsets_model_available()
+    ):
+        return steps
+    enabled = enabled_toolsets
+    if enabled is None:
+        try:
+            enabled = projects_run._enabled_toolsets_for_profile(
+                getattr(project, "host_profile", None) or ""
+            )
+        except Exception:  # noqa: BLE001
+            return steps
+    if not enabled:
+        return steps
+    try:
+        data = _extract_json_object(
+            _call_step_toolsets_model(
+                _step_toolsets_prompt(project, missing, enabled)
+            )
+        )
+        filled_steps, _filled = fill_missing_step_toolsets(
+            steps, data.get("toolsets"), enabled
+        )
+        return filled_steps
+    except Exception:  # noqa: BLE001 — never block saving/drafting a plan
+        logger.debug(
+            "auto-fill step toolsets skipped for project %s",
+            getattr(project, "id", "?"),
+            exc_info=True,
+        )
+        return steps
+
+
 def fill_missing_step_toolsets(
     steps: list[dict], suggested: Any, enabled_toolsets: list[str]
 ) -> tuple[list[dict], list[str]]:
@@ -4350,6 +4418,15 @@ def _plan_draft_job(
             enabled_toolsets=enabled_toolsets,
             roster=roster,
         )
+        if enabled_toolsets and any(
+            s.get("mode") != "inline" and not s.get("toolsets") for s in steps
+        ):
+            with projects_db.connect_closing() as conn:
+                proj = projects_db.get_project(conn, project_id)
+            if proj is not None:
+                steps = _best_effort_fill_step_toolsets(
+                    proj, steps, enabled_toolsets=enabled_toolsets
+                )
         with projects_db.connect_closing() as conn:
             rev = projects_db.save_playbook_rev(
                 conn,
@@ -4953,6 +5030,8 @@ def _save_draft_sync(project, principal, profiles, accessible, note, expected) -
         ) if draft.get("base_rev") else None
         if base is not None:
             cleaned = projects_db.carry_step_assignments(cleaned, base.get("steps"))
+    cleaned = _best_effort_fill_step_toolsets(project, cleaned)
+    with projects_db.connect_closing() as conn:
         try:
             rev = projects_db.save_playbook_draft(
                 conn,
