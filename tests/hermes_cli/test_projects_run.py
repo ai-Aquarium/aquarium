@@ -2364,3 +2364,88 @@ def test_run_context_is_capped_and_empty_when_there_is_nothing_to_share():
     )
     assert len(huge) <= projects_run.RUN_CONTEXT_MAX_CHARS + 20
     assert "### This run only" in huge and "### The plan" in huge
+
+
+def test_step_model_tier_and_override_stamp_cards(stores, monkeypatch):
+    from hermes_cli import profile_capabilities
+
+    monkeypatch.setattr(
+        profile_capabilities,
+        "capability_card",
+        lambda name, board_conn=None: {
+            "name": name,
+            "model": "deepseek-v4-pro",
+            "fast_model": "deepseek-v4.1-flash",
+            "models": ["deepseek-v4-pro", "deepseek-v4.1-flash", "qwen3.8-max"],
+        },
+    )
+    project, _ = _make_project(max_in_progress=4)
+    with pytest.raises(ValueError, match="model_tier"):
+        _save_playbook(
+            project.id,
+            [{"key": "bad", "title": "Bad", "model_tier": "turbo"}],
+        )
+    steps = [
+        {"key": "pull", "title": "Pull threads", "model_tier": "fast"},
+        {
+            "key": "classify",
+            "title": "Classify leads",
+            "depends_on": ["pull"],
+            "model_tier": "reasoning",
+        },
+        {
+            "key": "custom",
+            "title": "Custom step",
+            "depends_on": ["classify"],
+            "model_override": "qwen3.8-max",
+        },
+    ]
+    _save_playbook(project.id, steps)
+    with projects_db.connect_closing() as conn:
+        projects_db.activate_playbook_rev(conn, project.id, 1)
+    result = _start(project.id)
+    with kanban_db.connect_closing() as bconn:
+        pull = kanban_db.get_task(bconn, result["cards"]["pull"])
+        classify = kanban_db.get_task(bconn, result["cards"]["classify"])
+        custom = kanban_db.get_task(bconn, result["cards"]["custom"])
+    assert pull.model_override == "deepseek-v4.1-flash"
+    assert classify.model_override is None
+    assert custom.model_override == "qwen3.8-max"
+
+
+def test_step_toolsets_resolve_against_step_assignee_profile(stores, monkeypatch):
+    monkeypatch.setattr(
+        projects_run,
+        "_enabled_toolsets_for_profile",
+        lambda p: (
+            ["kanban", "file", "terminal", "clarify", "todo", "site_db"]
+            if p == "analyst"
+            else ["kanban", "file", "terminal", "clarify", "todo", "web"]
+        ),
+    )
+    project, _ = _make_project(max_in_progress=4)
+    with projects_db.connect_closing() as conn:
+        projects_db.add_project_profile(conn, project_id=project.id, profile="analyst")
+    steps = [
+        {
+            "key": "pull",
+            "title": "Pull from DB",
+            "assignee": "analyst",
+            "toolsets": ["site_db"],
+        },
+        {
+            "key": "research",
+            "title": "Search web",
+            "depends_on": ["pull"],
+            "toolsets": ["web"],
+        },
+    ]
+    _save_playbook(project.id, steps)
+    with projects_db.connect_closing() as conn:
+        projects_db.activate_playbook_rev(conn, project.id, 1)
+    result = _start(project.id)
+    with kanban_db.connect_closing() as bconn:
+        pull = kanban_db.get_task(bconn, result["cards"]["pull"])
+        research = kanban_db.get_task(bconn, result["cards"]["research"])
+    assert "site_db" in (pull.toolsets or [])
+    assert "web" in (research.toolsets or [])

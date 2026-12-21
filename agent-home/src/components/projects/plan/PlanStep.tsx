@@ -417,6 +417,11 @@ function PlanStepRow({ step, n }: { step: PlaybookStep; n: number }) {
         ) : null}
         <p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-[var(--color-muted)]">
           {step.assignee ? <Pill tone="muted">{step.assignee}</Pill> : null}
+          {step.model_override ? (
+            <Pill tone="muted">{step.model_override}</Pill>
+          ) : step.model_tier && step.model_tier !== "default" ? (
+            <Pill tone="muted">{step.model_tier}</Pill>
+          ) : null}
           {step.assignee_reason ? <span>Why: {step.assignee_reason}</span> : null}
         </p>
       </div>

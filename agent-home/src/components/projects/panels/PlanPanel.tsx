@@ -55,6 +55,9 @@ export const DRAFT_POLL_MS = 2_000;
 interface StepDraft {
   title: string;
   assignee: string;
+  /** Encoded model selector value: `""` (profile default), `"tier:fast"`,
+   * `"tier:reasoning"`, or `"model:<name>"`. */
+  modelChoice: string;
   after: string;
   checkpoint: boolean;
   /** The step's C-3 assignment fields as loaded, and the assignee they explain. */
@@ -70,11 +73,77 @@ interface StepDraft {
 const EMPTY_STEP: StepDraft = {
   title: "",
   assignee: "",
+  modelChoice: "",
   after: "",
   checkpoint: false,
   assignment: null,
   origAssignee: "",
 };
+
+function stepModelChoice(step: PlaybookStep): string {
+  if (step.model_override) return `model:${step.model_override}`;
+  if (step.model_tier === "fast" || step.model_tier === "reasoning") {
+    return `tier:${step.model_tier}`;
+  }
+  return "";
+}
+
+function modelChoiceFields(choice: string): {
+  model_tier?: "fast" | "reasoning";
+  model_override?: string;
+} {
+  if (choice === "tier:fast") return { model_tier: "fast" };
+  if (choice === "tier:reasoning") return { model_tier: "reasoning" };
+  if (choice.startsWith("model:") && choice.slice(6).trim()) {
+    return { model_override: choice.slice(6).trim() };
+  }
+  return {};
+}
+
+function modelOptions(
+  profile: ProfileCapabilityCard | undefined,
+  currentChoice: string,
+): { value: string; label: string }[] {
+  const defaultLabel = profile?.model
+    ? `default (${profile.model})`
+    : "default model";
+  const fastLabel = profile?.fast_model
+    ? `fast (${profile.fast_model})`
+    : "fast tier";
+  const opts: { value: string; label: string }[] = [
+    { value: "", label: defaultLabel },
+    { value: "tier:fast", label: fastLabel },
+    { value: "tier:reasoning", label: "reasoning tier" },
+  ];
+  const seen = new Set(opts.map((o) => o.value));
+  for (const m of profile?.models ?? []) {
+    if (!m || m === profile?.model || m === profile?.fast_model) continue;
+    const val = `model:${m}`;
+    if (!seen.has(val)) {
+      seen.add(val);
+      opts.push({ value: val, label: m });
+    }
+  }
+  if (currentChoice && !seen.has(currentChoice)) {
+    const label = currentChoice.startsWith("model:")
+      ? currentChoice.slice(6)
+      : currentChoice;
+    opts.push({ value: currentChoice, label });
+  }
+  return opts;
+}
+
+function stepModelBadge(
+  step: PlaybookStep,
+  profile: ProfileCapabilityCard | undefined,
+): string | null {
+  if (step.model_override) return step.model_override;
+  if (step.model_tier === "fast") {
+    return profile?.fast_model ? `fast · ${profile.fast_model}` : "fast";
+  }
+  if (step.model_tier === "reasoning") return "reasoning";
+  return null;
+}
 
 /** `Send the Monday digest` → `send-the-monday-digest`; unique within the list. */
 export function stepKey(title: string, index: number, taken: Set<string>): string {
@@ -109,6 +178,8 @@ function stepsToPayload(drafts: StepDraft[]): PlaybookStep[] {
     const stored: Record<string, unknown> = { ...(orig ?? {}) };
     for (const field of ASSIGNMENT_FIELDS) delete stored[field];
     delete stored.needs;
+    delete stored.model_tier;
+    delete stored.model_override;
     const depends_on =
       orig && draft.after === draft.origAfter
         ? (orig.depends_on ?? orig.needs ?? []).filter((k) => live.has(k))
@@ -122,6 +193,7 @@ function stepsToPayload(drafts: StepDraft[]): PlaybookStep[] {
       assignee: draft.assignee || null,
       depends_on,
       checkpoint: draft.checkpoint,
+      ...modelChoiceFields(draft.modelChoice),
       ...assignmentForSave(draft.assignment, draft.origAssignee, draft.assignee),
     };
   });
@@ -155,6 +227,7 @@ function draftsFromRev(rev: PlaybookRev | null): StepDraft[] {
     return {
       title: s.title,
       assignee: s.assignee ?? "",
+      modelChoice: stepModelChoice(s),
       after,
       checkpoint: Boolean(s.checkpoint),
       assignment: assignmentOf(s),
@@ -744,6 +817,27 @@ export function PlanPanel({
                             </option>
                           ))}
                         </select>
+                        <select
+                          value={step.modelChoice}
+                          onChange={(e) =>
+                            setSteps((prev) =>
+                              prev.map((s, i) =>
+                                i === index ? { ...s, modelChoice: e.target.value } : s,
+                              ),
+                            )
+                          }
+                          aria-label={`Step ${index + 1} model`}
+                          className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2 py-1"
+                        >
+                          {modelOptions(
+                            cardByName.get(step.assignee || hostProfile || ""),
+                            step.modelChoice,
+                          ).map((o) => (
+                            <option key={o.value} value={o.value}>
+                              {o.label}
+                            </option>
+                          ))}
+                        </select>
                         {index > 0 ? (
                           <select
                             value={step.after}
@@ -913,6 +1007,17 @@ function RevisionBody({
                 {step.assignee && !hasAssignment(step) ? (
                   <span className="ml-2 text-xs text-[var(--color-muted)]">→ {step.assignee}</span>
                 ) : null}
+                {(() => {
+                  const badge = stepModelBadge(
+                    step,
+                    cardByName.get(step.assignee || hostProfile || ""),
+                  );
+                  return badge ? (
+                    <span className="ml-2 rounded-full bg-[var(--color-surface)] px-2 py-0.5 text-xs text-[var(--color-muted)]">
+                      {badge}
+                    </span>
+                  ) : null;
+                })()}
                 <AssignmentDetails
                   assignment={step}
                   assignee={step.assignee}
