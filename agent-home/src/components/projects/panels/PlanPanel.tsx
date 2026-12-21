@@ -24,6 +24,7 @@ import type {
   PlaybookDraft,
   PlaybookRev,
   PlaybookStep,
+  ProfileCapabilityCard,
   ProjectPlaybookDraftState,
   ProjectPlaybookResponse,
   StepAssignment,
