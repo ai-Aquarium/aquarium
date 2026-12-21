@@ -9,7 +9,8 @@ Its findings go to the job's owner in Needs you.
 Review never stops a job: until it passes, the job's deliveries are marked
 "Unreviewed" (the cron delivery header, and the note of any project output the
 script delivers). A change to the job's script, schedule or inputs — including
-an edit to the script file itself — reopens the review.
+an edit to the script file itself, or to a script it runs from its own
+folder — reopens the review.
 
 The reviewer runs in its own conversation with only ``read_file`` and
 ``search_files``, which run as the agent's terminal user, so it sees what the
@@ -35,6 +36,9 @@ MAX_ATTEMPTS = 3
 UNREVIEWED_ENV = "HERMES_CRON_REVIEW"
 _MATERIAL = ("script", "schedule", "inputs", "input_period", "no_agent", "prompt")
 _SCRIPT_BYTES = 2_000_000
+_MAX_HELPERS = 20
+_HELPER_REF = re.compile(r"[\w./-]+\.(?:py|sh|bash|r|R|js|mjs|ts|rb|pl|sql|jq|awk)\b")
+_PY_IMPORT = re.compile(r"^\s*(?:from|import)\s+([A-Za-z_]\w*)", re.M)
 
 _lock = threading.Lock()
 _active: Optional[str] = None
@@ -72,7 +76,7 @@ def script_env(job: Optional[Dict[str, Any]]) -> Dict[str, str]:
     return {UNREVIEWED_ENV: "unreviewed"} if job and unreviewed(job) else {}
 
 
-def _script_bytes(job: Dict[str, Any]) -> bytes:
+def _script_path(job: Dict[str, Any]) -> Path:
     from cron.script_paths import scripts_dir, workspace_script
 
     raw = job.get("script") or ""
@@ -80,17 +84,57 @@ def _script_bytes(job: Dict[str, Any]) -> bytes:
     if path is None:
         candidate = Path(raw).expanduser()
         path = candidate if candidate.is_absolute() else scripts_dir() / candidate
+    return path
+
+
+def _read(path: Path) -> Optional[bytes]:
     try:
         with open(path, "rb") as fh:
             return fh.read(_SCRIPT_BYTES)
     except OSError:
-        return b""
+        return None
+
+
+def _script_bytes(job: Dict[str, Any]) -> bytes:
+    return _read(_script_path(job)) or b""
+
+
+def helper_files(job: Dict[str, Any]) -> List[Path]:
+    """Files in the script's own folder that the script runs or imports,
+    followed from file to file: an edit to any of them changes the job."""
+    root = _script_path(job)
+    try:
+        base = root.resolve().parent
+    except OSError:
+        return []
+    seen = {root.resolve()}
+    queue, found = [root.resolve()], []
+    while queue and len(found) < _MAX_HELPERS:
+        data = _read(queue.pop(0))
+        if not data:
+            continue
+        text = data.decode("utf-8", "replace")
+        names = _HELPER_REF.findall(text) + [f"{m}.py" for m in _PY_IMPORT.findall(text)]
+        for name in names:
+            path = (base / name).resolve()
+            if path in seen or not path.is_file():
+                continue
+            try:
+                path.relative_to(base)
+            except ValueError:
+                continue
+            seen.add(path)
+            found.append(path)
+            queue.append(path)
+    return found[:_MAX_HELPERS]
 
 
 def fingerprint(job: Dict[str, Any]) -> str:
     material = {k: job.get(k) for k in _MATERIAL}
     digest = hashlib.sha256(json.dumps(material, sort_keys=True, default=str).encode())
     digest.update(_script_bytes(job))
+    for path in helper_files(job):
+        digest.update(path.name.encode() + b"\0" + (_read(path) or b""))
     return digest.hexdigest()[:16]
 
 
@@ -221,6 +265,7 @@ def build_prompt(job: Dict[str, Any]) -> str:
         for j in load_jobs()
         if j.get("id") != job.get("id") and j.get("script") and j.get("script") == job.get("script")
     ]
+    helpers = [str(p) for p in helper_files(job)]
     shown = {k: job.get(k) for k in (
         "id", "name", "schedule_display", "script", "no_agent", "inputs",
         "input_period", "deliver", "workdir", "prompt",
@@ -246,8 +291,12 @@ def build_prompt(job: Dict[str, Any]) -> str:
             f"```json\n{json.dumps(siblings, indent=1, default=str)}\n```\n\n"
             if siblings else ""
         )
-        + 
-        f"## The `{SKILL}` skill\n{skill or '(skill not found: use the steps you know: every input and when it arrives; schedule after the latest input; period boundaries and calendar; runtime path and user; safe reruns; missing input; failures reach a human; honest backtest; next-period simulation)'}\n\n"
+        + (
+            "## Files the script runs\nRead each of these too.\n"
+            f"```json\n{json.dumps(helpers, indent=1)}\n```\n\n"
+            if helpers else ""
+        )
+        + f"## The `{SKILL}` skill\n{skill or '(skill not found: use the steps you know: every input and when it arrives; schedule after the latest input; period boundaries and calendar; runtime path and user; safe reruns; missing input; failures reach a human; honest backtest; next-period simulation)'}\n\n"
         "## Answer\nEnd your answer with one JSON block, and nothing after it:\n"
         "```json\n"
         '{"summary": "<one sentence>", '
