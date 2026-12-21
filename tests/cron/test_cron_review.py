@@ -130,6 +130,37 @@ def test_editing_the_script_or_schedule_reopens_review(cron_env, monkeypatch):
     review._active = None
 
 
+def test_editing_a_script_the_job_runs_reopens_review(cron_env, monkeypatch):
+    _no_threads(monkeypatch)
+    scripts = cron_env / "scripts"
+    (scripts / "report.sh").write_text('cd "$(dirname "$0")"\npython3 gp.py --x\n')
+    (scripts / "gp.py").write_text("import os\nimport tail_lib\n")
+    (scripts / "tail_lib.py").write_text("RATE = 1\n")
+    (scripts / "unrelated.py").write_text("x = 1\n")
+    job_id = _create()["job_id"]
+    assert [p.name for p in review.helper_files(_job(job_id))] == ["gp.py", "tail_lib.py"]
+    review.tick()
+    review._active = None
+    review.review(_job(job_id), run=lambda prompt: (PASS, "m"))
+
+    (scripts / "unrelated.py").write_text("x = 2\n")
+    review.tick()
+    assert _job(job_id)["review"]["state"] == "passed"
+
+    (scripts / "tail_lib.py").write_text("RATE = 2\n")
+    review.tick()
+    assert _job(job_id)["review"]["state"] in ("pending", "running")
+    review._active = None
+    assert "## Files the script runs" in review.build_prompt(_job(job_id))
+
+
+def test_helper_scan_stays_in_the_script_folder(cron_env, tmp_path):
+    (tmp_path / "outside.py").write_text("x = 1\n")
+    (cron_env / "scripts" / "report.sh").write_text(f"python3 ../../outside.py {tmp_path}/outside.py\n")
+    assert review.helper_files(_job(_create()["job_id"])) == []
+    assert "## Files the script runs" not in review.build_prompt(_job(_create(name="b")["job_id"]))
+
+
 def test_reviewer_errors_retry_then_stop(cron_env):
     job_id = _create()["job_id"]
 
