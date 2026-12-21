@@ -783,6 +783,9 @@ def _atomic_write_text(file_path: Path, content: str, encoding: str = "utf-8") -
     try:
         with os.fdopen(fd, "w", encoding=encoding) as f:
             f.write(content)
+        # mkstemp makes the file 0600; the agent's terminal user reads skill
+        # files (and runs their scripts) through the skills folder's group.
+        os.chmod(temp_path, 0o644)
         atomic_replace(temp_path, file_path)
     except Exception:
         # Clean up temp file on error

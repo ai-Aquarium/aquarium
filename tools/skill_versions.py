@@ -314,6 +314,8 @@ def _copy_folder(src: Path, dst: Path) -> None:
         target = dst / path.relative_to(src)
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(path, target)
+        # Older copies were saved 0600; the terminal user reads skills by group.
+        os.chmod(target, (path.stat().st_mode & 0o777) | 0o044)
 
 
 def _version_dir(name: str, version_id: str) -> Path:

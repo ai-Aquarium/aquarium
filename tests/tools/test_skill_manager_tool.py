@@ -1,6 +1,7 @@
 """Tests for tools/skill_manager_tool.py — skill creation, editing, and deletion."""
 
 import json
+import os
 from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
@@ -449,6 +450,16 @@ class TestWriteFile:
             result = _write_file("my-skill", "references/api.md", "# API\nEndpoint docs.")
         assert result["success"] is True
         assert (tmp_path / "my-skill" / "references" / "api.md").exists()
+
+    @pytest.mark.skipif(not hasattr(os, "geteuid"), reason="POSIX file modes")
+    def test_written_files_are_readable_by_the_skills_group(self, tmp_path):
+        with _skill_dir(tmp_path):
+            _create_skill("my-skill", VALID_SKILL_CONTENT)
+            _write_file("my-skill", "scripts/run.py", "print(1)")
+            _patch_skill("my-skill", "Do the thing.", "Do the other thing.")
+        for rel in ("SKILL.md", "scripts/run.py"):
+            mode = (tmp_path / "my-skill" / rel).stat().st_mode & 0o777
+            assert mode == 0o644, (rel, oct(mode))
 
     def test_write_to_nonexistent_skill(self, tmp_path):
         with _skill_dir(tmp_path):
