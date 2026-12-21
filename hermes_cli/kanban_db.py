@@ -6378,6 +6378,26 @@ def _resolve_worktree_workspace(
     return requested, branch_name
 
 
+def _share_workspace_with_terminal_group(folder: Path) -> None:
+    """Add group rwx on *folder* itself (never following a symlink) so a
+    terminal running as ``terminal.run_as`` (sharing the setgid group of
+    ``kanban/workspaces/``) can write into the scratch workspace."""
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    if not nofollow or not hasattr(os, "fchmod"):
+        return
+    try:
+        fd = os.open(folder, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | nofollow)
+    except OSError:
+        return
+    try:
+        mode = os.fstat(fd).st_mode & 0o7777
+        os.fchmod(fd, mode | 0o0070)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
 def resolve_workspace(task: Task, *, board: Optional[str] = None) -> Path:
     """Resolve (and create if needed) the workspace for a task.
 
@@ -6417,8 +6437,14 @@ def resolve_workspace(task: Task, *, board: Optional[str] = None) -> Path:
                     f"{task.workspace_path!r}; workspace paths must be absolute"
                 )
         else:
-            p = workspaces_root(board=board) / task.id
+            root = workspaces_root(board=board)
+            p = root / task.id
+            p.mkdir(parents=True, exist_ok=True)
+            _share_workspace_with_terminal_group(root)
+            _share_workspace_with_terminal_group(p)
+            return p
         p.mkdir(parents=True, exist_ok=True)
+        _share_workspace_with_terminal_group(p)
         return p
     if kind == "dir":
         if not task.workspace_path:

@@ -2174,6 +2174,30 @@ def test_scratch_workspace_created_under_hermes_home(kanban_home):
     assert "kanban" in str(ws)
 
 
+def test_scratch_workspace_is_group_writable_for_terminal_user(kanban_home):
+    old_umask = os.umask(0o022)
+    try:
+        with kb.connect() as conn:
+            t = kb.create_task(conn, title="write-check")
+            task = kb.get_task(conn, t)
+            assert task is not None
+            ws = kb.resolve_workspace(task)
+    finally:
+        os.umask(old_umask)
+    assert (ws.stat().st_mode & 0o070) == 0o070
+    assert (ws.parent.stat().st_mode & 0o070) == 0o070
+
+
+def test_share_workspace_with_terminal_group_ignores_symlink(tmp_path):
+    target = tmp_path / "target"
+    target.mkdir(mode=0o700)
+    os.chmod(target, 0o700)
+    link = tmp_path / "link"
+    link.symlink_to(target)
+    kb._share_workspace_with_terminal_group(link)
+    assert (target.stat().st_mode & 0o070) == 0
+
+
 def test_dir_workspace_honors_given_path(kanban_home, tmp_path):
     target = tmp_path / "my-vault"
     with kb.connect() as conn:

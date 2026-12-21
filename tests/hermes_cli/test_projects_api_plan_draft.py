@@ -251,3 +251,83 @@ def test_toolsets_fill_without_usable_suggestion_saves_nothing(env, monkeypatch)
     assert resp.status_code == 502
     revs = client.get(f"/api/registry/projects/{slug}/playbook").json()["revisions"]
     assert [r["rev"] for r in revs] == [rev]
+
+
+def test_save_playbook_auto_fills_missing_step_toolsets(env, monkeypatch):
+    client, _state = env
+    slug = _create(env)["slug"]
+    monkeypatch.setattr(
+        projects_api.projects_run, "_enabled_toolsets_for_profile",
+        lambda profile: ["file", "terminal", "site_db", "web"],
+    )
+    monkeypatch.setattr(
+        projects_api, "_call_step_toolsets_model",
+        lambda p: json.dumps({"toolsets": {"pull": ["site_db", "file"]}}),
+    )
+
+    resp = client.post(
+        f"/api/registry/projects/{slug}/playbook",
+        json={
+            "body": "Pull then summarize.",
+            "steps": [
+                {"key": "pull", "title": "Pull threads from inbox"},
+                {"key": "summarize", "title": "Summarize", "depends_on": ["pull"], "toolsets": ["file"]},
+            ],
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    rev = resp.json()["rev"]
+    with projects_db.connect_closing() as conn:
+        proj = projects_db.get_project(conn, slug)
+        saved = projects_db.get_playbook(conn, proj.id, rev=rev)
+    by_key = {s["key"]: s for s in saved["steps"]}
+    assert by_key["pull"]["toolsets"] == ["site_db", "file"]
+    assert by_key["summarize"]["toolsets"] == ["file"]
+
+
+def test_save_playbook_auto_fill_failure_never_blocks_save(env, monkeypatch):
+    client, _state = env
+    slug = _create(env)["slug"]
+    monkeypatch.setattr(
+        projects_api.projects_run, "_enabled_toolsets_for_profile",
+        lambda profile: ["file", "terminal", "site_db"],
+    )
+
+    def boom(_prompt):
+        raise RuntimeError("aux model down")
+
+    monkeypatch.setattr(projects_api, "_call_step_toolsets_model", boom)
+
+    resp = client.post(
+        f"/api/registry/projects/{slug}/playbook",
+        json={
+            "body": "Fallback works.",
+            "steps": [{"key": "pull", "title": "Pull threads"}],
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    rev = resp.json()["rev"]
+    with projects_db.connect_closing() as conn:
+        proj = projects_db.get_project(conn, slug)
+        saved = projects_db.get_playbook(conn, proj.id, rev=rev)
+    assert saved["steps"][0]["toolsets"] == []
+
+
+def test_save_playbook_can_opt_out_of_auto_fill(env, monkeypatch):
+    client, _state = env
+    slug = _create(env)["slug"]
+    called = []
+    monkeypatch.setattr(
+        projects_api, "_call_step_toolsets_model",
+        lambda p: called.append(p) or "{}",
+    )
+    resp = client.post(
+        f"/api/registry/projects/{slug}/playbook",
+        json={
+            "body": "Manual opt-out.",
+            "auto_fill_toolsets": False,
+            "steps": [{"key": "pull", "title": "Pull threads"}],
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    assert called == []
