@@ -3406,6 +3406,16 @@ def run_job(job: dict) -> tuple[bool, str, str, Optional[str]]:
             logger.debug("Job '%s': failed to reap stale auxiliary clients: %s", job_id, e)
 
 
+def _review_run_started(job: dict) -> Optional[str]:
+    try:
+        from cron.review import run_started
+
+        return run_started(job)
+    except Exception as e:
+        logger.debug("Job '%s': could not fingerprint the run for review: %s", job.get("id"), e)
+        return None
+
+
 def run_one_job(job: dict, *, adapters=None, loop=None, verbose: bool = False) -> bool:
     """Run ONE due job end-to-end: execute → save output → deliver → mark.
 
@@ -3439,6 +3449,7 @@ def run_one_job(job: dict, *, adapters=None, loop=None, verbose: bool = False) -
         # "Running since" marker for other processes (the activity bar);
         # the in-memory running set is only visible inside this one.
         marker = mark_job_running(job)
+        review_version = _review_run_started(job)
         try:
             success, output, final_response, error = run_job(job)
         finally:
@@ -3482,6 +3493,13 @@ def run_one_job(job: dict, *, adapters=None, loop=None, verbose: bool = False) -
             error = "Agent completed but produced empty response (model error, timeout, or misconfiguration)"
 
         _status_override = "skipped" if (success and isinstance(error, str) and error.startswith("skipped:")) else None
+        if success and _status_override is None and review_version:
+            try:
+                from cron.review import record_run
+
+                record_run(job, review_version, output_file)
+            except Exception as e:
+                logger.debug("Job '%s': could not record the run for review: %s", job["id"], e)
         if _status_override is not None:
             mark_job_run(job["id"], success, error, delivery_error=delivery_error, status=_status_override)
         else:

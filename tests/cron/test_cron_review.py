@@ -3,6 +3,7 @@ reopens a review, how findings reach the owner, and the Unreviewed mark."""
 
 import json
 import os
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -279,3 +280,69 @@ def test_cron_delivery_header_is_marked(cron_env):
         _deliver_result(job, "done")
     sent = send.call_args.kwargs.get("content") or send.call_args[0][-1]
     assert "Cronjob Response: BM weekly (Unreviewed)" in sent
+
+
+def _record_ok_run(job, output="report written\n"):
+    path = Path(os.environ["HERMES_HOME"]) / "cron" / "output" / f"{job['id']}.md"
+    path.write_text(output)
+    review.record_run(job, review.run_started(job), path)
+
+
+def test_first_successful_run_reopens_the_review_once(cron_env, monkeypatch):
+    _no_threads(monkeypatch)
+    job_id = _create()["job_id"]
+    review.tick()
+    review._active = None
+    review.review(_job(job_id), run=lambda prompt: (FAIL, "m"))
+    assert _job(job_id)["review"]["run_seen"] is False
+
+    review.tick()
+    assert _job(job_id)["review"]["state"] == "findings"  # nothing new to judge yet
+
+    _record_ok_run(_job(job_id))
+    review.tick()
+    assert _job(job_id)["review"]["state"] in ("pending", "running")
+    review._active = None
+
+    review.review(_job(job_id), run=lambda prompt: (FAIL, "m"))
+    assert _job(job_id)["review"]["run_seen"] is True
+    _record_ok_run(_job(job_id))
+    review.tick()
+    assert _job(job_id)["review"]["state"] == "findings"  # already reviewed with a run
+
+
+def test_a_run_of_an_edited_version_is_not_proof(cron_env):
+    job = _job(_create()["job_id"])
+    version = review.run_started(job)
+    (cron_env / "scripts" / "report.sh").write_text("echo edited mid-run\n")
+    review.record_run(job, version, "")
+    assert "last_ok_run" not in _job(job["id"])
+
+
+def test_prompt_shows_the_run_of_this_version(cron_env):
+    job_id = _create()["job_id"]
+    assert "no run of this version yet" in review.build_prompt(_job(job_id))
+
+    _record_ok_run(_job(job_id), "waiting for input: 20261221\n")
+    prompt = review.build_prompt(_job(job_id))
+    assert "latest successful run of this exact version" in prompt
+    assert "waiting for input: 20261221" in prompt
+
+    (cron_env / "scripts" / "report.sh").write_text("echo changed\n")
+    assert "no run of this version yet" in review.build_prompt(_job(job_id))
+
+
+def test_scheduled_success_records_the_run(cron_env, monkeypatch):
+    import cron.scheduler as sched
+
+    job_id = _create()["job_id"]
+    monkeypatch.setattr(sched, "run_job", lambda job: (True, "out", "report done", None))
+    monkeypatch.setattr(sched, "_deliver_result", lambda *a, **kw: None)
+    assert sched.run_one_job(_job(job_id))
+    run = _job(job_id)["last_ok_run"]
+    assert run["fingerprint"] == review.fingerprint(_job(job_id))
+
+    monkeypatch.setattr(sched, "run_job", lambda job: (False, "out", "", "exit 1"))
+    (cron_env / "scripts" / "report.sh").write_text("exit 1\n")
+    assert sched.run_one_job(_job(job_id))
+    assert _job(job_id)["last_ok_run"] == run  # a failed run proves nothing

@@ -10,7 +10,9 @@ Review never stops a job: until it passes, the job's deliveries are marked
 "Unreviewed" (the cron delivery header, and the note of any project output the
 script delivers). A change to the job's script, schedule or inputs — including
 an edit to the script file itself, or to a script it runs from its own
-folder — reopens the review.
+folder — reopens the review. So does the first successful scheduled run of
+a version reviewed before it had run: that run, made as the job's user, is
+the proof of the runtime step that reading files cannot give.
 
 The reviewer runs in its own conversation with only ``read_file`` and
 ``search_files``, which run as the agent's terminal user, so it sees what the
@@ -37,6 +39,7 @@ UNREVIEWED_ENV = "HERMES_CRON_REVIEW"
 _MATERIAL = ("script", "schedule", "inputs", "input_period", "no_agent", "prompt")
 _SCRIPT_BYTES = 2_000_000
 _MAX_HELPERS = 20
+_RUN_TAIL = 2000
 _HELPER_REF = re.compile(r"[\w./-]+\.(?:py|sh|bash|r|R|js|mjs|ts|rb|pl|sql|jq|awk)\b")
 _PY_IMPORT = re.compile(r"^\s*(?:from|import)\s+([A-Za-z_]\w*)", re.M)
 
@@ -138,6 +141,30 @@ def fingerprint(job: Dict[str, Any]) -> str:
     return digest.hexdigest()[:16]
 
 
+def run_started(job: Dict[str, Any]) -> Optional[str]:
+    """The version a scheduled run of *job* starts with, for ``record_run``."""
+    if not reviewable(job) or not enabled():
+        return None
+    return fingerprint(job)
+
+
+def record_run(job: Dict[str, Any], version: Optional[str], output_file: Any) -> None:
+    """Remember a successful scheduled run of *version*, unless the job
+    changed while it ran."""
+    if not version or fingerprint(job) != version:
+        return
+    from cron.jobs import update_job
+
+    update_job(job["id"], {"last_ok_run": {
+        "fingerprint": version, "at": _now(), "output": str(output_file or ""),
+    }})
+
+
+def _proof_run(job: Dict[str, Any], fp: str) -> Optional[Dict[str, Any]]:
+    run = job.get("last_ok_run")
+    return run if isinstance(run, dict) and run.get("fingerprint") == fp else None
+
+
 def status(job: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """What ``cronjob`` shows about the review of *job*."""
     if not reviewable(job) or not enabled():
@@ -189,6 +216,10 @@ def tick() -> Optional[str]:
             _save(job["id"], review)
         elif review.get("state") == "running" and _active != job["id"]:
             review["state"] = "pending"  # the process running it went away
+            _save(job["id"], review)
+        elif (review.get("state") in ("passed", "findings") and not review.get("run_seen")
+              and _proof_run(job, fp)):
+            review = {**review, "state": "pending"}  # now it has run: review with that proof
             _save(job["id"], review)
         if review.get("state") == "pending":
             pending.append(job)
@@ -242,6 +273,7 @@ def review(job: Dict[str, Any], run=None) -> Dict[str, Any]:
         "summary": verdict["summary"],
         "steps": verdict["steps"],
         "findings": findings,
+        "run_seen": bool(_proof_run(job, fp)),
     }
     _save(job["id"], result)
     if findings:
@@ -266,6 +298,23 @@ def build_prompt(job: Dict[str, Any]) -> str:
         if j.get("id") != job.get("id") and j.get("script") and j.get("script") == job.get("script")
     ]
     helpers = [str(p) for p in helper_files(job)]
+    proof = _proof_run(job, fingerprint(job))
+    if proof:
+        tail = (_read(Path(proof["output"])) or b"").decode("utf-8", "replace")[-_RUN_TAIL:] if proof.get("output") else ""
+        run_section = (
+            "## The latest successful run of this exact version\n"
+            f"The scheduler ran this exact version (same script, files it runs, schedule "
+            f"and inputs) as the job's user at {proof.get('at')}, and it succeeded. That is "
+            "the run the runtime path and identity step asks for: judge that step from it. "
+            "Its output ends:\n"
+            f"```\n{tail.strip() or '(no output)'}\n```\n\n"
+        )
+    else:
+        run_section = (
+            "## Runs of this exact version\nNone has succeeded yet, and you cannot run it. "
+            "Mark the runtime path and identity step n/a with the evidence \"no run of this version yet\", "
+            "not fail: this review reopens after its first successful scheduled run.\n\n"
+        )
     shown = {k: job.get(k) for k in (
         "id", "name", "schedule_display", "script", "no_agent", "inputs",
         "input_period", "deliver", "workdir", "prompt",
@@ -296,6 +345,7 @@ def build_prompt(job: Dict[str, Any]) -> str:
             f"```json\n{json.dumps(helpers, indent=1)}\n```\n\n"
             if helpers else ""
         )
+        + run_section
         + f"## The `{SKILL}` skill\n{skill or '(skill not found: use the steps you know: every input and when it arrives; schedule after the latest input; period boundaries and calendar; runtime path and user; safe reruns; missing input; failures reach a human; honest backtest; next-period simulation)'}\n\n"
         "## Answer\nEnd your answer with one JSON block, and nothing after it:\n"
         "```json\n"
