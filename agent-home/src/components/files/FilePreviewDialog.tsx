@@ -282,7 +282,7 @@ export function FilePreviewDialog({
             </p>
           ) : fetchState.status === "error" ? (
             <div className="flex flex-col items-center justify-center gap-2 py-10 text-center">
-              <p className="text-sm text-[var(--color-danger-text)]">
+              <p className="text-sm text-[var(--color-danger)]">
                 {t("preview.failed", { detail: fetchState.detail })}
               </p>
               <a

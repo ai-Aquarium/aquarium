@@ -7,7 +7,10 @@ import { isArchivedProjectPaused } from "@/components/landing/topbar/scheduledIt
 import { InlineAlert } from "@/components/ui/InlineAlert";
 import { primaryButtonClass, secondaryButtonClass } from "@/components/ui/Sheet";
 import { useT } from "@/i18n";
+import { useAction } from "@/lib/use-action";
 import type { CronJob, ScheduledItem } from "@/types";
+
+import { newIdempotencyKey, sendProjectAction } from "./useProjectAction";
 
 /** BFF URL for a standalone cron job action, bound to the job's profile. */
 export function cronJobUrl(
@@ -88,8 +91,7 @@ export function JobDetailsPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- refetch only when the expanded job identity changes, never on poll object churn
   }, [jobId, jobProfile]);
 
-  async function handleSave(e: React.FormEvent) {
-    e.preventDefault();
+  const { run: save } = useAction(async () => {
     setSaving(true);
     setSaveError(null);
     try {
@@ -103,17 +105,16 @@ export function JobDetailsPanel({
       if (prompt !== loadedPrompt && prompt.trim()) {
         updates.prompt = prompt;
       }
-      const res = await fetch(cronJobUrl({ id: jobId, profile: jobProfile }), {
-        method: "PUT",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ updates }),
-      });
-      if (!res.ok) {
-        const body = (await res.json().catch(() => null)) as { detail?: string } | null;
-        setSaveError(body?.detail || String(res.status));
+      const res = await sendProjectAction<CronJob>(
+        cronJobUrl({ id: jobId, profile: jobProfile }),
+        newIdempotencyKey(),
+        { method: "PUT", body: { updates } },
+      );
+      if (!res.ok || !res.data) {
+        setSaveError(res.error ?? String(res.status));
         return;
       }
-      const updated = (await res.json()) as CronJob;
+      const updated = res.data;
       setState({ status: "ready", record: updated });
       const nextSchedule =
         (typeof updated.schedule_display === "string" && updated.schedule_display) ||
@@ -124,11 +125,14 @@ export function JobDetailsPanel({
       setLoadedPrompt(nextPrompt);
       setPrompt(nextPrompt);
       onSaved();
-    } catch (err) {
-      setSaveError(err instanceof Error ? err.message : String(err));
     } finally {
       setSaving(false);
     }
+  });
+
+  function handleSave(e: React.FormEvent) {
+    e.preventDefault();
+    void save();
   }
 
   const archivedOrphan = isArchivedProjectPaused(job);

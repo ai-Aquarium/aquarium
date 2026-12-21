@@ -21,10 +21,12 @@ import { Pill } from "@/components/ui/Pill";
 import { ChevronDownIcon, ChevronRightIcon, ChevronUpIcon, ClockIcon, PauseCircleIcon } from "@/components/ui/icons";
 import { resetActivityRunningCache, useActivityRunning } from "@/components/ui/useActivityRunning";
 import { useT } from "@/i18n";
+import { useAction } from "@/lib/use-action";
 import type { ScheduledItem } from "@/types";
 
 import { cronJobUrl, JobDetailsPanel } from "./JobDetailsPanel";
 import { JobRuns } from "./JobRuns";
+import { newIdempotencyKey, sendProjectAction } from "./useProjectAction";
 
 /** Job · schedule · next run · profile/owner · last run · actions/runs. */
 const COLS_ADMIN =
@@ -32,11 +34,6 @@ const COLS_ADMIN =
 const COLS_MEMBER = "sm:grid-cols-[minmax(0,2fr)_minmax(0,1.4fr)_minmax(0,1.3fr)_minmax(0,1.2fr)_minmax(0,1.2fr)]";
 
 type JobFilter = "all" | "active" | "paused";
-
-async function readErrorDetail(res: Response): Promise<string> {
-  const body = (await res.json().catch(() => null)) as { detail?: string } | null;
-  return body?.detail || String(res.status);
-}
 
 /**
  * Projects › Scheduled, under the projects: the scheduled jobs no project
@@ -107,79 +104,56 @@ export function ScheduledJobsSection({ canSeeRuns = false }: { canSeeRuns?: bool
     refresh?.();
   }
 
-  async function runAction(
-    job: ScheduledItem,
-    action: "resume" | "trigger" | "delete" | "pause",
-    reason?: string,
-  ) {
-    setBusyId(job.id);
-    setFeedback(null);
-    try {
-      let res: Response;
-      if (action === "delete") {
-        res = await fetch(cronJobUrl(job), { method: "DELETE" });
-      } else if (action === "pause") {
-        res = await fetch(cronJobUrl(job, "pause"), {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(reason?.trim() ? { reason: reason.trim() } : {}),
-        });
-      } else {
-        res = await fetch(cronJobUrl(job, action), { method: "POST" });
+  const { run: runAction } = useAction(
+    async (job: ScheduledItem, action: "resume" | "trigger" | "delete" | "pause", reason?: string) => {
+      setBusyId(job.id);
+      setFeedback(null);
+      try {
+        const res = await sendProjectAction(
+          action === "delete" ? cronJobUrl(job) : cronJobUrl(job, action),
+          newIdempotencyKey(),
+          action === "delete"
+            ? { method: "DELETE" }
+            : { body: action === "pause" ? (reason?.trim() ? { reason: reason.trim() } : {}) : undefined },
+        );
+        if (!res.ok) {
+          setFeedback({ tone: "danger", text: t("scheduled.jobs.actionFailed", { detail: res.error ?? String(res.status) }) });
+          return;
+        }
+        if (action === "delete") {
+          setConfirmDeleteId(null);
+          if (openId === job.id) setOpenId(null);
+          if (editingId === job.id) setEditingId(null);
+        } else if (action === "pause") {
+          setPausingId(null);
+          setPauseReason("");
+        } else if (action === "trigger") {
+          setFeedback({ tone: "info", text: t("scheduled.jobs.triggeredNotice", { name: job.name }) });
+        }
+        reloadScheduled();
+      } finally {
+        setBusyId(null);
       }
-      if (!res.ok) {
-        const detail = await readErrorDetail(res);
-        setFeedback({ tone: "danger", text: t("scheduled.jobs.actionFailed", { detail }) });
-        return;
-      }
-      if (action === "delete") {
-        setConfirmDeleteId(null);
-        if (openId === job.id) setOpenId(null);
-        if (editingId === job.id) setEditingId(null);
-      } else if (action === "pause") {
-        setPausingId(null);
-        setPauseReason("");
-      } else if (action === "trigger") {
-        setFeedback({ tone: "info", text: t("scheduled.jobs.triggeredNotice", { name: job.name }) });
-      }
-      reloadScheduled();
-    } catch (err) {
-      setFeedback({
-        tone: "danger",
-        text: t("scheduled.jobs.actionFailed", {
-          detail: err instanceof Error ? err.message : String(err),
-        }),
-      });
-    } finally {
-      setBusyId(null);
-    }
-  }
+    },
+  );
 
-  async function cleanupArchivedJobs() {
+  const { run: cleanupArchivedJobs } = useAction(async () => {
     setBusyId("__cleanup__");
     setFeedback(null);
     try {
       for (const job of archivedPausedJobs) {
-        const res = await fetch(cronJobUrl(job), { method: "DELETE" });
+        const res = await sendProjectAction(cronJobUrl(job), newIdempotencyKey(), { method: "DELETE" });
         if (!res.ok) {
-          const detail = await readErrorDetail(res);
-          setFeedback({ tone: "danger", text: t("scheduled.jobs.actionFailed", { detail }) });
+          setFeedback({ tone: "danger", text: t("scheduled.jobs.actionFailed", { detail: res.error ?? String(res.status) }) });
           return;
         }
       }
       setConfirmCleanup(false);
       reloadScheduled();
-    } catch (err) {
-      setFeedback({
-        tone: "danger",
-        text: t("scheduled.jobs.actionFailed", {
-          detail: err instanceof Error ? err.message : String(err),
-        }),
-      });
     } finally {
       setBusyId(null);
     }
-  }
+  });
 
   let body;
   if (!loaded && !scheduled) {
@@ -414,7 +388,7 @@ export function ScheduledJobsSection({ canSeeRuns = false }: { canSeeRuns?: bool
                   data-action="confirm-cleanup-archived"
                   data-appmcp-hint="Confirm deleting all paused jobs from archived projects"
                   onClick={() => void cleanupArchivedJobs()}
-                  className="rounded-md bg-[var(--color-danger-text)] px-2 py-1 text-xs font-medium text-white disabled:opacity-40"
+                  className="rounded-md bg-[var(--color-danger)] px-2 py-1 text-xs font-medium text-white disabled:opacity-40"
                 >
                   {t("scheduled.jobs.delete")}
                 </button>
@@ -434,7 +408,7 @@ export function ScheduledJobsSection({ canSeeRuns = false }: { canSeeRuns?: bool
                 data-action="cleanup-archived-jobs"
                 data-appmcp-hint="Remove paused standalone jobs left behind by archived projects"
                 onClick={() => setConfirmCleanup(true)}
-                className="rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 py-1 text-xs font-medium text-[var(--color-muted)] hover:border-[var(--color-danger-text)] hover:text-[var(--color-danger-text)]"
+                className="rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 py-1 text-xs font-medium text-[var(--color-muted)] hover:border-[var(--color-danger)] hover:text-[var(--color-danger)]"
               >
                 {t("scheduled.jobs.cleanupArchived", { count: archivedPausedJobs.length })}
               </button>
@@ -639,7 +613,7 @@ function JobRow({
                 data-action="confirm-delete-job"
                 data-appmcp-hint={`Confirm deleting scheduled job ${job.name}`}
                 onClick={onConfirmDelete}
-                className="rounded-md bg-[var(--color-danger-text)] px-2 py-1 text-xs font-medium text-white disabled:opacity-40"
+                className="rounded-md bg-[var(--color-danger)] px-2 py-1 text-xs font-medium text-white disabled:opacity-40"
               >
                 {t("scheduled.jobs.delete")}
               </button>
@@ -675,7 +649,7 @@ function JobRow({
                     data-action="delete-job"
                     data-appmcp-hint={`Delete paused scheduled job ${job.name}`}
                     onClick={onRequestDelete}
-                    className="rounded-[var(--radius-sm)] border border-[var(--color-border)] px-2 py-1 text-xs font-medium text-[var(--color-danger-text)] hover:bg-[var(--color-surface-2)] disabled:opacity-40"
+                    className="rounded-[var(--radius-sm)] border border-[var(--color-border)] px-2 py-1 text-xs font-medium text-[var(--color-danger)] hover:bg-[var(--color-surface-2)] disabled:opacity-40"
                   >
                     {t("scheduled.jobs.delete")}
                   </button>
@@ -737,7 +711,7 @@ function JobRow({
                         data-action="delete-job"
                         data-appmcp-hint={`Delete scheduled job ${job.name}`}
                         onClick={onRequestDelete}
-                        className="block w-full px-3 py-1.5 text-left text-[var(--color-danger-text)] hover:bg-[var(--color-surface-2)]"
+                        className="block w-full px-3 py-1.5 text-left text-[var(--color-danger)] hover:bg-[var(--color-surface-2)]"
                       >
                         {t("scheduled.jobs.delete")}
                       </button>

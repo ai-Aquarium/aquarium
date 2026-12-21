@@ -113,6 +113,7 @@ export function ChatFile({ path, name }: { path: string; name: string }) {
         {(opensInline || previewable) && (
           <a
             data-action="download"
+            data-appmcp-hint={`Download ${name} to this device`}
             href={downloadUrl}
             rel={newTabRel(downloadUrl)}
             download={fileName}

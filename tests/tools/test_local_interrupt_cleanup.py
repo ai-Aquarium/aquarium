@@ -34,9 +34,15 @@ def _pgid_still_alive(pgid: int) -> bool:
     """Return True if any process in the given process group is still alive."""
     try:
         os.killpg(pgid, 0)  # signal 0 = existence check
-        return True
     except ProcessLookupError:
         return False
+    # killpg also reaches zombies: they have exited and only wait for their
+    # parent to reap them, so they don't count as alive.
+    table = subprocess.run(
+        ["ps", "-eo", "pgid=,stat="], capture_output=True, text=True, check=False
+    ).stdout.splitlines()
+    states = [row.split()[1] for row in table if row.split()[:1] == [str(pgid)]]
+    return any(not s.startswith("Z") for s in states)
 
 
 def _process_group_snapshot(pgid: int) -> str:
