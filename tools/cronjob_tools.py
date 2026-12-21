@@ -13,7 +13,6 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
-from cron.inputs import PERIODS
 from hermes_constants import display_hermes_home
 
 logger = logging.getLogger(__name__)
@@ -695,6 +694,10 @@ def _format_job(job: Dict[str, Any]) -> Dict[str, Any]:
     if job.get("inputs"):
         result["inputs"] = job["inputs"]
         result["input_period"] = job.get("input_period")
+    if job.get("checklist"):
+        result["checklist"] = job["checklist"]
+    if job.get("decisions"):
+        result["decisions"] = job["decisions"]
     if job.get("consecutive_failures"):
         result["consecutive_failures"] = job["consecutive_failures"]
     return result
@@ -799,6 +802,8 @@ def cronjob(
     attach_to_session: Optional[bool] = None,
     inputs: Optional[Union[str, List[str]]] = None,
     input_period: Optional[str] = None,
+    checklist: Optional[str] = None,
+    decisions: Optional[Union[str, List[str]]] = None,
     task_id: str = None,
 ) -> str:
     """Unified cron job management tool."""
@@ -879,6 +884,8 @@ def cronjob(
                 owner_user_id=_creator_user_id(),
                 inputs=inputs,
                 input_period=input_period,
+                checklist=_normalize_optional_job_value(checklist),
+                decisions=decisions,
             )
             _notify_provider_jobs_changed_safe()
             _create_message = f"Cron job '{job['name']}' created."
@@ -1098,6 +1105,14 @@ def cronjob(
                 # Empty string clears the field (restores old behaviour);
                 # otherwise pass raw — update_job() validates / normalizes.
                 updates["workdir"] = _normalize_optional_job_value(workdir) or None
+            if checklist is not None:
+                updates["checklist"] = _normalize_optional_job_value(checklist) or None
+            if decisions is not None:
+                if isinstance(decisions, str):
+                    updates["decisions"] = [decisions.strip()] if decisions.strip() else None
+                else:
+                    cleaned = [str(d).strip() for d in decisions if str(d or "").strip()]
+                    updates["decisions"] = cleaned or None
             if no_agent is not None:
                 # Toggling no_agent on/off at update time. If flipping to True,
                 # we need a script to already exist on the job (or be part of
@@ -1258,12 +1273,20 @@ Important safety rule: cron-run sessions should not recursively schedule more cr
             "inputs": {
                 "type": "array",
                 "items": {"type": "string"},
-                "description": "Optional, for a job that processes data which lands in a folder: absolute glob patterns of every file its script reads (data, price lists, master files). {period} (YYYYMMDD of the period's first day), {yyyy}, {mm} and {dd} expand from the period a run processes, e.g. '/data/{yyyy}/{yyyy}-{mm}/{period}/**/orders_*.csv'. The reply then lists when each input arrived in the last 4 periods and warns about runs scheduled before an input usually lands. Requires input_period. On update, pass an empty array to clear."
+                "description": "Optional, for a job that processes data which lands in a folder: absolute glob patterns of every file its script reads (data, price lists, master files). {period} (YYYYMMDD of the period's first day), {yyyy}, {mm} and {dd} expand from the period a run processes, e.g. '/data/{yyyy}/{yyyy}-{mm}/{period}/**/orders_*.csv'. Patterns without tokens are treated as fixed lookup files (reported present/missing with last-modified time, warned only when missing). Requires input_period. On update, pass an empty array to clear."
             },
             "input_period": {
                 "type": "string",
-                "enum": list(PERIODS),
-                "description": "Which period a run processes: 'daily', 'monthly', or 'weekly-<mon..sun>' (the weekday the period starts on). Required with inputs."
+                "description": "Which period a run processes: 'daily', 'monthly', or 'weekly-<mon..sun>' (the weekday the period starts on). Append '+1'..'+6' (e.g. 'weekly-mon+2') when a period's folder may be dated a day or two after the period start (including across a month/year boundary). Required with inputs."
+            },
+            "checklist": {
+                "type": "string",
+                "description": "Optional path to an owner-approved acceptance-checklist markdown file (absolute, or relative to workdir / script folder). The independent reviewer judges the job against it, and evidence files it names count as evidence. Changing the checklist reopens the review. On update, pass an empty string to clear."
+            },
+            "decisions": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Optional list of owner-accepted decisions for the independent reviewer (e.g. 'the 13-day Sun-Fri window is correct, checked against 4 past reports'). The reviewer must not contradict a settled decision unless new code shows it no longer holds. Changing decisions reopens the review. On update, pass an empty array to clear."
             },
             "attach_to_session": {
                 "type": "boolean",
@@ -1326,6 +1349,8 @@ registry.register(
         no_agent=args.get("no_agent"),
         inputs=args.get("inputs"),
         input_period=args.get("input_period"),
+        checklist=args.get("checklist"),
+        decisions=args.get("decisions"),
         task_id=kw.get("task_id"),
     ))(),
     check_fn=check_cronjob_requirements,

@@ -346,3 +346,207 @@ def test_scheduled_success_records_the_run(cron_env, monkeypatch):
     (cron_env / "scripts" / "report.sh").write_text("exit 1\n")
     assert sched.run_one_job(_job(job_id))
     assert _job(job_id)["last_ok_run"] == run  # a failed run proves nothing
+
+
+def test_approved_checklist_in_prompt_and_edit_reopens_review(cron_env, monkeypatch, tmp_path):
+    _no_threads(monkeypatch)
+    workdir = tmp_path / "job_work"
+    workdir.mkdir()
+    cl = workdir / "CHECKLIST.md"
+    cl.write_text("- [x] Backtest log saved in evidence/backtest.txt\n")
+
+    out = _create(workdir=str(workdir), checklist="CHECKLIST.md")
+    job_id = out["job_id"]
+    assert out["job"]["checklist"] == "CHECKLIST.md"
+
+    prompt = review.build_prompt(_job(job_id))
+    assert "## Approved acceptance checklist" in prompt
+    assert "evidence/backtest.txt" in prompt
+    assert "Evidence files named by the checklist" in prompt
+
+    review.tick()
+    review._active = None
+    review.review(_job(job_id), run=lambda p: (PASS, "m"))
+    review.tick()
+    assert _job(job_id)["review"]["state"] == "passed"
+
+    cl.write_text("- [x] Backtest log saved in evidence/backtest.txt\n- [x] Forward sim in evidence/sim.txt\n")
+    review.tick()
+    assert _job(job_id)["review"]["state"] in ("pending", "running")
+    review._active = None
+
+
+def test_settled_decisions_in_prompt_and_change_reopens_review(cron_env, monkeypatch):
+    from tools.cronjob_tools import cronjob
+
+    _no_threads(monkeypatch)
+    d1 = "the 13-day Sun-Fri window is correct, checked against 4 past reports"
+    d2 = "a missing master file exits 1 on purpose"
+    out = _create(decisions=[d1])
+    job_id = out["job_id"]
+    assert out["job"]["decisions"] == [d1]
+
+    prompt = review.build_prompt(_job(job_id))
+    assert "## Settled decisions" in prompt
+    assert d1 in prompt
+    assert "Do not raise a finding that contradicts" in prompt
+
+    review.tick()
+    review._active = None
+    review.review(_job(job_id), run=lambda p: (PASS, "m"))
+    review.tick()
+    assert _job(job_id)["review"]["state"] == "passed"
+
+    updated = json.loads(cronjob(action="update", job_id=job_id, decisions=[d1, d2]))
+    assert updated["job"]["decisions"] == [d1, d2]
+    review.tick()
+    assert _job(job_id)["review"]["state"] in ("pending", "running")
+    review._active = None
+
+
+def test_cli_manages_checklist_and_decisions(cron_env, tmp_path):
+    from argparse import Namespace
+    from hermes_cli.cron import cron_create, cron_edit
+
+    cl = tmp_path / "CHECKLIST.md"
+    cl.write_text("- [x] ok\n")
+    args = Namespace(
+        schedule="0 12 * * 1",
+        prompt=None,
+        name="cli-job",
+        deliver=None,
+        repeat=None,
+        skill=None,
+        skills=None,
+        script="report.sh",
+        workdir=None,
+        no_agent=True,
+        inputs=None,
+        input_period=None,
+        checklist=str(cl),
+        decisions=["decision A"],
+    )
+    assert cron_create(args) == 0
+    from cron.jobs import list_jobs
+    job = list_jobs()[0]
+    assert job["checklist"] == str(cl)
+    assert job["decisions"] == ["decision A"]
+
+    edit_args = Namespace(
+        job_id=job["id"],
+        schedule=None, prompt=None, name=None, deliver=None, repeat=None,
+        skill=None, skills=None, add_skills=None, remove_skills=None, clear_skills=False,
+        script=None, workdir=None, no_agent=None,
+        inputs=None, input_period=None, clear_inputs=False,
+        checklist=None,
+        decisions=None, add_decisions=["decision B"], remove_decisions=None, clear_decisions=False,
+    )
+    assert cron_edit(edit_args) == 0
+    assert _job(job["id"])["decisions"] == ["decision A", "decision B"]
+
+    remove_args = Namespace(**{**vars(edit_args), "add_decisions": None, "remove_decisions": ["decision A"]})
+    assert cron_edit(remove_args) == 0
+    assert _job(job["id"])["decisions"] == ["decision B"]
+
+    clear_args = Namespace(**{**vars(edit_args), "add_decisions": None, "clear_decisions": True, "checklist": ""})
+    assert cron_edit(clear_args) == 0
+    assert not _job(job["id"]).get("decisions")
+    assert not _job(job["id"]).get("checklist")
+
+
+def test_previous_findings_carried_into_next_review_prompt(cron_env, monkeypatch):
+    _no_threads(monkeypatch)
+    job_id = _create()["job_id"]
+    review.review(_job(job_id), run=lambda p: (FAIL, "m"))
+    assert _job(job_id)["review"]["findings"] == ["Monday 12:00 runs before the cost file lands."]
+
+    # Editing the script reopens review while preserving previous_findings
+    (cron_env / "scripts" / "report.sh").write_text("echo fix1\n")
+    review.tick()
+    review._active = None
+    assert _job(job_id)["review"]["state"] == "pending"
+    assert _job(job_id)["review"]["previous_findings"] == ["Monday 12:00 runs before the cost file lands."]
+
+    # A second edit before the review runs still preserves previous_findings
+    (cron_env / "scripts" / "report.sh").write_text("echo fix2\n")
+    review.tick()
+    review._active = None
+    prompt = review.build_prompt(_job(job_id))
+    assert "## Previous review findings" in prompt
+    assert "Monday 12:00 runs before the cost file lands." in prompt
+
+    resolved = (
+        '```json\n{"summary": "fixed", '
+        '"steps": [{"step": "2", "result": "pass", "evidence": "runs Tue 14:00"}], '
+        '"findings": [], "advice": [], '
+        '"previous_findings": [{"finding": "Monday 12:00 runs before the cost file lands.", '
+        '"status": "fixed", "evidence": "schedule moved to Tue 14:00"}]}\n```'
+    )
+    review.review(_job(job_id), run=lambda p: (resolved, "m"))
+    st = review.status(_job(job_id))
+    assert st["state"] == "passed"
+    assert st["previous_findings_status"][0]["status"] == "fixed"
+
+    # After a passing review, a later edit does not carry stale previous_findings
+    (cron_env / "scripts" / "report.sh").write_text("echo fix3\n")
+    review.tick()
+    review._active = None
+    assert "## Previous review findings" not in review.build_prompt(_job(job_id))
+
+
+def test_blocking_findings_vs_advice_and_demotion(cron_env, monkeypatch):
+    calls = []
+
+    async def fake_notify(job, title, body, *, dedupe_key):
+        calls.append((title, body, dedupe_key))
+        return True
+
+    monkeypatch.setattr("cron.failure_alerts.notify_owner", fake_notify)
+    job_id = _create(name="Weekly report")["job_id"]
+
+    # Advice-only verdict passes, clears Unreviewed, does not notify owner, and shows advice in status
+    advice_only = (
+        '```json\n{"summary": "looks solid", '
+        '"steps": [{"step": "1", "result": "pass", "evidence": "ls"}, '
+        '{"step": "4", "result": "n/a", "evidence": "cannot verify by reading"}], '
+        '"findings": [], '
+        '"advice": ["Consider logging row counts per day."]}\n```'
+    )
+    review.review(_job(job_id), run=lambda p: (advice_only, "m"))
+    assert _job(job_id)["review"]["state"] == "passed"
+    assert not review.unreviewed(_job(job_id))
+    assert calls == []
+    assert review.status(_job(job_id))["advice"] == ["Consider logging row counts per day."]
+
+    # Findings missing location/step or targeting an n/a step are demoted to advice (non-blocking)
+    incomplete_findings = (
+        '```json\n{"summary": "minor notes", '
+        '"steps": [{"step": "3", "result": "pass", "evidence": "dynamic dates"}, '
+        '{"step": "4", "result": "n/a", "evidence": "no run yet"}], '
+        '"findings": ['
+        '{"scenario": "no location given", "location": "", "step": "3"}, '
+        '{"scenario": "unverifiable runtime check", "location": "report.sh:1", "step": "4"}, '
+        '"vague note with no failed step"'
+        '], "advice": []}\n```'
+    )
+    review.review(_job(job_id), run=lambda p: (incomplete_findings, "m"))
+    assert _job(job_id)["review"]["state"] == "passed"
+    assert not review.unreviewed(_job(job_id))
+    assert calls == []
+    assert len(review.status(_job(job_id))["advice"]) == 3
+
+    # Concrete blocking finding with scenario + file:line + step stays blocking and notifies owner
+    concrete_blocking = (
+        '```json\n{"summary": "year rollover bug", '
+        '"steps": [{"step": "3", "result": "fail", "evidence": "report.sh:12 hardcodes 2026"}], '
+        '"findings": [{"scenario": "On 2027-01-04 reads 2026 folder and emits empty report", '
+        '"location": "report.sh:12", "step": "3"}], '
+        '"advice": ["Add a comment explaining the window."]}\n```'
+    )
+    review.review(_job(job_id), run=lambda p: (concrete_blocking, "m"))
+    assert _job(job_id)["review"]["state"] == "findings"
+    assert review.unreviewed(_job(job_id))
+    assert len(calls) == 1
+    assert "report.sh:12" in calls[0][1]
+    assert "2027-01-04" in calls[0][1]
+    assert review.status(_job(job_id))["advice"] == ["Add a comment explaining the window."]

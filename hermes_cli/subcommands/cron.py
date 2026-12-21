@@ -82,7 +82,17 @@ def build_cron_parser(subparsers, *, cmd_cron: Callable) -> None:
     )
     cron_create.add_argument(
         "--input-period",
-        help="Period a run processes: daily, monthly, or weekly-<mon..sun>.",
+        help="Period a run processes: daily, monthly, or weekly-<mon..sun> (optional +1..+6 grace days, e.g. weekly-mon+2).",
+    )
+    cron_create.add_argument(
+        "--checklist",
+        help="Path to an owner-approved acceptance-checklist markdown file (absolute, or relative to workdir / script folder).",
+    )
+    cron_create.add_argument(
+        "--decision",
+        dest="decisions",
+        action="append",
+        help="Record an owner-accepted decision for the independent reviewer. Repeatable.",
     )
 
     # cron edit
@@ -162,7 +172,34 @@ def build_cron_parser(subparsers, *, cmd_cron: Callable) -> None:
     )
     cron_edit.add_argument(
         "--input-period",
-        help="Period a run processes: daily, monthly, or weekly-<mon..sun>.",
+        help="Period a run processes: daily, monthly, or weekly-<mon..sun> (optional +1..+6 grace days, e.g. weekly-mon+2).",
+    )
+    cron_edit.add_argument(
+        "--checklist",
+        help="Path to an owner-approved acceptance-checklist markdown file. Pass empty string to clear.",
+    )
+    cron_edit.add_argument(
+        "--decision",
+        dest="decisions",
+        action="append",
+        help="Replace the job's settled decisions with this set. Repeatable.",
+    )
+    cron_edit.add_argument(
+        "--add-decision",
+        dest="add_decisions",
+        action="append",
+        help="Append a settled decision without replacing existing ones. Repeatable.",
+    )
+    cron_edit.add_argument(
+        "--remove-decision",
+        dest="remove_decisions",
+        action="append",
+        help="Remove a specific settled decision. Repeatable.",
+    )
+    cron_edit.add_argument(
+        "--clear-decisions",
+        action="store_true",
+        help="Remove all settled decisions from the job.",
     )
 
     # lifecycle actions

@@ -4,7 +4,15 @@ A job may declare ``inputs``: absolute glob patterns for the files its script
 reads, with ``input_period`` saying which period a run processes (``daily``,
 ``weekly-<mon..sun>`` or ``monthly``). ``{period}`` (YYYYMMDD of the period's
 first day), ``{yyyy}``, ``{mm}`` and ``{dd}`` in a pattern expand from that
-period. A pattern without tokens is grouped by file time instead.
+period. Append ``+<days>`` (1 to 6, e.g. ``weekly-mon+2``) to ``input_period``
+when a period's folder is sometimes dated a day or two after the period start
+(for example a Tuesday-dated folder for a Monday-starting week, including across
+a month or year boundary): all tokens expand together for each candidate date
+from ``start`` through ``start + days``.
+
+A pattern without tokens is treated as a fixed lookup file that does not change
+every period: it is reported as present (with its last-modified time) or
+missing, and warned only when missing.
 
 The ``cronjob`` reply then shows when each input arrived in recent periods and
 warns when a scheduled run fires before an input usually lands — the check a
@@ -24,7 +32,8 @@ import sys
 from datetime import date, datetime, time, timedelta, tzinfo
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-MAX_INPUTS = 10
+MAX_INPUTS = 20
+MAX_GRACE_DAYS = 6
 HISTORY = 4
 SCAN_TIMEOUT = 20
 _TOKENS = ("period", "yyyy", "mm", "dd")
@@ -83,18 +92,46 @@ def normalize_inputs(raw: Any) -> Optional[List[str]]:
     return out
 
 
+def parse_period(period: str) -> Tuple[str, int]:
+    """Split a normalized period string into ``(base_period, grace_days)``."""
+    if "+" in period:
+        base, raw_grace = period.split("+", 1)
+        return base, int(raw_grace)
+    return period, 0
+
+
 def normalize_period(raw: Any) -> Optional[str]:
-    """``None`` = leave unchanged; ``""`` = clear; else a value of PERIODS."""
+    """``None`` = leave unchanged; ``""`` = clear; else a PERIODS value with optional ``+1..+6``."""
     if raw is None:
         return None
     value = str(raw).strip().lower()
     if not value:
         return ""
-    if value == "weekly":
-        value = "weekly-mon"
-    if value not in PERIODS:
-        raise ValueError(f"input_period must be one of: {', '.join(PERIODS)}")
-    return value
+    grace = 0
+    if "+" in value:
+        base, raw_grace = value.split("+", 1)
+        base = base.strip()
+        try:
+            grace = int(raw_grace.strip())
+        except ValueError:
+            raise ValueError(
+                f"input_period grace in {raw!r} must be an integer 1..{MAX_GRACE_DAYS} "
+                "(e.g. weekly-mon+2)"
+            ) from None
+        if grace < 0 or grace > MAX_GRACE_DAYS:
+            raise ValueError(
+                f"input_period grace in {raw!r} must be between 1 and {MAX_GRACE_DAYS} days"
+            )
+    else:
+        base = value
+    if base == "weekly":
+        base = "weekly-mon"
+    if base not in PERIODS:
+        raise ValueError(
+            f"input_period must be one of: {', '.join(PERIODS)} "
+            f"(optionally with +1..+{MAX_GRACE_DAYS} grace days)"
+        )
+    return f"{base}+{grace}" if grace else base
 
 
 def check(inputs: Optional[List[str]], period: Optional[str]) -> None:
@@ -106,28 +143,37 @@ def check(inputs: Optional[List[str]], period: Optional[str]) -> None:
 
 
 def period_start(day: date, period: str) -> date:
-    if period == "daily":
+    base, _ = parse_period(period)
+    if base == "daily":
         return day
-    if period == "monthly":
+    if base == "monthly":
         return day.replace(day=1)
-    target = _WEEKDAYS.index(period.split("-", 1)[1])
+    target = _WEEKDAYS.index(base.split("-", 1)[1])
     return day - timedelta(days=(day.weekday() - target) % 7)
 
 
 def previous_start(start: date, period: str) -> date:
-    if period == "daily":
+    base, _ = parse_period(period)
+    if base == "daily":
         return start - timedelta(days=1)
-    if period == "monthly":
+    if base == "monthly":
         return (start - timedelta(days=1)).replace(day=1)
     return start - timedelta(days=7)
 
 
 def next_start(start: date, period: str) -> date:
-    if period == "daily":
+    base, _ = parse_period(period)
+    if base == "daily":
         return start + timedelta(days=1)
-    if period == "monthly":
+    if base == "monthly":
         return (start + timedelta(days=32)).replace(day=1)
     return start + timedelta(days=7)
+
+
+def candidate_dates(start: date, period: str) -> List[date]:
+    """Dates that may name a folder for the period starting on *start*."""
+    _, grace = parse_period(period)
+    return [start + timedelta(days=offset) for offset in range(grace + 1)]
 
 
 def expand(pattern: str, start: date) -> str:
@@ -168,8 +214,10 @@ def _scan(patterns: List[str]) -> Dict[str, List[float]]:
 def arrival_profile(
     inputs: Sequence[str], period: str, now: datetime, history: int = HISTORY,
 ) -> List[Dict[str, Any]]:
-    """Per input: the newest matching file time in each of the last *history*
-    periods and the current one (``None`` = nothing matched yet)."""
+    """Per input: for tokenized patterns, the newest matching file time in each
+    of the last *history* periods and the current one (``None`` = nothing
+    matched yet); for tokenless patterns (fixed lookup files), whether a file
+    is present and its newest modification time."""
     tz = now.tzinfo
     starts = [period_start(now.date(), period)]
     for _ in range(history):
@@ -179,24 +227,42 @@ def arrival_profile(
 
     concrete: List[str] = []
     for pattern in inputs:
-        for p in ([expand(pattern, s) for s in starts] if has_tokens(pattern) else [pattern]):
+        if has_tokens(pattern):
+            expanded = [
+                expand(pattern, day)
+                for s in starts
+                for day in candidate_dates(s, period)
+            ]
+        else:
+            expanded = [pattern]
+        for p in expanded:
             if p not in concrete:
                 concrete.append(p)
     found = _scan(concrete)
 
     profile = []
     for pattern in inputs:
+        if not has_tokens(pattern):
+            times = found.get(pattern, [])
+            modified = datetime.fromtimestamp(max(times), tz) if times else None
+            profile.append({
+                "input": pattern,
+                "static": True,
+                "present": bool(times),
+                "modified": modified,
+                "periods": [],
+            })
+            continue
         rows = []
         for s in starts:
-            if has_tokens(pattern):
-                times = found.get(expand(pattern, s), [])
-            else:
-                lo = _at_midnight(s, tz).timestamp()
-                hi = _at_midnight(next_start(s, period), tz).timestamp()
-                times = [t for t in found.get(pattern, []) if lo <= t < hi]
+            times = [
+                t
+                for day in candidate_dates(s, period)
+                for t in found.get(expand(pattern, day), [])
+            ]
             arrived = datetime.fromtimestamp(max(times), tz) if times else None
             rows.append({"start": s, "arrived": arrived, "current": s == current})
-        profile.append({"input": pattern, "periods": rows})
+        profile.append({"input": pattern, "static": False, "periods": rows})
     return profile
 
 
@@ -205,10 +271,18 @@ def schedule_warnings(
 ) -> List[str]:
     """One line per input that some upcoming run fires before: the run fires
     earlier into its period than the input arrived in a recent period (the
-    current one counts once it has arrived). Also one line per input that
-    matched nothing in any past period."""
+    current one counts once it has arrived). Also one line per tokenized input
+    that matched nothing in any past period, and one line per missing static
+    (tokenless) input."""
     warnings: List[str] = []
     for entry in profile:
+        if entry.get("static"):
+            if not entry.get("present"):
+                warnings.append(
+                    f"{entry['input']}: missing — check the path, "
+                    "and that the job's user can read it."
+                )
+            continue
         past = [r for r in entry["periods"] if not r["current"]]
         arrived = [r for r in entry["periods"] if r["arrived"]]
         if not any(r["arrived"] for r in past):
@@ -246,17 +320,24 @@ def preview(job: Dict[str, Any], runs: Sequence[datetime], now: datetime) -> Dic
         profile = arrival_profile(inputs, period, now)
     except Exception as exc:  # never fail the create/update over a preview
         return {"inputs_error": str(exc)}
-    arrival = {
-        entry["input"]: [
-            f"{r['start']:%Y%m%d}{' (current)' if r['current'] else ''}: "
-            + (
-                f"{r['arrived']:%a %Y-%m-%d %H:%M}" if r["arrived"]
-                else "nothing yet" if r["current"] else "no file"
-            )
-            for r in entry["periods"]
-        ]
-        for entry in profile
-    }
+    arrival: Dict[str, Any] = {}
+    for entry in profile:
+        if entry.get("static"):
+            if entry.get("present") and entry.get("modified"):
+                arrival[entry["input"]] = (
+                    f"present (last modified {entry['modified']:%a %Y-%m-%d %H:%M})"
+                )
+            else:
+                arrival[entry["input"]] = "missing"
+        else:
+            arrival[entry["input"]] = [
+                f"{r['start']:%Y%m%d}{' (current)' if r['current'] else ''}: "
+                + (
+                    f"{r['arrived']:%a %Y-%m-%d %H:%M}" if r["arrived"]
+                    else "nothing yet" if r["current"] else "no file"
+                )
+                for r in entry["periods"]
+            ]
     result: Dict[str, Any] = {"inputs_arrival": arrival}
     warnings = schedule_warnings(profile, period, runs)
     if warnings:

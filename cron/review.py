@@ -36,12 +36,20 @@ SKILL = "scheduling-recurring-jobs"
 REVIEWER_TOOLS = frozenset({"read_file", "search_files"})
 MAX_ATTEMPTS = 3
 UNREVIEWED_ENV = "HERMES_CRON_REVIEW"
-_MATERIAL = ("script", "schedule", "inputs", "input_period", "no_agent", "prompt")
+_MATERIAL = (
+    "script", "schedule", "inputs", "input_period", "no_agent", "prompt",
+    "checklist", "decisions",
+)
 _SCRIPT_BYTES = 2_000_000
+_CHECKLIST_BYTES = 200_000
 _MAX_HELPERS = 20
 _RUN_TAIL = 2000
 _HELPER_REF = re.compile(r"[\w./-]+\.(?:py|sh|bash|r|R|js|mjs|ts|rb|pl|sql|jq|awk)\b")
 _PY_IMPORT = re.compile(r"^\s*(?:from|import)\s+([A-Za-z_]\w*)", re.M)
+_STEP_NUM = re.compile(r"^\s*(?:step\s*)?(\d+)\b", re.I)
+_UNVERIFIABLE_RESULTS = frozenset({
+    "n/a", "na", "unverifiable", "cannot_verify", "cannot verify", "not verifiable",
+})
 
 _lock = threading.Lock()
 _active: Optional[str] = None
@@ -102,6 +110,21 @@ def _script_bytes(job: Dict[str, Any]) -> bytes:
     return _read(_script_path(job)) or b""
 
 
+def checklist_path(job: Dict[str, Any]) -> Optional[Path]:
+    """Resolve the job's optional acceptance-checklist markdown file."""
+    raw = (job.get("checklist") or "").strip()
+    if not raw:
+        return None
+    candidate = Path(raw).expanduser()
+    if candidate.is_absolute():
+        return candidate
+    if job.get("workdir"):
+        return Path(str(job["workdir"])).expanduser() / candidate
+    if job.get("script"):
+        return _script_path(job).parent / candidate
+    return candidate
+
+
 def helper_files(job: Dict[str, Any]) -> List[Path]:
     """Files in the script's own folder that the script runs or imports,
     followed from file to file: an edit to any of them changes the job."""
@@ -138,6 +161,9 @@ def fingerprint(job: Dict[str, Any]) -> str:
     digest.update(_script_bytes(job))
     for path in helper_files(job):
         digest.update(path.name.encode() + b"\0" + (_read(path) or b""))
+    cl_path = checklist_path(job)
+    if cl_path is not None:
+        digest.update(b"\0checklist\0" + (_read(cl_path) or b""))
     return digest.hexdigest()[:16]
 
 
@@ -172,7 +198,7 @@ def status(job: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     review = dict(job.get("review") or {})
     state = review.get("state") or "pending"
     out: Dict[str, Any] = {"state": state}
-    for key in ("reviewed_at", "model", "findings", "summary"):
+    for key in ("reviewed_at", "model", "findings", "advice", "previous_findings_status", "summary"):
         if review.get(key):
             out[key] = review[key]
     if state != "passed":
@@ -212,7 +238,14 @@ def tick() -> Optional[str]:
         review = dict(job.get("review") or {})
         fp = fingerprint(job)
         if review.get("fingerprint") != fp:
+            prev_findings: List[str] = []
+            if review.get("findings"):
+                prev_findings = list(review["findings"])
+            elif review.get("state") in ("pending", "running", "error") and review.get("previous_findings"):
+                prev_findings = list(review["previous_findings"])
             review = {"state": "pending", "fingerprint": fp, "requested_at": _now()}
+            if prev_findings:
+                review["previous_findings"] = prev_findings
             _save(job["id"], review)
         elif review.get("state") == "running" and _active != job["id"]:
             review["state"] = "pending"  # the process running it went away
@@ -264,7 +297,7 @@ def review(job: Dict[str, Any], run=None) -> Dict[str, Any]:
         _save(job["id"], result)
         return result
     findings = verdict["findings"]
-    result = {
+    result: Dict[str, Any] = {
         "state": "findings" if findings else "passed",
         "fingerprint": fp,
         "requested_at": previous.get("requested_at"),
@@ -273,12 +306,24 @@ def review(job: Dict[str, Any], run=None) -> Dict[str, Any]:
         "summary": verdict["summary"],
         "steps": verdict["steps"],
         "findings": findings,
+        "advice": verdict["advice"],
         "run_seen": bool(_proof_run(job, fp)),
     }
+    if verdict.get("previous_findings"):
+        result["previous_findings_status"] = verdict["previous_findings"]
     _save(job["id"], result)
     if findings:
         _tell_owner(job, result)
     return result
+
+
+def _previous_findings(job: Dict[str, Any]) -> List[str]:
+    rev = job.get("review") or {}
+    if rev.get("findings"):
+        return [str(f) for f in rev["findings"] if str(f or "").strip()]
+    if rev.get("previous_findings"):
+        return [str(f) for f in rev["previous_findings"] if str(f or "").strip()]
+    return []
 
 
 def build_prompt(job: Dict[str, Any]) -> str:
@@ -315,23 +360,71 @@ def build_prompt(job: Dict[str, Any]) -> str:
             "Mark the runtime path and identity step n/a with the evidence \"no run of this version yet\", "
             "not fail: this review reopens after its first successful scheduled run.\n\n"
         )
+    cl_section = ""
+    cl_path = checklist_path(job)
+    if cl_path is not None:
+        cl_bytes = _read(cl_path)
+        if cl_bytes is not None:
+            cl_text = cl_bytes[:_CHECKLIST_BYTES].decode("utf-8", "replace").strip()
+        else:
+            cl_text = f"(could not pre-read {cl_path}; use read_file to inspect it)"
+        cl_section = (
+            f"## Approved acceptance checklist ({cl_path})\n"
+            "The owner approved this acceptance checklist. Judge each item against it "
+            "alongside the Procedure steps. Evidence files named by the checklist "
+            "(for example simulation or backtest logs in an `evidence/` folder) count "
+            "as evidence — read them with `read_file` / `search_files` (you still "
+            "cannot run anything).\n\n"
+            f"{cl_text}\n\n"
+        )
+    decisions = [str(d).strip() for d in (job.get("decisions") or []) if str(d or "").strip()]
+    decisions_section = ""
+    if decisions:
+        bullets = "\n".join(f"- {d}" for d in decisions)
+        decisions_section = (
+            "## Settled decisions\n"
+            "The owner accepted these decisions. Do not raise a finding that contradicts "
+            "one, unless you cite new or changed code (`file:line`) showing the decision "
+            "no longer holds:\n"
+            f"{bullets}\n\n"
+        )
+    prev_findings = _previous_findings(job)
+    prev_section = ""
+    if prev_findings:
+        bullets = "\n".join(f"- {f}" for f in prev_findings)
+        prev_section = (
+            "## Previous review findings\n"
+            "For each previous finding below, report in `previous_findings` whether it "
+            "is `fixed` or `open` with brief evidence. Build on the previous review "
+            "instead of starting over:\n"
+            f"{bullets}\n\n"
+        )
     shown = {k: job.get(k) for k in (
         "id", "name", "schedule_display", "script", "no_agent", "inputs",
-        "input_period", "deliver", "workdir", "prompt",
+        "input_period", "deliver", "workdir", "prompt", "checklist",
     ) if job.get(k) not in (None, "", [])}
     return (
         "You are an independent reviewer of a scheduled job that another agent "
         "built. You did not write it, and its author's claims are not evidence.\n\n"
         "Check the job against every numbered step of the Procedure in the "
-        f"`{SKILL}` skill below. Use read_file to read the script and every "
-        "script or file it calls, and search_files to list the input folders "
-        "and their file times. You cannot run or change anything, so judge "
-        "steps about running (reruns, missing input, simulations) from the "
-        "code paths that handle them. For each step, decide pass, fail or "
-        "n/a, and quote the evidence: script lines with their line numbers, "
-        "or folder listings. A step without evidence is a fail. If a file "
-        "cannot be read, say so in `summary` and stop: that is a reviewer "
+        f"`{SKILL}` skill below (and the approved acceptance checklist, if present). "
+        "Use read_file to read the script, every script or file it calls, and any "
+        "evidence files named by the checklist, and search_files to list the input "
+        "folders and their file times. You cannot run or change anything, so judge "
+        "steps about running (reruns, missing input, simulations) from the code paths "
+        "and saved evidence files. For each step, decide pass, fail or n/a, and quote "
+        "the evidence: script lines with their line numbers, folder listings, or "
+        "evidence file paths. Steps you cannot verify by reading, and steps that do "
+        "not apply, must be marked `n/a` (never `fail`) and are never blocking. If a "
+        "file cannot be read, say so in `summary` and stop: that is a reviewer "
         "problem, not a finding about the job.\n\n"
+        "Separate blocking `findings` from non-blocking `advice`. Put an issue in "
+        "`findings` ONLY if you can give all three: (1) a concrete failure scenario "
+        "(which input or date leads to which wrong result or silent failure), (2) a "
+        "`file:line` or evidence path, and (3) the Procedure step whose \"Done when\" "
+        "it fails. Put everything else (suggestions, style notes, theoretical risks, "
+        "unverifiable checks) in `advice`. Only blocking `findings` keep the job "
+        "Unreviewed.\n\n"
         f"## The job\n```json\n{json.dumps(shown, indent=1, default=str)}\n```\n\n"
         f"## Scheduler preview\n```json\n{json.dumps(_run_preview(job), indent=1, default=str)}\n```\n\n"
         + (
@@ -345,19 +438,55 @@ def build_prompt(job: Dict[str, Any]) -> str:
             f"```json\n{json.dumps(helpers, indent=1)}\n```\n\n"
             if helpers else ""
         )
+        + cl_section
+        + decisions_section
+        + prev_section
         + run_section
         + f"## The `{SKILL}` skill\n{skill or '(skill not found: use the steps you know: every input and when it arrives; schedule after the latest input; period boundaries and calendar; runtime path and user; safe reruns; missing input; failures reach a human; honest backtest; next-period simulation)'}\n\n"
         "## Answer\nEnd your answer with one JSON block, and nothing after it:\n"
         "```json\n"
         '{"summary": "<one sentence>", '
         '"steps": [{"step": "<number and name>", "result": "pass|fail|n/a", "evidence": "<quote>"}], '
-        '"findings": ["<each problem the owner must fix, one sentence each>"]}\n'
+        '"findings": [{"scenario": "<input or date -> wrong result or silent failure>", '
+        '"location": "<file:line or evidence path>", "step": "<Procedure step>"}], '
+        '"advice": ["<non-blocking suggestion, one sentence each>"]'
+        + (
+            ', "previous_findings": [{"finding": "<previous finding>", '
+            '"status": "fixed|open", "evidence": "<quote>"}]'
+            if prev_findings else ""
+        )
+        + "}\n"
         "```\n"
-        "`findings` is empty only when every step passes or is n/a."
+        "`findings` is empty when there are no concrete blocking failures (even if `advice` is non-empty)."
     )
 
 
 _JSON_BLOCK = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.S)
+
+
+def _step_key(step_ref: str) -> str:
+    text = str(step_ref or "").strip().lower()
+    m = _STEP_NUM.match(text)
+    return m.group(1) if m else text
+
+
+def _step_is_na(step_ref: str, steps: List[Dict[str, Any]]) -> bool:
+    key = _step_key(step_ref)
+    if not key:
+        return False
+    for s in steps:
+        if _step_key(str(s.get("step") or "")) == key:
+            res = str(s.get("result") or "").strip().lower()
+            if res in _UNVERIFIABLE_RESULTS:
+                return True
+    return False
+
+
+def _has_location(loc: str) -> bool:
+    val = loc.strip()
+    if not val or val.lower() in ("n/a", "na", "none", "unknown", "-"):
+        return False
+    return any(ch in val for ch in ("/", ".", ":"))
 
 
 def parse_verdict(text: str) -> Dict[str, Any]:
@@ -365,13 +494,56 @@ def parse_verdict(text: str) -> Dict[str, Any]:
     raw = blocks[-1] if blocks else (text or "")[(text or "").rfind("{"):]
     data = json.loads(raw)
     steps = [s for s in data.get("steps") or [] if isinstance(s, dict)]
-    findings = [str(f).strip() for f in data.get("findings") or [] if str(f).strip()]
-    failed = [s for s in steps if str(s.get("result", "")).lower() == "fail"]
-    if failed and not findings:
-        findings = [f"Step {s.get('step')}: {s.get('evidence') or 'failed'}" for s in failed]
-    if not steps and not findings:
+    advice = [str(a).strip() for a in data.get("advice") or [] if str(a or "").strip()]
+    failed = [s for s in steps if str(s.get("result", "")).strip().lower() == "fail"]
+
+    blocking: List[str] = []
+    for item in data.get("findings") or []:
+        if isinstance(item, dict):
+            scenario = str(
+                item.get("scenario") or item.get("description") or item.get("message") or ""
+            ).strip()
+            location = str(
+                item.get("location") or item.get("file") or item.get("path") or ""
+            ).strip()
+            step = str(item.get("step") or "").strip()
+            if scenario and _has_location(location) and step and not _step_is_na(step, steps):
+                blocking.append(f"Step {step} ({location}): {scenario}")
+            else:
+                note = scenario or str(item).strip()
+                if note and note not in advice:
+                    advice.append(note)
+        else:
+            text_item = str(item or "").strip()
+            if not text_item:
+                continue
+            if failed:
+                blocking.append(text_item)
+            elif text_item not in advice:
+                advice.append(text_item)
+
+    if failed and not blocking:
+        blocking = [f"Step {s.get('step')}: {s.get('evidence') or 'failed'}" for s in failed]
+
+    prev_resolutions = [
+        {
+            "finding": str(p.get("finding") or "").strip(),
+            "status": str(p.get("status") or "").strip().lower(),
+            "evidence": str(p.get("evidence") or "").strip(),
+        }
+        for p in data.get("previous_findings") or []
+        if isinstance(p, dict) and str(p.get("finding") or "").strip()
+    ]
+
+    if not steps and not blocking and not advice:
         raise ValueError("the reviewer reported no steps")
-    return {"summary": str(data.get("summary") or "").strip(), "steps": steps, "findings": findings}
+    return {
+        "summary": str(data.get("summary") or "").strip(),
+        "steps": steps,
+        "findings": blocking,
+        "advice": advice,
+        "previous_findings": prev_resolutions,
+    }
 
 
 def _runtime() -> Tuple[Dict[str, Any], str]:
