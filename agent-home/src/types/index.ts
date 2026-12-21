@@ -3143,6 +3143,11 @@ export interface PlaybookStep {
    * plus the core floor). Absent = the worker gets the assignee
    * profile's full tool surface. */
   toolsets?: string[];
+  /** Capability tier for cost/speed routing (`fast` resolves to the assignee's
+   * fast/auxiliary model; `default`/`reasoning` uses its primary model). */
+  model_tier?: StepModelTier | null;
+  /** Explicit model name stamped as `model_override` on this step's card. */
+  model_override?: string | null;
   assignee_reason?: string | null;
   fit?: AssignmentFit | null;
   matched_skills?: string[] | null;
@@ -3152,6 +3157,8 @@ export interface PlaybookStep {
   planner_assignee?: string | null;
   [extra: string]: unknown;
 }
+
+export type StepModelTier = "fast" | "default" | "reasoning";
 
 /** FG-34 C-3: how well the chosen profile fits a step, in the planner's view. */
 export type AssignmentFit = "strong" | "partial" | "none";
@@ -3177,6 +3184,8 @@ export interface ProfileCapabilityCard {
   skills?: { name: string; category?: string | null }[];
   toolsets?: string[];
   model?: string | null;
+  fast_model?: string | null;
+  models?: string[];
   track_record?: {
     window_days?: number;
     completed?: number;

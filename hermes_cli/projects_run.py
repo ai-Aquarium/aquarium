@@ -202,6 +202,31 @@ def resolve_card_toolsets(
     return effective or None, dropped
 
 
+def resolve_step_model_override(step: dict, assignee: str) -> Optional[str]:
+    """Resolve the concrete ``model_override`` to stamp on a step's card.
+
+    An explicit ``step["model_override"]`` wins. Otherwise ``model_tier == "fast"``
+    resolves to the assignee profile's configured fast/auxiliary model (if any).
+    ``"default"`` / ``"reasoning"`` / unset returns ``None`` so the worker uses
+    its profile's primary model.
+    """
+    explicit = step.get("model_override")
+    if isinstance(explicit, str) and explicit.strip():
+        return explicit.strip()
+    tier = str(step.get("model_tier") or "").strip().lower()
+    if tier == "fast" and assignee:
+        try:
+            from hermes_cli import profile_capabilities
+
+            card = profile_capabilities.capability_card(assignee, board_conn=None)
+            fast = str(card.get("fast_model") or "").strip()
+            if fast:
+                return fast
+        except Exception:  # noqa: BLE001 — fall back to profile primary model
+            pass
+    return None
+
+
 def resolve_skills(
     requested: Sequence[str],
     available: Sequence[str],
@@ -955,6 +980,7 @@ def instantiate_run_cards(
             directives=directives,
             handoff=handoffs.get(step["key"]),
         )
+        model_override = resolve_step_model_override(step, assignee)
         tid = kanban_db.create_task(
             bconn,
             title=step["title"],
@@ -972,6 +998,7 @@ def instantiate_run_cards(
             owner_user_id=owner_user_id or created_by,
             visibility="shared",
             toolsets=(card_toolsets or {}).get(step["key"]),
+            model_override=model_override,
         )
         card_ids[step["key"]] = tid
         assignment = projects_db.step_assignment(step)
@@ -1774,13 +1801,21 @@ def start_run(
     # Per-card tool surface: a step's declared ``toolsets`` narrows the
     # worker's prompt (fewer tool schemas per API call). Step wins over
     # the project's ``toolsets`` column; neither = full profile surface.
+    # Resolved against each step's assignee profile (cached per profile).
     card_toolsets: Dict[str, List[str]] = {}
+    enabled_by_profile: Dict[str, List[str]] = {host: enabled}
     for step in steps:
         if step.get("mode") == "inline":
             continue
+        step_assignee = step.get("assignee") or host
+        if step_assignee not in enabled_by_profile:
+            enabled_by_profile[step_assignee] = _enabled_toolsets_for_profile(
+                step_assignee
+            )
+        step_enabled = enabled_by_profile[step_assignee]
         step_own = parse_csv_field(step.get("toolsets"))
         stamped, step_dropped = resolve_card_toolsets(
-            step_own or requested, enabled
+            step_own or requested, step_enabled
         )
         if stamped is not None:
             card_toolsets[step["key"]] = stamped
@@ -1788,8 +1823,8 @@ def start_run(
         # above; only a step's own request earns a per-step note.
         if step_own and step_dropped:
             prelude_bits.append(
-                f"Step '{step['key']}' toolsets not enabled by host "
-                f"profile '{host}' (dropped): {', '.join(step_dropped)}"
+                f"Step '{step['key']}' toolsets not enabled by "
+                f"profile '{step_assignee}' (dropped): {', '.join(step_dropped)}"
             )
     if sk_dropped:
         prelude_bits.append(
@@ -2583,6 +2618,8 @@ def _step_signature(step: dict, host: Optional[str]) -> tuple:
         _text(step.get("body")),
         step.get("assignee") or host,
         tuple(parse_csv_field(step.get("toolsets"))),
+        str(step.get("model_override") or "").strip(),
+        str(step.get("model_tier") or "").strip().lower(),
         "inline" if step.get("mode") == "inline" else "card",
     )
 
@@ -2631,14 +2668,22 @@ def _replan_refusal(
 def _card_toolsets(pconn, project: projects_db.Project, steps: Sequence[dict]) -> Dict[str, List[str]]:
     """Per-card tool surfaces, resolved the way :func:`start_run` does."""
     host = host_profile_name(pconn, project.id)
-    enabled = _enabled_toolsets_for_profile(host)
+    enabled_by_profile: Dict[str, List[str]] = {
+        host: _enabled_toolsets_for_profile(host)
+    }
     requested = parse_csv_field(project.toolsets)
     out: Dict[str, List[str]] = {}
     for step in steps:
         if step.get("mode") == "inline":
             continue
+        step_assignee = step.get("assignee") or host
+        if step_assignee not in enabled_by_profile:
+            enabled_by_profile[step_assignee] = _enabled_toolsets_for_profile(
+                step_assignee
+            )
         stamped, _dropped = resolve_card_toolsets(
-            parse_csv_field(step.get("toolsets")) or requested, enabled
+            parse_csv_field(step.get("toolsets")) or requested,
+            enabled_by_profile[step_assignee],
         )
         if stamped is not None:
             out[step["key"]] = stamped

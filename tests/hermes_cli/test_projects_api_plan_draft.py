@@ -331,3 +331,21 @@ def test_save_playbook_can_opt_out_of_auto_fill(env, monkeypatch):
     )
     assert resp.status_code == 200, resp.text
     assert called == []
+
+
+def test_normalise_draft_steps_preserves_model_tier_and_override():
+    steps = projects_api._normalise_draft_steps(
+        [
+            {"key": "pull", "title": "Pull data", "model_tier": "fast"},
+            {"key": "judge", "title": "Judge quality", "model_tier": "default"},
+            {"key": "synth", "title": "Synthesize", "model_tier": "reasoning"},
+            {"key": "custom", "title": "Custom", "model_override": "qwen3.8-max"},
+        ],
+        assignee="default",
+        profile_names={"default"},
+    )
+    by_key = {s["key"]: s for s in steps}
+    assert by_key["pull"]["model_tier"] == "fast"
+    assert "model_tier" not in by_key["judge"]
+    assert by_key["synth"]["model_tier"] == "reasoning"
+    assert by_key["custom"]["model_override"] == "qwen3.8-max"

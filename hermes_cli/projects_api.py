@@ -3888,7 +3888,8 @@ _PLAN_DRAFT_SYSTEM = (
     '{"body": "<2-4 sentences: the approach>", "steps": [{"key": "<kebab-case, '
     'unique>", "title": "<imperative, one line>", "body": "<what done looks '
     'like, 1-2 sentences>", "depends_on": ["<key>"], "checkpoint": <bool>, '
-    '"toolsets": ["<toolset name>"], "assignee": "<profile name or null>", '
+    '"toolsets": ["<toolset name>"], "model_tier": "fast|default|reasoning", '
+    '"assignee": "<profile name or null>", '
     '"assignee_reason": "<one sentence>", "fit": "strong|partial|none", '
     '"matched_skills": ["<skill or toolset>"], "suggested_profile": '
     '"<role name, only with fit none>"}]}. '
@@ -3900,6 +3901,9 @@ _PLAN_DRAFT_SYSTEM = (
     "terminal for document work, web + browser for research); every omitted "
     "toolset shrinks the worker's prompt and speeds it up. Omit the field "
     "only when a step genuinely needs the full tool surface. "
+    'Set "model_tier" to "fast" for mechanical steps (pulling/exporting data, '
+    "formatting, uploading, delivery) to save tokens and latency, and "
+    '"default" or "reasoning" for classification, synthesis, and judgment steps. '
     'When a profile roster is listed, set each step\'s "assignee" to the '
     "roster profile best equipped for it: judge by skills, tools, "
     "description and track record, not by the name, and prefer a profile "
@@ -4052,22 +4056,33 @@ def _normalise_draft_steps(
             # saved plan clean of names that could never load.
             enabled_set = set(enabled_toolsets)
             step_ts = [t for t in step_ts if t in enabled_set]
-        steps.append(
-            {
-                "key": key,
-                "title": title,
-                "body": str(step.get("body") or ""),
-                "assignee": who,
-                "depends_on": [str(d) for d in deps] if isinstance(deps, list) else [],
-                "checkpoint": bool(step.get("checkpoint")),
-                "toolsets": step_ts,
-                **(
-                    _draft_step_assignment(step, picked, who, cards)
-                    if roster is not None and step.get("mode") != "inline"
-                    else {}
-                ),
-            }
+        raw_tier = str(step.get("model_tier") or "").strip().lower()
+        model_tier = raw_tier if raw_tier in ("fast", "reasoning") else None
+        raw_model_override = step.get("model_override")
+        model_override = (
+            raw_model_override.strip()
+            if isinstance(raw_model_override, str) and raw_model_override.strip()
+            else None
         )
+        entry = {
+            "key": key,
+            "title": title,
+            "body": str(step.get("body") or ""),
+            "assignee": who,
+            "depends_on": [str(d) for d in deps] if isinstance(deps, list) else [],
+            "checkpoint": bool(step.get("checkpoint")),
+            "toolsets": step_ts,
+            **(
+                _draft_step_assignment(step, picked, who, cards)
+                if roster is not None and step.get("mode") != "inline"
+                else {}
+            ),
+        }
+        if model_tier:
+            entry["model_tier"] = model_tier
+        if model_override:
+            entry["model_override"] = model_override
+        steps.append(entry)
     # Dependencies name the model's keys; map them onto the cleaned keys
     # and drop any that did not survive (or point at the step itself).
     for step in steps:

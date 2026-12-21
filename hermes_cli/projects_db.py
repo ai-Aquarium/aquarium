@@ -3092,6 +3092,7 @@ def project_todo(conn: sqlite3.Connection, project_id: str) -> Optional[dict]:
 # ---------------------------------------------------------------------------
 
 VALID_STEP_MODES = ("card", "inline")
+VALID_STEP_MODEL_TIERS = ("fast", "default", "reasoning")
 
 # FG-34 C-3: who picked a step's assignee and why. Optional on every step;
 # a step (or card) without them behaves exactly as before they existed.
@@ -3215,23 +3216,44 @@ def validate_playbook_steps(steps: Any) -> List[dict]:
                 "only these plus the core floor; leave it out to give the "
                 "worker the profile's full tool surface"
             )
-        cleaned.append(
-            {
-                "key": key,
-                "title": title,
-                "body": str(step.get("body") or ""),
-                "mode": mode,
-                "assignee": step.get("assignee"),
-                "depends_on": [str(d) for d in deps],
-                "checkpoint": bool(step.get("checkpoint")),
-                # Narrow the card worker's tool surface (fewer tool schemas
-                # per model call). Names not enabled by the host profile are
-                # dropped at run start and recorded on the run (§4.1) — a
-                # plan may legitimately name sets only some profiles enable.
-                "toolsets": [t.strip() for t in ts],
-                **(step_assignment(step) or {}),
-            }
-        )
+        raw_tier = step.get("model_tier")
+        model_tier: Optional[str] = None
+        if raw_tier is not None and raw_tier != "":
+            if not isinstance(raw_tier, str) or raw_tier.strip().lower() not in VALID_STEP_MODEL_TIERS:
+                raise ValueError(
+                    f"step {key!r}: model_tier must be one of {list(VALID_STEP_MODEL_TIERS)}"
+                )
+            norm_tier = raw_tier.strip().lower()
+            if norm_tier != "default":
+                model_tier = norm_tier
+        raw_model = step.get("model_override")
+        model_override: Optional[str] = None
+        if raw_model is not None and raw_model != "":
+            if not isinstance(raw_model, str) or not raw_model.strip():
+                raise ValueError(
+                    f"step {key!r}: model_override must be a non-empty model string"
+                )
+            model_override = raw_model.strip()
+        entry: dict = {
+            "key": key,
+            "title": title,
+            "body": str(step.get("body") or ""),
+            "mode": mode,
+            "assignee": step.get("assignee"),
+            "depends_on": [str(d) for d in deps],
+            "checkpoint": bool(step.get("checkpoint")),
+            # Narrow the card worker's tool surface (fewer tool schemas
+            # per model call). Names not enabled by the host profile are
+            # dropped at run start and recorded on the run (§4.1) — a
+            # plan may legitimately name sets only some profiles enable.
+            "toolsets": [t.strip() for t in ts],
+            **(step_assignment(step) or {}),
+        }
+        if model_tier:
+            entry["model_tier"] = model_tier
+        if model_override:
+            entry["model_override"] = model_override
+        cleaned.append(entry)
 
     for step in cleaned:
         for dep in step["depends_on"]:

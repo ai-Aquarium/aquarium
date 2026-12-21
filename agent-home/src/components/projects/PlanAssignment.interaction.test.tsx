@@ -205,6 +205,51 @@ describe("PlanPanel — the step editor's assignee picker", () => {
     // An untouched older step is saved exactly as before.
     expect(Object.keys(sent.steps[0]).sort()).toEqual(["assignee", "checkpoint", "depends_on", "key", "title"]);
   });
+
+  it("lets a lead pick a per-step model tier or override and saves it", async () => {
+    const fetchMock = server([
+      {
+        ...ROSTER[0],
+        model: "deepseek-v4-pro",
+        fast_model: "deepseek-v4.1-flash",
+        models: ["deepseek-v4-pro", "deepseek-v4.1-flash", "qwen3.8-max"],
+      },
+      ...ROSTER.slice(1),
+    ]);
+    vi.stubGlobal("fetch", fetchMock);
+    const { getByText, getByLabelText } = render(
+      <PlanPanel {...PROPS} playbook={{ active: REV, revisions: [REV] }} />,
+    );
+    fireEvent.click(getByText("Edit"));
+    await vi.waitFor(() =>
+      expect(fetchMock.mock.calls.some(([url]) => url === ROSTER_URL)).toBe(true),
+    );
+    const modelPicker = getByLabelText("Step 1 model") as HTMLSelectElement;
+    await vi.waitFor(() =>
+      expect(Array.from(modelPicker.options).map((o) => o.value)).toEqual([
+        "",
+        "tier:fast",
+        "tier:reasoning",
+        "model:qwen3.8-max",
+      ]),
+    );
+    fireEvent.change(modelPicker, { target: { value: "tier:fast" } });
+    const modelPicker2 = getByLabelText("Step 2 model") as HTMLSelectElement;
+    fireEvent.change(modelPicker2, { target: { value: "tier:reasoning" } });
+
+    fireEvent.click(getByText("Save as revision"));
+    await vi.waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(([url, init]) => url === SAVE_URL && init?.method === "POST"),
+      ).toBe(true),
+    );
+    const [, init] = fetchMock.mock.calls.find(
+      ([url, i]) => url === SAVE_URL && i?.method === "POST",
+    )!;
+    const sent = JSON.parse(String(init!.body)) as { steps: Record<string, unknown>[] };
+    expect(sent.steps[0]).toMatchObject({ model_tier: "fast" });
+    expect(sent.steps[1]).toMatchObject({ model_tier: "reasoning" });
+  });
 });
 
 describe("CardDetailView — the card's assignment", () => {

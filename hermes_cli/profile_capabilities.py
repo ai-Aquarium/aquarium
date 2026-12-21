@@ -86,6 +86,65 @@ def _track_record(conn, name: str, now: int) -> dict:
     return record
 
 
+_FAST_MODEL_HINTS = ("flash", "mini", "haiku", "lite", "nano", "fast", "small")
+_FAST_AUX_TASKS = ("compression", "context_compression", "web_extract", "session_search", "skills_hub")
+
+
+def _read_profile_models(home, primary_model: str) -> tuple[str, list[str]]:
+    """Return ``(fast_model, configured_models)`` from *home*/config.yaml.
+
+    Never raises — missing or malformed configs degrade to ``("", [primary])``.
+    """
+    models: list[str] = []
+
+    def _add(name: Any) -> None:
+        if isinstance(name, str):
+            s = name.strip()
+            if s and s not in models:
+                models.append(s)
+
+    _add(primary_model)
+    fast_model = ""
+    try:
+        import yaml
+
+        cfg_path = home / "config.yaml"
+        if not cfg_path.is_file():
+            return "", models
+        cfg = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
+        if not isinstance(cfg, dict):
+            return "", models
+    except Exception:  # noqa: BLE001
+        return "", models
+
+    aux = cfg.get("auxiliary")
+    if isinstance(aux, dict):
+        for task in _FAST_AUX_TASKS:
+            entry = aux.get(task)
+            if isinstance(entry, dict):
+                m = str(entry.get("model") or "").strip()
+                if m:
+                    _add(m)
+                    if not fast_model and m != primary_model:
+                        fast_model = m
+
+    fallbacks = cfg.get("fallback_providers")
+    if isinstance(fallbacks, list):
+        for fb in fallbacks:
+            if isinstance(fb, dict):
+                m = str(fb.get("model") or "").strip()
+                if m:
+                    _add(m)
+                    if (
+                        not fast_model
+                        and m != primary_model
+                        and any(h in m.lower() for h in _FAST_MODEL_HINTS)
+                    ):
+                        fast_model = m
+
+    return fast_model, models
+
+
 def _card(name: str, conn, now: int) -> dict:
     card: dict[str, Any] = {
         "name": name,
@@ -95,6 +154,8 @@ def _card(name: str, conn, now: int) -> dict:
         "skills": [],
         "toolsets": [],
         "model": "",
+        "fast_model": "",
+        "models": [],
         "track_record": _track_record(conn, name, now),
     }
     try:
@@ -129,6 +190,12 @@ def _card(name: str, conn, now: int) -> dict:
     try:
         model, _provider = profiles._read_config_model(home)
         card["model"] = str(model or "")
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        fast_model, configured_models = _read_profile_models(home, card["model"])
+        card["fast_model"] = fast_model
+        card["models"] = configured_models
     except Exception:  # noqa: BLE001
         pass
     return card
@@ -312,7 +379,13 @@ def roster_prompt_block(roster: list[dict], *, max_skills: int = 40) -> str:
     for card in roster:
         name = card.get("name") or "?"
         model = card.get("model") or ""
-        head = f"- {name}" + (f" (model: {model})" if model else "")
+        fast = card.get("fast_model") or ""
+        model_parts = []
+        if model:
+            model_parts.append(f"model: {model}")
+        if fast and fast != model:
+            model_parts.append(f"fast: {fast}")
+        head = f"- {name}" + (f" ({'; '.join(model_parts)})" if model_parts else "")
         desc = _clip(card.get("description") or "", _MAX_DESCRIPTION_CHARS)
         lines.append(f"{head}: {desc or '(no description)'}")
 
