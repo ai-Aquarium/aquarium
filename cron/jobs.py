@@ -920,6 +920,28 @@ def _normalized_inference_axes(job: Dict[str, Any]) -> Tuple[Optional[str], Opti
     )
 
 
+def _normalize_checklist(raw: Any) -> Optional[str]:
+    if raw is None or raw is False:
+        return None
+    value = str(raw).strip()
+    return value or None
+
+
+def _normalize_decisions(raw: Any) -> Optional[List[str]]:
+    if raw is None:
+        return None
+    if isinstance(raw, str):
+        raw = [raw]
+    if not isinstance(raw, (list, tuple)):
+        raise ValueError("decisions must be a list of strings")
+    out: List[str] = []
+    for item in raw:
+        text = str(item or "").strip()
+        if text and text not in out:
+            out.append(text)
+    return out or None
+
+
 def create_job(
     prompt: Optional[str],
     schedule: str,
@@ -941,6 +963,8 @@ def create_job(
     owner_user_id: Optional[str] = None,
     inputs: Optional[List[str]] = None,
     input_period: Optional[str] = None,
+    checklist: Optional[str] = None,
+    decisions: Optional[Union[str, List[str]]] = None,
 ) -> Dict[str, Any]:
     """
     Create a new cron job.
@@ -1003,6 +1027,8 @@ def create_job(
     normalized_inputs = _inputs.normalize_inputs(inputs) or None
     normalized_input_period = _inputs.normalize_period(input_period) or None
     _inputs.check(normalized_inputs, normalized_input_period)
+    normalized_checklist = _normalize_checklist(checklist)
+    normalized_decisions = _normalize_decisions(decisions)
 
     # Normalize repeat: treat 0 or negative values as None (infinite)
     if repeat is not None and repeat <= 0:
@@ -1085,6 +1111,8 @@ def create_job(
         "no_agent": normalized_no_agent,
         "inputs": normalized_inputs,
         "input_period": normalized_input_period,
+        "checklist": normalized_checklist,
+        "decisions": normalized_decisions,
         "context_from": context_from,
         "schedule": parsed_schedule,
         "schedule_display": parsed_schedule.get("display", schedule),
@@ -1205,6 +1233,12 @@ def update_job(job_id: str, updates: Dict[str, Any]) -> Optional[Dict[str, Any]]
                     updates["workdir"] = None
                 else:
                     updates["workdir"] = _normalize_workdir(_wd)
+
+            if "checklist" in updates:
+                updates["checklist"] = _normalize_checklist(updates["checklist"])
+
+            if "decisions" in updates:
+                updates["decisions"] = _normalize_decisions(updates["decisions"])
 
             previous_inference_axes = _normalized_inference_axes(job)
             updated = _apply_skill_fields({**job, **updates})

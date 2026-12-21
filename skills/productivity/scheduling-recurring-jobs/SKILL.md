@@ -1,7 +1,7 @@
 ---
 name: scheduling-recurring-jobs
 description: Set up a scheduled job that still works next week.
-version: 1.3.0
+version: 1.4.0
 author: Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -50,12 +50,18 @@ step is not finished until the whole list is re-checked.
 2. **Pick the schedule from step 1, then read it back.** Pass every input
    from step 1 as `inputs` (absolute globs; `{period}`, `{yyyy}`, `{mm}`,
    `{dd}` expand from the period a run processes) with `input_period`.
-   `cronjob` create/update then returns `next_runs` (the next three fire
-   times with weekday), `each_run_executes` (the exact command and the user
-   it runs as), `inputs_arrival` (when each input landed in the last 4
-   periods) and `warnings` for every run that fires before an input usually
-   lands. For each listed time, say which inputs will exist then and which
-   period the run will process.
+   Patterns without tokens are treated as fixed lookup files (reported
+   present/missing with their last-modified time, and warned only when
+   missing). If a period's folder is sometimes dated a day or two after the
+   period start (for example a Tuesday-dated folder for a Monday-starting
+   week, including across a month boundary), append `+1`..`+6` to
+   `input_period` (e.g. `weekly-mon+2`). `cronjob` create/update then
+   returns `next_runs` (the next three fire times with weekday),
+   `each_run_executes` (the exact command and the user it runs as),
+   `inputs_arrival` (when each input landed in the last 4 periods) and
+   `warnings` for every run that fires before an input usually lands. For
+   each listed time, say which inputs will exist then and which period the
+   run will process.
    *Done when:* the reply has no `warnings` (or each one is handled by the
    waiting logic of step 6), every one of the next three runs processes a
    period whose inputs have all arrived, and none processes the same period
@@ -136,6 +142,34 @@ step is not finished until the whole list is re-checked.
     why. A claim without its output is not done.
     *Done when:* every claim in the report has its command and output.
 
+## Working with the Independent Reviewer
+
+The independent reviewer is read-only — it can read scripts, input folders
+and saved logs, but cannot run anything. Give it durable artifacts so reviews
+converge instead of reopening settled points:
+
+- **Approved checklist (`checklist`).** Keep an owner-approved acceptance
+  checklist markdown file (e.g. `CHECKLIST.md` in the job's `workdir`) and
+  point the job at it via `cronjob(action='update', job_id=..., checklist=...)`
+  or `hermes cron edit <id> --checklist <path>`. The reviewer judges each item
+  against it; changing the checklist reopens the review.
+- **Evidence folder (`evidence/`).** Save the outputs of your tests (manual
+  run, missing-input checks, honest backtest, next-period simulation) as files
+  in an `evidence/` folder beside the script or in `workdir`, and name those
+  files in the checklist. The reviewer reads them as evidence without needing
+  to re-run your script.
+- **Settled decisions (`decisions`).** Once the owner accepts a design choice
+  (e.g. *"the 13-day Sun–Fri window is correct, checked against 4 past
+  reports"* or *"a missing master file exits 1 on purpose"*), record it on the
+  job with `cronjob(action='update', job_id=..., decisions=[...])` or
+  `hermes cron edit <id> --add-decision "..."`. The reviewer will not raise a
+  blocking finding that contradicts a settled decision unless new code shows
+  it no longer holds. Adding or changing a decision reopens the review.
+- **Blocking findings vs advice.** Only concrete blocking `findings` (with a
+  failure scenario, `file:line` or evidence path, and failed Procedure step)
+  keep the job Unreviewed. Non-blocking notes appear in `advice` alongside the
+  review status.
+
 ## Pitfalls
 
 1. **Testing only on data that already has the answer.** A run that reads
@@ -176,4 +210,5 @@ step is not finished until the whole list is re-checked.
 - [ ] Simulated new dates, incl. a month/year boundary; scratch outputs removed
 - [ ] Skill text searched for every replaced value; nothing stale left
 - [ ] Every claim in the report quotes its command output
-- [ ] Told the user the job's `review` state; a `findings` review is fixed, not argued with
+- [ ] Test outputs saved under `evidence/` and referenced by the approved `checklist` (when used); owner-accepted choices recorded in `decisions`
+- [ ] Told the user the job's `review` state; blocking `findings` are fixed, not argued with

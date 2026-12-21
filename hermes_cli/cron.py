@@ -163,6 +163,12 @@ def cron_list(show_all: bool = False):
         workdir = job.get("workdir")
         if workdir:
             print(f"    Workdir:   {workdir}")
+        checklist = job.get("checklist")
+        if checklist:
+            print(f"    Checklist: {checklist}")
+        decisions = job.get("decisions")
+        if decisions:
+            print(f"    Decisions: {len(decisions)} recorded")
 
         # Execution history
         last_status = job.get("last_status")
@@ -312,6 +318,8 @@ def cron_create(args):
         no_agent=getattr(args, "no_agent", False) or None,
         inputs=getattr(args, "inputs", None),
         input_period=getattr(args, "input_period", None),
+        checklist=getattr(args, "checklist", None),
+        decisions=getattr(args, "decisions", None),
     )
     if not result.get("success"):
         print(color(f"Failed to create job: {result.get('error', 'unknown error')}", Colors.RED))
@@ -328,6 +336,10 @@ def cron_create(args):
         print("  Mode: no-agent (script stdout delivered directly)")
     if job_data.get("workdir"):
         print(f"  Workdir: {job_data['workdir']}")
+    if job_data.get("checklist"):
+        print(f"  Checklist: {job_data['checklist']}")
+    if job_data.get("decisions"):
+        print(f"  Decisions: {len(job_data['decisions'])} recorded")
     print(f"  Next run: {result['next_run_at']}")
     _print_input_warnings(result)
     _warn_if_gateway_not_running()
@@ -368,6 +380,22 @@ def cron_edit(args):
     input_period = getattr(args, "input_period", None)
     if getattr(args, "clear_inputs", False):
         inputs, input_period = [], ""
+
+    existing_decisions = list(job.get("decisions") or [])
+    replacement_decisions = getattr(args, "decisions", None)
+    add_decisions = [d.strip() for d in (getattr(args, "add_decisions", None) or []) if d and d.strip()]
+    remove_decisions = {d.strip() for d in (getattr(args, "remove_decisions", None) or []) if d and d.strip()}
+    final_decisions = None
+    if getattr(args, "clear_decisions", False):
+        final_decisions = []
+    elif replacement_decisions is not None:
+        final_decisions = replacement_decisions
+    elif add_decisions or remove_decisions:
+        final_decisions = [d for d in existing_decisions if d not in remove_decisions]
+        for decision in add_decisions:
+            if decision not in final_decisions:
+                final_decisions.append(decision)
+
     result = _cron_api(
         action="update",
         job_id=args.job_id,
@@ -382,6 +410,8 @@ def cron_edit(args):
         no_agent=getattr(args, "no_agent", None),
         inputs=inputs,
         input_period=input_period,
+        checklist=getattr(args, "checklist", None),
+        decisions=final_decisions,
     )
     if not result.get("success"):
         print(color(f"Failed to update job: {result.get('error', 'unknown error')}", Colors.RED))
@@ -401,6 +431,10 @@ def cron_edit(args):
         print("  Mode: no-agent (script stdout delivered directly)")
     if updated.get("workdir"):
         print(f"  Workdir: {updated['workdir']}")
+    if updated.get("checklist"):
+        print(f"  Checklist: {updated['checklist']}")
+    if updated.get("decisions"):
+        print(f"  Decisions: {len(updated['decisions'])} recorded")
     _print_input_warnings(result)
     return 0
 

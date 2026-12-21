@@ -128,21 +128,97 @@ def test_run_after_every_arrival_has_no_warning(cron_env, tmp_path):
     assert all("Mon" in r for r in out["inputs_arrival"][pattern][:4])
 
 
-def test_pattern_without_tokens_groups_files_by_time(cron_env, tmp_path):
-    data = tmp_path / "flat"
-    data.mkdir()
-    mondays, tz = _past_mondays(4)
-    for monday in mondays:
-        f = data / f"{monday:%Y%m%d}.csv"
-        f.write_text("x")
-        ts = (datetime.combine(monday, time.min, tzinfo=tz) + timedelta(days=1, hours=9)).timestamp()
-        os.utime(f, (ts, ts))
+def test_max_inputs_is_20():
+    assert inputs.MAX_INPUTS == 20
+    twenty = [f"/data/{i}/*.csv" for i in range(20)]
+    assert len(inputs.normalize_inputs(twenty)) == 20
+
+
+@pytest.mark.parametrize(
+    "raw, expected",
+    [
+        ("weekly-mon+1", "weekly-mon+1"),
+        ("weekly+2", "weekly-mon+2"),
+        ("weekly-mon+0", "weekly-mon"),
+        ("monthly+3", "monthly+3"),
+    ],
+)
+def test_normalize_period_with_grace(raw, expected):
+    assert inputs.normalize_period(raw) == expected
+
+
+@pytest.mark.parametrize("raw", ["weekly-mon+7", "weekly-mon+-1", "weekly-mon+abc", "biweekly+1"])
+def test_bad_period_grace_rejected(raw):
+    with pytest.raises(ValueError):
+        inputs.normalize_period(raw)
+
+
+def test_fixed_lookup_file_without_tokens_reports_present_without_warning(cron_env, tmp_path):
+    master = tmp_path / "master"
+    master.mkdir()
+    lookup = master / "price_list.xlsx"
+    lookup.write_text("x")
+    # Last modified 90 days ago (well outside the last 4 weekly periods)
+    old_ts = (datetime.now() - timedelta(days=90)).timestamp()
+    os.utime(lookup, (old_ts, old_ts))
 
     out = _cron(action="create", schedule="0 12 * * 1", prompt="p",
-                inputs=[f"{data}/*.csv"], input_period="weekly-mon")
+                inputs=[str(lookup)], input_period="weekly-mon")
 
-    assert all("Tue" in r for r in out["inputs_arrival"][f"{data}/*.csv"][:4])
-    assert out["warnings"][0].count("(later in 4 of 4)") == 3  # Monday runs, Tuesday files
+    assert out["success"] is True
+    assert out["inputs_arrival"][str(lookup)].startswith("present (last modified ")
+    assert "warnings" not in out
+
+
+def test_fixed_lookup_file_missing_warns(cron_env, tmp_path):
+    missing = str(tmp_path / "master" / "price_list.xlsx")
+    out = _cron(action="create", schedule="0 12 * * 1", prompt="p",
+                inputs=[missing], input_period="weekly-mon")
+
+    assert out["success"] is True
+    assert out["inputs_arrival"][missing] == "missing"
+    assert out["warnings"] == [
+        f"{missing}: missing — check the path, and that the job's user can read it."
+    ]
+
+
+def test_tuesday_dated_folder_including_next_month_matches_with_grace(tmp_path):
+    from datetime import timezone
+
+    tz = timezone.utc
+    data = tmp_path / "data"
+    # Current week is Mon 2026-12-07; past 4 Mondays include Mon 2026-11-30
+    # whose Tuesday folder is 2026-12-01 (next month!) and Mon 2026-11-23
+    # whose Tuesday folder is 2026-11-24.
+    now = datetime(2026, 12, 7, 10, 0, tzinfo=tz)
+    folder_dates = [
+        (date(2026, 11, 9), date(2026, 11, 9), 10),    # Mon folder, Mon 10:00
+        (date(2026, 11, 16), date(2026, 11, 16), 10),  # Mon folder, Mon 10:00
+        (date(2026, 11, 23), date(2026, 11, 24), 34),  # Tue folder 20261124, Tue 10:00
+        (date(2026, 11, 30), date(2026, 12, 1), 34),   # Tue folder 20261201 in next month, Tue 10:00
+    ]
+    for period_mon, folder_day, hours_after_mon in folder_dates:
+        folder = data / folder_day.strftime("%Y") / folder_day.strftime("%Y-%m") / folder_day.strftime("%Y%m%d")
+        folder.mkdir(parents=True, exist_ok=True)
+        f = folder / "orders.csv"
+        f.write_text("x")
+        ts = (datetime.combine(period_mon, time.min, tzinfo=tz) + timedelta(hours=hours_after_mon)).timestamp()
+        os.utime(f, (ts, ts))
+
+    pattern = f"{data}/{{yyyy}}/{{yyyy}}-{{mm}}/{{period}}/*.csv"
+    profile = inputs.arrival_profile([pattern], "weekly-mon+2", now)
+    past = [r for r in profile[0]["periods"] if not r["current"]]
+    assert all(r["arrived"] is not None for r in past)
+
+    # Monday 12:00 run is warned because 2 of 4 periods arrived Tuesday 10:00
+    mon_runs = [datetime(2026, 12, 7, 12, 0, tzinfo=tz)]
+    warnings = inputs.schedule_warnings(profile, "weekly-mon+2", mon_runs)
+    assert len(warnings) == 1
+    assert "(later in 2 of 4)" in warnings[0]
+
+    # Tuesday 14:00 run is after every arrival → no warning
+    tue_runs = [datetime(2026, 12, 8, 14, 0, tzinfo=tz)]
+    assert inputs.schedule_warnings(profile, "weekly-mon+2", tue_runs) == []
 
 
 def test_current_period_counts_once_it_has_arrived(cron_env, tmp_path):
