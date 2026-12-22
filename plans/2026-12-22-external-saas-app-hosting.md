@@ -252,10 +252,12 @@ capability *inert unless invoked*:
   pinned runtime versions (like the FG-33 template pins agent-home's Next).
   It does not share `agent-home`'s `node_modules`/versions, so upgrading the
   chassis can't move any existing surface.
-- **R6 — Regression gate.** Before merging product-platform PRs: existing
-  app-kind validation tests pass unchanged, `hermes db migrate` on a fresh
-  scratch DB produces only additive diffs vs before, and a box without any
-  product registration shows zero new running processes/units.
+- **R6 — Regression gate.** `tests/deploy/test_extapp_compat.py` codifies
+  R1–R6 as 12 guard tests that pass with zero product code and trip the
+  moment a change violates a rule (frozen NOT-NULL column baseline, kind/
+  hosting CHECK values, ROOT_COPIES + installer defaults, sudoers grantee
+  scope, agent-home dependency isolation). Extapp PRs must extend the file,
+  not weaken it.
 
 ## Open items for implementation
 
