@@ -163,6 +163,61 @@ working name **`hosting='box'`** (a.k.a. "external SaaS app" / "product app").
 - `app-quotas.yaml`: separate `extapp` policy section (heavier defaults).
 - Docs: FG-33 gets a "third hosting class" note pointing here.
 
+## Fleet safety — blast radius audit (2026-12-22)
+
+Fleet: `hermes` (Leo's box, git/develop), `hsd` (Alibaba, git/develop),
+`proxyadvisor` (release layout, `aquarium update`). **The one propagation
+vector that matters: every merge to `develop` lands on `hermes` + `hsd` at
+their next `deploy-hermes.sh`, and on release boxes at next release.** This
+contract is written so no planned change touches them:
+
+**Zero-blast-radius (box-local, verified):**
+- Caddy install + `/etc/caddy/**` — proxyadvisor box only; Caddy is not a
+  release-managed component (not in `ROOT_COPIES`), and `/etc/caddy/apps.d/`
+  follows the documented fleet convention so it coexists if a future release
+  ships member-app Caddy management.
+- Supabase stack `.env` + `docker-compose.override.yml` edits
+  (`PGRST_DB_SCHEMAS`, `DISABLE_SIGNUP`, `SITE_URL`, redirect URLs) — these
+  are box state: `aquarium update` never rewrites them, and
+  `aquarium-base-backup` already archives them.
+- `pa`/`pa_dev` schemas, roles, migrated `auth.users`, storage buckets —
+  local `postgres` container only.
+- `aquarium-extapp@*` / `proxyadvisor-*` units + timers — updater only
+  replaces copies a release ships ("never installs a missing one"), and we
+  never ship these names.
+- `/etc/aquarium/apps/<slug>/` + `/etc/aquarium/proxyadvisor.env` — new
+  filenames, no release collision.
+- api_server enable — per-box `config.yaml` flag, stays OFF by default in
+  code and on every other box.
+- fleet.json — read-only; no fleet membership/topology changes.
+
+**Repo changes (lands fleet-wide via develop — must stay additive + opt-in):**
+- plans/docs — inert.
+- chassis packages + `external-saas` template — new dirs only; never wired
+  into existing builds (`agent-home`, Python) or the release payload.
+- registry/helper code (`tools` columns, extapp verbs): additive columns
+  (nullable/defaulted), new verbs only — never change behavior of existing
+  verbs, units, or `validate_tool_config` for existing kinds. `hermes db
+  migrate` runs on every git-box deploy → new tables must be additive and
+  harmless on boxes with no products.
+- **Forbidden changes** (each hits every install): `install-aquarium.sh`
+  defaults, supabase `docker-compose.yml` template / `.env` template,
+  `supabase-images.lock`, existing `aquarium-app-*` units/sudoers, api_server
+  default-on, `ROOT_COPIES` entries for product-app files, HomeKit-style
+  auto-enable of Caddy.
+
+**External/shared (product-scoped, no Aquarium blast radius):**
+- Stripe webhook repoint, Resend, LLM keys — ProxyAdvisor's own accounts.
+- DNS — add records on `y-cg.hk`/`joyaether.com` zones only; never modify
+  `ai-and-i.io` (leolau/home records serve `hermes`).
+- Supabase Cloud project + Vercel + Railway — ProxyAdvisor's own; kept until
+  decommission.
+
+**Open safety note:** `aquarium-base-backup.timer` is installed but
+**disabled** on proxyadvisor — enabling it covers `pa`/`auth`/`app_*`
+automatically (it `pg_dump`s the whole cluster + env files); schedule it as
+part of cutover.
+
 ## Open items for implementation
 
 1. `kind` value: extend `in_house` vs new `kind='product'` (registry +
