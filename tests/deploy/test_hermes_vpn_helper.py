@@ -530,9 +530,29 @@ def test_unreachable_gateway(h, monkeypatch):
         raise ConnectionRefusedError(111, "Connection refused")
 
     monkeypatch.setattr(h, "fetch_cert", boom)
-    doc = up(h)
+    doc = h.cmd_up(write_spec(h, base_spec()))
     assert doc["state"] == "error"
     assert doc["error"].startswith("Can't reach the VPN server vpn.example.com:443")
+
+
+def test_pinned_cert_skips_preflight_fetch_cert(h, monkeypatch):
+    def boom(host, ip, port):
+        raise TimeoutError("handshake timed out")
+
+    monkeypatch.setattr(h, "fetch_cert", boom)
+    doc = up(h)
+    assert doc["state"] == "connected"
+
+
+def test_pinned_cert_rotation_falls_back_when_fetch_cert_fails(h, monkeypatch):
+    def boom(host, ip, port):
+        raise TimeoutError("handshake timed out")
+
+    monkeypatch.setattr(h, "fetch_cert", boom)
+    doc = up(h, password="cert")
+    assert doc["state"] == "needs_cert"
+    assert doc["cert"]["sha256"] == "ab" * 32
+    assert doc["cert"]["subject"] is None
 
 
 def test_unknown_gateway_name(h):

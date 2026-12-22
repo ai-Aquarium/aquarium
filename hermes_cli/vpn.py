@@ -48,7 +48,7 @@ HELPER_PATH = "/usr/local/sbin/hermes-vpn-helper"
 MOUNT_ROOT = "/opt/data/vpn-files"
 DEFAULT_PORT = 443
 DEFAULT_IDLE_MINUTES = 0  # 0 = stay connected until disconnected
-HELPER_TIMEOUT = 150
+HELPER_TIMEOUT = 180
 STATES = ("connected", "connecting", "disconnected", "error", "needs_cert")
 
 _SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}$")
