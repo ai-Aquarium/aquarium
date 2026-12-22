@@ -1,6 +1,8 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useState } from "react";
 
 import { Pill } from "@/components/ui/Pill";
 import { useT } from "@/i18n/client";
@@ -8,6 +10,7 @@ import { saveToolPins } from "@/lib/tools/pins";
 import { useAction } from "@/lib/use-action";
 import type { Tool, ToolsResponse } from "@/types";
 
+import { AdoptExternalDialog } from "./AdoptExternalDialog";
 import { AppGrid } from "./AppGrid";
 import { QuotaStrip, type AppQuotaSummary } from "./QuotaStrip";
 import { useToolPins } from "./useToolPins";
@@ -49,14 +52,29 @@ function HelperRow({ tool }: { tool: Tool }) {
   );
 }
 
-function Section({ id, title, hint, children }: { id: string; title: string; hint?: string; children: React.ReactNode }) {
+function Section({
+  id,
+  title,
+  hint,
+  action,
+  children,
+}: {
+  id: string;
+  title: string;
+  hint?: string;
+  action?: React.ReactNode;
+  children: React.ReactNode;
+}) {
   return (
     <section data-component="ToolsSection" data-section={id} aria-labelledby={`tools-${id}`} className="flex flex-col gap-3">
-      <div>
-        <h2 id={`tools-${id}`} className="text-base font-semibold">
-          {title}
-        </h2>
-        {hint ? <p className="text-xs text-[var(--color-muted)]">{hint}</p> : null}
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h2 id={`tools-${id}`} className="text-base font-semibold">
+            {title}
+          </h2>
+          {hint ? <p className="text-xs text-[var(--color-muted)]">{hint}</p> : null}
+        </div>
+        {action ?? null}
       </div>
       {children}
     </section>
@@ -117,6 +135,9 @@ export function ToolsRegistry({
   initialPins?: string[] | null;
 }) {
   const t = useT("tools");
+  const router = useRouter();
+  const [adoptOpen, setAdoptOpen] = useState(false);
+  const canAdopt = Boolean(viewer && viewer.role !== "viewer");
   const toolPins = useToolPins(initialPins);
   const pinAction = useAction(async (toolId: string) => {
     const current = toolPins.pins;
@@ -162,10 +183,40 @@ export function ToolsRegistry({
           ) : null}
         </Section>
       ) : null}
-      {external.length ? (
-        <Section id="external" title={t("section.external")} hint={t("section.externalHint")}>
-          <AppGrid tools={external} kind="external" health={health} viewer={viewer} label={t("section.external")} />
+      {external.length || canAdopt ? (
+        <Section
+          id="external"
+          title={t("section.external")}
+          hint={t("section.externalHint")}
+          action={
+            canAdopt ? (
+              <button
+                type="button"
+                data-action="adopt-external"
+                aria-label="Adopt external solution"
+                data-appmcp-hint="Open dialog to adopt an externally hosted solution"
+                onClick={() => setAdoptOpen(true)}
+                className="min-h-[36px] rounded-xl border border-[var(--color-border)] px-3 text-xs font-medium hover:bg-[var(--color-surface-2)]"
+              >
+                + Adopt external solution
+              </button>
+            ) : null
+          }
+        >
+          {external.length ? (
+            <AppGrid tools={external} kind="external" health={health} viewer={viewer} label={t("section.external")} />
+          ) : (
+            <p className="text-xs text-[var(--color-muted)]">
+              No externally hosted solutions adopted yet.
+            </p>
+          )}
         </Section>
+      ) : null}
+      {adoptOpen ? (
+        <AdoptExternalDialog
+          onClose={() => setAdoptOpen(false)}
+          onAdopted={() => router.refresh()}
+        />
       ) : null}
       <Section id="helpers" title={t("section.helpers")}>
         {helpers.length ? (

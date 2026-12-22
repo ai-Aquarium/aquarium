@@ -1,0 +1,15 @@
+; P8-3 external solution hosting poll timer (every 10 minutes, opt-in).
+; See deploy/aquarium-hosting-poll.service and hermes_cli/hosting/poll.py.
+
+[Unit]
+Description=Aquarium external-solution hosting poll (every 10 minutes)
+
+[Timer]
+OnBootSec=10min
+OnUnitActiveSec=10min
+AccuracySec=60s
+Persistent=false
+Unit=aquarium-hosting-poll.service
+
+[Install]
+WantedBy=timers.target

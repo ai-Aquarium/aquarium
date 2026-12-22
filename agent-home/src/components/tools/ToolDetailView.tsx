@@ -11,6 +11,7 @@ import { useT } from "@/i18n/client";
 import type { Tool } from "@/types";
 
 import { AppIcon } from "./AppIcon";
+import { ExternalHostingPanel } from "./ExternalHostingPanel";
 import { ToolActionsSheet } from "./ToolActionsSheet";
 import { ToolDeployments, type ToolDeployment } from "./ToolDeployments";
 import {
@@ -213,6 +214,11 @@ export function ToolDetailView({ data, viewer }: { data: ToolDetailData; viewer:
           <h3 className={heading}>{t("detail.logs")}</h3>
           <LogsTail tool={tool} />
         </section>
+      ) : null}
+      {section === "external" ? (
+        <div className="order-4 min-w-0">
+          <ExternalHostingPanel tool={tool} />
+        </div>
       ) : null}
       </div>
       <aside className="contents min-w-0 lg:flex lg:flex-col lg:gap-5">
