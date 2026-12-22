@@ -1,0 +1,162 @@
+# External SaaS app hosting on Aquarium boxes — contract
+
+Status: draft for Leo/Yan. 2026-12-22.
+Driver: ProxyAdvisor migration (top priority) — it becomes the reference
+implementation of this hosting class. Companion plan lives in the
+proxy-advisor repo (`plans/proxyadvisor-aquarium-migration.md`).
+
+## What this is
+
+FG-33 defines two app classes:
+
+- **Local app** — member-facing, path-routed `/apps/<slug>` under agent-home,
+  Aquarium-principal ticket auth, per-app `lapp_*` DB, cgroup quotas,
+  deny-all egress behind the allowlist proxy.
+- **External app** — deployed to third-party providers (Vercel, Railway,
+  AWS, Alibaba FC) with its database on supabase.com.
+
+Neither fits a **production SaaS product hosted on the box itself** — own
+public domain, own external end-user accounts, inbound third-party
+webhooks, long-running sibling services. This doc defines that third class,
+working name **`hosting='box'`** (a.k.a. "external SaaS app" / "product app").
+
+## Contract
+
+### 1. Registry
+
+- `tools` row: `kind='external'` is taken (provider-hosted); use
+  `hosting='box'` with `kind='in_house'` **or** a new `kind='product'` —
+  decide in implementation; reserved-name check applies.
+- New columns/fields needed: `external_domain` (prod hostname),
+  `staging_domain`, `db_schema` (e.g. `pa`, `pa_dev`), `userbase='gotrue'`.
+- Same C6 approval flow as `promote_tool` for prod activation; same
+  `mcp_endpoints` row so agents see the app's MCP tools (`la-<slug>` → here
+  `pa-<slug>` or reuse the app's existing MCP prefix).
+
+### 2. Process model
+
+- systemd unit per mode: `aquarium-extapp@<slug>-prod` +
+  `aquarium-extapp@<slug>-staging` (staging = second Node unit on the same
+  box — Leo-approved). Ports from a new range (e.g. 3200–3299) distinct from
+  member-app 4300+.
+- Trusted product code → **no member-app sandbox**: no DynamicUser 384 MB
+  cap, no egress nftables (inbound webhooks and arbitrary outbound API calls
+  are required). Still hardened sanely: dedicated user (or `hermes`),
+  `ProtectSystem=full`, env via root-owned `/etc/aquarium/apps/<slug>/`
+  secrets, `NoNewPrivileges`, loopback bind only (Caddy fronts it).
+- Sibling workers allowed: a product app may ship additional services
+  (e.g. ProxyAdvisor's pipeline-runner) as companion units or containers
+  registered under the same slug.
+
+### 3. Routing / edge
+
+- **Own-domain vhost**, not path routing: Caddy site block written by a
+  helper verb into `/etc/caddy/apps.d/<slug>-<mode>.caddy`, auto-TLS.
+- **No `forward_auth`** — the app authenticates its own users (§4).
+  agent-home's session/principal system is irrelevant to product end users.
+- Pass `Host` through (app-level domain routing reads it). SSE/streaming
+  paths get `flush_interval -1` and are excluded from `encode` (existing
+  fleet trap).
+- `/api/*` routes including webhook endpoints proxy straight through —
+  Stripe/webhook signature verification is the app's job.
+
+### 4. Identity — the app's own GoTrue userbase
+
+- Product end users are **GoTrue external users** in the box's shared
+  `auth.users` — NOT Aquarium principals. The app talks to envoy `:8000`
+  (auth/rest/storage) with anon+service-role keys like a stock Supabase app.
+- RLS stays `auth.uid()`-based through PostgREST — works identically on
+  self-hosted GoTrue.
+- Box GoTrue needs `DISABLE_SIGNUP=false` and `SITE_URL` /
+  `ADDITIONAL_REDIRECT_URLS` set per product domain. Shared-instance note:
+  one `auth.users` serves Aquarium members and every product's subscribers;
+  the apps disambiguate via their own profile tables (`cms_profiles`,
+  `subscriptions`, …).
+- Ops/admin access to the app's admin console rides the app's own
+  `cms_profiles`-style roles, not principals.
+
+### 5. Database
+
+- Dedicated **schema** per app on the shared `postgres` DB (`pa`, `pa_dev`
+  for staging) rather than the member-app `lapp_*` clusters — product apps
+  need PostgREST + GoTrue, which the box's Supabase already provides.
+- `PGRST_DB_SCHEMAS` must list each product schema; supabase-js clients set
+  `db: { schema: 'pa' }`. Chassis code wraps client creation (one config
+  point).
+- DDL: forward-only `supabase/migrations/*.sql` applied via a box-owner DSN
+  (root-only, like `aquarium apps db` but schema-scoped:
+  `pa_<slug>`-prefixed roles `*_owner`/`*_rw`/`*_ro` on the schema).
+- Row-level security: app's own policies on `auth.uid()` + `request.jwt.*`
+  claims, restored/maintained by the app's migrations — platform GUC RLS
+  (`hermes.principal_*`) does not apply here.
+
+### 6. Storage
+
+- Per-app buckets on the box's Supabase Storage (`pa-<name>-media` public /
+  `pa-<name>-private`), namespaced; objects addressed via the app's
+  `SUPABASE_URL=http://127.0.0.1:8000` so URLs stay env-driven.
+
+### 7. LLM
+
+- Apps call the box **api_server** (`http://127.0.0.1:8642/v1`,
+  OpenAI-compatible, `API_SERVER_KEY` credential in the app's secrets dir).
+  The agent/provider pool owns model keys — apps hold no provider keys.
+- Contract caveat: providers the api_server doesn't expose (e.g. Perplexity
+  sonar-deep-research) either get added to the pool or ride a per-app secret
+  (`PERPLEXITY_API_KEY`) — allowed escape hatch, recorded in the tool row's
+  `config_json`.
+- api_server is **not yet enabled** on the proxyadvisor box — enabling it is
+  part of this workstream.
+
+### 8. Scheduled jobs
+
+- Per-app systemd timers (`aquarium-extapp-<slug>-<job>.timer`) →
+  `curl -H "Authorization: Bearer $CRON_SECRET" http://127.0.0.1:<port>/api/cron/<job>`.
+  Convention copied from the app's existing `vercel.json` schedule.
+
+### 9. Modes (prod / staging)
+
+- Each external SaaS app may run `staging` on the same box: separate unit,
+  port, schema (`<schema>_dev`), subdomain, env, and provider test keys
+  (Stripe test mode etc.). Staging is opt-in per app, C6-gated like dev
+  instances.
+
+### 10. Secrets/env
+
+- `/etc/aquarium/apps/<slug>/<mode>/<NAME>` via a helper verb (same pattern
+  as member-app `set-secret`), `LoadCredential=` → `$CREDENTIALS_DIRECTORY`.
+- Env contract a chassis app expects:
+  `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`,
+  `SUPABASE_SERVICE_ROLE_KEY`, `DATABASE_URL`/`DATABASE_URL_RO` (schema-scoped
+  role), `NEXT_PUBLIC_SITE_URL`, `AQUARIUM_LLM_BASE_URL`, `AQUARIUM_LLM_KEY`
+  (api_server), `CRON_SECRET`, plus product SaaS keys (Stripe/Resend/…).
+
+### 11. Observability & backups
+
+- Units log to journald (`journalctl -u aquarium-extapp@…`); healthcheck
+  endpoint `/api/health` convention from the chassis.
+- Box-level backup timer dumps the app's schema + `auth` + storage volumes —
+  PRODUCTION.md §6 gets a per-app section.
+
+## Implementation sketch (repo deltas)
+
+- `tools` registry: new hosting value + columns (§1).
+- `deploy/aquarium-app-helper` (or sibling `aquarium-extapp-helper`): verbs
+  `route`/`unroute` (Caddyfile.d), `set-secret`, `unit` install/remove,
+  `db-schema` create/migrate. Reuses existing sudoers + JSON-stdin pattern.
+- `deploy/install/` Caddy + units for the first app land with the
+  ProxyAdvisor migration; generalize after.
+- `app-quotas.yaml`: separate `extapp` policy section (heavier defaults).
+- Docs: FG-33 gets a "third hosting class" note pointing here.
+
+## Open items for implementation
+
+1. `kind` value: extend `in_house` vs new `kind='product'` (registry +
+   promote flow touch points).
+2. Port range + port allocator for extapps (helper-owned, like member apps).
+3. Whether extapp lifecycle goes through `hermes tool …` CLI verbs or a
+   dedicated `aquarium extapp` command (member-app verbs assume dev/prod
+   pair + ticket auth — likely needs parallel verbs anyway).
+4. Staging domain convention (`staging-<slug>.<domain>` vs path).
+5. api_server enablement on the target box + provider pool coverage for the
+   app's model list.
