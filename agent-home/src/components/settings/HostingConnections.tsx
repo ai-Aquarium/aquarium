@@ -90,7 +90,7 @@ function entrySummary(entry: CredentialEntry): string | null {
   return parts.length > 0 ? parts.join(" · ") : null;
 }
 
-export function HostingConnections() {
+export function HostingConnections({ userId }: { userId?: string } = {}) {
   const [entries, setEntries] = useState<CredentialEntry[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -105,6 +105,11 @@ export function HostingConnections() {
   const [label, setLabel] = useState("");
 
   const activeSpec = specForKind(kind) ?? HOSTING_PROVIDER_SPECS[0];
+
+  const isOwnEntry = (entry: CredentialEntry): boolean => {
+    if (userId) return entry.owner_user_id === userId;
+    return entry.visibility !== "shared";
+  };
 
   const reload = useCallback(async () => {
     try {
@@ -144,6 +149,19 @@ export function HostingConnections() {
     }
     if (!trimmedToken) {
       setError("Enter the provider token.");
+      return;
+    }
+    if (
+      entries.some(
+        (e) =>
+          isOwnEntry(e) &&
+          e.provider === activeSpec.provider &&
+          e.name === trimmedName,
+      )
+    ) {
+      setError(
+        `A ${activeSpec.title} connection named "${trimmedName}" already exists. Choose a different name or disconnect it first.`,
+      );
       return;
     }
     setError(null);
@@ -240,9 +258,10 @@ export function HostingConnections() {
           {entries.map((entry) => {
             const spec = specForKind(entry.kind);
             const summary = entrySummary(entry);
+            const own = isOwnEntry(entry);
             return (
               <li
-                key={`${entry.provider}/${entry.name}`}
+                key={`${entry.owner_user_id}/${entry.provider}/${entry.name}`}
                 data-hosting-kind={entry.kind}
                 className="rounded border border-[var(--color-surface-2)] p-2"
               >
@@ -258,14 +277,20 @@ export function HostingConnections() {
                       Not materialized
                     </span>
                   </div>
-                  <button
-                    type="button"
-                    aria-label={`Disconnect ${entry.name}`}
-                    className="text-xs text-[var(--color-danger)]"
-                    onClick={() => setConfirmEntry(entry)}
-                  >
-                    Disconnect
-                  </button>
+                  {own ? (
+                    <button
+                      type="button"
+                      aria-label={`Disconnect ${entry.name}`}
+                      className="text-xs text-[var(--color-danger)]"
+                      onClick={() => setConfirmEntry(entry)}
+                    >
+                      Disconnect
+                    </button>
+                  ) : (
+                    <span className="text-xs text-[var(--color-muted)]">
+                      Shared
+                    </span>
+                  )}
                 </div>
                 {summary && (
                   <p className="mt-1 truncate text-xs text-[var(--color-muted)]">

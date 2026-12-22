@@ -102,4 +102,81 @@ describe("HostingConnections", () => {
     expect(sent.kind).toBe("vercel-token");
     expect(sent.payload).toEqual({ token: "vcp_secret_123", team_id: "team_1" });
   });
+
+  it("refuses to silently overwrite an existing owned credential of the same provider and name", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          credentials: [
+            {
+              owner_user_id: "u1",
+              provider: "vercel",
+              name: "vercel-prod",
+              kind: "vercel-token",
+              visibility: "private:u1",
+              services: [],
+              payload: {},
+            },
+          ],
+        }),
+      ),
+    );
+
+    render(<HostingConnections userId="u1" />);
+    await waitFor(() => {
+      expect(screen.getByText("vercel-prod")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Connect hosting provider" }));
+    fireEvent.change(screen.getByPlaceholderText("e.g. vercel-own"), {
+      target: { value: "vercel-prod" },
+    });
+    fireEvent.change(
+      screen.getByPlaceholderText("Paste token (stored redacted, never shown again)"),
+      { target: { value: "vcp_new_token" } },
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Save credential" }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("alert").textContent).toContain("already exists");
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("hides Disconnect on another user's shared credential", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          credentials: [
+            {
+              owner_user_id: "u1",
+              provider: "vercel",
+              name: "mine",
+              kind: "vercel-token",
+              visibility: "private:u1",
+              services: [],
+              payload: {},
+            },
+            {
+              owner_user_id: "u2",
+              provider: "vercel",
+              name: "shared-team",
+              kind: "vercel-token",
+              visibility: "shared",
+              services: [],
+              payload: {},
+            },
+          ],
+        }),
+      ),
+    );
+
+    render(<HostingConnections userId="u1" />);
+    await waitFor(() => {
+      expect(screen.getByText("shared-team")).toBeTruthy();
+    });
+    expect(screen.getByRole("button", { name: "Disconnect mine" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Disconnect shared-team" })).toBeNull();
+    expect(screen.getByText("Shared")).toBeTruthy();
+  });
 });

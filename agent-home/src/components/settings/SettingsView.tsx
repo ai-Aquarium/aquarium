@@ -312,7 +312,13 @@ function SettingsSection({
     case "notifications":
       return <PushEnroll />;
     case "in-out":
-      return <InOutSection canManageMembers={canManageMembers} isOwner={isOwner} />;
+      return (
+        <InOutSection
+          canManageMembers={canManageMembers}
+          isOwner={isOwner}
+          userId={userId}
+        />
+      );
     case "uploads":
       return <UploadsSettings />;
     case "apps":
@@ -416,9 +422,11 @@ function ThemeSection() {
 function InOutSection({
   canManageMembers,
   isOwner,
+  userId,
 }: {
   canManageMembers: boolean;
   isOwner: boolean;
+  userId?: string;
 }) {
   const gt = useGoogleClientT();
   const t = useT("settings");
@@ -449,7 +457,7 @@ function InOutSection({
           </Link>
         )}
         <ConnectedAccounts />
-        <HostingConnections />
+        <HostingConnections userId={userId} />
         <EmailMailboxes />
         <VpnConnections />
         <Link
