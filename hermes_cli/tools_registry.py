@@ -1147,7 +1147,6 @@ async def _copy_endpoint_to_prod(
                 transport = EXCLUDED.transport,
                 secret_ref = EXCLUDED.secret_ref,
                 visibility = EXCLUDED.visibility,
-                enabled = FALSE,
                 app_kind = EXCLUDED.app_kind,
                 forward_principal = EXCLUDED.forward_principal
             """,
