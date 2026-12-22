@@ -60,18 +60,29 @@ working name **`hosting='box'`** (a.k.a. "external SaaS app" / "product app").
 - `/api/*` routes including webhook endpoints proxy straight through —
   Stripe/webhook signature verification is the app's job.
 
-### 4. Identity — the app's own GoTrue userbase
+### 4. Identity — GoTrue as password store ONLY (decided 2026-12-22)
 
 - Product end users are **GoTrue external users** in the box's shared
   `auth.users` — NOT Aquarium principals. The app talks to envoy `:8000`
-  (auth/rest/storage) with anon+service-role keys like a stock Supabase app.
+  with anon+service-role keys like a stock Supabase app.
+- **Hard rule: no GoTrue-sent email.** `SITE_URL`, mailer templates and
+  sender identity are instance-global — they cannot be branded per product.
+  Every product-owned email (signup verification, password recovery, magic
+  links) is **app-sent** through the app's own email service: the app calls
+  `auth.admin.generateLink({type})` to mint the action link, wraps it in its
+  own domain/branding, and delivers it itself. Chassis `auth` package
+  implements this pattern; products never call `resetPasswordForEmail`-style
+  self-sending APIs.
+- `DISABLE_SIGNUP=false` on the box GoTrue (public signup is a product
+  feature). Mitigation for the global toggle: the app validates signups in
+  its own flow (domain/captcha/consent gates) — a stray bare `auth.users`
+  row grants nothing without the app's own subscription/entitlement rows.
 - RLS stays `auth.uid()`-based through PostgREST — works identically on
   self-hosted GoTrue.
-- Box GoTrue needs `DISABLE_SIGNUP=false` and `SITE_URL` /
-  `ADDITIONAL_REDIRECT_URLS` set per product domain. Shared-instance note:
-  one `auth.users` serves Aquarium members and every product's subscribers;
-  the apps disambiguate via their own profile tables (`cms_profiles`,
-  `subscriptions`, …).
+- Shared-instance note: one `auth.users` serves Aquarium members and every
+  product's subscribers (unified credential identity across the product
+  family); the apps disambiguate access via their own profile/entitlement
+  tables (`cms_profiles`, `subscriptions`, …).
 - Ops/admin access to the app's admin console rides the app's own
   `cms_profiles`-style roles, not principals.
 
