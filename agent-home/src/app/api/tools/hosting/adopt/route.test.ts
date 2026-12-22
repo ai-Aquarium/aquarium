@@ -16,12 +16,12 @@ vi.mock("@/app/api/projects/hermes-bridge", async () => {
   };
 });
 
-import { POST as adoptPost } from "@/app/api/tools/apps/adopt/route";
+import { POST as adoptPost } from "@/app/api/tools/hosting/adopt/route";
 import { GET as hostingGet } from "@/app/api/tools/apps/[name]/hosting/route";
 
 describe("External adoption BFF routes", () => {
   it("rejects adopt without explicit C6 approved=true", async () => {
-    const req = new Request("http://localhost/api/tools/apps/adopt", {
+    const req = new Request("http://localhost/api/tools/hosting/adopt", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ name: "my-app", approved: false }),
@@ -32,7 +32,7 @@ describe("External adoption BFF routes", () => {
   });
 
   it("rejects adopt with invalid slug", async () => {
-    const req = new Request("http://localhost/api/tools/apps/adopt", {
+    const req = new Request("http://localhost/api/tools/hosting/adopt", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ name: "../bad", approved: true }),
@@ -42,9 +42,9 @@ describe("External adoption BFF routes", () => {
     expect(await res.json()).toMatchObject({ error: "bad_name" });
   });
 
-  it("proxies valid adopt request to /api/tools/adopt", async () => {
+  it("proxies valid adopt request to /api/tools-hosting/adopt", async () => {
     mockRequest.mockResolvedValueOnce({ tool: { name: "my-app" }, hosting: { components: [] } });
-    const req = new Request("http://localhost/api/tools/apps/adopt", {
+    const req = new Request("http://localhost/api/tools/hosting/adopt", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
@@ -57,7 +57,7 @@ describe("External adoption BFF routes", () => {
     const res = await adoptPost(req);
     expect(res.status).toBe(200);
     expect(mockRequest).toHaveBeenCalledWith(
-      "/api/tools/adopt",
+      "/api/tools-hosting/adopt",
       expect.objectContaining({ method: "POST" }),
     );
   });

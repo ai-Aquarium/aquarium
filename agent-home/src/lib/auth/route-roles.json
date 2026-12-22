@@ -358,7 +358,7 @@
   "GET /api/tools/personal-mcp/people": "admin",
   "PUT /api/tools/apps/[name]/secrets": "signed-in",
   "POST /api/tools/toolsets/[name]": "admin",
-  "POST /api/tools/apps/adopt": "signed-in",
+  "POST /api/tools/hosting/adopt": "signed-in",
   "GET /api/tools/apps/[name]/hosting": "signed-in",
   "GET /api/tools/apps/[name]": "signed-in",
   "DELETE /api/tools/apps/[name]": "signed-in",

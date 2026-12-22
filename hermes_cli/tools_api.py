@@ -29,7 +29,7 @@ router = APIRouter()
 #: Write routes members may call on their own apps; the per-app check is in
 #: the handler, through ``_app_tool_call`` (decision 9).
 MEMBER_MANAGED_ROUTES: frozenset[str] = frozenset({
-    "/api/tools/adopt",
+    "/api/tools-hosting/adopt",
     "/api/tools/{name}",
     "/api/tools/{name}/enabled",
     "/api/tools/{name}/config",
@@ -699,7 +699,7 @@ async def _other_mode_deployments(rt: Any, reg: Any, who: Any, name: str) -> Lis
         return []
 
 
-@router.get("/api/tools/hosting")
+@router.get("/api/tools-hosting")
 async def list_tools_hosting(request: Request, mode: Optional[str] = None):
     """List adopted external hosting records visible to the caller (R2 default-off)."""
 
@@ -711,7 +711,7 @@ async def list_tools_hosting(request: Request, mode: Optional[str] = None):
     return await _app_tool_call(request, _resolve_tool_mode(mode), _run)
 
 
-@router.post("/api/tools/adopt")
+@router.post("/api/tools-hosting/adopt")
 async def adopt_tool(request: Request, body: ToolAdoptRequest):
     """Adopt an existing external solution with explicit C6 confirmation."""
     if not body.approved:

@@ -1,7 +1,9 @@
 /**
- * POST /api/tools/apps/adopt — C6-confirmed adoption of an external solution.
+ * POST /api/tools/hosting/adopt — C6-confirmed adoption of an external solution.
  *
- * Proxies to Python `POST /api/tools/adopt` as the signed-in caller.
+ * Lives under `/api/tools/hosting/` (outside `/api/tools/apps/[name]`) so it
+ * never shadows a valid app slug named `adopt`. Proxies to Python
+ * `POST /api/tools-hosting/adopt` as the signed-in caller.
  */
 import { NextResponse } from "next/server";
 
@@ -26,7 +28,7 @@ export async function POST(request: Request): Promise<NextResponse> {
     return badRequest("bad_components", "components must be a list.");
   }
   return withPrincipal((client) =>
-    client.request("/api/tools/adopt", {
+    client.request("/api/tools-hosting/adopt", {
       method: "POST",
       json: { ...body, name },
     }),
