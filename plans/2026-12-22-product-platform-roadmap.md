@@ -76,10 +76,10 @@ forcing function and reference implementation.
 
 ## Honest tensions to resolve
 
-- **GoTrue is instance-global.** One `auth.users`, one SITE_URL, one mailer
-  template set. Multi-product means: product emails app-sent (I3) — accepted;
-  and `DISABLE_SIGNUP=false` opens signup box-wide (mitigate: in-app signup
-  gates by domain, or later a per-product GoTrue container).
+- ~~**GoTrue is instance-global.**~~ RESOLVED (contract §4): GoTrue = password
+  store only — all product auth email is app-sent via generateLink;
+  `DISABLE_SIGNUP=false` mitigated by in-app gates. **Unified identity**
+  across the product family is intentional (decided).
 - **Shared `postgres` DB** = single point for platform + products. Backups
   (I11) stop being optional the moment product data lands.
 - **api_server provider coverage** — pool must carry every model the app
