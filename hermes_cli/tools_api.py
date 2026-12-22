@@ -784,6 +784,125 @@ async def get_tool_hosting(request: Request, name: str, mode: Optional[str] = No
     return await _app_tool_call(request, _resolve_tool_mode(mode), _run)
 
 
+@router.get("/api/tools/{name}/hosting/deployments")
+async def get_tool_hosting_deployments(
+    request: Request,
+    name: str,
+    component: Optional[str] = None,
+    limit: int = 10,
+    mode: Optional[str] = None,
+):
+    """Read-only live deployments for an adopted external solution's components."""
+    from hermes_cli.hosting import get_provider
+    from hermes_cli.hosting.base import ProviderAuthError, ProviderError, ProviderNotBuilt
+    from hermes_cli.hosting.poll import load_component_credentials
+
+    bounded = max(1, min(int(limit), 30))
+
+    async def _run(_rt, reg, who):
+        await _tool_for(reg, who, name, write=False)
+        record = await reg.get_hosting(name)
+        if record is None:
+            return {"deployments": [], "errors": []}
+        comps = [c for c in record.components if not component or c.role == component]
+        deployments: List[Dict[str, Any]] = []
+        errors: List[Dict[str, str]] = []
+        for comp in comps:
+            try:
+                creds = await load_component_credentials(comp, principal=who)
+                adapter = get_provider(comp.provider, creds)
+                rows = await adapter.deployments(
+                    comp.resource_ref, limit=bounded, config=comp.config
+                )
+                for row in rows:
+                    deployments.append(
+                        {
+                            "component": comp.role,
+                            "provider": comp.provider,
+                            "id": row.id,
+                            "state": row.state,
+                            "url": row.url,
+                            "commit_sha": row.commit_sha,
+                            "branch": row.trigger,
+                            "created_at": row.created_at,
+                        }
+                    )
+            except ProviderAuthError:
+                errors.append(
+                    {
+                        "component": comp.role,
+                        "provider": comp.provider,
+                        "code": "auth_required",
+                        "message": "Provider credential expired or unauthorized.",
+                    }
+                )
+            except (KeyError, ValueError, ProviderError, ProviderNotBuilt) as exc:
+                errors.append(
+                    {
+                        "component": comp.role,
+                        "provider": comp.provider,
+                        "code": "provider_error",
+                        "message": str(exc),
+                    }
+                )
+        return {"deployments": deployments[:bounded], "errors": errors}
+
+    return await _app_tool_call(request, _resolve_tool_mode(mode), _run)
+
+
+@router.get("/api/tools/{name}/hosting/logs")
+async def get_tool_hosting_logs(
+    request: Request,
+    name: str,
+    component: Optional[str] = None,
+    limit: int = 200,
+    mode: Optional[str] = None,
+):
+    """Read-only bounded, secret-redacted logs for one adopted external component."""
+    from hermes_cli.hosting import get_provider
+    from hermes_cli.hosting.base import ProviderAuthError, ProviderError, ProviderNotBuilt
+    from hermes_cli.hosting.poll import load_component_credentials
+
+    bounded = max(1, min(int(limit), 400))
+
+    async def _run(_rt, reg, who):
+        await _tool_for(reg, who, name, write=False)
+        record = await reg.get_hosting(name)
+        if record is None or not record.components:
+            return {"component": component, "lines": [], "truncated": False}
+        selected = next(
+            (c for c in record.components if component and c.role == component),
+            record.components[0],
+        )
+        try:
+            creds = await load_component_credentials(selected, principal=who)
+            adapter = get_provider(selected.provider, creds)
+            entries = await adapter.logs(
+                selected.resource_ref, limit=bounded, config=selected.config
+            )
+            lines = [
+                f"{e.timestamp + ' ' if e.timestamp else ''}"
+                f"{'[' + e.level.upper() + '] ' if e.level else ''}"
+                f"{e.message}"
+                for e in entries
+            ]
+            return {
+                "component": selected.role,
+                "provider": selected.provider,
+                "lines": lines,
+                "truncated": len(lines) >= bounded,
+            }
+        except ProviderAuthError as exc:
+            raise HTTPException(
+                status_code=401,
+                detail="Provider credential expired or unauthorized — reconnect in Settings.",
+            ) from exc
+        except (KeyError, ValueError, ProviderError, ProviderNotBuilt) as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    return await _app_tool_call(request, _resolve_tool_mode(mode), _run)
+
+
 @router.get("/api/tools/{name}/health")
 async def tool_health(request: Request, name: str, mode: Optional[str] = None):
     """Health of one visible tool (same rules and cache as the batch read)."""

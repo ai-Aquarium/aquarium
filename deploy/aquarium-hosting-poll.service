@@ -1,0 +1,31 @@
+; P8-3 external solution hosting poll pass, started by aquarium-hosting-poll.timer.
+; Default-off (R2/R4): exits immediately with zero network calls when no external
+; solutions are adopted. Opt-in install only; never auto-installed fleet-wide.
+
+[Unit]
+Description=Aquarium external-solution hosting poll pass
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=hermes
+Group=hermes
+WorkingDirectory=/opt/data/hermes-agent
+Environment=HERMES_HOME=/opt/data/hermes-home-staging
+Environment=PYTHONDONTWRITEBYTECODE=1
+EnvironmentFile=-/opt/data/hermes-home-staging/.env
+ExecStart=/opt/data/hermes-agent/.venv/bin/python -I -m hermes_cli.hosting.poll
+TimeoutStartSec=180
+
+Nice=10
+IOSchedulingClass=idle
+CPUWeight=15
+MemoryMax=256M
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+RestrictRealtime=yes

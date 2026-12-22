@@ -108,6 +108,8 @@ HANDLER_CHECKED = {
     # the app's owner, an admin or the owner (decision 9), checked per app.
     "GET /api/tools/{name}": ("member", "_app_tool_call"),
     "GET /api/tools/{name}/hosting": ("member", "_app_tool_call"),
+    "GET /api/tools/{name}/hosting/deployments": ("member", "_app_tool_call"),
+    "GET /api/tools/{name}/hosting/logs": ("member", "_app_tool_call"),
     "GET /api/tools-hosting": ("member", "_app_tool_call"),
     "POST /api/tools-hosting/adopt": ("member", "_app_tool_call"),
     "GET /api/tools/{name}/mcp": ("member", "_app_tool_call"),
