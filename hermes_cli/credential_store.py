@@ -502,6 +502,41 @@ CREDENTIAL_KINDS: Dict[str, KindSpec] = {
         secret_fields=("token",),
         materialize=False,
     ),
+    # External solution hosting credentials (P8-3). Read only by server-side
+    # adapters in hermes_cli/hosting/ and app-mcp; never materialized into
+    # agent terminals or model context.
+    "vercel-token": KindSpec(
+        name="vercel-token",
+        required=("token",),
+        optional=("team_id", "label"),
+        secret_fields=("token",),
+        keep_secrets_on_put=True,
+        materialize=False,
+    ),
+    "railway-token": KindSpec(
+        name="railway-token",
+        required=("token",),
+        optional=("workspace_id", "label"),
+        secret_fields=("token",),
+        keep_secrets_on_put=True,
+        materialize=False,
+    ),
+    "supabase-management": KindSpec(
+        name="supabase-management",
+        required=("token",),
+        optional=("org_slug", "label"),
+        secret_fields=("token",),
+        keep_secrets_on_put=True,
+        materialize=False,
+    ),
+    "external-mcp-token": KindSpec(
+        name="external-mcp-token",
+        required=("token",),
+        optional=("endpoint_url", "label"),
+        secret_fields=("token",),
+        keep_secrets_on_put=True,
+        materialize=False,
+    ),
 }
 
 

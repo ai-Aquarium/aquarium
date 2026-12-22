@@ -23,6 +23,7 @@ import {
 import { LanguageSwitch } from "@/components/LanguageSwitch";
 import { PushEnroll } from "@/components/push/PushEnroll";
 import { ConnectedAccounts } from "@/components/settings/ConnectedAccounts";
+import { HostingConnections } from "@/components/settings/HostingConnections";
 import { useGoogleClientT } from "@/components/settings/googleClientStrings";
 import { TelegramLinks } from "@/components/settings/TelegramLinks";
 import { TelegramBotSetup } from "@/components/settings/TelegramBotSetup";
@@ -448,6 +449,7 @@ function InOutSection({
           </Link>
         )}
         <ConnectedAccounts />
+        <HostingConnections />
         <EmailMailboxes />
         <VpnConnections />
         <Link
