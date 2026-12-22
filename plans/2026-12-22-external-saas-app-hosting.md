@@ -218,6 +218,45 @@ contract is written so no planned change touches them:
 automatically (it `pg_dump`s the whole cluster + env files); schedule it as
 part of cutover.
 
+## Backward-compatibility contract (decided 2026-12-22)
+
+The product-platform code lives in the same repo that `hsd` and `hermes`
+deploy from `develop`, and that release boxes upgrade via `aquarium update`.
+These rules are the contract the work must keep — they make every new
+capability *inert unless invoked*:
+
+- **R1 — Additive-only DB evolution.** Product-platform tables/columns go
+  through the normal `initialize()`/`ADD COLUMN IF NOT EXISTS` path only;
+  never drop, rename, or tighten something existing code reads. Product-app
+  runtime state (units, Caddy files, app secrets, `pa` schemas) is
+  provisioned lazily by extapp verbs on the box that needs it — NOT created
+  by global `hermes db migrate`, so `hsd`/Leo's boxes never even see the
+  product tables. The only fleet-visible DDL is additive `tools` columns
+  (`hosting`, `external_domain`, `db_schema`, `userbase`), which are inert
+  where no product rows exist.
+- **R2 — Default-off.** Every new capability reads missing config as OFF:
+  no `extapp` rows → nothing runs; api_server stays disabled unless a box's
+  `config.yaml` enables it; chassis packages are never imported by
+  agent-home, the Python core, or the gateway.
+- **R3 — No behavior change to existing paths.** Existing `aquarium-app-*`
+  helper verbs, `hermes tool` verbs, `promote_tool`, `validate_tool_config`,
+  the deploy script, the updater (`deploy/aquarium.py`), and
+  `hermes db migrate` semantics keep their current contracts. New extapp
+  operations are new verbs/files, not edits to old call sites.
+- **R4 — Release payload untouched.** Product-app units, Caddy fragments,
+  chassis artifacts are installed on-demand by verbs — never added to
+  `ROOT_COPIES`, the release tarball manifest, `install-aquarium.sh`
+  defaults, or the supabase compose/env templates (each of those changes
+  would land on every install).
+- **R5 — Independent versioning.** The chassis ships its own package-lock +
+  pinned runtime versions (like the FG-33 template pins agent-home's Next).
+  It does not share `agent-home`'s `node_modules`/versions, so upgrading the
+  chassis can't move any existing surface.
+- **R6 — Regression gate.** Before merging product-platform PRs: existing
+  app-kind validation tests pass unchanged, `hermes db migrate` on a fresh
+  scratch DB produces only additive diffs vs before, and a box without any
+  product registration shows zero new running processes/units.
+
 ## Open items for implementation
 
 1. `kind` value: extend `in_house` vs new `kind='product'` (registry +
