@@ -23,6 +23,7 @@ import {
 import { LanguageSwitch } from "@/components/LanguageSwitch";
 import { PushEnroll } from "@/components/push/PushEnroll";
 import { ConnectedAccounts } from "@/components/settings/ConnectedAccounts";
+import { HostingConnections } from "@/components/settings/HostingConnections";
 import { useGoogleClientT } from "@/components/settings/googleClientStrings";
 import { TelegramLinks } from "@/components/settings/TelegramLinks";
 import { TelegramBotSetup } from "@/components/settings/TelegramBotSetup";
@@ -311,7 +312,13 @@ function SettingsSection({
     case "notifications":
       return <PushEnroll />;
     case "in-out":
-      return <InOutSection canManageMembers={canManageMembers} isOwner={isOwner} />;
+      return (
+        <InOutSection
+          canManageMembers={canManageMembers}
+          isOwner={isOwner}
+          userId={userId}
+        />
+      );
     case "uploads":
       return <UploadsSettings />;
     case "apps":
@@ -415,9 +422,11 @@ function ThemeSection() {
 function InOutSection({
   canManageMembers,
   isOwner,
+  userId,
 }: {
   canManageMembers: boolean;
   isOwner: boolean;
+  userId?: string;
 }) {
   const gt = useGoogleClientT();
   const t = useT("settings");
@@ -448,6 +457,7 @@ function InOutSection({
           </Link>
         )}
         <ConnectedAccounts />
+        <HostingConnections userId={userId} />
         <EmailMailboxes />
         <VpnConnections />
         <Link
