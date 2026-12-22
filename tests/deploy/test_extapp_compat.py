@@ -220,6 +220,34 @@ def test_sudoers_grants_only_service_users():
             )
 
 
+def test_hosting_poll_units_not_auto_installed():
+    """R4: aquarium-hosting-poll.{service,timer} stay opt-in under deploy/ and
+    are never pushed fleet-wide via ROOT_COPIES."""
+    for shipped in _load_aquarium().ROOT_COPIES:
+        inst, source = shipped[0], shipped[1]
+        assert "aquarium-hosting-poll" not in inst and "aquarium-hosting-poll" not in source
+
+
+def test_generic_external_solution_skills_exist_and_stay_generic():
+    """P8-3: the four external-solution operational skills exist with valid
+    frontmatter and zero product-specific hardcoding."""
+    expected = (
+        "external-solution-adopt",
+        "external-solution-ops",
+        "external-incident-triage",
+        "external-mcp-ops",
+    )
+    base = REPO / "skills" / "software-development"
+    for slug in expected:
+        skill_md = base / slug / "SKILL.md"
+        assert skill_md.is_file(), f"missing skill: {skill_md}"
+        text = skill_md.read_text(encoding="utf-8")
+        assert text.startswith("---\n"), f"{slug} missing YAML frontmatter"
+        assert f"name: {slug}\n" in text, f"{slug} frontmatter name mismatch"
+        assert "proxyadvisor" not in text.lower(), f"{slug} must remain generic"
+        assert "pa_ops_token" not in text.lower(), f"{slug} must not hardcode product tokens"
+
+
 def _owner():
     from hermes_cli.access import Principal
 
