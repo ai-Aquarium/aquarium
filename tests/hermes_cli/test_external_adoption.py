@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 from unittest.mock import AsyncMock
 
 import pytest
@@ -16,6 +17,8 @@ from hermes_cli.hosting.registry import (
     get_external_hosting,
     list_external_hosting,
     validate_components,
+    validate_external_mcp_url,
+    validate_mcp_secret_ref,
     validate_public_url,
 )
 from hermes_cli.tool_cmd import _parse_component_flag, register_tool_subparser
@@ -31,11 +34,32 @@ def _viewer() -> Principal:
 
 
 class _FakeConn:
-    """Minimal asyncpg-like connection recording SQL calls for adoption tests."""
+    """Minimal asyncpg-like connection recording SQL calls + transactions."""
 
-    def __init__(self, *, tables_exist: bool = False) -> None:
+    def __init__(
+        self,
+        *,
+        tables_exist: bool = False,
+        existing_tool: dict | None = None,
+    ) -> None:
         self.tables_exist = tables_exist
+        self.existing_tool = existing_tool
         self.executed: list[tuple[str, tuple]] = []
+        self.tx_started = 0
+        self.tx_committed = 0
+        self.tx_rolled_back = 0
+
+    @contextlib.asynccontextmanager
+    async def transaction(self):
+        self.tx_started += 1
+        snap = len(self.executed)
+        try:
+            yield
+        except Exception:
+            self.tx_rolled_back += 1
+            del self.executed[snap:]
+            raise
+        self.tx_committed += 1
 
     async def execute(self, sql: str, *args):
         self.executed.append((sql, args))
@@ -48,6 +72,8 @@ class _FakeConn:
         return None
 
     async def fetchrow(self, sql: str, *args):
+        if "FROM tools WHERE name" in sql:
+            return self.existing_tool
         return None
 
     async def fetch(self, sql: str, *args):
@@ -147,11 +173,29 @@ def test_validate_components_composable_and_strict():
         )
 
 
-def test_validate_public_url():
+def test_validate_public_url_and_external_mcp_guards():
     assert validate_public_url("https://app.example.com") == "https://app.example.com"
     assert validate_public_url(None) is None
     with pytest.raises(ValueError, match="http\\(s\\) URL"):
         validate_public_url("javascript:alert(1)")
+
+    assert validate_external_mcp_url("https://app.example.com/api/mcp") == "https://app.example.com/api/mcp"
+    for bad in (
+        "http://app.example.com/api/mcp",
+        "https://localhost/mcp",
+        "https://127.0.0.1/mcp",
+        "https://169.254.169.254/latest",
+        "https://10.0.0.5/mcp",
+        "https://internal-svc/mcp",
+    ):
+        with pytest.raises(ValueError):
+            validate_external_mcp_url(bad)
+
+    assert validate_mcp_secret_ref("billing", "xa-billing") == "xa-billing"
+    assert validate_mcp_secret_ref("billing", "xa-billing-token") == "xa-billing-token"
+    for bad_ref in ("la-other", "xa-other", "billing-token", "../etc/passwd"):
+        with pytest.raises(ValueError):
+            validate_mcp_secret_ref("billing", bad_ref)
 
 
 @pytest.mark.asyncio
@@ -172,6 +216,16 @@ async def test_adopt_external_enforces_c6_approval_and_viewer_block():
         )
     assert reg.created_calls == []
     assert conn.executed == []
+
+
+@pytest.mark.asyncio
+async def test_adopt_external_refuses_to_overwrite_local_app():
+    conn = _FakeConn(existing_tool={"kind": "in_house", "hosting": "local"})
+    reg = _FakeRegistry(conn)
+
+    with pytest.raises(ValueError, match="already exists as a local tool"):
+        await adopt_external_solution(reg, _owner(), "my-local", require_approval=False)
+    assert reg.created_calls == []
 
 
 @pytest.mark.asyncio
@@ -208,7 +262,7 @@ async def test_adopt_external_persists_composable_components_and_optional_mcp(mo
             {"role": "source", "provider": "github", "resource_ref": "acme/billing"},
         ],
         mcp_url="https://billing.example.com/api/ops-mcp",
-        mcp_secret_ref="billing-mcp-bearer",
+        mcp_secret_ref="xa-billing-portal-bearer",
         approval_callback=lambda _cmd, _desc, **_kw: "once",
     )
 
@@ -217,21 +271,64 @@ async def test_adopt_external_persists_composable_components_and_optional_mcp(mo
     assert res.mcp_endpoint_ref == "xa-billing-portal"
     assert res.approval_mode == "prompted"
     assert len(res.hosting.components) == 4
+    assert conn.tx_committed == 1
 
-    # Generic xa-<slug> MCP registered with bearer ref (no app-specific token names)
+    # Generic xa-<slug> MCP registered with scoped bearer ref
     assert len(mcp_calls) == 1
     assert mcp_calls[0]["name"] == "xa-billing-portal"
     assert mcp_calls[0]["app_kind"] == "external"
-    assert mcp_calls[0]["secret_ref"] == "billing-mcp-bearer"
+    assert mcp_calls[0]["secret_ref"] == "xa-billing-portal-bearer"
     assert mcp_calls[0]["transport"] == {
         "type": "http",
         "url": "https://billing.example.com/api/ops-mcp",
         "auth": "bearer",
     }
 
-    # All 4 component INSERTs executed
+    # All 4 component INSERTs executed + stale-slug cleanup executed
     comp_inserts = [s for s, _ in conn.executed if f"INSERT INTO {HOSTING_COMPONENTS_TABLE}" in s]
     assert len(comp_inserts) == 4
+    assert any("tool_name = $1 AND tool_id <> $2" in s for s, _ in conn.executed)
+
+
+@pytest.mark.asyncio
+async def test_adopt_external_rolls_back_on_mcp_failure_and_cleans_removed_mcp(monkeypatch):
+    conn = _FakeConn(tables_exist=True)
+    reg = _FakeRegistry(conn)
+
+    class _FailingMCPRegistry:
+        def __init__(self, _store) -> None:
+            pass
+
+        async def initialize(self, *, connection=None):
+            return None
+
+        async def register(self, *_args, **_kwargs):
+            raise ValueError("bad transport")
+
+    monkeypatch.setattr("hermes_cli.mcp_endpoints.MCPEndpointRegistry", _FailingMCPRegistry)
+
+    with pytest.raises(ValueError, match="bad transport"):
+        await adopt_external_solution(
+            reg,
+            _owner(),
+            "billing-portal",
+            mcp_url="https://billing.example.com/api/ops-mcp",
+            require_approval=False,
+        )
+    assert conn.tx_rolled_back == 1
+
+    # Re-adopting without mcp_url deletes any old xa-<slug> endpoint
+    await adopt_external_solution(
+        reg,
+        _owner(),
+        "billing-portal",
+        mcp_url=None,
+        require_approval=False,
+    )
+    assert any(
+        "DELETE FROM mcp_endpoints" in sql and args == ("xa-billing-portal",)
+        for sql, args in conn.executed
+    )
 
 
 @pytest.mark.asyncio

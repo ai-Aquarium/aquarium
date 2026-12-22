@@ -8,6 +8,8 @@ return ``None`` / ``[]`` without creating tables or making provider calls (R2).
 
 from __future__ import annotations
 
+import contextlib
+import ipaddress
 import json
 import re
 import uuid
@@ -35,12 +37,14 @@ HOSTING_COMPONENTS_TABLE = "tool_hosting_components"
 _VALID_ROLE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 _VALID_MODES = ("adopt", "managed")
 _VALID_REF = re.compile(r"^[^\x00-\x1f\x7f]{1,256}$")
+_VALID_SECRET_REF = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+_BLOCKED_HOST_SUFFIXES = (".localhost", ".local", ".internal", ".home.arpa")
 
 
 def _hosting_schema_sql() -> str:
     return f"""
 CREATE TABLE IF NOT EXISTS {HOSTING_TABLE} (
-    tool_id TEXT PRIMARY KEY,
+    tool_id TEXT PRIMARY KEY REFERENCES tools(id) ON DELETE CASCADE,
     tool_name TEXT NOT NULL UNIQUE,
     hosting_mode TEXT NOT NULL DEFAULT 'adopt'
         CHECK (hosting_mode IN ('adopt', 'managed')),
@@ -157,6 +161,47 @@ def validate_public_url(url: Optional[str]) -> Optional[str]:
     return cleaned
 
 
+def validate_external_mcp_url(url: Optional[str]) -> Optional[str]:
+    """Validate an external MCP URL: require ``https://`` and block private networks."""
+    if url is None:
+        return None
+    cleaned = str(url).strip()
+    if not cleaned:
+        return None
+    parsed = urlparse(cleaned)
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
+    if parsed.scheme != "https" or not host:
+        raise ValueError(f"mcp_url must be an https:// URL with a public host: {url!r}")
+    if host == "localhost" or host.endswith(_BLOCKED_HOST_SUFFIXES):
+        raise ValueError(f"mcp_url host {host!r} may not target a local/private network")
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        ip = None
+    if ip is not None and not ip.is_global:
+        raise ValueError(f"mcp_url IP {host!r} must be a globally routable public address")
+    if "." not in host:
+        raise ValueError(f"mcp_url host {host!r} must be a public domain name")
+    return cleaned
+
+
+def validate_mcp_secret_ref(slug: str, secret_ref: Optional[str]) -> Optional[str]:
+    """Ensure an adopted app's MCP bearer ref is scoped to ``xa-<slug>``."""
+    if secret_ref is None:
+        return None
+    cleaned = str(secret_ref).strip()
+    if not cleaned:
+        return None
+    if not _VALID_SECRET_REF.fullmatch(cleaned):
+        raise ValueError(f"invalid mcp_secret_ref {secret_ref!r}")
+    prefix = f"xa-{slug}"
+    if cleaned != prefix and not cleaned.startswith((f"{prefix}-", f"{prefix}.")):
+        raise ValueError(
+            f"mcp_secret_ref must be scoped to {prefix!r} (e.g. {prefix!r} or '{prefix}-token')"
+        )
+    return cleaned
+
+
 def validate_components(
     components: Sequence[Mapping[str, Any] | HostingComponentSpec],
 ) -> List[HostingComponentSpec]:
@@ -222,6 +267,16 @@ async def _table_exists(conn: "asyncpg.Connection", table: str) -> bool:
     return (await conn.fetchval("SELECT to_regclass($1)", table)) is not None
 
 
+@contextlib.asynccontextmanager
+async def _maybe_transaction(conn: "asyncpg.Connection"):
+    tx_factory = getattr(conn, "transaction", None)
+    if callable(tx_factory):
+        async with tx_factory():
+            yield
+    else:
+        yield
+
+
 async def adopt_external_solution(
     registry: "ToolRegistry",
     principal: Principal,
@@ -257,7 +312,8 @@ async def adopt_external_solution(
         monthly_spend_cap_usd = float(monthly_spend_cap_usd)
 
     norm_url = validate_public_url(public_url)
-    norm_mcp_url = validate_public_url(mcp_url)
+    norm_mcp_url = validate_external_mcp_url(mcp_url)
+    norm_secret_ref = validate_mcp_secret_ref(slug, mcp_secret_ref) if norm_mcp_url else None
     norm_components = validate_components(components)
     mcp_ref = f"xa-{slug}" if norm_mcp_url else None
 
@@ -287,80 +343,109 @@ async def adopt_external_solution(
     own = connection is None
     conn = connection or await registry._connect()
     try:
-        tool = await registry.create(
-            principal,
+        from hermes_cli.mcp_endpoints import ENDPOINTS_TABLE, MCPEndpointRegistry
+
+        existing_row = await conn.fetchrow(
+            "SELECT kind, hosting FROM tools WHERE name = $1",
             slug,
-            "external",
-            hosting="external",
-            status="enabled",
-            build_state="ready",
-            display_name=display_name or slug,
-            description=description,
-            public_url=norm_url,
-            web_url=norm_url,
-            mcp_endpoint_ref=mcp_ref,
-            visibility=visibility,
-            connection=conn,
         )
-
-        await conn.execute(_hosting_schema_sql())
-        await conn.execute(
-            f"""
-            INSERT INTO {HOSTING_TABLE} (tool_id, tool_name, hosting_mode, monthly_spend_cap_usd)
-            VALUES ($1, $2, $3, $4)
-            ON CONFLICT (tool_id) DO UPDATE SET
-                tool_name = EXCLUDED.tool_name,
-                hosting_mode = EXCLUDED.hosting_mode,
-                monthly_spend_cap_usd = EXCLUDED.monthly_spend_cap_usd,
-                updated_at = NOW()
-            """,
-            tool.id,
-            tool.name,
-            hosting_mode,
-            monthly_spend_cap_usd,
-        )
-        await conn.execute(
-            f"DELETE FROM {HOSTING_COMPONENTS_TABLE} WHERE tool_id = $1",
-            tool.id,
-        )
-        for comp in norm_components:
-            await conn.execute(
-                f"""
-                INSERT INTO {HOSTING_COMPONENTS_TABLE} (
-                    id, tool_id, role, provider, resource_ref,
-                    credential_provider, credential_name, config_json
+        if existing_row is not None:
+            existing_kind = existing_row.get("kind")
+            existing_hosting = existing_row.get("hosting")
+            if existing_hosting == "local" or (
+                existing_kind is not None and existing_kind != "external"
+            ):
+                raise ValueError(
+                    f"tool {slug!r} already exists as a {existing_hosting or existing_kind} tool; "
+                    "choose a different slug"
                 )
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)
-                """,
-                f"thc_{uuid.uuid4().hex}",
-                tool.id,
-                comp.role,
-                comp.provider,
-                comp.resource_ref,
-                comp.credential_provider,
-                comp.credential_name,
-                json.dumps(comp.config, sort_keys=True),
-            )
 
-        if norm_mcp_url and mcp_ref:
-            from hermes_cli.mcp_endpoints import MCPEndpointRegistry
-
-            transport: Dict[str, Any] = {"type": "http", "url": norm_mcp_url}
-            if mcp_secret_ref:
-                transport["auth"] = "bearer"
-            mcp_reg = MCPEndpointRegistry(registry.store)
+        mcp_reg = MCPEndpointRegistry(registry.store)
+        await conn.execute(_hosting_schema_sql())
+        if norm_mcp_url:
             await mcp_reg.initialize(connection=conn)
-            await mcp_reg.register(
+
+        async with _maybe_transaction(conn):
+            tool = await registry.create(
                 principal,
-                mcp_ref,
-                "remote",
-                transport,
-                visibility=tool.visibility,
-                enabled=True,
-                app_kind="external",
-                secret_ref=mcp_secret_ref or None,
+                slug,
+                "external",
+                hosting="external",
+                status="enabled",
+                build_state="ready",
+                display_name=display_name or slug,
+                description=description,
+                public_url=norm_url,
+                web_url=norm_url,
+                mcp_endpoint_ref=mcp_ref,
+                visibility=visibility,
                 connection=conn,
             )
+
+            # Clear any orphaned row left for the same slug under an older tool_id
+            await conn.execute(
+                f"DELETE FROM {HOSTING_TABLE} WHERE tool_name = $1 AND tool_id <> $2",
+                tool.name,
+                tool.id,
+            )
+            await conn.execute(
+                f"""
+                INSERT INTO {HOSTING_TABLE} (tool_id, tool_name, hosting_mode, monthly_spend_cap_usd)
+                VALUES ($1, $2, $3, $4)
+                ON CONFLICT (tool_id) DO UPDATE SET
+                    tool_name = EXCLUDED.tool_name,
+                    hosting_mode = EXCLUDED.hosting_mode,
+                    monthly_spend_cap_usd = EXCLUDED.monthly_spend_cap_usd,
+                    updated_at = NOW()
+                """,
+                tool.id,
+                tool.name,
+                hosting_mode,
+                monthly_spend_cap_usd,
+            )
+            await conn.execute(
+                f"DELETE FROM {HOSTING_COMPONENTS_TABLE} WHERE tool_id = $1",
+                tool.id,
+            )
+            for comp in norm_components:
+                await conn.execute(
+                    f"""
+                    INSERT INTO {HOSTING_COMPONENTS_TABLE} (
+                        id, tool_id, role, provider, resource_ref,
+                        credential_provider, credential_name, config_json
+                    )
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)
+                    """,
+                    f"thc_{uuid.uuid4().hex}",
+                    tool.id,
+                    comp.role,
+                    comp.provider,
+                    comp.resource_ref,
+                    comp.credential_provider,
+                    comp.credential_name,
+                    json.dumps(comp.config, sort_keys=True),
+                )
+
+            if norm_mcp_url and mcp_ref:
+                transport: Dict[str, Any] = {"type": "http", "url": norm_mcp_url}
+                if norm_secret_ref:
+                    transport["auth"] = "bearer"
+                await mcp_reg.register(
+                    principal,
+                    mcp_ref,
+                    "remote",
+                    transport,
+                    visibility=tool.visibility,
+                    enabled=True,
+                    app_kind="external",
+                    secret_ref=norm_secret_ref,
+                    connection=conn,
+                )
+            elif await _table_exists(conn, ENDPOINTS_TABLE):
+                await conn.execute(
+                    f"DELETE FROM {ENDPOINTS_TABLE} WHERE name = $1 AND app_kind = 'external'",
+                    f"xa-{slug}",
+                )
 
         record = ExternalHostingRecord(
             tool_id=tool.id,
