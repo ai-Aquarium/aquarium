@@ -579,3 +579,94 @@ def _build_record(row: Mapping[str, Any], comp_rows: Sequence[Mapping[str, Any]]
         last_polled_at=polled.isoformat() if polled else None,
         mcp_endpoint_ref=row.get("mcp_endpoint_ref"),
     )
+
+
+async def copy_external_hosting_to_prod(
+    connection: "asyncpg.Connection",
+    dev: str,
+    prod: str,
+    *,
+    dev_tool_id: str,
+    prod_tool_id: str,
+    tool_name: str,
+) -> bool:
+    """Copy a dev adopted external solution's hosting row + components to prod.
+
+    Runs inside ``promote_tool``'s transaction. Returns ``True`` if a hosting
+    record existed in ``dev`` and was copied, ``False`` otherwise (R2 no-op).
+    """
+    if await connection.fetchval(f"SELECT to_regclass('{dev}.{HOSTING_TABLE}')") is None:
+        return False
+    dev_row = await connection.fetchrow(
+        f"""
+        SELECT hosting_mode, monthly_spend_cap_usd
+        FROM {dev}.{HOSTING_TABLE}
+        WHERE tool_id = $1 OR tool_name = $2
+        LIMIT 1
+        """,
+        dev_tool_id,
+        tool_name,
+    )
+    if dev_row is None:
+        return False
+
+    await connection.execute(f"SET LOCAL search_path TO {prod}")
+    await connection.execute(_hosting_schema_sql())
+    await connection.execute(
+        f"DELETE FROM {prod}.{HOSTING_TABLE} WHERE tool_name = $1 AND tool_id <> $2",
+        tool_name,
+        prod_tool_id,
+    )
+    await connection.execute(
+        f"""
+        INSERT INTO {prod}.{HOSTING_TABLE}
+            (tool_id, tool_name, hosting_mode, monthly_spend_cap_usd)
+        VALUES ($1, $2, $3, $4)
+        ON CONFLICT (tool_id) DO UPDATE SET
+            tool_name = EXCLUDED.tool_name,
+            hosting_mode = EXCLUDED.hosting_mode,
+            monthly_spend_cap_usd = EXCLUDED.monthly_spend_cap_usd,
+            updated_at = NOW()
+        """,
+        prod_tool_id,
+        tool_name,
+        dev_row["hosting_mode"],
+        dev_row["monthly_spend_cap_usd"],
+    )
+    await connection.execute(
+        f"DELETE FROM {prod}.{HOSTING_COMPONENTS_TABLE} WHERE tool_id = $1",
+        prod_tool_id,
+    )
+    if await connection.fetchval(
+        f"SELECT to_regclass('{dev}.{HOSTING_COMPONENTS_TABLE}')"
+    ) is not None:
+        comp_rows = await connection.fetch(
+            f"""
+            SELECT role, provider, resource_ref, credential_provider,
+                   credential_name, config_json
+            FROM {dev}.{HOSTING_COMPONENTS_TABLE}
+            WHERE tool_id = $1
+            ORDER BY created_at ASC, role ASC
+            """,
+            dev_tool_id,
+        )
+        for comp in comp_rows:
+            cfg = _parse_json_col(comp.get("config_json"))
+            await connection.execute(
+                f"""
+                INSERT INTO {prod}.{HOSTING_COMPONENTS_TABLE} (
+                    id, tool_id, role, provider, resource_ref,
+                    credential_provider, credential_name, config_json
+                )
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)
+                """,
+                f"thc_{uuid.uuid4().hex}",
+                prod_tool_id,
+                comp["role"],
+                comp["provider"],
+                comp["resource_ref"],
+                comp.get("credential_provider"),
+                comp.get("credential_name"),
+                json.dumps(cfg, sort_keys=True),
+            )
+    return True

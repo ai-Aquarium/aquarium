@@ -388,3 +388,46 @@ def test_cli_adopt_component_parser():
     assert args.name == "my-app"
     assert args.spend_cap == 45.0
     assert args.component == ["web:vercel:prj_1@vercel/v-own"]
+
+
+@pytest.mark.asyncio
+async def test_copy_external_hosting_to_prod_copies_hosting_and_components():
+    from hermes_cli.hosting.registry import copy_external_hosting_to_prod
+
+    class _PromoConn:
+        def __init__(self):
+            self.executed: list[tuple[str, tuple]] = []
+
+        async def fetchval(self, sql: str, *args):
+            return "app_dev.tool_hosting"
+
+        async def fetchrow(self, sql: str, *args):
+            return {"hosting_mode": "adopt", "monthly_spend_cap_usd": 50.0}
+
+        async def fetch(self, sql: str, *args):
+            return [
+                {
+                    "role": "web",
+                    "provider": "vercel",
+                    "resource_ref": "prj_1",
+                    "credential_provider": "vercel",
+                    "credential_name": "v-own",
+                    "config_json": {"branch": "main"},
+                }
+            ]
+
+        async def execute(self, sql: str, *args):
+            self.executed.append((sql, args))
+
+    conn = _PromoConn()
+    copied = await copy_external_hosting_to_prod(
+        conn,
+        "app_dev",
+        "app_prod",
+        dev_tool_id="tol_dev",
+        prod_tool_id="tol_prod",
+        tool_name="my-app",
+    )
+    assert copied is True
+    assert any("INSERT INTO app_prod.tool_hosting" in s for s, _ in conn.executed)
+    assert any("INSERT INTO app_prod.tool_hosting_components" in s for s, _ in conn.executed)
