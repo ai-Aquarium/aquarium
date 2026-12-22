@@ -178,9 +178,10 @@ def validate_external_mcp_url(url: Optional[str]) -> Optional[str]:
         ip = ipaddress.ip_address(host)
     except ValueError:
         ip = None
-    if ip is not None and not ip.is_global:
-        raise ValueError(f"mcp_url IP {host!r} must be a globally routable public address")
-    if "." not in host:
+    if ip is not None:
+        if not ip.is_global:
+            raise ValueError(f"mcp_url IP {host!r} must be a globally routable public address")
+    elif "." not in host:
         raise ValueError(f"mcp_url host {host!r} must be a public domain name")
     return cleaned
 

@@ -180,6 +180,7 @@ def test_validate_public_url_and_external_mcp_guards():
         validate_public_url("javascript:alert(1)")
 
     assert validate_external_mcp_url("https://app.example.com/api/mcp") == "https://app.example.com/api/mcp"
+    assert validate_external_mcp_url("https://[2606:4700:4700::1111]/mcp") == "https://[2606:4700:4700::1111]/mcp"
     for bad in (
         "http://app.example.com/api/mcp",
         "https://localhost/mcp",
