@@ -77,8 +77,8 @@ TOOLS_GROUP = "hermes-tools"
 TRUSTED_UIDS = (0,)
 RESOLV_FILES = ("/etc/resolv.conf", "/run/systemd/resolve/resolv.conf")
 
-UP_TIMEOUT = 60.0
-CERT_TIMEOUT = 10.0
+UP_TIMEOUT = 120.0
+CERT_TIMEOUT = 30.0
 MOUNT_TIMEOUT = 45.0
 CHECK_TIMEOUT = 20.0
 SYNC_TIMEOUT = 7 * 24 * 3600.0
@@ -1207,13 +1207,15 @@ def cmd_up(spec_path):
         except OSError:
             return _fail(slug, f"Can't find the VPN server {spec['host']}")
         check_routes_against_box(spec["routes"], gateway_ips)
-        try:
-            cert, trusted = fetch_cert(spec["host"], gateway_ips[0], spec["port"])
-        except OSError as exc:
-            reason = exc.strerror or str(exc) or "no answer"
-            return _fail(slug, f"Can't reach the VPN server {spec['host']}:{spec['port']} ({reason[:80]})")
-        if not trusted and cert["sha256"] != spec["trusted_cert"]:
-            return _fail(slug, "certificate not trusted", state="needs_cert", cert=cert)
+        cert = None
+        if not spec["trusted_cert"]:
+            try:
+                cert, trusted = fetch_cert(spec["host"], gateway_ips[0], spec["port"])
+            except OSError as exc:
+                reason = exc.strerror or str(exc) or "no answer"
+                return _fail(slug, f"Can't reach the VPN server {spec['host']}:{spec['port']} ({reason[:80]})")
+            if not trusted:
+                return _fail(slug, "certificate not trusted", state="needs_cert", cert=cert)
         p = paths(slug)
         write_private(p["conf"], render_openfortivpn_config(spec))
         write_private(p["log"], "")
@@ -1235,7 +1237,12 @@ def cmd_up(spec_path):
                 text = read_log(slug)
                 kind, message, digest = classify_log(text, spec["host"], spec["port"])
                 if kind == "needs_cert":
-                    cert = dict(cert, sha256=digest or cert["sha256"])
+                    if cert is None:
+                        try:
+                            cert, _ = fetch_cert(spec["host"], gateway_ips[0], spec["port"])
+                        except OSError:
+                            cert = {"sha256": digest, "subject": None, "issuer": None, "not_after": None}
+                    cert = dict(cert, sha256=digest or cert.get("sha256"))
                     return _fail(slug, message, state="needs_cert", cert=cert)
                 return _fail(slug, message)
             time.sleep(0.5)
