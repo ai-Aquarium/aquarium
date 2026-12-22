@@ -770,6 +770,38 @@ class ToolRegistry:
             if own:
                 await conn.close()
 
+    async def adopt_external(
+        self,
+        principal: Principal,
+        slug: str,
+        **kwargs: Any,
+    ):
+        """Adopt an externally hosted solution with composable components (P8-3)."""
+        from hermes_cli.hosting.registry import adopt_external_solution
+
+        return await adopt_external_solution(self, principal, slug, **kwargs)
+
+    async def get_hosting(
+        self,
+        tool_name: str,
+        *,
+        connection: Optional["asyncpg.Connection"] = None,
+    ):
+        """Return the external hosting record for ``tool_name``, or ``None``."""
+        from hermes_cli.hosting.registry import get_external_hosting
+
+        return await get_external_hosting(self, tool_name, connection=connection)
+
+    async def list_external_hosting(
+        self,
+        *,
+        connection: Optional["asyncpg.Connection"] = None,
+    ):
+        """Return all external hosting records (empty list if none adopted)."""
+        from hermes_cli.hosting.registry import list_external_hosting
+
+        return await list_external_hosting(self, connection=connection)
+
 
 # ---------------------------------------------------------------------------
 # Approval-gated dev→prod promotion (contracts C5 + C6)
@@ -948,6 +980,21 @@ async def promote_tool(
                     connection, dev, prod, tool.mcp_endpoint_ref,
                     transport=plan.transport, secret_ref=plan.secret_ref,
                 )
+            elif tool.hosting == "external":
+                from hermes_cli.hosting.registry import copy_external_hosting_to_prod
+
+                await copy_external_hosting_to_prod(
+                    connection,
+                    dev,
+                    prod,
+                    dev_tool_id=tool.id,
+                    prod_tool_id=promoted["id"],
+                    tool_name=name,
+                )
+                if tool.mcp_endpoint_ref:
+                    await _copy_endpoint_to_prod(
+                        connection, dev, prod, tool.mcp_endpoint_ref,
+                    )
             await connection.execute(
                 f"""
                 INSERT INTO {prod}.changes
@@ -1039,9 +1086,9 @@ async def _has_prod_app_database(connection: "asyncpg.Connection", prod: str, na
 
 async def _copy_endpoint_to_prod(
     connection: "asyncpg.Connection", dev: str, prod: str, endpoint: str, *,
-    transport: Mapping[str, object], secret_ref: str,
+    transport: Optional[Mapping[str, object]] = None, secret_ref: Optional[str] = None,
 ) -> None:
-    """Copy a local app's endpoint row to prod, pointed at the prod instance.
+    """Copy an app's endpoint row to prod (repointing transport when given).
 
     Lands disabled like the tool row (``enabled`` follows ``tools.status``).
     """
@@ -1053,23 +1100,58 @@ async def _copy_endpoint_to_prod(
     await connection.execute(f"SET LOCAL search_path TO {prod}")
     await connection.execute(_SCHEMA_SQL)
     await apply_scope_rls(connection, ENDPOINTS_TABLE)
-    await connection.execute(
-        f"""
-        INSERT INTO {prod}.{ENDPOINTS_TABLE}
-            (id, name, kind, transport, owner_user_id, visibility, mode, enabled,
-             app_kind, secret_ref, forward_principal)
-        SELECT $2, name, kind, $3::jsonb, owner_user_id, visibility, 'prod', FALSE,
-               app_kind, $4, forward_principal
-        FROM {dev}.{ENDPOINTS_TABLE} WHERE name = $1
-        ON CONFLICT (name) DO UPDATE SET
-            transport = EXCLUDED.transport,
-            secret_ref = EXCLUDED.secret_ref,
-            app_kind = EXCLUDED.app_kind,
-            forward_principal = EXCLUDED.forward_principal
-        """,
-        endpoint, f"mep_{uuid.uuid4().hex}", json.dumps(dict(transport), sort_keys=True),
-        secret_ref,
-    )
+    if transport is not None:
+        await connection.execute(
+            f"""
+            INSERT INTO {prod}.{ENDPOINTS_TABLE}
+                (id, name, kind, transport, owner_user_id, visibility, mode, enabled,
+                 app_kind, secret_ref, forward_principal)
+            SELECT $2, name, kind, $3::jsonb, owner_user_id, visibility, 'prod', FALSE,
+                   app_kind, $4, forward_principal
+            FROM {dev}.{ENDPOINTS_TABLE} WHERE name = $1
+            ON CONFLICT (name) DO UPDATE SET
+                transport = EXCLUDED.transport,
+                secret_ref = EXCLUDED.secret_ref,
+                app_kind = EXCLUDED.app_kind,
+                forward_principal = EXCLUDED.forward_principal
+            """,
+            endpoint, f"mep_{uuid.uuid4().hex}", json.dumps(dict(transport), sort_keys=True),
+            secret_ref,
+        )
+    else:
+        existing_ep = await connection.fetchrow(
+            f"SELECT owner_user_id FROM {prod}.{ENDPOINTS_TABLE} WHERE name = $1",
+            endpoint,
+        )
+        dev_ep = await connection.fetchrow(
+            f"SELECT owner_user_id FROM {dev}.{ENDPOINTS_TABLE} WHERE name = $1",
+            endpoint,
+        )
+        if (
+            existing_ep is not None
+            and dev_ep is not None
+            and existing_ep["owner_user_id"] != dev_ep["owner_user_id"]
+        ):
+            raise PermissionError(
+                f"production MCP endpoint {endpoint!r} is owned by another user"
+            )
+        await connection.execute(
+            f"""
+            INSERT INTO {prod}.{ENDPOINTS_TABLE}
+                (id, name, kind, transport, owner_user_id, visibility, mode, enabled,
+                 app_kind, secret_ref, forward_principal)
+            SELECT $2, name, kind, transport, owner_user_id, visibility, 'prod', FALSE,
+                   app_kind, secret_ref, forward_principal
+            FROM {dev}.{ENDPOINTS_TABLE} WHERE name = $1
+            ON CONFLICT (name) DO UPDATE SET
+                transport = EXCLUDED.transport,
+                secret_ref = EXCLUDED.secret_ref,
+                visibility = EXCLUDED.visibility,
+                app_kind = EXCLUDED.app_kind,
+                forward_principal = EXCLUDED.forward_principal
+            """,
+            endpoint, f"mep_{uuid.uuid4().hex}",
+        )
 
 
 __all__ = [

@@ -107,6 +107,9 @@ HANDLER_CHECKED = {
     # FG-33 P8-2 2.2 (hermes_cli/tools_api.py): reads are C2-scoped; writes need
     # the app's owner, an admin or the owner (decision 9), checked per app.
     "GET /api/tools/{name}": ("member", "_app_tool_call"),
+    "GET /api/tools/{name}/hosting": ("member", "_app_tool_call"),
+    "GET /api/tools-hosting": ("member", "_app_tool_call"),
+    "POST /api/tools-hosting/adopt": ("member", "_app_tool_call"),
     "GET /api/tools/{name}/mcp": ("member", "_app_tool_call"),
     "PUT /api/tools/{name}/enabled": ("member", "_app_tool_call"),
     "PUT /api/tools/{name}/config": ("member", "_app_tool_call"),

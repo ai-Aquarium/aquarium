@@ -29,6 +29,7 @@ router = APIRouter()
 #: Write routes members may call on their own apps; the per-app check is in
 #: the handler, through ``_app_tool_call`` (decision 9).
 MEMBER_MANAGED_ROUTES: frozenset[str] = frozenset({
+    "/api/tools-hosting/adopt",
     "/api/tools/{name}",
     "/api/tools/{name}/enabled",
     "/api/tools/{name}/config",
@@ -70,6 +71,29 @@ class ToolConfigUpdate(BaseModel):
 
 
 class ToolPromoteRequest(BaseModel):
+    mode: Optional[str] = None
+
+
+class ExternalComponentInput(BaseModel):
+    role: str
+    provider: str
+    resource_ref: str
+    credential_provider: Optional[str] = None
+    credential_name: Optional[str] = None
+    config: Dict[str, Any] = {}
+
+
+class ToolAdoptRequest(BaseModel):
+    name: str
+    display_name: Optional[str] = None
+    description: Optional[str] = None
+    public_url: Optional[str] = None
+    components: List[ExternalComponentInput] = []
+    monthly_spend_cap_usd: Optional[float] = None
+    mcp_url: Optional[str] = None
+    mcp_secret_ref: Optional[str] = None
+    visibility: Optional[str] = None
+    approved: bool = False
     mode: Optional[str] = None
 
 
@@ -675,6 +699,50 @@ async def _other_mode_deployments(rt: Any, reg: Any, who: Any, name: str) -> Lis
         return []
 
 
+@router.get("/api/tools-hosting")
+async def list_tools_hosting(request: Request, mode: Optional[str] = None):
+    """List adopted external hosting records visible to the caller (R2 default-off)."""
+
+    async def _run(_rt, reg, who):
+        visible = {t.name for t in await reg.list_for_principal(who)}
+        records = await reg.list_external_hosting()
+        return {"hosting": [r.to_dict() for r in records if r.tool_name in visible]}
+
+    return await _app_tool_call(request, _resolve_tool_mode(mode), _run)
+
+
+@router.post("/api/tools-hosting/adopt")
+async def adopt_tool(request: Request, body: ToolAdoptRequest):
+    """Adopt an existing external solution with explicit C6 confirmation."""
+    if not body.approved:
+        raise HTTPException(
+            status_code=400,
+            detail="Explicit C6 approval confirmation (approved=true) is required to adopt an external solution.",
+        )
+
+    async def _run(_rt, reg, who):
+        result = await reg.adopt_external(
+            who,
+            body.name,
+            display_name=body.display_name,
+            description=body.description,
+            public_url=body.public_url,
+            components=[c.model_dump() for c in body.components],
+            monthly_spend_cap_usd=body.monthly_spend_cap_usd,
+            mcp_url=body.mcp_url,
+            mcp_secret_ref=body.mcp_secret_ref,
+            visibility=body.visibility,
+            require_approval=False,
+        )
+        return {
+            "tool": result.tool.as_dict(),
+            "hosting": result.hosting.to_dict(),
+            "mcp_endpoint_ref": result.mcp_endpoint_ref,
+        }
+
+    return await _app_tool_call(request, _resolve_tool_mode(body.mode), _run)
+
+
 @router.get("/api/tools/{name}")
 async def get_tool(request: Request, name: str, mode: Optional[str] = None):
     """One visible tool with its runtime facts (C2 read)."""
@@ -700,6 +768,18 @@ async def get_tool(request: Request, name: str, mode: Optional[str] = None):
         payload["secrets"] = _secrets_view(tool.secret_names, meta)
         payload["deployments"] = _deployments_view(rows, full=payload["can_manage"])
         return payload
+
+    return await _app_tool_call(request, _resolve_tool_mode(mode), _run)
+
+
+@router.get("/api/tools/{name}/hosting")
+async def get_tool_hosting(request: Request, name: str, mode: Optional[str] = None):
+    """Return the adopted external hosting record for ``name``, or ``null``."""
+
+    async def _run(_rt, reg, who):
+        await _tool_for(reg, who, name, write=False)
+        record = await reg.get_hosting(name)
+        return {"hosting": record.to_dict() if record else None}
 
     return await _app_tool_call(request, _resolve_tool_mode(mode), _run)
 
