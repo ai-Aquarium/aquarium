@@ -79,10 +79,13 @@ working name **`hosting='box'`** (a.k.a. "external SaaS app" / "product app").
   row grants nothing without the app's own subscription/entitlement rows.
 - RLS stays `auth.uid()`-based through PostgREST — works identically on
   self-hosted GoTrue.
-- Shared-instance note: one `auth.users` serves Aquarium members and every
-  product's subscribers (unified credential identity across the product
-  family); the apps disambiguate access via their own profile/entitlement
-  tables (`cms_profiles`, `subscriptions`, …).
+- **Unified identity — decided (2026-12-22, Leo):** one `auth.users` across
+  Aquarium members and all product subscribers is INTENTIONAL — a single
+  credential works across the whole product family. Chassis signup UX copy
+  should reflect it ("one account for all products" framing) rather than
+  pretending userbases are isolated. Access/entitlement still lives in each
+  app's own tables (`cms_profiles`, `subscriptions`, …) — identity is
+  shared, access is not.
 - Ops/admin access to the app's admin console rides the app's own
   `cms_profiles`-style roles, not principals.
 
