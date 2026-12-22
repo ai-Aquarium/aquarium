@@ -1119,6 +1119,22 @@ async def _copy_endpoint_to_prod(
             secret_ref,
         )
     else:
+        existing_ep = await connection.fetchrow(
+            f"SELECT owner_user_id FROM {prod}.{ENDPOINTS_TABLE} WHERE name = $1",
+            endpoint,
+        )
+        dev_ep = await connection.fetchrow(
+            f"SELECT owner_user_id FROM {dev}.{ENDPOINTS_TABLE} WHERE name = $1",
+            endpoint,
+        )
+        if (
+            existing_ep is not None
+            and dev_ep is not None
+            and existing_ep["owner_user_id"] != dev_ep["owner_user_id"]
+        ):
+            raise PermissionError(
+                f"production MCP endpoint {endpoint!r} is owned by another user"
+            )
         await connection.execute(
             f"""
             INSERT INTO {prod}.{ENDPOINTS_TABLE}
@@ -1130,6 +1146,8 @@ async def _copy_endpoint_to_prod(
             ON CONFLICT (name) DO UPDATE SET
                 transport = EXCLUDED.transport,
                 secret_ref = EXCLUDED.secret_ref,
+                visibility = EXCLUDED.visibility,
+                enabled = FALSE,
                 app_kind = EXCLUDED.app_kind,
                 forward_principal = EXCLUDED.forward_principal
             """,
