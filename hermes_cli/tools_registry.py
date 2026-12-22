@@ -770,6 +770,38 @@ class ToolRegistry:
             if own:
                 await conn.close()
 
+    async def adopt_external(
+        self,
+        principal: Principal,
+        slug: str,
+        **kwargs: Any,
+    ):
+        """Adopt an externally hosted solution with composable components (P8-3)."""
+        from hermes_cli.hosting.registry import adopt_external_solution
+
+        return await adopt_external_solution(self, principal, slug, **kwargs)
+
+    async def get_hosting(
+        self,
+        tool_name: str,
+        *,
+        connection: Optional["asyncpg.Connection"] = None,
+    ):
+        """Return the external hosting record for ``tool_name``, or ``None``."""
+        from hermes_cli.hosting.registry import get_external_hosting
+
+        return await get_external_hosting(self, tool_name, connection=connection)
+
+    async def list_external_hosting(
+        self,
+        *,
+        connection: Optional["asyncpg.Connection"] = None,
+    ):
+        """Return all external hosting records (empty list if none adopted)."""
+        from hermes_cli.hosting.registry import list_external_hosting
+
+        return await list_external_hosting(self, connection=connection)
+
 
 # ---------------------------------------------------------------------------
 # Approval-gated dev→prod promotion (contracts C5 + C6)

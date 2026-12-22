@@ -219,6 +219,10 @@ async def _run(args, action: str) -> None:
         await _cmd_set(args, principal, registry)
         return
 
+    if action == "adopt":
+        await _cmd_adopt(args, principal, registry, prod_store)
+        return
+
     if action == "list":
         tools = await registry.list_for_principal(principal)
         if not tools:
@@ -547,6 +551,86 @@ async def _cmd_set(args, principal, registry) -> None:
     print(f"{args.name}: coder profile set to {args.coder_profile!r}.")
 
 
+def _parse_component_flag(raw: str) -> dict:
+    """Parse ``role:provider:resource_ref[@cred_provider/cred_name]``."""
+    spec = (raw or "").strip()
+    cred_provider = None
+    cred_name = None
+    if "@" in spec:
+        spec, cred_part = spec.rsplit("@", 1)
+        if "/" not in cred_part:
+            raise SystemExit(
+                f"invalid --component credential {cred_part!r}; expected provider/name"
+            )
+        cred_provider, cred_name = cred_part.split("/", 1)
+    parts = spec.split(":", 2)
+    if len(parts) != 3 or any(not p.strip() for p in parts):
+        raise SystemExit(
+            f"invalid --component {raw!r}; expected role:provider:resource_ref[@cred_provider/cred_name]"
+        )
+    role, provider, ref = (p.strip() for p in parts)
+    out = {"role": role, "provider": provider, "resource_ref": ref}
+    if cred_provider and cred_name:
+        out["credential_provider"] = cred_provider.strip()
+        out["credential_name"] = cred_name.strip()
+    return out
+
+
+async def _cmd_adopt(args, principal, registry, prod_store) -> None:
+    """``hermes tool adopt <slug>`` — C6-gated external solution adoption (P8-3)."""
+    components = [_parse_component_flag(c) for c in (getattr(args, "component", None) or [])]
+    raw_json = getattr(args, "components_json", None)
+    if raw_json:
+        try:
+            parsed = json.loads(raw_json)
+        except json.JSONDecodeError as exc:
+            raise SystemExit(f"Invalid --components-json: {exc}") from exc
+        if not isinstance(parsed, list):
+            raise SystemExit("--components-json must be a JSON array of component objects")
+        components.extend(parsed)
+    visibility = "shared" if getattr(args, "shared", False) else None
+    try:
+        result = await registry.adopt_external(
+            principal,
+            args.name,
+            display_name=getattr(args, "display_name", None),
+            description=getattr(args, "description", None),
+            public_url=getattr(args, "url", None),
+            components=components,
+            monthly_spend_cap_usd=getattr(args, "spend_cap", None),
+            mcp_url=getattr(args, "mcp_url", None),
+            mcp_secret_ref=getattr(args, "mcp_secret_ref", None),
+            visibility=visibility,
+        )
+    except (PermissionError, ValueError) as exc:
+        raise SystemExit(f"refused: {exc}") from exc
+
+    await _record_provenance(
+        prod_store,
+        actor_user_id=principal.user_id,
+        action=f"hermes tool adopt {args.name}",
+        target_ref=args.name,
+        mode=result.tool.mode,
+        visibility=result.tool.visibility,
+        payload={
+            "kind": result.tool.kind,
+            "hosting": "external",
+            "hosting_mode": result.hosting.hosting_mode,
+            "components": [c.to_dict() for c in result.hosting.components],
+            "mcp_endpoint_ref": result.mcp_endpoint_ref,
+            "approval_mode": result.approval_mode,
+        },
+    )
+    print(f"Adopted external solution {result.tool.name!r} (mode={result.tool.mode}):")
+    if result.tool.public_url:
+        print(f"  url:        {result.tool.public_url}")
+    print(f"  components: {len(result.hosting.components)}")
+    for comp in result.hosting.components:
+        print(f"    - {comp.role}: {comp.provider} ({comp.resource_ref})")
+    if result.mcp_endpoint_ref:
+        print(f"  MCP:        {result.mcp_endpoint_ref}")
+
+
 def cmd_tool(args) -> None:
     """Dispatch ``hermes tool`` subcommands (default ``list``)."""
     action = getattr(args, "tool_action", None) or "list"
@@ -666,6 +750,34 @@ def register_tool_subparser(subparsers) -> None:
     setp.add_argument("--coder-profile", dest="coder_profile", required=True,
                       help="Kanban coder profile for the tool's build cards")
     setp.set_defaults(func=cmd_tool, tool_action="set")
+
+    adopt = sub.add_parser(
+        "adopt",
+        help="Adopt an existing external solution with composable components (P8-3, C6)",
+    )
+    adopt.add_argument("name", help="Solution slug")
+    adopt.add_argument("--url", default=None, help="Public http(s) URL of the solution")
+    adopt.add_argument("--display-name", dest="display_name", default=None)
+    adopt.add_argument("--description", default=None)
+    adopt.add_argument(
+        "--component", action="append", default=[],
+        help="Component spec role:provider:ref[@cred_provider/cred_name] (repeatable)",
+    )
+    adopt.add_argument(
+        "--components-json", dest="components_json", default=None,
+        help="Components as a JSON array of objects",
+    )
+    adopt.add_argument(
+        "--spend-cap", dest="spend_cap", type=float, default=None,
+        help="Monthly spend alert cap in USD",
+    )
+    adopt.add_argument("--mcp-url", dest="mcp_url", default=None, help="Optional external MCP URL")
+    adopt.add_argument(
+        "--mcp-secret-ref", dest="mcp_secret_ref", default=None,
+        help="Optional bearer credential reference for --mcp-url",
+    )
+    adopt.add_argument("--shared", action="store_true", help="Register as shared instead of private")
+    adopt.set_defaults(func=cmd_tool, tool_action="adopt")
 
     parser.set_defaults(func=cmd_tool)
 
