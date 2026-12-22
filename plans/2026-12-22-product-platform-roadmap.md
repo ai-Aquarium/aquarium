@@ -90,13 +90,19 @@ forcing function and reference implementation.
 ## Revised phase map
 
 - **Phase 0** — hosting contract (PR #1434) ✓ drafted
-- **Phase 1** — platform skeleton: I1 edge, I2 registry verbs, I10 schema
-  path, I3 identity pattern, chassis package skeleton (I6)
-- **Phase 2** — product services: I4 billing, I5 email, I14+I15 LLM,
-  I7 job-runner (pipeline-runner lands here), I8 MCP, I9 cron, I11 backups
+- **Phase 1** — **standalone chassis build** (Leo: clean separation first,
+  ProxyAdvisor as the consumer, not the extraction source). Chassis ships
+  as product-agnostic npm workspace packages + the `external-saas` template:
+  `auth` (GoTrue-as-password-store incl. app-sent email pattern I3),
+  `supabase-client` (schema-pinned), `entitlement`, `billing` (Stripe, I4),
+  `email` (I5), `cms`, `legal`, `notify`, `cron-client`, `ui-kit` (I17),
+  `aquarium-llm` (I14). Zero ProxyAdvisor imports — generalized interfaces
+  only; package-lock pinned like the FG-33 template.
+- **Phase 2** — box infra: I1 edge, I2 registry verbs, I10 schema path,
+  I15 api_server, I9 cron timers, I11 backups, I12 staging.
 - **Phase 3** — rebuild ProxyAdvisor on the chassis in `leolau/proxy-advisor`
-  (UI/UX carried verbatim; data/auth/billing rewire)
+  (UI/UX carried verbatim; data/auth/billing rewire to chassis imports).
+  This is the chassis acceptance test.
 - **Phase 4** — data migration + DNS cutover (`y-cg.hk`) + Stripe repoint;
-  decommission Vercel/Railway
-- **Phase 5** — productize: I16–I18 template+UI kit, skills table above,
-  second-app validation
+  decommission Vercel/Railway.
+- **Phase 5** — productize: I16–I18, skills table, second-app validation.
