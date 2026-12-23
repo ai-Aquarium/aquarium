@@ -223,3 +223,28 @@ def test_a_worker_reads_the_roots_people_store_dsn_from_the_roots_env(root, monk
     assert seen == [("leo", "postgresql://u:p@db.example:5432/app")]
     assert os.environ.get(pt.ENV_VAR)
     assert "DATABASE_URL" not in os.environ
+
+
+def test_a_dsn_this_process_resolves_is_kept_over_the_homes_env(root, monkeypatch):
+    from cron import scheduler
+    from hermes_cli import access
+
+    (root / "config.yaml").write_text(
+        "datastore:\n  supabase_app:\n    dsn: ${DATABASE_URL}\n", encoding="utf-8"
+    )
+    (root / ".env").write_text("DATABASE_URL=postgresql://u:p@local.example:5432/app\n", encoding="utf-8")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@managed.example:5432/app")
+    seen = []
+
+    class People:
+        def __init__(self, store):
+            self.dsn = store.dsn
+
+        async def get(self, uid):
+            seen.append(self.dsn)
+            return SimpleNamespace(user_id=uid, role="owner", active=True)
+
+    monkeypatch.setattr(access, "PrincipalStore", People)
+    person, refused = scheduler.resolve_run_principal("leo", hermes_home=root)
+    assert person.user_id == "leo" and refused is None
+    assert seen == ["postgresql://u:p@managed.example:5432/app"]
