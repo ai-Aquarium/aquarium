@@ -27,6 +27,8 @@ def _kanban_card_person():
     card's owner. A ticket that does not verify, or an owner who is not an
     active person in this profile, leaves the worker with no person and no
     ticket, so person-scoped tools refuse rather than act as anyone else.
+    A profile with no people store looks the owner up in the root's, whose
+    key signed the ticket.
     """
     import logging
     import os
@@ -39,9 +41,18 @@ def _kanban_card_person():
     if user_id is None:
         os.environ.pop(principal_ticket.ENV_VAR, None)
         return None
+    from pathlib import Path
+
     from cron.scheduler import resolve_run_principal
+    from hermes_constants import get_default_hermes_root, get_hermes_home
 
     person, refused = resolve_run_principal(user_id)
+    if person is None and refused is None:
+        # A profile with no people store of its own (internal-coder, …):
+        # the ticket is the root's, so its person is the root's too.
+        root = get_default_hermes_root()
+        if Path(root).resolve() != Path(get_hermes_home()).resolve():
+            person, refused = resolve_run_principal(user_id, hermes_home=root)
     if person is None:
         if refused:
             logging.getLogger(__name__).warning("kanban card: %s", refused)

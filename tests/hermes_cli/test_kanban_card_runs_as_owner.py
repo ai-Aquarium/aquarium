@@ -102,9 +102,12 @@ def _card_person(monkeypatch, resolved):
     from hermes_cli import cli_agent_setup_mixin as mixin
 
     seen = []
-    monkeypatch.setattr(
-        scheduler, "resolve_run_principal", lambda uid: (seen.append(uid), resolved)[1]
-    )
+
+    def resolve(uid, hermes_home=None):
+        seen.append(uid if hermes_home is None else (uid, str(hermes_home)))
+        return resolved(hermes_home) if callable(resolved) else resolved
+
+    monkeypatch.setattr(scheduler, "resolve_run_principal", resolve)
     return mixin._kanban_card_person(), seen
 
 
@@ -155,3 +158,34 @@ def test_a_named_profile_card_terminal_passes_its_ticket_to_person_scoped_comman
     assert pt.agent_requester({pt.ENV_VAR: ticket, "HERMES_KANBAN_TASK": "t_1"}) == "leo"
     with pytest.raises(pt.NoTicket):
         pt.agent_requester({pt.ENV_VAR: ticket})
+
+
+def test_a_profile_without_a_people_store_binds_the_owner_from_the_root(root, monkeypatch):
+    leo = SimpleNamespace(user_id="leo", role="owner")
+    monkeypatch.setenv("HERMES_HOME", str(root / "profiles" / "w"))
+    monkeypatch.setenv("HERMES_KANBAN_TASK", "t_1")
+    monkeypatch.setenv(pt.ENV_VAR, pt.issue("leo", ttl_seconds=60))
+    person, seen = _card_person(monkeypatch, lambda home: (None, None) if home is None else (leo, None))
+    assert person is leo
+    assert seen == ["leo", ("leo", str(root))]
+    assert os.environ.get(pt.ENV_VAR)
+
+
+def test_a_profile_without_a_people_store_still_refuses_an_owner_gone_from_the_root(root, monkeypatch):
+    monkeypatch.setenv("HERMES_HOME", str(root / "profiles" / "w"))
+    monkeypatch.setenv("HERMES_KANBAN_TASK", "t_1")
+    monkeypatch.setenv(pt.ENV_VAR, pt.issue("leo", ttl_seconds=60))
+    person, _ = _card_person(
+        monkeypatch,
+        lambda home: (None, None) if home is None else (None, "the job's owner leo is not an active person here"),
+    )
+    assert person is None
+    assert pt.ENV_VAR not in os.environ
+
+
+def test_a_single_user_install_has_no_person_and_looks_nowhere_else(root, monkeypatch):
+    monkeypatch.setenv("HERMES_KANBAN_TASK", "t_1")
+    monkeypatch.setenv(pt.ENV_VAR, pt.issue("leo", ttl_seconds=60))
+    person, seen = _card_person(monkeypatch, (None, None))
+    assert person is None and seen == ["leo"]
+    assert pt.ENV_VAR not in os.environ
