@@ -4369,23 +4369,37 @@ def cleanup_all_browsers() -> None:
 _cached_chromium_installed: Optional[bool] = None
 
 
+def _browser_subprocess_home() -> str:
+    """The ``HOME`` the agent-browser subprocess gets, which is where it looks
+    for its browsers; it can differ from this process's (profile home)."""
+    try:
+        home = _build_browser_env().get("HOME")
+    except Exception:
+        home = None
+    return home or os.path.expanduser("~")
+
+
 def _chromium_search_roots() -> List[str]:
     """Directories to scan for a Chromium / headless-shell build.
 
-    Order mirrors what agent-browser and Playwright actually probe:
+    Order mirrors what agent-browser and Playwright actually probe, under the
+    agent-browser subprocess's ``HOME`` (``~`` below):
 
     1. ``PLAYWRIGHT_BROWSERS_PATH`` when set (Docker image sets this to
        ``/opt/hermes/.playwright``).
-    2. ``~/.cache/ms-playwright`` — Playwright's default on Linux/macOS.
-    3. ``~/Library/Caches/ms-playwright`` — Playwright's default on macOS.
-    4. ``%USERPROFILE%\\AppData\\Local\\ms-playwright`` — Playwright's default
+    2. ``~/.agent-browser/browsers`` — where ``agent-browser install`` puts
+       Chrome (``chrome-<version>``).
+    3. ``~/.cache/ms-playwright`` — Playwright's default on Linux/macOS.
+    4. ``~/Library/Caches/ms-playwright`` — Playwright's default on macOS.
+    5. ``%USERPROFILE%\\AppData\\Local\\ms-playwright`` — Playwright's default
        on Windows.
     """
     roots: List[str] = []
     env_path = os.environ.get("PLAYWRIGHT_BROWSERS_PATH", "").strip()
     if env_path and env_path != "0":
         roots.append(env_path)
-    home = os.path.expanduser("~")
+    home = _browser_subprocess_home()
+    roots.append(os.path.join(home, ".agent-browser", "browsers"))
     roots.append(os.path.join(home, ".cache", "ms-playwright"))
     if sys.platform == "darwin":
         roots.append(os.path.join(home, "Library", "Caches", "ms-playwright"))
@@ -4449,9 +4463,7 @@ def _chromium_installed() -> bool:
         # Playwright names them ``chromium-<build>`` and
         # ``chromium_headless_shell-<build>``; agent-browser accepts either.
         for entry in entries:
-            if entry.startswith("chromium-") or entry.startswith(
-                "chromium_headless_shell-"
-            ):
+            if entry.startswith(("chromium-", "chromium_headless_shell-", "chrome-")):
                 _cached_chromium_installed = True
                 return True
 

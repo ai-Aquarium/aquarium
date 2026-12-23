@@ -390,6 +390,17 @@ def test_app_steps_get_a_create_step_the_app_source_and_the_app_coder():
     assert "app" not in by["spec"] and "app" not in by["handoff"]
 
 
+def test_narrowed_app_coder_steps_get_the_browser_for_the_preview_screenshot():
+    roster = [{"name": "internal-coder", "skills": []}]
+    steps = _app_draft({"default", "internal-coder"}, roster, ["file", "terminal", "browser"])
+    by = {s["key"]: s for s in steps}
+    assert by["schema"]["toolsets"] == ["file", "terminal", "browser"]
+    assert by["create-app"]["toolsets"] == ["terminal"]
+
+    without_coder = {s["key"]: s for s in _app_draft({"default"}, None, ["file", "terminal", "browser"])}
+    assert without_coder["schema"]["toolsets"] == ["file", "terminal"]
+
+
 def test_app_route_keeps_the_pick_without_the_app_coder_and_ignores_a_bad_slug():
     steps = _app_draft({"default"})
     by = {s["key"]: s for s in steps}

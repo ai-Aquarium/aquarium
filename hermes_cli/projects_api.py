@@ -3982,11 +3982,13 @@ def _route_app_steps(
         )
     coder = APP_CODER_PROFILE if APP_CODER_PROFILE in profile_names else None
     coder_skills = _card_skill_names((cards or {}).get(coder) or {}) if coder else {}
+    # The app coder's definition of done includes a browser screenshot of the preview.
+    app_toolsets = ["terminal", "file", "browser"] if coder else ["terminal", "file"]
     for step in targets:
         step["app"] = slug
         step["depends_on"] = [key, *[d for d in step["depends_on"] if d != key]]
         if step.get("toolsets"):
-            step["toolsets"] = list(dict.fromkeys(step["toolsets"] + _usable(["terminal", "file"])))
+            step["toolsets"] = list(dict.fromkeys(step["toolsets"] + _usable(app_toolsets)))
         if coder:
             step["assignee"] = coder
             if cards is not None:
