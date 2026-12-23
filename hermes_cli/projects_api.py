@@ -3966,9 +3966,7 @@ def _route_app_steps(
         "body": (
             f"Run `hermes tool new {slug} --template nextjs-supabase --hosting local`: "
             "it creates the app's source and its own dev database, so no "
-            "database credentials are needed. Then link it to this project with "
-            f"`hermes projects link <project> --kind url --ref /apps-dev/{slug} "
-            f"--label \"{slug} (dev preview)\"`. If `{slug}` already exists for "
+            f"database credentials are needed. If `{slug}` already exists for "
             "this project, reuse it. Done when the command printed the app's path."
         ),
         "assignee": assignee,

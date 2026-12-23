@@ -10,6 +10,7 @@ second draft while one is running is a 409.
 from __future__ import annotations
 
 import json
+import re
 import time
 import types
 
@@ -410,3 +411,18 @@ def test_saved_step_app_must_be_an_app_slug_on_a_card_step():
         projects_db.validate_playbook_steps(
             [{"key": "a", "title": "A", "mode": "inline", "app": "tracker"}]
         )
+
+
+def test_the_create_app_step_names_only_commands_the_agent_terminal_allows():
+    import importlib.machinery
+    import importlib.util
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[2] / "deploy" / "hermes-tools-cli"
+    loader = importlib.machinery.SourceFileLoader("hermes_tools_cli_allow", str(path))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    cli = importlib.util.module_from_spec(spec)
+    loader.exec_module(cli)
+    [create] = [s for s in _app_draft({"default"}) if s["key"] == "create-app"]
+    for cmd in re.findall(r"`hermes ([a-z]+) ([a-z]+)", create["body"]):
+        assert cmd[1] in cli.COMMANDS[cmd[0]]["subs"], cmd
