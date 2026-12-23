@@ -349,3 +349,64 @@ def test_normalise_draft_steps_preserves_model_tier_and_override():
     assert "model_tier" not in by_key["judge"]
     assert by_key["synth"]["model_tier"] == "reasoning"
     assert by_key["custom"]["model_override"] == "qwen3.8-max"
+
+
+def _app_draft(profile_names, roster=None, toolsets=None):
+    return projects_api._normalise_draft_steps(
+        [
+            {"key": "spec", "title": "Agree the tracking model"},
+            {"key": "schema", "title": "Create the tables", "depends_on": ["spec"],
+             "assignee": "default", "toolsets": ["file"], "in_app": True},
+            {"key": "ui", "title": "Build the dashboard", "depends_on": ["schema"], "in_app": True},
+            {"key": "handoff", "title": "Hand over", "depends_on": ["ui"]},
+        ],
+        assignee="default",
+        profile_names=profile_names,
+        enabled_toolsets=toolsets,
+        roster=roster,
+        app={"slug": "Project Tracker"},
+    )
+
+
+def test_app_steps_get_a_create_step_the_app_source_and_the_app_coder():
+    roster = [
+        {"name": "default", "skills": [], "toolsets": []},
+        {"name": "internal-coder", "skills": [{"name": "vibe-code-app", "category": "software-development"}]},
+    ]
+    steps = _app_draft({"default", "internal-coder"}, roster, ["file", "terminal", "web"])
+    by = {s["key"]: s for s in steps}
+    assert [s["key"] for s in steps] == ["spec", "create-app", "schema", "ui", "handoff"]
+    create = by["create-app"]
+    assert "hermes tool new project-tracker --template nextjs-supabase --hosting local" in create["body"]
+    assert (create["assignee"], create["toolsets"], create.get("app")) == ("default", ["terminal"], None)
+    for key in ("schema", "ui"):
+        step = by[key]
+        assert (step["app"], step["assignee"]) == ("project-tracker", "internal-coder")
+        assert step["depends_on"][0] == "create-app"
+        assert step["matched_skills"] == ["vibe-code-app"] and step["assigned_by"] == "planner"
+    assert by["schema"]["toolsets"] == ["file", "terminal"]  # a narrowed step can still run the app's commands
+    assert by["ui"]["toolsets"] == []  # full surface stays full
+    assert "app" not in by["spec"] and "app" not in by["handoff"]
+
+
+def test_app_route_keeps_the_pick_without_the_app_coder_and_ignores_a_bad_slug():
+    steps = _app_draft({"default"})
+    by = {s["key"]: s for s in steps}
+    assert by["schema"]["assignee"] == "default" and by["schema"]["app"] == "project-tracker"
+
+    plain = projects_api._normalise_draft_steps(
+        [{"key": "a", "title": "Do it", "in_app": True}],
+        assignee="default", profile_names={"default"}, app={"slug": "9-lives"},
+    )
+    assert [s["key"] for s in plain] == ["a"] and "app" not in plain[0]
+
+
+def test_saved_step_app_must_be_an_app_slug_on_a_card_step():
+    ok = projects_db.validate_playbook_steps([{"key": "a", "title": "A", "app": "tracker"}])
+    assert ok[0]["app"] == "tracker"
+    with pytest.raises(ValueError, match="Invalid app slug"):
+        projects_db.validate_playbook_steps([{"key": "a", "title": "A", "app": "Bad Slug"}])
+    with pytest.raises(ValueError, match="inline step cannot work in an app"):
+        projects_db.validate_playbook_steps(
+            [{"key": "a", "title": "A", "mode": "inline", "app": "tracker"}]
+        )

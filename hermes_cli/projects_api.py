@@ -3892,7 +3892,8 @@ _PLAN_DRAFT_SYSTEM = (
     '"assignee": "<profile name or null>", '
     '"assignee_reason": "<one sentence>", "fit": "strong|partial|none", '
     '"matched_skills": ["<skill or toolset>"], "suggested_profile": '
-    '"<role name, only with fit none>"}]}. '
+    '"<role name, only with fit none>", "in_app": <bool>}], '
+    '"app": {"slug": "<kebab-case>"} or null}. '
     "Write 3-7 concrete steps that together deliver every listed output; set "
     "checkpoint=true on a step whose result the user should review before "
     "the agent continues (typically before anything is sent or published). "
@@ -3913,8 +3914,96 @@ _PLAN_DRAFT_SYSTEM = (
     'no profile fits, set "assignee": null, "fit": "none", say in '
     '"assignee_reason" what is missing, and optionally put a short role '
     'name in "suggested_profile". '
+    "When an output needs a database (tables or records to keep) or an app, "
+    "dashboard or screen for people to use, it is a local app: set \"app\" "
+    "to a short kebab-case slug and \"in_app\": true on each step that "
+    "writes its tables, seed data, screens or checks. The system adds the "
+    "step that creates the app with its own database and gives those steps "
+    "to the app coder. Never plan a step that creates tables by hand, asks "
+    "for database credentials or uses a hosted Supabase project. "
     "Do not invent outputs, people or tools that are not in the brief."
 )
+
+#: FG-33: the profile that builds local apps, and the step that creates one.
+APP_CODER_PROFILE = "internal-coder"
+APP_CREATE_KEY = "create-app"
+
+
+def _route_app_steps(
+    steps: list[dict],
+    in_app: set[str],
+    app: Any,
+    *,
+    assignee: Optional[str],
+    profile_names: set[str],
+    enabled_toolsets: Optional[list[str]],
+    cards: Optional[dict[str, dict]],
+) -> list[dict]:
+    """Put the drafted app steps on the FG-33 local-app path: one
+    "Create the app" step (``hermes tool new``) first, and every app step
+    after it, in the app's source and with the app coder when available."""
+    raw = app.get("slug") if isinstance(app, dict) else app
+    slug = re.sub(r"[^a-z0-9]+", "-", str(raw or "").lower()).strip("-")[:40].strip("-")
+    targets = [s for s in steps if s["key"] in in_app and s.get("mode") != "inline"]
+    if not slug or not targets:
+        return steps
+    from hermes_cli.app_runtime import validate_slug
+
+    try:
+        validate_slug(slug)
+    except ValueError:
+        return steps
+    keys = {s["key"] for s in steps}
+    key, n = APP_CREATE_KEY, 2
+    while key in keys:
+        key, n = f"{APP_CREATE_KEY}-{n}", n + 1
+    def _usable(names: list[str]) -> list[str]:
+        return [t for t in names if enabled_toolsets is None or t in enabled_toolsets]
+
+    create: dict = {
+        "key": key,
+        "title": f"Create the app {slug}",
+        "body": (
+            f"Run `hermes tool new {slug} --template nextjs-supabase --hosting local`: "
+            "it creates the app's source and its own dev database, so no "
+            "database credentials are needed. Then link it to this project with "
+            f"`hermes projects link <project> --kind url --ref /apps-dev/{slug} "
+            f"--label \"{slug} (dev preview)\"`. If `{slug}` already exists for "
+            "this project, reuse it. Done when the command printed the app's path."
+        ),
+        "assignee": assignee,
+        "depends_on": [],
+        "checkpoint": False,
+        "toolsets": _usable(["terminal"]),
+        "model_tier": "fast",
+    }
+    if cards is not None:
+        create.update(
+            assignee_reason="Creating the app is one command (hermes tool new), so the host runs it.",
+            fit="strong", matched_skills=[], assigned_by="planner", suggested_profile=None,
+        )
+    coder = APP_CODER_PROFILE if APP_CODER_PROFILE in profile_names else None
+    coder_skills = _card_skill_names((cards or {}).get(coder) or {}) if coder else {}
+    for step in targets:
+        step["app"] = slug
+        step["depends_on"] = [key, *[d for d in step["depends_on"] if d != key]]
+        if step.get("toolsets"):
+            step["toolsets"] = list(dict.fromkeys(step["toolsets"] + _usable(["terminal", "file"])))
+        if coder:
+            step["assignee"] = coder
+            if cards is not None:
+                step.update(
+                    assignee_reason=(
+                        "Works in the app's source on its dev branch: migrations, "
+                        "screens, npm run check and hermes tool build."
+                    ),
+                    fit="strong",
+                    matched_skills=[coder_skills["vibe-code-app"]] if "vibe-code-app" in coder_skills else [],
+                    assigned_by="planner",
+                    suggested_profile=None,
+                )
+    at = steps.index(targets[0])
+    return steps[:at] + [create] + steps[at:]
 
 
 def _plan_draft_prompt(
@@ -4008,11 +4097,13 @@ def _normalise_draft_steps(
     profile_names: set[str],
     enabled_toolsets: Optional[list[str]] = None,
     roster: Optional[list[dict]] = None,
+    app: Any = None,
 ) -> list[dict]:
     """Clean the model's steps onto the playbook schema. With ``roster``
     (the FG-34 capability cards of ``profile_names``) every card step also
     gets the C-3 assignment fields: a pick outside ``profile_names`` falls
-    back to ``assignee`` (the host) with a reason saying why."""
+    back to ``assignee`` (the host) with a reason saying why. ``app`` is the
+    model's top-level ``app`` (see :func:`_route_app_steps`)."""
     if not isinstance(raw_steps, list) or not raw_steps:
         raise ValueError("the model returned no steps")
     cards = {c.get("name"): c for c in roster or [] if c.get("name")}
@@ -4023,6 +4114,7 @@ def _normalise_draft_steps(
     steps: list[dict] = []
     key_map: dict[str, str] = {}
     seen: set[str] = set()
+    in_app: set[str] = set()
     for i, step in enumerate(raw_steps[:_PLAN_DRAFT_MAX_STEPS]):
         if not isinstance(step, dict):
             continue
@@ -4082,6 +4174,8 @@ def _normalise_draft_steps(
             entry["model_tier"] = model_tier
         if model_override:
             entry["model_override"] = model_override
+        if step.get("in_app") is True:
+            in_app.add(key)
         steps.append(entry)
     # Dependencies name the model's keys; map them onto the cleaned keys
     # and drop any that did not survive (or point at the step itself).
@@ -4090,6 +4184,10 @@ def _normalise_draft_steps(
         step["depends_on"] = [
             d for d in dict.fromkeys(mapped) if d in seen and d != step["key"]
         ]
+    steps = _route_app_steps(
+        steps, in_app, app, assignee=assignee, profile_names=profile_names,
+        enabled_toolsets=enabled_toolsets, cards=cards if roster is not None else None,
+    )
     return projects_db.validate_playbook_steps(steps)
 
 
@@ -4432,6 +4530,7 @@ def _plan_draft_job(
             profile_names=profile_names,
             enabled_toolsets=enabled_toolsets,
             roster=roster,
+            app=data.get("app"),
         )
         if enabled_toolsets and any(
             s.get("mode") != "inline" and not s.get("toolsets") for s in steps

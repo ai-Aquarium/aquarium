@@ -260,7 +260,7 @@ def _change_draft_job(
         data = projects_api._extract_json_object(projects_api._call_plan_model(prompt))
         steps = projects_api._normalise_draft_steps(
             data.get("steps"), assignee=assignee, profile_names=profile_names,
-            roster=roster,
+            roster=roster, app=data.get("app"),
         )
         reading = _normalise_reading(
             data.get("reading"), text=text, outputs=outputs, requirements=requirements

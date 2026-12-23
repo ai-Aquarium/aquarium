@@ -53,6 +53,7 @@ Pick the row that matches the job:
 | Gmail, Calendar, Drive on their Google accounts | `google_workspace` (see the google-workspace skill) |
 | Email on a connected mailbox (IMAP/SMTP) or a connected Google account: search, read, draft, send, reply (no Gmail API needed) | `email_mailbox` |
 | Owner/admin question none of the above can answer | `site_db` `admin_query` (approval every call) |
+| New tables for an app, dashboard or tracker | `terminal`: `hermes tool new <slug> --template nextjs-supabase --hosting local` gives the app its own database; write the tables as migrations in the app (vibe-code-app skill) |
 
 Load the related skill for the details: data-questions (`site_db`),
 incomings, remember-file, office-documents (publishing) and
@@ -91,6 +92,11 @@ hermes files get 84bb093f-cd3e-4e41-b32c-1ee2706f6125 --out ./photo.jpg
   file or key.
 - **Missing rows**: `app_query` only sees what the person may see. Tell them
   instead of looking for a wider way in.
+- **"Create the tables" / "set up a database"**: that is an app, never
+  SQL run by hand or a hosted Supabase project. Create it with
+  `hermes tool new` (see the table) and put the SQL in its
+  `supabase/migrations/`; `hermes tool build` applies it. Never ask the
+  person for a database URL, password or token.
 - **No database credentials**: this is intentional. Never ask the person to
   turn `security.terminal_database_credentials` on so you can finish a task.
 - **A script or command needs the credentials**: don't go looking for them.

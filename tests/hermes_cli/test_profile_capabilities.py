@@ -396,3 +396,21 @@ def test_outsider_cannot_read_assignable_profiles(api):
     client, state, project = api
     state["actor"] = STRANGER
     assert _get(client, project).status_code == 404
+
+
+def test_roster_does_not_advertise_a_skill_needing_a_withheld_credential(board, monkeypatch):
+    home = _make_profile("dbops", skills=("devops/supabase-cli", "devops/docker"))
+    (home / "skills/devops/supabase-cli/SKILL.md").write_text(
+        "---\nname: supabase-cli\nrequired_environment_variables:\n"
+        "  - name: SUPABASE_ACCESS_TOKEN\n    prompt: token\n---\n"
+    )
+    from tools import terminal_db_credentials as creds
+
+    monkeypatch.setattr(creds, "allowed", lambda: False)
+    card = pc.capability_card("dbops", board_conn=board, now=NOW)
+    assert {s["name"] for s in card["skills"]} == {"supabase-cli", "docker"}  # the page still lists it
+    block = pc.roster_prompt_block([card])
+    assert "devops/docker" in block and "supabase-cli" not in block
+
+    monkeypatch.setattr(creds, "allowed", lambda: True)  # the operator gave the terminal the credentials
+    assert "devops/supabase-cli" in pc.roster_prompt_block([pc.capability_card("dbops", board_conn=board, now=NOW)])

@@ -3249,6 +3249,16 @@ def validate_playbook_steps(steps: Any) -> List[dict]:
             "toolsets": [t.strip() for t in ts],
             **(step_assignment(step) or {}),
         }
+        raw_app = step.get("app")
+        if raw_app not in (None, ""):
+            from hermes_cli.app_runtime import validate_slug
+
+            if mode == "inline":
+                raise ValueError(f"step {key!r}: an inline step cannot work in an app")
+            try:
+                entry["app"] = validate_slug(raw_app)
+            except ValueError as exc:
+                raise ValueError(f"step {key!r}: {exc}") from None
         if model_tier:
             entry["model_tier"] = model_tier
         if model_override:
