@@ -189,3 +189,62 @@ def test_a_single_user_install_has_no_person_and_looks_nowhere_else(root, monkey
     person, seen = _card_person(monkeypatch, (None, None))
     assert person is None and seen == ["leo"]
     assert pt.ENV_VAR not in os.environ
+
+
+def test_a_worker_reads_the_roots_people_store_dsn_from_the_roots_env(root, monkeypatch):
+    """The worker runs under its profile's home and never loaded the root's
+    .env, where the live install keeps ``${DATABASE_URL}``."""
+    from hermes_cli import access
+
+    (root / "config.yaml").write_text(
+        "toolsets:\n  - kanban\ndatastore:\n  supabase_app:\n    dsn: ${DATABASE_URL}\n",
+        encoding="utf-8",
+    )
+    (root / ".env").write_text("DATABASE_URL=postgresql://u:p@db.example:5432/app\n", encoding="utf-8")
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    seen = []
+
+    class People:
+        def __init__(self, store):
+            self.dsn = store.dsn
+
+        async def get(self, uid):
+            seen.append((uid, self.dsn))
+            return SimpleNamespace(user_id=uid, role="owner", active=True)
+
+    monkeypatch.setattr(access, "PrincipalStore", People)
+    monkeypatch.setenv("HERMES_HOME", str(root / "profiles" / "w"))
+    monkeypatch.setenv("HERMES_KANBAN_TASK", "t_1")
+    monkeypatch.setenv(pt.ENV_VAR, pt.issue("leo", ttl_seconds=60))
+    from hermes_cli import cli_agent_setup_mixin as mixin
+
+    person = mixin._kanban_card_person()
+    assert getattr(person, "user_id", None) == "leo"
+    assert seen == [("leo", "postgresql://u:p@db.example:5432/app")]
+    assert os.environ.get(pt.ENV_VAR)
+    assert "DATABASE_URL" not in os.environ
+
+
+def test_a_dsn_this_process_resolves_is_kept_over_the_homes_env(root, monkeypatch):
+    from cron import scheduler
+    from hermes_cli import access
+
+    (root / "config.yaml").write_text(
+        "datastore:\n  supabase_app:\n    dsn: ${DATABASE_URL}\n", encoding="utf-8"
+    )
+    (root / ".env").write_text("DATABASE_URL=postgresql://u:p@local.example:5432/app\n", encoding="utf-8")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@managed.example:5432/app")
+    seen = []
+
+    class People:
+        def __init__(self, store):
+            self.dsn = store.dsn
+
+        async def get(self, uid):
+            seen.append(self.dsn)
+            return SimpleNamespace(user_id=uid, role="owner", active=True)
+
+    monkeypatch.setattr(access, "PrincipalStore", People)
+    person, refused = scheduler.resolve_run_principal("leo", hermes_home=root)
+    assert person.user_id == "leo" and refused is None
+    assert seen == ["postgresql://u:p@managed.example:5432/app"]

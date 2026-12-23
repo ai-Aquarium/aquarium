@@ -2411,15 +2411,31 @@ def resolve_run_principal(owner_user_id: Optional[str], *, hermes_home=None):
 
         token = set_hermes_home_override(str(hermes_home))
         try:
-            return resolve_run_principal(owner_user_id)
+            return _resolve_run_principal(owner_user_id, home=Path(hermes_home))
         finally:
             reset_hermes_home_override(token)
+    return _resolve_run_principal(owner_user_id)
+
+
+def _resolve_run_principal(owner_user_id: Optional[str], *, home: Optional[Path] = None):
     owner_id = str(owner_user_id or "").strip()
     try:
         from hermes_cli.access import PrincipalStore
         from hermes_cli.datastore import get_store
 
+        from hermes_cli.datastore import _dsn_missing
+
         store = get_store("supabase-app", "prod", config=load_config() or {})
+        if home is not None and hasattr(store, "dsn") and _dsn_missing(store.dsn):
+            # Another home's ``${VAR}`` DSN this process cannot resolve: read
+            # it from that home's .env, which this process never loaded.
+            import dataclasses
+
+            from hermes_cli.datastore_binding import resolved_app_dsn
+
+            dsn = resolved_app_dsn(home)
+            if dsn:
+                store = dataclasses.replace(store, dsn=dsn)
     except Exception as e:
         logger.warning("run principal: people store unavailable (%s)", e)
         if owner_id:
