@@ -4365,8 +4365,10 @@ def cleanup_all_browsers() -> None:
 # ============================================================================
 
 
-# Cache for Chromium discovery. Invalidated by _reset_browser_caches.
+# Cache for Chromium discovery, for the browser HOME in _cached_chromium_home
+# (profiles in one process can differ). Invalidated by _reset_browser_caches.
 _cached_chromium_installed: Optional[bool] = None
+_cached_chromium_home: Optional[str] = None
 
 
 def _browser_subprocess_home() -> str:
@@ -4379,7 +4381,7 @@ def _browser_subprocess_home() -> str:
     return home or os.path.expanduser("~")
 
 
-def _chromium_search_roots() -> List[str]:
+def _chromium_search_roots(home: Optional[str] = None) -> List[str]:
     """Directories to scan for a Chromium / headless-shell build.
 
     Order mirrors what agent-browser and Playwright actually probe, under the
@@ -4398,7 +4400,7 @@ def _chromium_search_roots() -> List[str]:
     env_path = os.environ.get("PLAYWRIGHT_BROWSERS_PATH", "").strip()
     if env_path and env_path != "0":
         roots.append(env_path)
-    home = _browser_subprocess_home()
+    home = home or _browser_subprocess_home()
     roots.append(os.path.join(home, ".agent-browser", "browsers"))
     roots.append(os.path.join(home, ".cache", "ms-playwright"))
     if sys.platform == "darwin":
@@ -4430,15 +4432,20 @@ def _chromium_installed() -> bool:
     the tool behind this check prevents advertising a capability that will
     fail at runtime.
     """
-    global _cached_chromium_installed
-    if _cached_chromium_installed is not None:
+    global _cached_chromium_installed, _cached_chromium_home
+    home = _browser_subprocess_home()
+    if _cached_chromium_installed is not None and _cached_chromium_home == home:
         return _cached_chromium_installed
+    found = _probe_chromium_installed(home)
+    _cached_chromium_installed, _cached_chromium_home = found, home
+    return found
 
+
+def _probe_chromium_installed(home: str) -> bool:
     # 1. AGENT_BROWSER_EXECUTABLE_PATH — explicit user-configured browser
     ab_path = os.environ.get("AGENT_BROWSER_EXECUTABLE_PATH", "").strip()
     if ab_path:
         if os.path.isfile(ab_path) or shutil.which(ab_path):
-            _cached_chromium_installed = True
             return True
 
     # 2. System Chrome/Chromium in PATH (common names)
@@ -4449,11 +4456,10 @@ def _chromium_installed() -> bool:
         or shutil.which("chrome")
     )
     if system_chrome:
-        _cached_chromium_installed = True
         return True
 
     # 3. Playwright browser cache (legacy — chromium-* / chromium_headless_shell-* dirs)
-    for root in _chromium_search_roots():
+    for root in _chromium_search_roots(home):
         if not root or not os.path.isdir(root):
             continue
         try:
@@ -4464,10 +4470,8 @@ def _chromium_installed() -> bool:
         # ``chromium_headless_shell-<build>``; agent-browser accepts either.
         for entry in entries:
             if entry.startswith(("chromium-", "chromium_headless_shell-", "chrome-")):
-                _cached_chromium_installed = True
                 return True
 
-    _cached_chromium_installed = False
     return False
 
 

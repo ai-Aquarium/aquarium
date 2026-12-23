@@ -385,7 +385,9 @@ def test_app_steps_get_a_create_step_the_app_source_and_the_app_coder():
         assert (step["app"], step["assignee"]) == ("project-tracker", "internal-coder")
         assert step["depends_on"][0] == "create-app"
         assert step["matched_skills"] == ["vibe-code-app"] and step["assigned_by"] == "planner"
-    assert by["schema"]["toolsets"] == ["file", "terminal"]  # a narrowed step can still run the app's commands
+    # A narrowed step can still run the app's commands and screenshot the preview,
+    # even when the host profile has no browser.
+    assert by["schema"]["toolsets"] == ["file", "terminal", "browser"]
     assert by["ui"]["toolsets"] == []  # full surface stays full
     assert "app" not in by["spec"] and "app" not in by["handoff"]
 

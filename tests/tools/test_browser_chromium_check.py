@@ -51,6 +51,23 @@ class TestChromiumSearchRoots:
 
 
 class TestChromiumInstalled:
+    def test_cached_result_is_per_browser_home(self, monkeypatch, tmp_path):
+        # Profiles in one gateway process can have different browser homes.
+        monkeypatch.delenv("PLAYWRIGHT_BROWSERS_PATH", raising=False)
+        monkeypatch.delenv("AGENT_BROWSER_EXECUTABLE_PATH", raising=False)
+        monkeypatch.setattr(bt.shutil, "which", lambda name: None)
+        with_chrome = tmp_path / "a"
+        (with_chrome / ".agent-browser" / "browsers" / "chrome-159.0.1").mkdir(parents=True)
+        without = tmp_path / "b"
+        without.mkdir()
+        home = {"HOME": str(without)}
+        monkeypatch.setattr(bt, "_build_browser_env", lambda: dict(home))
+        assert bt._chromium_installed() is False
+        home["HOME"] = str(with_chrome)
+        assert bt._chromium_installed() is True
+        home["HOME"] = str(without)
+        assert bt._chromium_installed() is False
+
     def test_true_when_plain_chromium_on_path(self, monkeypatch):
         monkeypatch.delenv("AGENT_BROWSER_EXECUTABLE_PATH", raising=False)
         monkeypatch.setattr(
