@@ -33,4 +33,15 @@ export HOME=/home/hermes-tools USER=hermes-tools LOGNAME=hermes-tools
 # `hermes` here is deploy/hermes-tools-shim: it asks hermes-tools-cli to run an
 # allowlisted command as hermes (this user cannot read the gateway's .env).
 export PATH=/usr/local/lib/hermes-tools/bin:${PATH:-/usr/bin:/bin}
+# App sources ($HERMES_HOME/tools/<slug>) are owned by hermes and shared with
+# this user's group, so git would refuse them as "dubious ownership" and the
+# coder could never commit (builds use only committed code). Every repo this
+# user can reach is owned by itself or by a more trusted user, so trust them
+# all, at command scope (git 2.43 has no path globs). A first-use global
+# config gives commits an identity; a repo's own user.* still wins.
+n=${GIT_CONFIG_COUNT:-0}
+[[ $n =~ ^[0-9]+$ ]] || n=0
+export "GIT_CONFIG_KEY_$n=safe.directory" "GIT_CONFIG_VALUE_$n=*" GIT_CONFIG_COUNT=$((n + 1))
+[[ -e $HOME/.gitconfig ]] || printf '[user]\n\tname = Aquarium agent\n\temail = hermes-tools@aquarium.invalid\n' \
+  > "$HOME/.gitconfig" 2>/dev/null || true
 exec /bin/bash "$@"

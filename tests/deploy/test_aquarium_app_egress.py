@@ -301,6 +301,8 @@ def test_proxy_unit_is_unprivileged_and_refreshes_first():
     assert "DynamicUser=yes" in text and "CapabilityBoundingSet=\n" in text
     assert "ExecStartPre=+/usr/bin/python3 -I /usr/local/sbin/aquarium-app-egress refresh" in text
     assert "ExecStart=/usr/bin/python3 -I /usr/local/sbin/aquarium-app-egress proxy" in text
+    # /run is empty after a boot: a missing bind source must not fail refresh (226/NAMESPACE).
+    assert "BindReadOnlyPaths=-/run/aquarium-egress/proxy:/run/aquarium-egress-proxy" in text
     assert re.search(r"^IPAddressDeny=.*10\.0\.0\.0/8", text, re.M)
 
 

@@ -14,9 +14,12 @@ Wants=network-online.target
 Type=simple
 DynamicUser=yes
 # refresh (root) writes /run/aquarium-egress/proxy/allow.json before the bind below.
+# /run is empty after a boot and systemd sets up the bind for ExecStartPre too,
+# so a missing source must not fail it (226/NAMESPACE): "-" skips the bind for
+# refresh, which creates the folder, and ExecStart gets it.
 ExecStartPre=+/usr/bin/python3 -I /usr/local/sbin/aquarium-app-egress refresh
 ExecStart=/usr/bin/python3 -I /usr/local/sbin/aquarium-app-egress proxy
-BindReadOnlyPaths=/run/aquarium-egress/proxy:/run/aquarium-egress-proxy
+BindReadOnlyPaths=-/run/aquarium-egress/proxy:/run/aquarium-egress-proxy
 MemoryMax=192M
 TasksMax=64
 LimitNOFILE=4096

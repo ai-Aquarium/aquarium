@@ -341,6 +341,7 @@ async def test_archive_restore_purge_as_a_member(postgres_dsn, tmp_path, monkeyp
     assert (await store.get_database(tool.id, "dev")).status == "dropped"
     assert (await store.get_runtime(tool.id))["lifecycle_state"] == "purged"
     assert (await dev.get("notes")).status == "disabled"  # the tombstone row stays
+    assert (await runtime.doctor({"dev": dev}, _ALICE))["ok"] is True  # a purged app is not "missing"
     with pytest.raises(aw.LifecycleConflict):
         await aw.restore_app(runtime, dev, _ALICE, "notes", state=state)
 

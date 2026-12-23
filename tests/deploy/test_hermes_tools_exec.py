@@ -117,3 +117,39 @@ def test_rule_keeps_path_and_process_group():
     assert "TOOLS SUDOERS RULE STALE" in deploy
     assert 'visudo -cf "$REPO/deploy/sudoers.d/hermes-tools"' in deploy
     assert "usermod -aG hermes-tools hermes" in (REPO / "deploy/hermes-tools-setup").read_text()
+
+
+@pytest.mark.skipif(not _sudo_ok(), reason="needs passwordless sudo to install the helper")
+def test_coder_can_commit_in_an_app_source_hermes_owns(tmp_path):
+    """App sources are hermes-owned, group-shared folders; git must still commit there."""
+    setup = (
+        "id hermes >/dev/null 2>&1 || useradd --system --create-home --home-dir /home/hermes "
+        "--shell /usr/sbin/nologin hermes; "
+        "id hermes-tools >/dev/null 2>&1 || useradd --system --create-home --home-dir "
+        "/home/hermes-tools --shell /usr/sbin/nologin hermes-tools; "
+        "usermod -aG hermes-tools hermes; "
+        f"install -m 0755 -o root -g root {HELPER} /usr/local/sbin/hermes-tools-exec; "
+        f"visudo -cf {RULE} >/dev/null; "
+        f"install -m 0440 -o root -g root {RULE} /etc/sudoers.d/hermes-tools"
+    )
+    subprocess.run(["sudo", "-n", "bash", "-c", setup], check=True)
+    app = f"/srv/hermes-tools-git-test-{os.getpid()}"
+    scaffold = (
+        f"install -d -o hermes -g hermes-tools -m 2770 {app} && cd {app} && "
+        "sudo -u hermes git init -q -b dev && sudo -u hermes sh -c 'echo v1 > page.txt' && "
+        "sudo -u hermes git add page.txt && "
+        "sudo -u hermes git -c user.name=scaffold -c user.email=s@x commit -qm scaffold && "
+        f"chgrp -R hermes-tools {app} && chmod -R g+rwX {app}"
+    )
+    subprocess.run(["sudo", "-n", "bash", "-c", scaffold], check=True)
+    try:
+        inner = f"cd {app} && echo v2 > page.txt && git add page.txt && git commit -qm v2 && git log --format=%s -1"
+        out = subprocess.run(
+            ["sudo", "-n", "-u", "hermes", "bash"],
+            input=f"cd /tmp && sudo -n -u hermes-tools /usr/local/sbin/hermes-tools-exec bash -c '{inner}'",
+            capture_output=True, text=True,
+        )
+        assert out.returncode == 0, out.stderr
+        assert out.stdout.split() == ["v2"]
+    finally:
+        subprocess.run(["sudo", "-n", "rm", "-rf", app], check=False)
