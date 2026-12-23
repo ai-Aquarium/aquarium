@@ -2449,3 +2449,23 @@ def test_step_toolsets_resolve_against_step_assignee_profile(stores, monkeypatch
         research = kanban_db.get_task(bconn, result["cards"]["research"])
     assert "site_db" in (pull.toolsets or [])
     assert "web" in (research.toolsets or [])
+
+
+def test_an_app_step_card_works_in_the_app_source(stores):
+    from hermes_constants import get_hermes_home
+
+    project, _oid = _make_project(max_in_progress=4)
+    _save_playbook(project.id, [
+        {"key": "create-app", "title": "Create the app tracker"},
+        {"key": "schema", "title": "Write the tables", "depends_on": ["create-app"], "app": "tracker"},
+    ])
+    with projects_db.connect_closing() as conn:
+        projects_db.activate_playbook_rev(conn, project.id, 1)
+    result = _start(project.id)
+    with kanban_db.connect_closing() as bconn:
+        create = kanban_db.get_task(bconn, result["cards"]["create-app"])
+        schema = kanban_db.get_task(bconn, result["cards"]["schema"])
+    assert create.workspace_kind == "scratch" and "**App:**" not in create.body
+    assert (schema.workspace_kind, schema.workspace_path) == ("dir", str(get_hermes_home() / "tools" / "tracker"))
+    assert "`hermes tool build tracker` applies them to the app's own database" in schema.body
+    assert "never ask for or look for a database URL" in schema.body

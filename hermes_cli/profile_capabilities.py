@@ -145,6 +145,29 @@ def _read_profile_models(home, primary_model: str) -> tuple[str, list[str]]:
     return fast_model, models
 
 
+def _terminal_withheld_skills(home) -> set[str]:
+    """Skills that need a credential the agent's terminal never gets
+    (``SUPABASE_ACCESS_TOKEN`` for ``supabase-cli``, F16): a worker
+    picked for one could only block asking a person for it."""
+    from tools import terminal_db_credentials as creds
+
+    if creds.allowed():
+        return set()
+    from agent.skill_utils import parse_frontmatter
+    from tools.skills_tool import _get_required_environment_variables
+
+    out: set[str] = set()
+    for md in (home / "skills").rglob("SKILL.md"):
+        try:
+            frontmatter, _ = parse_frontmatter(md.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError):
+            continue
+        required = _get_required_environment_variables(frontmatter)
+        if any(creds.is_gated(e["name"]) for e in required):
+            out.add(md.parent.name)
+    return out
+
+
 def _card(name: str, conn, now: int) -> dict:
     card: dict[str, Any] = {
         "name": name,
@@ -175,8 +198,10 @@ def _card(name: str, conn, now: int) -> dict:
     try:
         from hermes_cli.profile_describer import installed_skills
 
+        withheld = _terminal_withheld_skills(home)
         card["skills"] = [
-            {"name": skill, "category": category}
+            {"name": skill, "category": category,
+             **({"terminal_withheld": True} if skill in withheld else {})}
             for category, skill in installed_skills(home)
         ]
     except Exception:  # noqa: BLE001
@@ -392,7 +417,7 @@ def roster_prompt_block(roster: list[dict], *, max_skills: int = 40) -> str:
         skills = sorted(
             f"{s.get('category')}/{s.get('name')}" if s.get("category") else str(s.get("name"))
             for s in card.get("skills") or []
-            if s.get("name")
+            if s.get("name") and not s.get("terminal_withheld")
         )
         shown, more = _sample(skills, max_skills)
         lines.append(

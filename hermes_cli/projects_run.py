@@ -926,6 +926,28 @@ def _auto_deliver_run_files(pconn, bconn, *, project, run) -> List[str]:
     return made
 
 
+def app_source_dir(slug: str) -> str:
+    """Where ``hermes tool new`` puts a local app's source."""
+    from hermes_constants import get_hermes_home
+
+    return str(get_hermes_home() / "tools" / slug)
+
+
+def card_app_section(slug: str) -> str:
+    """The card-body rules for a step that works in local app ``slug``."""
+    return (
+        f"**App:** this card works in the local app `{slug}`; its source "
+        f"(`{app_source_dir(slug)}`) is your workspace. Work and commit on its "
+        "`dev` branch: builds use only committed code. Tables and seed data "
+        "are SQL files in `supabase/migrations/`; "
+        f"`hermes tool build {slug}` applies them to the app's own database, "
+        "so never ask for or look for a database URL, password or token. "
+        f"Done when `npm ci && npm run check` passes and `hermes tool build {slug}` "
+        f"succeeds; the preview is at `/apps-dev/{slug}`. A SQL file or a "
+        "spec on its own does not deliver the app."
+    )
+
+
 def instantiate_run_cards(
     bconn,
     pconn,
@@ -981,6 +1003,9 @@ def instantiate_run_cards(
             handoff=handoffs.get(step["key"]),
         )
         model_override = resolve_step_model_override(step, assignee)
+        app = step.get("app")
+        if app:
+            body = f"{body}\n\n{card_app_section(app)}".strip()
         tid = kanban_db.create_task(
             bconn,
             title=step["title"],
@@ -999,6 +1024,7 @@ def instantiate_run_cards(
             visibility="shared",
             toolsets=(card_toolsets or {}).get(step["key"]),
             model_override=model_override,
+            **({"workspace_kind": "dir", "workspace_path": app_source_dir(app)} if app else {}),
         )
         card_ids[step["key"]] = tid
         assignment = projects_db.step_assignment(step)

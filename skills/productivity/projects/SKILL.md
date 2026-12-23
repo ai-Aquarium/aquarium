@@ -319,6 +319,19 @@ The filter is an intersection, never a grant. If a run needs a tool the host
 profile does not enable, that is an ask to the user, not a project edit.
 `tools set` reports what was dropped — read it before you move on.
 
+### 7. A database or an app is a local app, created by its own step
+
+When a project needs tables, records to track, or a dashboard or screen for
+people, the plan gets a **Create the app** step
+(`hermes tool new <slug> --template nextjs-supabase --hosting local`, which
+also creates the app's own database), and every step that writes its tables,
+seed data or screens works in that app's source (`"app": "<slug>"` on the
+step) and goes to `internal-coder`. The Projects page's plan drafter does this
+by itself; do the same in a playbook you write. Never plan a step that runs
+SQL by hand or uses a hosted Supabase project, and never ask the person for
+database credentials. A SQL file or a spec does not deliver the app: the
+running `/apps-dev/<slug>` preview does.
+
 ## Failure checks
 
 `hermes projects doctor` surfaces the diagnosable breaks: a schedule whose
