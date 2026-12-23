@@ -491,10 +491,11 @@ if [ -e "$APPS_RULE" ] && ! cmp -s "$APPS_RULE" "$REPO/deploy/sudoers.d/aquarium
   echo "APPS SUDOERS RULE STALE: $APPS_RULE differs from the reviewed copy at $AFTER. Install it with:"
   echo "    sudo visudo -cf $REPO/deploy/sudoers.d/aquarium-apps && sudo install -m 440 -o root -g root $REPO/deploy/sudoers.d/aquarium-apps $APPS_RULE"
 fi
-# Report enabled local apps that are not running; never fails the deploy.
+# Report enabled local apps that are not running, and box setup that blocks
+# every app (routing, the build proxy); never fails the deploy.
 if [ -x /usr/local/sbin/aquarium-app-helper ]; then
   /usr/local/sbin/aquarium-app-helper status --all </dev/null 2>/dev/null \
-    | python3 -c 'import json, sys; [print("LOCAL APP DOWN:", p) for p in json.load(sys.stdin).get("problems", [])]' \
+    | python3 -c 'import json, sys; d = json.load(sys.stdin); [print("LOCAL APP DOWN:", p) for p in d.get("problems", [])]; [print("LOCAL APP HOST PROBLEM:", p) for p in d.get("host_problems", [])]' \
     2>/dev/null || true
 fi
 

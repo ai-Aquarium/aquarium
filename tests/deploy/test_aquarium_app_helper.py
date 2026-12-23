@@ -572,6 +572,27 @@ def test_status_all_reports_enabled_instances_that_are_down(h, monkeypatch):
     assert doc["problems"] == ["aquarium-app@demo-prod.service is inactive (dead)"]
 
 
+def test_status_all_reports_box_setup_that_blocks_every_app(h, monkeypatch):
+    c = conf(h)
+    caddy = h.W / "etc/caddy/apps.d"
+    caddy.mkdir(parents=True)
+    assert h.cmd_status(c, {"all": True})["host_problems"] == []
+
+    monkeypatch.setattr(h, "TRUSTED_UIDS", (0,))  # the test's own folders now count as not root's
+    [problem] = h.cmd_status(c, {"all": True})["host_problems"]
+    assert "is not a root-owned plain directory, so no app can be routed" in problem
+    assert not (h.W / "etc/caddy/apps.d/nothing-created").exists()
+    monkeypatch.setattr(h, "TRUSTED_UIDS", (0, os.getuid()))  # windows-footgun: ok — Linux root helper
+
+    dropin = h.W / "etc/systemd/system/aquarium-app-build@.service.d/20-egress.conf"
+    dropin.parent.mkdir(parents=True)
+    dropin.write_text("[Service]\n")
+    [problem] = h.cmd_status(c, {"all": True})["host_problems"]
+    assert problem.startswith("aquarium-app-egress-proxy.service is inactive, so every app build is refused")
+    (h.W / "active").write_text("aquarium-app-egress-proxy.service\n")
+    assert h.cmd_status(c, {"all": True})["host_problems"] == []
+
+
 # --------------------------------------------------------------------------- archive safety
 
 

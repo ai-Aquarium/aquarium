@@ -848,10 +848,12 @@ class AppRuntime:
         """Reconcile registry rows × helper instances × app databases (read-only)."""
         problems: List[dict] = []
         try:
-            instances = (await self._call("status", all=True)).get("instances") or []
+            status = await self._call("status", all=True)
+            instances = status.get("instances") or []
         except HelperError as exc:
             return {"ok": False, "problems": [{"kind": "helper", "detail": str(exc)}]}
         live = {(i.get("slug"), i.get("mode")): i for i in instances if isinstance(i, dict)}
+        problems.extend({"kind": "host", "detail": d} for d in status.get("host_problems") or [])
         seen = set()
         sees_all = principal.is_owner or principal.role == "admin"
         for mode, registry in registries.items():
@@ -862,7 +864,10 @@ class AppRuntime:
                 if tool.hosting != "local":
                     continue
                 seen.add((tool.name, mode))
-                if tool.release_sha and (tool.name, mode) not in live:
+                lifecycle = (await store.get_runtime(tool.id) or {}).get("lifecycle_state")
+                if lifecycle == "purged":
+                    continue
+                if tool.release_sha and lifecycle != "archived" and (tool.name, mode) not in live:
                     problems.append({"kind": "missing_instance", "tool": tool.name, "mode": mode})
                 db = await store.get_database(tool.id, mode)
                 if db is None or db.status in ("dropped", "failed"):

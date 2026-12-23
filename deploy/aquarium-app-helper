@@ -104,6 +104,9 @@ RUN_UNIT_DIR = "/run/systemd/system"
 RUN_DIR = "/run/aquarium-apps"
 CADDYFILE = "/etc/caddy/Caddyfile"
 CADDY_DIR = "/etc/caddy/apps.d"
+#: Written by aquarium-app-egress enable (FG-33 P8-2 2.6).
+EGRESS_DROPIN = "20-egress.conf"
+EGRESS_PROXY_UNIT = "aquarium-app-egress-proxy.service"
 CADDY_IMPORT = "import /etc/caddy/apps.d/*.caddy"
 PROC_MEMINFO = "/proc/meminfo"
 PROC_NET_TCP = ("/proc/net/tcp", "/proc/net/tcp6")
@@ -339,6 +342,36 @@ def trusted_dir(path, mode=0o755):
         if st.st_uid not in TRUSTED_UIDS or st.st_mode & stat.S_IWOTH and not st.st_mode & stat.S_ISVTX:
             raise HelperError(f"{cur} is not owned by root or is writable by others")
     return path
+
+
+def untrusted_dir(path):
+    """The first folder on ``path`` that trusted_dir would refuse, creating nothing."""
+    cur = "/"
+    for part in os.path.normpath(path).split("/")[1:]:
+        cur = os.path.join(cur, part)
+        try:
+            st = os.lstat(cur)
+        except FileNotFoundError:
+            return None
+        if (stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode) or st.st_uid not in TRUSTED_UIDS
+                or st.st_mode & stat.S_IWOTH and not st.st_mode & stat.S_ISVTX):
+            return cur
+    return None
+
+
+def host_problems():
+    """Box setup that blocks every app: routing and, once egress is on, builds."""
+    out = []
+    bad = untrusted_dir(CADDY_DIR)
+    if bad:
+        out.append(f"{bad} is not a root-owned plain directory, so no app can be routed "
+                   f"(fix: chown root:root {bad})")
+    if os.path.isfile(os.path.join(UNIT_DIR, "aquarium-app-build@.service.d", EGRESS_DROPIN)):
+        state = show(EGRESS_PROXY_UNIT, "ActiveState").get("ActiveState") or "inactive"
+        if state != "active":
+            out.append(f"{EGRESS_PROXY_UNIT} is {state}, so every app build is refused "
+                       "(its supply-chain check goes through the proxy)")
+    return out
 
 
 def inst_name(slug, mode):
@@ -1198,7 +1231,7 @@ def cmd_status(conf, spec):
         docs = [status_doc(conf, s, m) for s, m in all_instances()]
         problems = [f"{d['unit']} is {d['active_state']} ({d['sub_state']})"
                     for d in docs if d["enabled"] and d["active_state"] != "active"]
-        return {"instances": docs, "problems": problems}
+        return {"instances": docs, "problems": problems, "host_problems": host_problems()}
     spec_keys(spec, ())
     return status_doc(conf, spec["slug"], spec["mode"])
 
