@@ -2426,7 +2426,7 @@ def _resolve_run_principal(owner_user_id: Optional[str], *, home: Optional[Path]
         from hermes_cli.datastore import _dsn_missing
 
         store = get_store("supabase-app", "prod", config=load_config() or {})
-        if home is not None and _dsn_missing(store.dsn):
+        if home is not None and hasattr(store, "dsn") and _dsn_missing(store.dsn):
             # Another home's ``${VAR}`` DSN this process cannot resolve: read
             # it from that home's .env, which this process never loaded.
             import dataclasses
