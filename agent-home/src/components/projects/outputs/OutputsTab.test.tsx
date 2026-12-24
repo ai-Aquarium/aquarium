@@ -55,6 +55,17 @@ describe("OutputsTab SSR", () => {
     expect(html).not.toContain('aria-label="Open MOU v2.docx"');
   });
 
+  it("puts Accept above the versions and folds older versions away", () => {
+    const html = render();
+    const card = html.slice(html.indexOf('data-output-id="out_1"'));
+    expect(card.indexOf(">Accept<")).toBeGreaterThan(-1);
+    expect(card.indexOf(">Accept<")).toBeLessThan(card.indexOf("v2 · run 3"));
+    const older = card.indexOf('data-testid="older-versions"');
+    expect(older).toBeGreaterThan(card.indexOf("v2 · run 3"));
+    expect(card.indexOf("v1 · run 1")).toBeGreaterThan(older);
+    expect(card).toContain("Earlier versions (1)");
+  });
+
   it("decodes escaped specs instead of showing \\u codes", () => {
     const html = render();
     expect(html).toContain("青田與合作方");

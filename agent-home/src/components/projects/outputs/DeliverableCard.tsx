@@ -101,6 +101,58 @@ export function DeliverableCard({
         !openedPreviews.has(app.name),
     );
 
+  const renderVersion = (v: (typeof versions)[number]) => (
+    <li key={`${v.version}`} data-component="OutputVersion">
+      <p className="text-xs text-[var(--color-muted)]">
+        {versionLabel(v)} · {timeLabel(v.deliveredAt)}
+      </p>
+      <ul className="mt-1 flex flex-col gap-1">
+        {v.files.map(({ delivery, artifact }) => {
+          const name = artifact?.title ?? deliveryTitle(delivery, title);
+          const file = artifact ?? {
+            title: name,
+            href:
+              delivery.link_kind === "url" || /^https?:\/\//i.test(delivery.link_ref ?? "")
+                ? delivery.link_ref
+                : null,
+            link_kind: delivery.link_kind,
+            link_ref: delivery.link_ref,
+            ext: null,
+            mime: null,
+          };
+          return (
+            <li
+              key={delivery.id}
+              className="flex items-center gap-2 rounded-lg bg-[var(--color-surface-2)] px-2 py-1.5"
+            >
+              <FileBadge file={{ ...file, title: name }} />
+              <span className="min-w-0 flex-1 break-all text-sm" title={name}>
+                {name}
+              </span>
+              {output.status !== "dropped" ? (
+                <Pill tone="accent">
+                  <span data-testid="final-output-badge">Final output</span>
+                </Pill>
+              ) : null}
+              {delivery.link_ref || artifact?.href ? (
+                <OpenArtifact file={{ ...file, title: name }} onOpenFile={onOpenFile} onDownloadFile={onDownloadFile} resolving={resolving} />
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+      {versionNotes(v.files).map((note) => (
+        <p
+          key={note}
+          data-testid="delivery-note"
+          className="mt-1 whitespace-pre-line rounded-lg border border-[var(--color-border)] px-2 py-1.5 text-xs leading-relaxed text-[var(--color-muted)]"
+        >
+          {note}
+        </p>
+      ))}
+    </li>
+  );
+
   return (
     <li
       data-component="DeliverableCard"
@@ -118,64 +170,6 @@ export function DeliverableCard({
         </Pill>
       </div>
       {spec ? <p className="mt-1 text-xs text-[var(--color-muted)]">{spec}</p> : null}
-
-      {versions.length === 0 ? (
-        <p className="mt-2 text-xs text-[var(--color-muted)]">Nothing delivered yet.</p>
-      ) : (
-        <ol className="mt-3 flex flex-col gap-2">
-          {versions.map((v) => (
-            <li key={`${v.version}`} data-component="OutputVersion">
-              <p className="text-xs text-[var(--color-muted)]">
-                {versionLabel(v)} · {timeLabel(v.deliveredAt)}
-              </p>
-              <ul className="mt-1 flex flex-col gap-1">
-                {v.files.map(({ delivery, artifact }) => {
-                  const name = artifact?.title ?? deliveryTitle(delivery, title);
-                  const file = artifact ?? {
-                    title: name,
-                    href:
-                      delivery.link_kind === "url" || /^https?:\/\//i.test(delivery.link_ref ?? "")
-                        ? delivery.link_ref
-                        : null,
-                    link_kind: delivery.link_kind,
-                    link_ref: delivery.link_ref,
-                    ext: null,
-                    mime: null,
-                  };
-                  return (
-                    <li
-                      key={delivery.id}
-                      className="flex items-center gap-2 rounded-lg bg-[var(--color-surface-2)] px-2 py-1.5"
-                    >
-                      <FileBadge file={{ ...file, title: name }} />
-                      <span className="min-w-0 flex-1 break-all text-sm" title={name}>
-                        {name}
-                      </span>
-                      {output.status !== "dropped" ? (
-                        <Pill tone="accent">
-                          <span data-testid="final-output-badge">Final output</span>
-                        </Pill>
-                      ) : null}
-                      {delivery.link_ref || artifact?.href ? (
-                        <OpenArtifact file={{ ...file, title: name }} onOpenFile={onOpenFile} onDownloadFile={onDownloadFile} resolving={resolving} />
-                      ) : null}
-                    </li>
-                  );
-                })}
-              </ul>
-              {versionNotes(v.files).map((note) => (
-                <p
-                  key={note}
-                  data-testid="delivery-note"
-                  className="mt-1 whitespace-pre-line rounded-lg border border-[var(--color-border)] px-2 py-1.5 text-xs leading-relaxed text-[var(--color-muted)]"
-                >
-                  {note}
-                </p>
-              ))}
-            </li>
-          ))}
-        </ol>
-      )}
 
       {output.status === "accepted" && output.accepted_at != null ? (
         <p className="mt-2 text-xs text-[var(--color-muted)]">
@@ -315,6 +309,21 @@ export function DeliverableCard({
       <ActionError action={accept} />
       <ActionError action={supersede} />
       <ActionError action={remove} />
+      {versions.length === 0 ? (
+        <p className="mt-2 text-xs text-[var(--color-muted)]">Nothing delivered yet.</p>
+      ) : (
+        <>
+          <ol className="mt-3 flex flex-col gap-2">{renderVersion(versions[0]!)}</ol>
+          {versions.length > 1 ? (
+            <details data-testid="older-versions" className="mt-2">
+              <summary className="cursor-pointer text-xs text-[var(--color-muted)]">
+                Earlier versions ({versions.length - 1})
+              </summary>
+              <ol className="mt-2 flex flex-col gap-2">{versions.slice(1).map(renderVersion)}</ol>
+            </details>
+          ) : null}
+        </>
+      )}
     </li>
   );
 }
