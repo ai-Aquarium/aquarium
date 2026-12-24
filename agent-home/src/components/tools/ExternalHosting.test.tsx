@@ -2,6 +2,10 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ refresh: vi.fn() }),
+}));
+
 import { AdoptExternalDialog } from "@/components/tools/AdoptExternalDialog";
 import { ExternalHostingPanel } from "@/components/tools/ExternalHostingPanel";
 import type { Tool } from "@/types";
