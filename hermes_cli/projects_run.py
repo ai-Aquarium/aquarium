@@ -2268,11 +2268,53 @@ def run_cards_all_settled(cards: List[dict]) -> bool:
     return bool(cards) and all(c.get("status") in ("done", "archived") for c in cards)
 
 
+def _ready_local_app_slugs(slugs: List[str]) -> Optional[set[str]]:
+    """Return the subset of *slugs* that are built local apps in the dev registry.
+
+    Returns ``None`` when the Supabase app datastore is not configured or
+    unavailable, so callers skip unverified local preview deliveries instead of
+    recording broken links.
+    """
+    try:
+        import asyncio
+        from concurrent.futures import ThreadPoolExecutor
+
+        from hermes_cli.datastore import get_store
+        from hermes_cli.tools_registry import ToolRegistry
+
+        store = get_store("supabase-app", "dev")
+        if not hasattr(store, "connect"):
+            return None
+
+        async def _check() -> set[str]:
+            reg = ToolRegistry(store)
+            await reg.initialize()
+            ready: set[str] = set()
+            for slug in slugs:
+                tool = await reg.get(slug)
+                if (
+                    tool is not None
+                    and getattr(tool, "hosting", None) == "local"
+                    and getattr(tool, "build_state", None) == "ready"
+                ):
+                    ready.add(slug)
+            return ready
+
+        try:
+            asyncio.get_running_loop()
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                return pool.submit(asyncio.run, _check()).result()
+        except RuntimeError:
+            return asyncio.run(_check())
+    except Exception:  # noqa: BLE001 - unconfigured or unreachable app store
+        return None
+
+
 def auto_deliver_run_apps(
     pconn, bconn, *, project: projects_db.Project, run: dict
 ) -> List[str]:
-    """Ensure every local app linked to the project (or named by a run step)
-    has a ``/apps-dev/<slug>/`` delivery on the project's output when the run
+    """Ensure every built local app linked to the project (or named by a
+    playbook step) has a ``/apps-dev/<slug>/`` delivery for *run* when the run
     closes. Idempotent; never raises."""
     try:
         from hermes_cli import projects_links_apps as app_links
@@ -2285,26 +2327,30 @@ def auto_deliver_run_apps(
             if ref and ref not in seen:
                 seen.add(ref)
                 slugs.append(ref)
-        plan_json = run.get("plan_json")
-        if isinstance(plan_json, str):
-            try:
-                plan_json = json.loads(plan_json)
-            except ValueError:
-                plan_json = None
-        if isinstance(plan_json, dict):
-            for step in plan_json.get("steps") or []:
-                app = (step.get("app") or "").strip() if isinstance(step, dict) else ""
-                if app and app not in seen:
-                    seen.add(app)
-                    slugs.append(app)
+        playbook = projects_db.get_playbook(pconn, project.id, rev=run.get("playbook_rev"))
+        for step in (playbook or {}).get("steps") or []:
+            app = (step.get("app") or "").strip() if isinstance(step, dict) else ""
+            if app and app not in seen:
+                seen.add(app)
+                slugs.append(app)
         if not slugs:
             return []
-        made: List[str] = []
-        existing = projects_db.get_output_deliveries(pconn, project_id=project.id)
+        valid_slugs: List[str] = []
         for slug in slugs:
             try:
                 validate_slug(slug)
+                valid_slugs.append(slug)
             except ValueError:
+                continue
+        if not valid_slugs:
+            return []
+        ready_local = _ready_local_app_slugs(valid_slugs)
+        if not ready_local:
+            return []
+        made: List[str] = []
+        existing = projects_db.get_output_deliveries(pconn, project_id=project.id)
+        for slug in valid_slugs:
+            if slug not in ready_local:
                 continue
             dev_url = app_path(slug, "dev") + "/"
             valid_paths = {app_path(slug, "dev"), app_path(slug, "prod")}
@@ -2319,7 +2365,7 @@ def auto_deliver_run_apps(
             )
             already = any(
                 (d.get("link_ref") or "").rstrip("/") in valid_paths
-                and (d.get("run_id") == run["id"] or d.get("run_id") is None)
+                and d.get("run_id") == run["id"]
                 for d in existing
             )
             if already:
