@@ -133,10 +133,16 @@ function PreviewTile({
   tool,
   health: raw,
   viewer,
+  pinned,
+  pinBusy,
+  onTogglePin,
 }: {
   tool: Tool;
   health?: AppHealth | null;
   viewer: Viewer | null;
+  pinned?: boolean;
+  pinBusy?: boolean;
+  onTogglePin?: (toolId: string) => void;
 }) {
   const t = useT("tools");
   const [open, setOpen] = useState(false);
@@ -178,6 +184,9 @@ function PreviewTile({
           kind="local"
           health={health}
           viewer={viewer}
+          pinned={pinned}
+          pinBusy={pinBusy}
+          onTogglePin={onTogglePin}
           onClose={() => setOpen(false)}
         />
       ) : null}
@@ -189,10 +198,16 @@ function PreviewsSection({
   tools,
   health,
   viewer,
+  pinnedIds,
+  pinBusy,
+  onTogglePin,
 }: {
   tools: Tool[];
   health: Map<string, AppHealth>;
   viewer: Viewer | null;
+  pinnedIds?: Set<string>;
+  pinBusy?: boolean;
+  onTogglePin?: (toolId: string) => void;
 }) {
   const t = useT("tools");
   if (!tools.length) return null;
@@ -216,7 +231,15 @@ function PreviewsSection({
       </div>
       <ul data-component="PreviewsGrid" className="flex flex-wrap gap-3">
         {tools.map((tool) => (
-          <PreviewTile key={tool.id} tool={tool} health={health.get(tool.name)} viewer={viewer} />
+          <PreviewTile
+            key={tool.id}
+            tool={tool}
+            health={health.get(tool.name)}
+            viewer={viewer}
+            pinned={pinnedIds?.has(tool.id)}
+            pinBusy={pinBusy}
+            onTogglePin={onTogglePin}
+          />
         ))}
       </ul>
     </section>
@@ -264,7 +287,14 @@ export function ToolsRegistry({
         <QuotaStrip quota={data.quota} previewCount={previews.length} />
       </div>
       {noApps ? <EmptyApps /> : null}
-      <PreviewsSection tools={previews} health={health} viewer={viewer} />
+      <PreviewsSection
+        tools={previews}
+        health={health}
+        viewer={viewer}
+        pinnedIds={toolPins.available ? new Set(toolPins.pins) : undefined}
+        pinBusy={pinAction.pending}
+        onTogglePin={toolPins.available ? (id) => void pinAction.run(id) : undefined}
+      />
       {local.length || builds.length ? (
         <Section id="local" title={t("section.local")} hint={t("section.localHint")}>
           <BuildingTiles builds={builds} />
