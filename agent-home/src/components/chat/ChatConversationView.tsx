@@ -183,7 +183,7 @@ export function ChatConversationView({
             onResolved={conv.resolveSecretRequest}
           />
         ) : null}
-        <ChatSessionApps sessionId={sessionId} messageCount={messages.length} />
+        <ChatSessionApps sessionId={sessionId} messageCount={messages.length} busy={selBusy} />
       </ChatTranscript>
 
       {error ? (

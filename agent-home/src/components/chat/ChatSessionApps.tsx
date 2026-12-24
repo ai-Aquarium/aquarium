@@ -12,12 +12,15 @@ import type { Tool, ToolsResponse } from "@/types";
 export function ChatSessionApps({
   sessionId,
   messageCount = 0,
+  busy = false,
   initialApps,
   fetchImpl = fetch,
 }: {
   sessionId: string | null | undefined;
   /** Re-checks when new turns land so an app built mid-chat appears promptly. */
   messageCount?: number;
+  /** While the assistant is streaming a reply, defer refetch until the turn completes. */
+  busy?: boolean;
   /** Optional preloaded tools (skips the client fetch; used in tests/fixtures). */
   initialApps?: Tool[];
   fetchImpl?: typeof fetch;
@@ -25,7 +28,7 @@ export function ChatSessionApps({
   const [fetched, setFetched] = useState<{ sessionId: string; tools: Tool[] } | null>(null);
 
   useEffect(() => {
-    if (initialApps !== undefined || !sessionId) return;
+    if (initialApps !== undefined || !sessionId || busy) return;
     let cancelled = false;
     void (async () => {
       try {
@@ -44,7 +47,7 @@ export function ChatSessionApps({
     return () => {
       cancelled = true;
     };
-  }, [sessionId, messageCount, initialApps, fetchImpl]);
+  }, [sessionId, messageCount, busy, initialApps, fetchImpl]);
 
   const apps =
     initialApps !== undefined
