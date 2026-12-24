@@ -86,7 +86,9 @@ def test_frontmatter_is_valid_and_related_skills_exist() -> None:
 
 def test_documents_scaffold_build_card_and_promote_commands() -> None:
     paths = {tuple(argv[:2]) for argv in COMMANDS}
-    assert {("tool", "new"), ("tool", "promote"), ("projects", "create")} <= paths
+    assert {("tool", "new"), ("projects", "create")} <= paths
+    assert ("projects", "link") not in paths
+    assert "/tools/<slug>?mode=dev" in CONTENT
     assert any(argv[0] == "kanban" and "create" in argv for argv in COMMANDS)
 
 

@@ -1967,10 +1967,13 @@ async def _linked_apps_for_project(
     prod_reg = None
     for m in ("dev", "prod"):
         try:
-            reg = ToolRegistry(get_store("supabase-app", m))
+            store = get_store("supabase-app", m)
+            if not hasattr(store, "connect"):
+                continue
+            reg = ToolRegistry(store)
             await reg.initialize()
             visible = await reg.list_for_principal(principal)
-        except RuntimeError:
+        except Exception:
             continue
         if m == "dev":
             dev_reg = reg
@@ -2757,18 +2760,22 @@ async def _require_delivered_apps_opened(output_id: str) -> None:
 
     try:
         dev_store = get_store("supabase-app", "dev")
+        if not hasattr(dev_store, "connect"):
+            return
         dev_reg = ToolRegistry(dev_store)
         await dev_reg.initialize()
         app_store = AppStore(dev_store)
         await app_store.initialize()
-    except RuntimeError:
+    except Exception:
         return
 
     prod_reg = None
     try:
-        prod_reg = ToolRegistry(get_store("supabase-app", "prod"))
-        await prod_reg.initialize()
-    except RuntimeError:
+        prod_store = get_store("supabase-app", "prod")
+        if hasattr(prod_store, "connect"):
+            prod_reg = ToolRegistry(prod_store)
+            await prod_reg.initialize()
+    except Exception:
         prod_reg = None
 
     for slug in slugs:

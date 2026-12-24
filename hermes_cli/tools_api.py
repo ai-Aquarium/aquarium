@@ -39,6 +39,7 @@ MEMBER_MANAGED_ROUTES: frozenset[str] = frozenset({
     "/api/tools/{name}/stop",
     "/api/tools/{name}/restart",
     "/api/tools/{name}/wake",  # read-level: anyone who may open the dev preview
+    "/api/tools/{name}/opened",  # read-level: anyone who may open the dev preview
     "/api/tools/{name}/icon",
     "/api/tools/{name}/secrets",
     "/api/tools/{name}/egress",
