@@ -785,7 +785,8 @@ class AppRuntime:
 
         The front door calls this on a page visit. ``state`` is ``running``
         (answering on its port), ``starting``, ``stopped`` (a person's Stop
-        holds it down) or ``no_release``. Reading is enough: the instance was
+        holds it down), ``failed`` (crashed; a person restarts it) or
+        ``no_release``. Reading is enough: the instance was
         admitted when it was built or started, and the helper still checks box
         memory and applies the app owner's limits.
         """
@@ -799,6 +800,12 @@ class AppRuntime:
         if live.get("active_state") == "active":
             return {"tool": slug, "mode": "dev",
                     "state": "running" if live.get("listening") else "starting"}
+        if live.get("active_state") in ("activating", "reloading"):
+            return {"tool": slug, "mode": "dev", "state": "starting"}
+        if live.get("active_state") == "failed":
+            # A crash loop stays down until a person restarts it; a visit's
+            # start would reset systemd's restart limit on every reload.
+            return {"tool": slug, "mode": "dev", "state": "failed"}
         if live.get("stopped_by_owner"):
             return {"tool": slug, "mode": "dev", "state": "stopped"}
         try:
