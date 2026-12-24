@@ -749,10 +749,31 @@ class AppRuntime:
                            {"release_sha": sha, "deployment": deployment,
                             "source_publish": source_publish})
         review_notification = await self._maybe_raise_review_notification(tool)
+        project_delivery = await self._maybe_deliver_to_project(
+            registry, principal, slug, mode
+        )
         return {"tool": slug, "mode": mode, "release_sha": sha, "deployment": deployment,
                 "path": app_path(slug, mode), "log": _cap(built.get("output", ""), 4000),
                 "source_publish": source_publish,
-                "review_notification_id": review_notification}
+                "review_notification_id": review_notification,
+                "project_delivery": project_delivery}
+
+    async def _maybe_deliver_to_project(
+        self, registry: Any, principal: Any, slug: str, mode: str
+    ) -> Optional[Dict[str, Any]]:
+        """Auto-link and deliver a built app to its project (CLI or Tools-page build)."""
+        try:
+            from hermes_cli import projects_links_apps as app_links
+
+            built_tool = await registry.get_for_principal(principal, slug)
+            if built_tool is None:
+                return None
+            return await app_links.auto_link_app(
+                built_tool, principal, registry, deliver=True, mode=mode
+            )
+        except Exception as exc:  # noqa: BLE001 - best-effort auto-deliver
+            logger.warning("app build %s: could not auto-deliver to project: %s", slug, exc)
+            return None
 
     async def _maybe_raise_review_notification(self, tool: Any) -> Optional[str]:
         """Raise one deduped Needs You review item on first successful dev build."""

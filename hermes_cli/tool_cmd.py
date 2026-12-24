@@ -473,17 +473,7 @@ async def _cmd_app(args, action, principal, registry) -> None:
                 print("  - " + ", ".join(f"{k}={v}" for k, v in problem.items()))
             return
         if action == "build":
-            from hermes_cli import projects_links_apps as app_links
-
             result = await runtime.build(registry, principal, args.name)
-            try:
-                built_tool = await registry.get_for_principal(principal, args.name)
-                if built_tool is not None:
-                    await app_links.auto_link_app(
-                        built_tool, principal, registry, deliver=True, mode=registry.mode
-                    )
-            except Exception as exc:  # noqa: BLE001 - best-effort auto-deliver
-                print(f"warning: could not auto-deliver app to project: {exc}")
             print(f"Built {result['tool']!r} at {result['release_sha'][:12]}; "
                   f"dev preview: {result['path']}")
             _print_source_publish(result.get("source_publish"))
