@@ -356,9 +356,11 @@ def _app_output(conn, project, slug: str, label: str, output_id: Optional[str]) 
         if out["kind"] == OUTPUT_KIND and out["title"] == f"{OUTPUT_TITLE_PREFIX}{label}":
             return out["id"]
     # Reuse an existing open required output rather than creating a duplicate
-    # (preferring kind='code', then any open required output).
+    # (preferring kind='code', then any open required output). Never reuse an
+    # already-accepted output for a brand-new app.
     open_required = [
-        out for out in outputs if out.get("required") and out.get("status") != "dropped"
+        out for out in outputs
+        if out.get("required") and out.get("status") not in ("dropped", "accepted")
     ]
     for out in open_required:
         if out.get("kind") == OUTPUT_KIND:
