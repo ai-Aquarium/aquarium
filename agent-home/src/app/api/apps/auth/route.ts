@@ -13,7 +13,9 @@
  *   404 not an app path / no such local app the visitor may read
  *   403 a request one app's page made to another app (guard.ts)
  *   401 / 302 → /login when signed out (302 for page navigations)
- *   503 front door not configured, or the registry is unreachable
+ *   503 front door not configured, or the registry is unreachable; or, on a
+ *       dev page visit, a "Starting…" page that reloads until the preview
+ *       answers (an idle stop is undone on the next visit, decision 7)
  */
 import { resolveAppAccess } from "@/lib/apps/access";
 import { guardAppRequest } from "@/lib/apps/guard";
@@ -25,6 +27,8 @@ import {
   mintAppTicket,
 } from "@/lib/apps/ticket";
 import { apiClientForRequest, getPrincipal } from "@/lib/auth/principal";
+import { getT } from "@/i18n/server";
+import { HermesApiError, type HermesApiClient } from "@/lib/api/client";
 
 export const dynamic = "force-dynamic";
 
@@ -48,6 +52,46 @@ function signedOut(request: Request): Response {
   return reply(401, "Sign in to continue.");
 }
 
+const RELOAD_SECONDS = 2;
+
+function escapeHtml(text: string): string {
+  return text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+}
+
+async function waitPage(kind: "starting" | "held" | "full" | "unbuilt"): Promise<Response> {
+  const t = await getT("tools");
+  const reload = kind === "starting";
+  const title = escapeHtml(t(`preview.${kind}.title`));
+  const body = escapeHtml(t(`preview.${kind}.body`));
+  const html =
+    `<!doctype html><html><head><meta charset="utf-8">` +
+    `<meta name="viewport" content="width=device-width, initial-scale=1">` +
+    (reload ? `<meta http-equiv="refresh" content="${RELOAD_SECONDS}">` : "") +
+    `<title>${title}</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;` +
+    `font:16px/1.5 system-ui,sans-serif;background:#f7f7f8;color:#1f2328}` +
+    `main{max-width:28rem;padding:2rem;text-align:center}h1{font-size:1.25rem;margin:0 0 .5rem}` +
+    `p{margin:0;color:#57606a}</style></head>` +
+    `<body><main role="status" aria-live="polite"><h1>${title}</h1><p>${body}</p></main></body></html>`;
+  return reply(503, html, {
+    "content-type": "text/html; charset=utf-8",
+    ...(reload ? { refresh: String(RELOAD_SECONDS), "retry-after": String(RELOAD_SECONDS) } : {}),
+  });
+}
+
+/** A page visit to a dev preview wakes it; null lets the visit through. */
+async function wakePreview(client: HermesApiClient, name: string): Promise<Response | null> {
+  try {
+    const { state } = await client.wakeTool(name);
+    if (state === "starting") return waitPage("starting");
+    if (state === "stopped") return waitPage("held");
+    if (state === "no_release") return waitPage("unbuilt");
+    return null;
+  } catch (error) {
+    if (error instanceof HermesApiError && error.status === 409) return waitPage("full");
+    return null;
+  }
+}
+
 export async function GET(request: Request): Promise<Response> {
   const target = parseAppPath(request.headers.get("x-forwarded-uri") ?? "");
   if (!target || request.headers.get("x-aquarium-app") !== appAudience(target.slug, target.mode)) {
@@ -61,8 +105,9 @@ export async function GET(request: Request): Promise<Response> {
   const master = appsTicketSecret();
   if (!master) return reply(503, "Local apps are not configured on this box.");
 
+  const client = await apiClientForRequest();
   const access = await resolveAppAccess(
-    await apiClientForRequest(),
+    client,
     principal,
     target.slug,
     target.mode,
@@ -70,6 +115,10 @@ export async function GET(request: Request): Promise<Response> {
   if (access.status === "unauthenticated") return signedOut(request);
   if (access.status === "not_found") return reply(404, "Not found.");
   if (access.status === "unavailable") return reply(503, "The app registry is unavailable.");
+  if (target.mode === "dev" && isNavigation(request)) {
+    const waiting = await wakePreview(client, access.tool.name);
+    if (waiting) return waiting;
+  }
 
   return reply(200, "", {
     [APP_TICKET_HEADER]: mintAppTicket(principal, target.slug, target.mode, master),

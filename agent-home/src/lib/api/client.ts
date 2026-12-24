@@ -294,6 +294,9 @@ export interface TwoFactorResult {
   recovery_codes?: string[];
 }
 
+/** `POST /api/tools/{name}/wake`: where a dev preview stands after a visit. */
+export type AppWakeState = "running" | "starting" | "stopped" | "no_release";
+
 export class HermesApiError extends Error {
   constructor(
     readonly status: number,
@@ -1196,6 +1199,14 @@ export class HermesApiClient {
   async tools(mode?: StoreMode): Promise<ToolsResponse> {
     const qs = mode ? `?mode=${encodeURIComponent(mode)}` : "";
     return this.request(`/api/tools${qs}`);
+  }
+
+  /** Start an idle-stopped dev preview for a visitor who may open it. */
+  async wakeTool(name: string): Promise<{ state: AppWakeState }> {
+    return this.request(`/api/tools/${encodeURIComponent(name)}/wake`, {
+      method: "POST",
+      json: { mode: "dev" },
+    });
   }
 
   /**

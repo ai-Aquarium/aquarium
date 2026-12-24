@@ -38,6 +38,7 @@ MEMBER_MANAGED_ROUTES: frozenset[str] = frozenset({
     "/api/tools/{name}/start",
     "/api/tools/{name}/stop",
     "/api/tools/{name}/restart",
+    "/api/tools/{name}/wake",  # read-level: anyone who may open the dev preview
     "/api/tools/{name}/icon",
     "/api/tools/{name}/secrets",
     "/api/tools/{name}/egress",
@@ -1332,6 +1333,14 @@ async def build_tool_app(request: Request, name: str, body: ToolModeRequest):
 async def start_tool_app(request: Request, name: str, body: ToolModeRequest):
     return await _app_tool_call(
         request, body.mode, lambda rt, reg, who: rt.control(reg, who, name, "start")
+    )
+
+
+@router.post("/api/tools/{name}/wake")
+async def wake_tool_app(request: Request, name: str, body: ToolModeRequest):
+    """Start an idle-stopped dev preview on a visit (agent-home's front door)."""
+    return await _app_tool_call(
+        request, body.mode, lambda rt, reg, who: rt.wake(reg, who, name)
     )
 
 

@@ -8,10 +8,16 @@ import type { Principal, Tool, ToolsResponse } from "@/types";
 
 const getPrincipal = vi.fn<() => Promise<Principal | null>>();
 const tools = vi.fn<(mode?: string) => Promise<ToolsResponse>>();
+const wakeTool = vi.fn<(name: string) => Promise<{ state: string }>>();
+
+vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => undefined }) }));
 
 vi.mock("@/lib/auth/principal", () => ({
   getPrincipal: () => getPrincipal(),
-  apiClientForRequest: async () => ({ tools: (mode?: string) => tools(mode) }),
+  apiClientForRequest: async () => ({
+    tools: (mode?: string) => tools(mode),
+    wakeTool: (name: string) => wakeTool(name),
+  }),
 }));
 
 const MASTER = "front-door-master";
@@ -64,6 +70,7 @@ describe("GET /api/apps/auth (forward_auth)", () => {
     vi.stubEnv("AGENT_HOME_APPS_TICKET_SECRET", MASTER);
     getPrincipal.mockResolvedValue(ann);
     registry([tool({}), tool({ id: "t2", mode: "dev", enabled: false })]);
+    wakeTool.mockResolvedValue({ state: "running" });
   });
 
   afterEach(() => vi.unstubAllEnvs());
@@ -144,5 +151,59 @@ describe("GET /api/apps/auth (forward_auth)", () => {
     vi.stubEnv("AGENT_HOME_APPS_TICKET_SECRET", MASTER);
     tools.mockRejectedValue(new Error("ECONNREFUSED"));
     expect((await call("/apps/notes/", "notes/prod")).status).toBe(503);
+  });
+
+  describe("an idle-stopped dev preview", () => {
+    it("is woken on a page visit and shows a page that reloads until it answers", async () => {
+      wakeTool.mockResolvedValue({ state: "starting" });
+      const res = await call("/apps-dev/notes/", "notes/dev");
+      expect(wakeTool).toHaveBeenCalledWith("notes");
+      expect(res.status).toBe(503);
+      expect(res.headers.get("content-type")).toContain("text/html");
+      expect(res.headers.get("refresh")).toBe("2");
+      expect(res.headers.get("x-aquarium-principal")).toBeNull();
+      expect(await res.text()).toContain("Starting the preview");
+    });
+
+    it("lets the visit through with a ticket once it answers", async () => {
+      const res = await call("/apps-dev/notes/", "notes/dev");
+      expect(wakeTool).toHaveBeenCalledOnce();
+      expect(res.status).toBe(200);
+      expect(res.headers.get("x-aquarium-principal")).toBeTruthy();
+    });
+
+    it("says so, without reloading, when its owner stopped it or the box is full", async () => {
+      wakeTool.mockResolvedValue({ state: "stopped" });
+      const held = await call("/apps-dev/notes/", "notes/dev");
+      expect(held.status).toBe(503);
+      expect(held.headers.get("refresh")).toBeNull();
+      expect(await held.text()).toContain("Its owner stopped it");
+
+      wakeTool.mockRejectedValue(new HermesApiError(409, "cannot start"));
+      const full = await call("/apps-dev/notes/", "notes/dev");
+      expect(full.status).toBe(503);
+      expect(full.headers.get("refresh")).toBeNull();
+      expect(await full.text()).not.toContain("cannot start");
+    });
+
+    it("falls back to the plain visit when waking fails for another reason", async () => {
+      wakeTool.mockRejectedValue(new HermesApiError(502, "helper down"));
+      expect((await call("/apps-dev/notes/", "notes/dev")).status).toBe(200);
+    });
+
+    it("is not woken by asset requests, prod apps, or visitors who cannot open it", async () => {
+      await call("/apps-dev/notes/_next/app.js", "notes/dev", {
+        "sec-fetch-mode": "no-cors",
+        "sec-fetch-dest": "script",
+        "sec-fetch-site": "same-origin",
+      });
+      await call("/apps/notes/", "notes/prod");
+      getPrincipal.mockResolvedValue(null);
+      await call("/apps-dev/notes/", "notes/dev");
+      getPrincipal.mockResolvedValue(ann);
+      registry([tool({}), tool({ id: "t2", mode: "dev", visibility: "private" })]);
+      expect((await call("/apps-dev/notes/", "notes/dev")).status).toBe(404);
+      expect(wakeTool).not.toHaveBeenCalled();
+    });
   });
 });

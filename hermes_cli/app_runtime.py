@@ -780,6 +780,42 @@ class AppRuntime:
                            {"mode": mode, "runtime_state": state})
         return {"tool": slug, "mode": mode, "runtime_state": runtime["runtime_state"]}
 
+    async def wake(self, registry: Any, principal: Principal, name: str) -> dict:
+        """Start an idle-stopped dev instance for anyone who may open it (FG-33 decision 7).
+
+        The front door calls this on a page visit. ``state`` is ``running``
+        (answering on its port), ``starting``, ``stopped`` (a person's Stop
+        holds it down) or ``no_release``. Reading is enough: the instance was
+        admitted when it was built or started, and the helper still checks box
+        memory and applies the app owner's limits.
+        """
+        if registry.mode != "dev":
+            raise ValueError("only dev previews start on a visit")
+        tool = await self.resolve(registry, principal, name, write=False)
+        slug = self.require_local(tool)
+        if not tool.release_sha:
+            return {"tool": slug, "mode": "dev", "state": "no_release"}
+        live = await self._call("status", slug=slug, mode="dev")
+        if live.get("active_state") == "active":
+            return {"tool": slug, "mode": "dev",
+                    "state": "running" if live.get("listening") else "starting"}
+        if live.get("stopped_by_owner"):
+            return {"tool": slug, "mode": "dev", "state": "stopped"}
+        try:
+            out = await self._call("start", slug=slug, mode="dev", limits=await unit_limits(tool))
+        except HelperError as exc:
+            if "cannot start" in str(exc):
+                raise AdmissionRefused(str(exc)) from exc
+            raise
+        store = self._store_for(registry)
+        await store.initialize()
+        await store.set_runtime(
+            tool.id, runtime="local", unit=f"aquarium-app@{slug}-dev", runtime_state="running",
+            **({"port": out["port"]} if isinstance(out.get("port"), int) else {}),
+        )
+        return {"tool": slug, "mode": "dev",
+                "state": "running" if out.get("listening") else "starting"}
+
     # -- reads ---------------------------------------------------------------
 
     async def logs(self, registry: Any, principal: Principal, name: str, *, lines: int = 200) -> dict:

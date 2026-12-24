@@ -801,3 +801,37 @@ def test_start_refuses_malformed_owner_limits(h, limits):
     c = _started(h)
     with pytest.raises(h.InputError):
         h.cmd_start(c, {"slug": "demo", "mode": "dev", "limits": limits})
+
+
+# --------------------------------------------------------------------------- wake on visit
+
+
+def test_stop_holds_dev_down_but_idle_stop_does_not(h):
+    c = conf(h)
+    h.cmd_allocate(c, {"slug": "demo", "mode": "dev"})
+    fake_release(h, "demo", "dev")
+    h.cmd_start(c, {"slug": "demo", "mode": "dev"})
+    assert h.status_doc(c, "demo", "dev")["stopped_by_owner"] is False
+    assert h.cmd_stop(c, {"slug": "demo", "mode": "dev"})["stopped_by_owner"] is True
+    h.cmd_start(c, {"slug": "demo", "mode": "dev"})
+    assert h.status_doc(c, "demo", "dev")["stopped_by_owner"] is False
+
+    (h.W / "active").write_text("aquarium-app@demo-dev.service\n")
+    state = h.W / "run/aquarium-apps"
+    state.mkdir(parents=True, exist_ok=True)
+    (state / "demo-dev.idle.json").write_text(json.dumps({"last_activity": 0}))
+    assert h.cmd_idle_check(c, "demo-dev")["idle"] == "stopped"
+    assert h.status_doc(c, "demo", "dev")["stopped_by_owner"] is False
+
+
+def test_status_reports_whether_the_port_is_listening(h):
+    c = conf(h)
+    port = h.cmd_allocate(c, {"slug": "demo", "mode": "dev"})["port"]
+    tcp = h.W / "proc/net/tcp"
+    tcp.parent.mkdir(parents=True, exist_ok=True)
+    tcp.write_text("  sl  local_address rem_address   st\n"
+                   f"   0: 0100007F:{port:04X} 0100007F:D431 01 0\n")
+    assert h.status_doc(c, "demo", "dev")["listening"] is False
+    with tcp.open("a") as fh:
+        fh.write(f"   1: 0100007F:{port:04X} 00000000:0000 0A 0\n")
+    assert h.status_doc(c, "demo", "dev")["listening"] is True
