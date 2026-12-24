@@ -2010,28 +2010,39 @@ async def _linked_apps_for_project(
     for slug in link_slugs:
         dt = dev_tools.get(slug)
         pt = prod_tools.get(slug)
+        d_rt = dev_rt.get(str(dt.id)) if dt is not None else None
+        p_rt = prod_rt.get(str(pt.id)) if pt is not None else None
+        if dt is not None and getattr(dt, "hosting", None) == "local" and (d_rt or {}).get("lifecycle_state") == "purged":
+            dt = None
+            d_rt = None
+        if pt is not None and getattr(pt, "hosting", None) == "local" and (p_rt or {}).get("lifecycle_state") == "purged":
+            pt = None
+            p_rt = None
         tool = pt or dt
         if tool is None:
-            # C2: never leak existence of an app the caller cannot see.
+            # C2: never leak existence of an app the caller cannot see (or purged tombstones).
             continue
         hosting = getattr(tool, "hosting", None)
         has_prod = pt is not None
-        d_rt = dev_rt.get(str(dt.id)) if dt is not None else None
-        p_rt = prod_rt.get(str(pt.id)) if pt is not None else None
         if hosting == "local":
             preview_path: Optional[str] = app_path(slug, "dev") + "/"
             live_path: Optional[str] = app_path(slug, "prod") + "/" if has_prod else None
         else:
             preview_path = getattr(dt, "public_url", None) if dt is not None else None
             live_path = getattr(pt, "public_url", None) if pt is not None else None
+        state = _app_state(tool, has_prod=has_prod, dev_runtime=d_rt, prod_runtime=p_rt) or ("live" if has_prod else "preview")
         apps.append({
             "name": slug,
             "display_name": getattr(tool, "display_name", None) or slug,
             "hosting": hosting,
             "preview_path": preview_path,
             "live_path": live_path,
-            "state": _app_state(tool, has_prod=has_prod, dev_runtime=d_rt, prod_runtime=p_rt) or ("live" if has_prod else "preview"),
-            "can_promote": bool(dt is not None and _can_manage(principal, dt)),
+            "state": state,
+            "can_promote": bool(
+                dt is not None
+                and _can_manage(principal, dt)
+                and (d_rt or {}).get("lifecycle_state") != "archived"
+            ),
             "preview_opened_at": _iso_or_none((d_rt or {}).get("preview_opened_at")),
         })
     return apps
@@ -2785,6 +2796,8 @@ async def _require_delivered_apps_opened(output_id: str) -> None:
         if dev_tool is None:
             continue
         rt_row = await app_store.get_runtime(dev_tool.id)
+        if (rt_row or {}).get("lifecycle_state") in ("purged", "archived"):
+            continue
         if not (rt_row and rt_row.get("preview_opened_at")):
             raise HTTPException(
                 status_code=409,

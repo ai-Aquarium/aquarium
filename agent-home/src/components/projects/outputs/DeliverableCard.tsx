@@ -96,6 +96,7 @@ export function DeliverableCard({
       (app) =>
         !app.preview_opened_at &&
         app.state !== "live" &&
+        app.state !== "archived" &&
         !app.live_path &&
         !openedPreviews.has(app.name),
     );

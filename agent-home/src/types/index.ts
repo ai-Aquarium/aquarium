@@ -338,7 +338,9 @@ export interface Tool {
   /** System-derived relative live path (`/apps/<slug>/`), null until promoted. */
   live_path?: string | null;
   /** User-facing app state across dev/prod registries. */
-  state?: "preview" | "live" | "asleep" | null;
+  state?: "preview" | "live" | "asleep" | "archived" | null;
+  /** Local app lifecycle state (`active`, `idle`, `stopped`, `archived`, `purged`). */
+  lifecycle_state?: "active" | "idle" | "stopped" | "archived" | "purged" | null;
   /** ISO timestamp of the first human browser open of the dev preview. */
   preview_opened_at?: string | null;
 }
@@ -3321,7 +3323,7 @@ export interface ProjectLinkedApp {
   hosting?: ToolHosting | null;
   preview_path: string | null;
   live_path: string | null;
-  state: "preview" | "live" | "asleep";
+  state: "preview" | "live" | "asleep" | "archived";
   can_promote: boolean;
   preview_opened_at?: string | null;
 }

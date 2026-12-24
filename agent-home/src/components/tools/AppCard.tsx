@@ -12,6 +12,7 @@ import { MakeItLiveDialog, type LiveVisibility } from "./MakeItLiveDialog";
 export type AppCardState =
   | "preview"
   | "asleep"
+  | "archived"
   | "making_live"
   | "live"
   | "approval_pending"
@@ -23,7 +24,7 @@ export interface AppCardItem {
   display_name?: string | null;
   preview_path?: string | null;
   live_path?: string | null;
-  state?: "preview" | "live" | "asleep" | null;
+  state?: "preview" | "live" | "asleep" | "archived" | null;
   preview_only?: boolean;
   preview_opened_at?: string | null;
   can_promote?: boolean;
@@ -77,7 +78,7 @@ export function itemFromLinkedApp(app: ProjectLinkedApp): AppCardItem {
     preview_path: app.preview_path ?? `/apps-dev/${encodeURIComponent(app.name)}/`,
     live_path: app.live_path,
     state: app.state,
-    preview_only: !app.live_path && app.state !== "live",
+    preview_only: !app.live_path && app.state !== "live" && app.state !== "archived",
     preview_opened_at: app.preview_opened_at,
     can_promote: app.can_promote,
   };
@@ -89,7 +90,8 @@ function monogramOf(display: string): string {
   return letters.toUpperCase();
 }
 
-function initialCardState(item: AppCardItem): "preview" | "asleep" | "live" {
+function initialCardState(item: AppCardItem): "preview" | "asleep" | "archived" | "live" {
+  if (item.state === "archived") return "archived";
   if (item.state === "live" || Boolean(item.live_path)) return "live";
   if (item.state === "asleep") return "asleep";
   return "preview";
@@ -302,7 +304,7 @@ export function AppCard({
         ? "bg-[var(--color-warn)]"
         : derivedState === "failed"
           ? "bg-[var(--color-danger)]"
-          : derivedState === "asleep"
+          : derivedState === "asleep" || derivedState === "archived"
             ? "bg-[var(--color-muted)]"
             : "bg-[var(--color-accent)]";
 
@@ -364,6 +366,14 @@ export function AppCard({
               >
                 <MoonIcon />
                 {t("appCard.stateAsleep")}
+              </span>
+            ) : null}
+            {derivedState === "archived" ? (
+              <span
+                data-testid="app-state-pill"
+                className="inline-flex items-center gap-1 rounded-full border border-[var(--color-border)] bg-[var(--color-surface-2)] px-2.5 py-0.5 text-xs font-medium text-[var(--color-muted)]"
+              >
+                {t("appCard.stateArchived")}
               </span>
             ) : null}
             {derivedState === "making_live" ? (
@@ -450,7 +460,7 @@ export function AppCard({
       ) : null}
 
       <div className="flex flex-wrap items-center gap-2">
-        {derivedState === "live" ? (
+        {derivedState === "archived" ? null : derivedState === "live" ? (
           <>
             <a
               href={targetLivePath}

@@ -274,8 +274,14 @@ export function ToolsRegistry({
     );
   }
   const health = healthByName(data);
-  const previews = data.tools.filter((tool) => tool.preview_only === true && sectionOf(tool) !== "external");
-  const local = data.tools.filter((tool) => sectionOf(tool) === "local" && tool.preview_only !== true);
+  const isArchived = (tool: Tool) =>
+    tool.state === "archived" || tool.lifecycle_state === "archived";
+  const previews = data.tools.filter(
+    (tool) => tool.preview_only === true && !isArchived(tool) && sectionOf(tool) !== "external",
+  );
+  const local = data.tools.filter(
+    (tool) => sectionOf(tool) === "local" && (tool.preview_only !== true || isArchived(tool)),
+  );
   const external = data.tools.filter((tool) => sectionOf(tool) === "external");
   const helpers = data.tools.filter((tool) => sectionOf(tool) === "helper" && tool.preview_only !== true);
   const builds = data.builds ?? [];

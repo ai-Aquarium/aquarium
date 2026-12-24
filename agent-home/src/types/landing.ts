@@ -101,7 +101,7 @@ export interface NeedsYouEntry {
     display_name?: string | null;
     preview_path?: string | null;
     live_path?: string | null;
-    app_state?: "preview" | "live" | "asleep" | null;
+    app_state?: "preview" | "live" | "asleep" | "archived" | null;
   };
   created_at: number;
   href: string;

@@ -197,6 +197,27 @@ def _require_app_manage(principal, tool) -> None:
         )
 
 
+def _require_not_purged(tool: Any, slug: str) -> None:
+    if _tool_field(tool, "lifecycle_state") == "purged":
+        raise LinkRefused(f"app {slug!r} is purged")
+
+
+async def _is_purged_in_registry(registry: Any, tool: Any) -> bool:
+    if _tool_field(tool, "lifecycle_state") == "purged":
+        return True
+    if _tool_field(tool, "hosting") != "local":
+        return False
+    tool_id = _tool_field(tool, "id")
+    if not tool_id or registry is None or not hasattr(registry, "store"):
+        return False
+    from hermes_cli.app_store import AppStore
+
+    store = AppStore(registry.store)
+    await store.initialize()
+    row = await store.get_runtime(str(tool_id))
+    return (row or {}).get("lifecycle_state") == "purged"
+
+
 def _resolve_project(conn, project_ref: str):
     project = projects_db.get_project(conn, project_ref)
     if project is None:
@@ -254,6 +275,7 @@ def link_app(
     Idempotent. Returns what changed.
     """
     slug = validate_slug(_tool_field(tool, "name") or "")
+    _require_not_purged(tool, slug)
     project = _resolve_project(conn, project_ref)
     _require_project_act(conn, project, principal)
     _require_app_manage(principal, tool)
@@ -396,6 +418,7 @@ def deliver_app(
     projects (archive freezes growth).
     """
     slug = validate_slug(_tool_field(tool, "name") or "")
+    _require_not_purged(tool, slug)
     project = _resolve_project(conn, project_ref)
     if project.archived:
         raise LinkRefused(f"project {project.slug!r} is archived")
@@ -539,6 +562,8 @@ async def auto_link_app(
     project_slug = (ctx or {}).get("project_slug") or _tool_field(tool, "project_slug")
     if not project_slug or not projects_db.projects_db_path().exists():
         return None
+    if await _is_purged_in_registry(registry, tool):
+        return None
     slug = validate_slug(_tool_field(tool, "name") or "")
     with projects_db.connect_closing() as conn:
         if deliver:
@@ -578,7 +603,10 @@ async def mirror_project_slug(
         )
         if row is None:
             return False
-        _require_app_manage(principal, _row_to_tool(row))
+        tool_obj = _row_to_tool(row)
+        _require_app_manage(principal, tool_obj)
+        if project_slug is not None and await _is_purged_in_registry(registry, tool_obj):
+            return False
         await conn.execute(
             f"UPDATE {TOOLS_TABLE} SET project_slug = $2, updated_at = NOW() WHERE name = $1",
             slug,
@@ -613,6 +641,9 @@ async def _run(args) -> dict:
         with projects_db.connect_closing() as conn:
             return {"project": args.project, "apps": linked_apps(conn, args.project)}
     principal, registry, tool = await _load(args)
+    if args.action in ("link", "deliver") and tool is not None:
+        if await _is_purged_in_registry(registry, tool):
+            raise LinkRefused(f"app {args.app!r} is purged")
     with projects_db.connect_closing() as conn:
         if args.action == "link":
             result = link_app(conn, args.project, tool, principal)

@@ -229,11 +229,43 @@ describe("ToolsRegistry Previews section", () => {
     config_json: {},
   };
 
-  it("renders preview_only apps in the Previews section while keeping live apps in On this box", () => {
+  it("renders archived state without Open preview or Make it live actions", () => {
+    render(
+      wrap(
+        <AppCard
+          item={{
+            ...PREVIEW_ITEM,
+            name: "old-probe",
+            display_name: "Old Probe",
+            state: "archived",
+            preview_only: false,
+          }}
+        />,
+      ),
+    );
+    expect(screen.getByTestId("app-state-pill").textContent).toContain("Archived");
+    expect(screen.queryByRole("link", { name: /Open preview/i })).toBeNull();
+    expect(screen.queryByRole("link", { name: /Wake & open preview/i })).toBeNull();
+    expect(screen.queryByRole("link", { name: /Open live app/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Make it live/i })).toBeNull();
+  });
+
+  it("renders preview_only apps in the Previews section while keeping live and archived apps in On this box", () => {
+    const archivedTool: Tool = {
+      ...previewTool,
+      id: "t-archived-1",
+      name: "archived-probe",
+      display_name: "Archived Probe",
+      enabled: false,
+      status: "disabled",
+      preview_only: false,
+      state: "archived",
+      lifecycle_state: "archived",
+    };
     const data: ToolsPageData = {
       configured: true,
       mode: "prod",
-      tools: [previewTool, liveTool],
+      tools: [previewTool, liveTool, archivedTool],
       health: { "crm-lite": { health: "ok" } },
     };
 
@@ -253,7 +285,21 @@ describe("ToolsRegistry Previews section", () => {
     expect(localSection).toBeTruthy();
     expect(previewsSection?.textContent).toContain("Expense Tracker");
     expect(previewsSection?.textContent).toContain("1 ready to review");
+    expect(previewsSection?.textContent).not.toContain("Archived Probe");
     expect(localSection?.textContent).toContain("CRM Lite");
+    expect(localSection?.textContent).toContain("Archived Probe");
     expect(localSection?.textContent).not.toContain("Expense Tracker");
+
+    // Clicking the archived tile opens ToolActionsSheet with Restore & Purge, not Open preview / Make it live.
+    fireEvent.click(
+      within(localSection as HTMLElement).getByRole("button", {
+        name: /^Archived Probe, on this box, Off$/i,
+      }),
+    );
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByRole("button", { name: /Restore/i })).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: /Delete data for good/i })).toBeTruthy();
+    expect(within(dialog).queryByRole("link", { name: /Open/i })).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: /Make it live/i })).toBeNull();
   });
 });

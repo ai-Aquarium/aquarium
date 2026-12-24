@@ -498,3 +498,206 @@ async def test_e2e_project_step_app_invariants(
     ]
     report = await runtime.doctor({"dev": dev, "prod": prod}, _OWNER)
     assert report == {"ok": True, "problems": []}
+
+
+# -- 6. Purged & archived lifecycle handling --------------------------------
+
+
+@pytest.mark.asyncio
+async def test_purged_and_archived_apps_in_list_tools_and_project_links(
+    postgres_dsn: str, tmp_path: Path, monkeypatch,
+) -> None:
+    await _reset(postgres_dsn)
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    cfg = _config(postgres_dsn)
+    _patch_store(monkeypatch, cfg)
+
+    dev = ToolRegistry(get_store("supabase-app", "dev", config=cfg))
+    prod = ToolRegistry(get_store("supabase-app", "prod", config=cfg))
+    await dev.initialize()
+    await prod.initialize()
+    await NotificationStore(prod.store).initialize()
+    dev_store = AppStore(dev.store)
+    prod_store = AppStore(prod.store)
+    await dev_store.initialize()
+    await prod_store.initialize()
+
+    with projects_db.connect_closing() as conn:
+        proj = _create_project(conn, name="Lifecycle Proj", owner_user_id="alice")
+
+    # Purged dev-only app (real prod shape: build_state=ready, status=disabled, lifecycle=purged).
+    purged = await dev.create(
+        _ALICE, "aq-probe-1223", "in_house", visibility="shared", hosting="local",
+        web_url="/apps-dev/aq-probe-1223/", build_state="ready",
+        project_slug=proj.slug,
+    )
+    await dev.set_enabled(_ALICE, "aq-probe-1223", False)
+    await dev_store.set_runtime(
+        purged.id, runtime="local", lifecycle_state="purged", runtime_state="stopped",
+    )
+
+    # Archived dev-only app (reversible suspension).
+    archived_dev = await dev.create(
+        _ALICE, "archived-dev", "in_house", visibility="shared", hosting="local",
+        web_url="/apps-dev/archived-dev/", build_state="ready",
+        project_slug=proj.slug,
+    )
+    await dev.set_enabled(_ALICE, "archived-dev", False)
+    await dev_store.set_runtime(
+        archived_dev.id, runtime="local", lifecycle_state="archived", runtime_state="stopped",
+    )
+
+    # Archived prod app.
+    archived_prod_dev = await dev.create(
+        _ALICE, "archived-prod", "in_house", visibility="shared", hosting="local",
+        web_url="/apps-dev/archived-prod/", build_state="ready", origin_session_id="ses_1",
+    )
+    await dev_store.set_runtime(
+        archived_prod_dev.id, runtime="local", lifecycle_state="active", runtime_state="idle_stopped",
+    )
+    archived_prod = await prod.create(
+        _ALICE, "archived-prod", "in_house", visibility="shared", hosting="local",
+        web_url="/apps/archived-prod/", build_state="ready", origin_session_id="ses_1",
+    )
+    await prod.set_enabled(_ALICE, "archived-prod", False)
+    await prod_store.set_runtime(
+        archived_prod.id, runtime="local", lifecycle_state="archived", runtime_state="stopped",
+    )
+
+    # Active dev preview for control.
+    active = await dev.create(
+        _ALICE, "active-preview", "in_house", visibility="shared", hosting="local",
+        web_url="/apps-dev/active-preview/", build_state="ready", origin_session_id="ses_1",
+    )
+    await dev_store.set_runtime(
+        active.id, runtime="local", lifecycle_state="active", runtime_state="running",
+    )
+
+    who_box = [_ALICE]
+    client = _make_client(monkeypatch, who_box)
+
+    for mode in ("prod", "dev"):
+        res = client.get(f"/api/tools?mode={mode}&include=health")
+        assert res.status_code == 200
+        by_name = {t["name"]: t for t in res.json()["tools"]}
+        assert "aq-probe-1223" not in by_name
+        assert set(by_name) == {"archived-dev", "archived-prod", "active-preview"}
+        assert by_name["archived-dev"]["state"] == "archived"
+        assert by_name["archived-dev"]["lifecycle_state"] == "archived"
+        assert by_name["archived-dev"]["preview_only"] is False
+        assert by_name["archived-dev"]["health"]["state"] == "off"
+        assert by_name["archived-prod"]["state"] == "archived"
+        assert by_name["archived-prod"]["lifecycle_state"] == "archived"
+        assert by_name["archived-prod"]["preview_only"] is False
+        assert by_name["active-preview"]["state"] == "preview"
+        assert by_name["active-preview"]["preview_only"] is True
+
+    # _maybe_raise_review_notification never creates a review item for a purged or archived app,
+    # while still raising one for an active dev preview.
+    runtime = rt.AppRuntime(
+        rt.HelperClient(FakeBox(postgres_dsn)), config=cfg, secrets_dir=tmp_path / "secrets",
+    )
+    assert await runtime._maybe_raise_review_notification(purged) is None
+    assert await runtime._maybe_raise_review_notification(archived_dev) is None
+    assert await runtime._maybe_raise_review_notification(active) is not None
+    pending = await NotificationStore(prod.store).list_pending(_ALICE)
+    assert all(n.dedupe_key != "app-review:aq-probe-1223" for n in pending)
+    assert all(n.dedupe_key != "app-review:archived-dev" for n in pending)
+    assert any(n.dedupe_key == "app-review:active-preview" for n in pending)
+
+    # projects_links_apps never acts on purged apps.
+    assert await app_links.auto_link_app(purged, _ALICE, dev, deliver=True, mode="dev") is None
+    assert await app_links.mirror_project_slug(dev, _ALICE, "aq-probe-1223", proj.slug) is False
+    with projects_db.connect_closing() as conn:
+        with pytest.raises(app_links.LinkRefused, match="purged"):
+            app_links.link_app(
+                conn,
+                proj.slug,
+                {**purged.as_dict(), "lifecycle_state": "purged"},
+                _ALICE,
+            )
+        with pytest.raises(app_links.LinkRefused, match="purged"):
+            app_links.deliver_app(
+                conn,
+                proj.slug,
+                {**purged.as_dict(), "lifecycle_state": "purged"},
+                _ALICE,
+                mode="dev",
+            )
+        # Even if a legacy link row exists, GET /api/registry/projects/{slug} excludes purged apps.
+        projects_db.add_project_link(
+            conn, project_id=proj.id, kind="tool", profile="default",
+            ref="aq-probe-1223", label="Purged", added_by="alice",
+        )
+        app_links.link_app(conn, proj.slug, archived_dev, _ALICE)
+
+    detail = client.get(f"/api/registry/projects/{proj.slug}")
+    assert detail.status_code == 200
+    linked_by_name = {a["name"]: a for a in detail.json()["linked_apps"]}
+    assert "aq-probe-1223" not in linked_by_name
+    assert linked_by_name["archived-dev"]["state"] == "archived"
+    assert linked_by_name["archived-dev"]["can_promote"] is False
+
+
+@pytest.mark.asyncio
+async def test_doctor_excludes_purged_and_archived_apps_from_invariants(
+    postgres_dsn: str, tmp_path: Path, monkeypatch,
+) -> None:
+    await _reset(postgres_dsn)
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    cfg = _config(postgres_dsn)
+    _patch_store(monkeypatch, cfg)
+
+    dev = ToolRegistry(get_store("supabase-app", "dev", config=cfg))
+    prod = ToolRegistry(get_store("supabase-app", "prod", config=cfg))
+    await dev.initialize()
+    await prod.initialize()
+    await NotificationStore(prod.store).initialize()
+    dev_store = AppStore(dev.store)
+    await dev_store.initialize()
+
+    # Purged app with every violation shape (no origin, loopback web_url, no db, no review item).
+    purged = await dev.create(
+        _ALICE, "aq-probe-1223", "in_house", visibility="shared", hosting="local",
+        web_url="http://127.0.0.1:4500/apps-dev/aq-probe-1223",
+        build_state="ready", release_sha="deadbeef",
+    )
+    await dev.set_enabled(_ALICE, "aq-probe-1223", False)
+    await dev_store.set_runtime(
+        purged.id, runtime="local", lifecycle_state="purged", runtime_state="stopped",
+    )
+
+    # Legacy loopback delivery & link pointing to the purged app.
+    with projects_db.connect_closing() as conn:
+        proj = _create_project(conn, name="Purged Legacy", owner_user_id="alice")
+        oid = projects_db.add_project_output(conn, project_id=proj.id, title="app", kind="code")
+        conn.execute(
+            "INSERT INTO project_output_deliveries "
+            "(id, output_id, link_kind, link_ref, delivered_at) "
+            "VALUES ('d_purged', ?, 'url', 'http://127.0.0.1:4500/apps-dev/aq-probe-1223/', 1)",
+            (oid,),
+        )
+        conn.execute(
+            "INSERT INTO project_links (project_id, kind, profile, ref, label, added_by, added_at) "
+            "VALUES (?, 'url', 'default', 'http://127.0.0.1:4500/apps-dev/aq-probe-1223', 'old', 'alice', 1)",
+            (proj.id,),
+        )
+        conn.commit()
+
+    # Archived dev-only app with valid origin/db/url, no live instance and no review item.
+    archived = await dev.create(
+        _ALICE, "archived-app", "in_house", visibility="shared", hosting="local",
+        web_url="/apps-dev/archived-app/", build_state="ready", release_sha="cafebabe",
+        origin_session_id="ses_1",
+    )
+    await dev.set_enabled(_ALICE, "archived-app", False)
+    await dev_store.upsert_database(archived.id, "dev", "app_archived_app_dev", status="suspended")
+    await dev_store.set_runtime(
+        archived.id, runtime="local", lifecycle_state="archived", runtime_state="stopped",
+    )
+
+    box = FakeBox(postgres_dsn)
+    box.instances = []
+    runtime = rt.AppRuntime(rt.HelperClient(box), config=cfg, secrets_dir=tmp_path / "secrets")
+    report = await runtime.doctor({"dev": dev, "prod": prod}, _OWNER)
+    assert report == {"ok": True, "problems": []}

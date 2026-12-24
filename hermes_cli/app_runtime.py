@@ -778,12 +778,22 @@ class AppRuntime:
     async def _maybe_raise_review_notification(self, tool: Any) -> Optional[str]:
         """Raise one deduped Needs You review item on first successful dev build."""
         try:
+            from hermes_cli.app_store import AppStore
             from hermes_cli.datastore import get_store
             from hermes_cli.human_comms import (
                 NOTIFICATIONS_TABLE,
                 NotificationStore,
             )
             from hermes_cli.tools_registry import ToolRegistry
+
+            if getattr(tool, "lifecycle_state", None) in ("purged", "archived"):
+                return None
+            dev_store = get_store("supabase-app", "dev", config=self.config)
+            dev_app_store = AppStore(dev_store)
+            await dev_app_store.initialize()
+            dev_rt = await dev_app_store.get_runtime(tool.id)
+            if (dev_rt or {}).get("lifecycle_state") in ("purged", "archived"):
+                return None
 
             prod_store = get_store("supabase-app", "prod", config=self.config)
             prod_reg = ToolRegistry(prod_store)
@@ -972,12 +982,15 @@ class AppRuntime:
             return {"ok": False, "problems": [{"kind": "helper", "detail": str(exc)}]}
         live = {(i.get("slug"), i.get("mode")): i for i in instances if isinstance(i, dict)}
         problems.extend({"kind": "host", "detail": d} for d in status.get("host_problems") or [])
+        from urllib.parse import urlparse
         from hermes_cli import projects_db
-        from hermes_cli.projects_links_apps import LINK_KIND, is_loopback_ref
+        from hermes_cli.projects_links_apps import LINK_KIND, _APP_PATH_ANY_RE, is_loopback_ref
 
         seen = set()
         sees_all = principal.is_owner or principal.role == "admin"
         linked_tool_slugs: set[str] = set()
+        loopback_deliveries: List[dict] = []
+        loopback_links: List[dict] = []
         if projects_db.projects_db_path().exists():
             try:
                 with projects_db.connect_closing() as pconn:
@@ -991,9 +1004,8 @@ class AppRuntime:
                             "SELECT id, output_id, link_ref FROM project_output_deliveries "
                             "WHERE link_ref IS NOT NULL"
                         ).fetchall():
-                            host = is_loopback_ref(row["link_ref"])
-                            if host is not None:
-                                problems.append({
+                            if is_loopback_ref(row["link_ref"]) is not None:
+                                loopback_deliveries.append({
                                     "kind": "loopback_delivery",
                                     "delivery_id": row["id"],
                                     "output_id": row["output_id"],
@@ -1002,9 +1014,8 @@ class AppRuntime:
                         for row in pconn.execute(
                             "SELECT project_id, ref FROM project_links WHERE kind = 'url'"
                         ).fetchall():
-                            host = is_loopback_ref(row["ref"])
-                            if host is not None:
-                                problems.append({
+                            if is_loopback_ref(row["ref"]) is not None:
+                                loopback_links.append({
                                     "kind": "loopback_link",
                                     "project_id": row["project_id"],
                                     "ref": row["ref"],
@@ -1013,18 +1024,25 @@ class AppRuntime:
                 logger.warning("app doctor: could not scan projects db: %s", exc)
 
         tools_by_mode: Dict[str, Dict[str, Any]] = {}
+        lifecycles_by_mode: Dict[str, Dict[str, Optional[str]]] = {}
+        purged_mode_slugs: set[tuple[str, str]] = set()
         for mode, registry in registries.items():
             store = self._store_for(registry)
             await store.initialize()
             tools = {t.id: t for t in await registry.list_for_principal(principal)}
-            tools_by_mode[mode] = {t.name: t for t in tools.values()}
+            active_tools: Dict[str, Any] = {}
+            mode_lifecycles: Dict[str, Optional[str]] = {}
             for tool in tools.values():
                 if tool.hosting != "local":
+                    active_tools[tool.name] = tool
                     continue
                 seen.add((tool.name, mode))
                 lifecycle = (await store.get_runtime(tool.id) or {}).get("lifecycle_state")
+                mode_lifecycles[tool.name] = lifecycle
                 if lifecycle == "purged":
+                    purged_mode_slugs.add((tool.name, mode))
                     continue
+                active_tools[tool.name] = tool
                 if tool.release_sha and lifecycle != "archived" and (tool.name, mode) not in live:
                     problems.append({"kind": "missing_instance", "tool": tool.name, "mode": mode})
                 db = await store.get_database(tool.id, mode)
@@ -1061,16 +1079,36 @@ class AppRuntime:
                         "web_url": None,
                         "expected": expected_path + "/",
                     })
+            tools_by_mode[mode] = active_tools
+            lifecycles_by_mode[mode] = mode_lifecycles
             if sees_all:
                 for db in await store.list_databases():
                     if db.tool_id not in tools and db.status != "dropped":
                         problems.append({"kind": "orphan_database", "db_name": db.db_name,
                                          "mode": mode})
 
+        def _ref_for_purged_app(ref: Optional[str]) -> bool:
+            if not purged_mode_slugs:
+                return False
+            parsed = urlparse(str(ref or "").strip())
+            match = _APP_PATH_ANY_RE.match(parsed.path or "")
+            if not match:
+                return False
+            ref_mode = "dev" if match.group(1) == "apps-dev" else "prod"
+            return (match.group(2), ref_mode) in purged_mode_slugs
+
+        for item in loopback_deliveries:
+            if not _ref_for_purged_app(item.get("link_ref")):
+                problems.append(item)
+        for item in loopback_links:
+            if not _ref_for_purged_app(item.get("ref")):
+                problems.append(item)
+
         # Check built dev-only apps have a review notification.
         prod_reg = registries.get("prod")
         dev_tools = tools_by_mode.get("dev") or {}
         prod_tools = tools_by_mode.get("prod") or {}
+        dev_lifecycles = lifecycles_by_mode.get("dev") or {}
         if prod_reg is not None and dev_tools:
             review_keys: Optional[set[str]] = None
             try:
@@ -1091,6 +1129,8 @@ class AppRuntime:
             if review_keys is not None:
                 for slug, tool in dev_tools.items():
                     if tool.hosting != "local" or slug in prod_tools:
+                        continue
+                    if dev_lifecycles.get(slug) in ("purged", "archived"):
                         continue
                     if tool.build_state == "ready" and f"app-review:{slug}" not in review_keys:
                         problems.append({
