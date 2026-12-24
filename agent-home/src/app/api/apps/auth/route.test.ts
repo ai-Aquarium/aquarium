@@ -177,13 +177,17 @@ describe("GET /api/apps/auth (forward_auth)", () => {
       const held = await call("/apps-dev/notes/", "notes/dev");
       expect(held.status).toBe(503);
       expect(held.headers.get("refresh")).toBeNull();
-      expect(await held.text()).toContain("Its owner stopped it");
+      const heldPage = await held.text();
+      expect(heldPage).toContain("Its owner stopped it");
+      expect(heldPage).toContain('href="/tools/notes?mode=dev"');
 
       wakeTool.mockResolvedValue({ state: "failed" });
       const failed = await call("/apps-dev/notes/", "notes/dev");
       expect(failed.status).toBe(503);
       expect(failed.headers.get("refresh")).toBeNull();
-      expect(await failed.text()).toContain("stopped with an error");
+      const failedPage = await failed.text();
+      expect(failedPage).toContain("stopped with an error");
+      expect(failedPage).toContain('href="/tools/notes?mode=dev"');
 
       wakeTool.mockRejectedValue(new HermesApiError(409, "cannot start"));
       const full = await call("/apps-dev/notes/", "notes/dev");

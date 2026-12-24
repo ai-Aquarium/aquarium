@@ -58,11 +58,18 @@ function escapeHtml(text: string): string {
   return text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 }
 
-async function waitPage(kind: "starting" | "held" | "failed" | "full" | "unbuilt"): Promise<Response> {
+async function waitPage(
+  kind: "starting" | "held" | "failed" | "full" | "unbuilt",
+  name?: string,
+): Promise<Response> {
   const t = await getT("tools");
   const reload = kind === "starting";
   const title = escapeHtml(t(`preview.${kind}.title`));
   const body = escapeHtml(t(`preview.${kind}.body`));
+  // The preview's own page in Tools: its actions act on the dev copy.
+  const manage = name
+    ? `<p><a href="/tools/${encodeURIComponent(name)}?mode=dev">${escapeHtml(t("preview.manage"))}</a></p>`
+    : "";
   const html =
     `<!doctype html><html><head><meta charset="utf-8">` +
     `<meta name="viewport" content="width=device-width, initial-scale=1">` +
@@ -71,7 +78,7 @@ async function waitPage(kind: "starting" | "held" | "failed" | "full" | "unbuilt
     `font:16px/1.5 system-ui,sans-serif;background:#f7f7f8;color:#1f2328}` +
     `main{max-width:28rem;padding:2rem;text-align:center}h1{font-size:1.25rem;margin:0 0 .5rem}` +
     `p{margin:0;color:#57606a}</style></head>` +
-    `<body><main role="status" aria-live="polite"><h1>${title}</h1><p>${body}</p></main></body></html>`;
+    `<body><main role="status" aria-live="polite"><h1>${title}</h1><p>${body}</p>${manage}</main></body></html>`;
   return reply(503, html, {
     "content-type": "text/html; charset=utf-8",
     ...(reload ? { refresh: String(RELOAD_SECONDS), "retry-after": String(RELOAD_SECONDS) } : {}),
@@ -83,8 +90,8 @@ async function wakePreview(client: HermesApiClient, name: string): Promise<Respo
   try {
     const { state } = await client.wakeTool(name);
     if (state === "starting") return waitPage("starting");
-    if (state === "stopped") return waitPage("held");
-    if (state === "failed") return waitPage("failed");
+    if (state === "stopped") return waitPage("held", name);
+    if (state === "failed") return waitPage("failed", name);
     if (state === "no_release") return waitPage("unbuilt");
     return null;
   } catch (error) {

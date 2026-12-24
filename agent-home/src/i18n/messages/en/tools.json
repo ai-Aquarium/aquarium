@@ -192,11 +192,11 @@
     },
     "held": {
       "title": "This preview is stopped",
-      "body": "Its owner stopped it. Start it from the app's tile on the Tools page."
+      "body": "Its owner stopped it. They can start it again from the preview's page in Tools."
     },
     "failed": {
       "title": "This preview couldn't start",
-      "body": "It stopped with an error. Its owner can check the logs and press Restart on the app's tile on the Tools page."
+      "body": "It stopped with an error. Its owner can check the logs and restart it from the preview's page in Tools."
     },
     "full": {
       "title": "The box is busy",
@@ -205,6 +205,7 @@
     "unbuilt": {
       "title": "This preview isn't built yet",
       "body": "Build the app first; the preview opens here once a build has finished."
-    }
+    },
+    "manage": "Open the preview in Tools"
   }
 }
