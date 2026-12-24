@@ -1273,7 +1273,7 @@ Important safety rule: cron-run sessions should not recursively schedule more cr
             "inputs": {
                 "type": "array",
                 "items": {"type": "string"},
-                "description": "Optional, for a job that processes data which lands in a folder: absolute glob patterns of every file its script reads (data, price lists, master files). {period} (YYYYMMDD of the period's first day), {yyyy}, {mm} and {dd} expand from the period a run processes, e.g. '/data/{yyyy}/{yyyy}-{mm}/{period}/**/orders_*.csv'. Patterns without tokens are treated as fixed lookup files (reported present/missing with last-modified time, warned only when missing). Requires input_period. On update, pass an empty array to clear."
+                "description": "Optional, for a job that processes data which lands in a folder: absolute glob patterns of every file its script reads (data, price lists, master files). {period} (YYYYMMDD of the period's first day), {yyyy}, {mm} and {dd} expand from the period a run processes, e.g. '/data/{yyyy}/{yyyy}-{mm}/{period}/**/orders_*.csv'. Patterns without tokens, or whose tokens are all coarser than the period (e.g. a yearly master '/data/{yyyy}/Master files/SKU.xlsx' for a weekly job), are treated as fixed files (the current period's file reported present/missing with last-modified time, warned only when missing). Prefix a pattern with '?' for an input the job can run without (e.g. an official report a forward estimate is checked against later): its arrivals are listed but never warned about. Requires input_period. On update, pass an empty array to clear."
             },
             "input_period": {
                 "type": "string",

@@ -12,7 +12,15 @@ from ``start`` through ``start + days``.
 
 A pattern without tokens is treated as a fixed lookup file that does not change
 every period: it is reported as present (with its last-modified time) or
-missing, and warned only when missing.
+missing, and warned only when missing. So is a pattern whose tokens are all
+coarser than the period (``{yyyy}`` or ``{yyyy}``/``{mm}`` for a daily or weekly
+job, ``{yyyy}`` for a monthly one), e.g. a yearly master file: it is checked
+for the current period only, because one file serves every period in its year
+and editing it says nothing about when that period's data lands.
+
+Prefix a pattern with ``?`` (``?/data/{period}/reference_*.xlsx``) when the
+job runs without it, e.g. an official report a forward estimate is later
+checked against: its arrivals are still listed, but it is never warned about.
 
 The ``cronjob`` reply then shows when each input arrived in recent periods and
 warns when a scheduled run fires before an input usually lands — the check a
@@ -37,6 +45,7 @@ MAX_GRACE_DAYS = 6
 HISTORY = 4
 SCAN_TIMEOUT = 20
 _TOKENS = ("period", "yyyy", "mm", "dd")
+OPTIONAL = "?"
 _TOKEN_RE = re.compile(r"\{([^{}]*)\}")
 _WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 PERIODS = ("daily", "monthly") + tuple(f"weekly-{d}" for d in _WEEKDAYS)
@@ -65,6 +74,22 @@ def has_tokens(pattern: str) -> bool:
     return bool(_TOKEN_RE.search(pattern))
 
 
+def split_optional(pattern: str) -> Tuple[str, bool]:
+    """``(path, optional)`` for a declared input."""
+    if pattern.startswith(OPTIONAL):
+        return pattern[len(OPTIONAL):].strip(), True
+    return pattern, False
+
+
+def per_period(pattern: str, period: str) -> bool:
+    """Whether *pattern* names a different file for each period: it has a
+    token at least as fine as the period (a month token is per period only
+    for a monthly job)."""
+    base, _ = parse_period(period)
+    fine = {"period", "dd"} | ({"mm"} if base == "monthly" else set())
+    return bool(fine & set(_TOKEN_RE.findall(pattern)))
+
+
 def normalize_inputs(raw: Any) -> Optional[List[str]]:
     """``None`` = leave unchanged; ``[]`` = clear; else validated patterns."""
     if raw is None:
@@ -72,8 +97,9 @@ def normalize_inputs(raw: Any) -> Optional[List[str]]:
     if isinstance(raw, str):
         raw = [raw]
     out: List[str] = []
+    seen: set = set()
     for item in raw:
-        pattern = str(item or "").strip()
+        pattern, optional = split_optional(str(item or "").strip())
         if not pattern:
             continue
         if not pattern.startswith("/"):
@@ -85,8 +111,9 @@ def normalize_inputs(raw: Any) -> Optional[List[str]]:
                 f"{', '.join('{' + t + '}' for t in unknown)}; "
                 "use {period}, {yyyy}, {mm} or {dd}"
             )
-        if pattern not in out:
-            out.append(pattern)
+        if pattern not in seen:
+            seen.add(pattern)
+            out.append(OPTIONAL + pattern if optional else pattern)
     if len(out) > MAX_INPUTS:
         raise ValueError(f"at most {MAX_INPUTS} inputs per job")
     return out
@@ -214,10 +241,11 @@ def _scan(patterns: List[str]) -> Dict[str, List[float]]:
 def arrival_profile(
     inputs: Sequence[str], period: str, now: datetime, history: int = HISTORY,
 ) -> List[Dict[str, Any]]:
-    """Per input: for tokenized patterns, the newest matching file time in each
-    of the last *history* periods and the current one (``None`` = nothing
-    matched yet); for tokenless patterns (fixed lookup files), whether a file
-    is present and its newest modification time."""
+    """Per input: for per-period patterns, the newest matching file time in
+    each of the last *history* periods and the current one (``None`` = nothing
+    matched yet); for fixed files (no tokens, or only tokens coarser than the
+    period), whether the current period's file is present and its newest
+    modification time. ``optional`` marks a ``?``-prefixed input."""
     tz = now.tzinfo
     starts = [period_start(now.date(), period)]
     for _ in range(history):
@@ -225,28 +253,34 @@ def arrival_profile(
     starts.reverse()
     current = starts[-1]
 
+    def fixed_paths(pattern: str) -> List[str]:
+        return list(dict.fromkeys(expand(pattern, d) for d in candidate_dates(current, period)))
+
     concrete: List[str] = []
-    for pattern in inputs:
-        if has_tokens(pattern):
+    for declared in inputs:
+        pattern, _ = split_optional(declared)
+        if per_period(pattern, period):
             expanded = [
                 expand(pattern, day)
                 for s in starts
                 for day in candidate_dates(s, period)
             ]
         else:
-            expanded = [pattern]
+            expanded = fixed_paths(pattern)
         for p in expanded:
             if p not in concrete:
                 concrete.append(p)
     found = _scan(concrete)
 
     profile = []
-    for pattern in inputs:
-        if not has_tokens(pattern):
-            times = found.get(pattern, [])
+    for declared in inputs:
+        pattern, optional = split_optional(declared)
+        if not per_period(pattern, period):
+            times = [t for p in fixed_paths(pattern) for t in found.get(p, [])]
             modified = datetime.fromtimestamp(max(times), tz) if times else None
             profile.append({
-                "input": pattern,
+                "input": declared,
+                "optional": optional,
                 "static": True,
                 "present": bool(times),
                 "modified": modified,
@@ -262,7 +296,9 @@ def arrival_profile(
             ]
             arrived = datetime.fromtimestamp(max(times), tz) if times else None
             rows.append({"start": s, "arrived": arrived, "current": s == current})
-        profile.append({"input": pattern, "static": False, "periods": rows})
+        profile.append({
+            "input": declared, "optional": optional, "static": False, "periods": rows,
+        })
     return profile
 
 
@@ -272,10 +308,12 @@ def schedule_warnings(
     """One line per input that some upcoming run fires before: the run fires
     earlier into its period than the input arrived in a recent period (the
     current one counts once it has arrived). Also one line per tokenized input
-    that matched nothing in any past period, and one line per missing static
-    (tokenless) input."""
+    that matched nothing in any past period, and one line per missing fixed
+    input. Optional inputs are never warned about."""
     warnings: List[str] = []
     for entry in profile:
+        if entry.get("optional"):
+            continue
         if entry.get("static"):
             if not entry.get("present"):
                 warnings.append(
