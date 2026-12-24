@@ -402,11 +402,19 @@ async def _runtime_rows(registry: Any, tool_ids: List[str]) -> Dict[str, dict]:
     try:
         if await conn.fetchval("SELECT to_regclass('tool_runtime')") is None:
             return {}
-        rows = await conn.fetch(
-            "SELECT tool_id, health, runtime_state, health_checked_at, consecutive_failures "
-            "FROM tool_runtime WHERE tool_id = ANY($1::text[])",
-            tool_ids,
-        )
+        try:
+            rows = await conn.fetch(
+                "SELECT tool_id, health, runtime_state, health_checked_at, "
+                "consecutive_failures, preview_opened_at, preview_opened_by "
+                "FROM tool_runtime WHERE tool_id = ANY($1::text[])",
+                tool_ids,
+            )
+        except Exception:  # noqa: BLE001 - older schema before preview_opened_* migration
+            rows = await conn.fetch(
+                "SELECT tool_id, health, runtime_state, health_checked_at, consecutive_failures "
+                "FROM tool_runtime WHERE tool_id = ANY($1::text[])",
+                tool_ids,
+            )
         return {str(r["tool_id"]): dict(r) for r in rows}
     except Exception:  # noqa: BLE001
         return {}
@@ -475,27 +483,159 @@ async def health_for(registry: Any, tools: List[Any]) -> Dict[str, dict]:
 # -- registry list + reads ---------------------------------------------------
 
 
+def _app_state(
+    tool: Any,
+    *,
+    has_prod: bool,
+    dev_runtime: Optional[dict],
+    prod_runtime: Optional[dict],
+) -> Optional[str]:
+    """User-facing app state: ``preview``, ``live``, or ``asleep``."""
+    hosting = getattr(tool, "hosting", None)
+    if hosting is None:
+        return None
+    if hosting != "local":
+        return "live" if has_prod else "preview"
+    active_rt = prod_runtime if has_prod else dev_runtime
+    rt_state = (active_rt or {}).get("runtime_state")
+    if rt_state in ("idle_stopped", "stopped"):
+        return "asleep"
+    return "live" if has_prod else "preview"
+
+
+def _iso_or_none(value: Any) -> Optional[str]:
+    if value is None:
+        return None
+    return value.isoformat() if hasattr(value, "isoformat") else str(value)
+
+
+def _decorate_tool_row(
+    tool: Any,
+    *,
+    dev_tool: Optional[Any],
+    prod_tool: Optional[Any],
+    dev_runtime: Optional[dict],
+    prod_runtime: Optional[dict],
+) -> dict:
+    from hermes_cli.app_runtime import app_path
+
+    row = tool.as_dict()
+    hosting = getattr(tool, "hosting", None)
+    if hosting is None:
+        return row
+    has_prod = prod_tool is not None
+    if hosting == "local":
+        preview_path: Optional[str] = app_path(tool.name, "dev") + "/"
+        live_path: Optional[str] = app_path(tool.name, "prod") + "/" if has_prod else None
+    else:
+        preview_path = getattr(dev_tool, "public_url", None) if dev_tool is not None else None
+        live_path = getattr(prod_tool, "public_url", None) if prod_tool is not None else None
+    row["preview_only"] = not has_prod
+    row["preview_path"] = preview_path
+    row["live_path"] = live_path
+    row["state"] = _app_state(
+        tool, has_prod=has_prod, dev_runtime=dev_runtime, prod_runtime=prod_runtime
+    )
+    row["preview_opened_at"] = _iso_or_none((dev_runtime or {}).get("preview_opened_at"))
+    return row
+
+
 @router.get("/api/tools")
 async def list_tools(request: Request, mode: Optional[str] = None, include: str = ""):
-    """Tools visible to the caller (C2) for a mode; ``include=health`` adds health."""
+    """Tools visible to the caller (C2). Returns every app visible to the
+    caller across both ``dev`` and ``prod`` registries, with state
+    (``preview`` / ``live`` / ``asleep``) and derived paths, regardless of
+    agent-home's datastore mode. ``include=health`` adds health."""
     from hermes_cli.datastore import get_store
     from hermes_cli.tools_registry import ToolRegistry
 
     resolved_mode = _resolve_tool_mode(mode)
+    other_mode = "dev" if resolved_mode == "prod" else "prod"
     try:
         viewer = await _principal(request)
-        registry = ToolRegistry(get_store("supabase-app", resolved_mode))
-        await registry.initialize()
-        tools = await registry.list_for_principal(viewer)
+        primary_reg = ToolRegistry(get_store("supabase-app", resolved_mode))
+        await primary_reg.initialize()
+        primary_tools = await primary_reg.list_for_principal(viewer)
     except HTTPException:
         raise
     except RuntimeError as exc:
         return {"configured": False, "mode": resolved_mode, "tools": [], "detail": str(exc)}
-    rows = [t.as_dict() for t in tools]
-    if "health" in {part.strip() for part in include.split(",")}:
-        health = await health_for(registry, tools)
+
+    other_reg = None
+    other_tools: List[Any] = []
+    try:
+        other_reg = ToolRegistry(get_store("supabase-app", other_mode))
+        await other_reg.initialize()
+        other_tools = await other_reg.list_for_principal(viewer)
+    except RuntimeError:
+        other_reg = None
+        other_tools = []
+
+    dev_reg = primary_reg if resolved_mode == "dev" else other_reg
+    prod_reg = primary_reg if resolved_mode == "prod" else other_reg
+    dev_by_name = {t.name: t for t in (primary_tools if resolved_mode == "dev" else other_tools)}
+    prod_by_name = {t.name: t for t in (primary_tools if resolved_mode == "prod" else other_tools)}
+
+    dev_rt = (
+        await _runtime_rows(
+            dev_reg,
+            [str(t.id) for t in dev_by_name.values() if getattr(t, "hosting", None) == "local"],
+        )
+        if dev_reg is not None
+        else {}
+    )
+    prod_rt = (
+        await _runtime_rows(
+            prod_reg,
+            [str(t.id) for t in prod_by_name.values() if getattr(t, "hosting", None) == "local"],
+        )
+        if prod_reg is not None
+        else {}
+    )
+
+    primary_names = {t.name for t in primary_tools}
+    extra_apps = [
+        t for t in other_tools
+        if getattr(t, "hosting", None) is not None and t.name not in primary_names
+    ]
+
+    rows: List[dict] = []
+    for t in primary_tools:
+        dt = dev_by_name.get(t.name)
+        pt = prod_by_name.get(t.name)
+        rows.append(
+            _decorate_tool_row(
+                t,
+                dev_tool=dt,
+                prod_tool=pt,
+                dev_runtime=dev_rt.get(str(dt.id)) if dt is not None else None,
+                prod_runtime=prod_rt.get(str(pt.id)) if pt is not None else None,
+            )
+        )
+    for t in extra_apps:
+        dt = dev_by_name.get(t.name)
+        pt = prod_by_name.get(t.name)
+        rows.append(
+            _decorate_tool_row(
+                t,
+                dev_tool=dt,
+                prod_tool=pt,
+                dev_runtime=dev_rt.get(str(dt.id)) if dt is not None else None,
+                prod_runtime=prod_rt.get(str(pt.id)) if pt is not None else None,
+            )
+        )
+
+    include_parts = {part.strip() for part in include.split(",") if part.strip()}
+    if "health" in include_parts:
+        primary_health = await health_for(primary_reg, primary_tools)
+        extra_health = (
+            await health_for(other_reg, extra_apps)
+            if other_reg is not None and extra_apps
+            else {}
+        )
+        merged_health = {**extra_health, **primary_health}
         for row in rows:
-            row["health"] = health.get(row["name"], {"state": "unknown"})
+            row["health"] = merged_health.get(row["name"], {"state": "unknown"})
     return {"configured": True, "mode": resolved_mode, "tools": rows}
 
 
@@ -1342,6 +1482,26 @@ async def wake_tool_app(request: Request, name: str, body: ToolModeRequest):
     return await _app_tool_call(
         request, body.mode, lambda rt, reg, who: rt.wake(reg, who, name)
     )
+
+
+@router.post("/api/tools/{name}/opened")
+async def record_tool_opened(request: Request, name: str, body: ToolModeRequest):
+    """Record the first human browser open of a dev preview (idempotent)."""
+    from hermes_cli.app_store import AppStore
+
+    async def _run(_rt, reg, who):
+        tool = await _tool_for(reg, who, name, write=False)
+        store = AppStore(reg.store)
+        await store.initialize()
+        rt_row = await store.record_preview_open(tool.id, who.user_id)
+        return {
+            "tool": tool.name,
+            "mode": reg.mode,
+            "preview_opened_at": (rt_row or {}).get("preview_opened_at"),
+            "preview_opened_by": (rt_row or {}).get("preview_opened_by"),
+        }
+
+    return await _app_tool_call(request, body.mode or "dev", _run)
 
 
 @router.post("/api/tools/{name}/stop")

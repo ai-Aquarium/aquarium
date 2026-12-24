@@ -126,6 +126,11 @@ export async function GET(request: Request): Promise<Response> {
   if (target.mode === "dev" && isNavigation(request)) {
     const waiting = await wakePreview(client, access.tool.name);
     if (waiting) return waiting;
+    try {
+      await client.recordToolOpened(access.tool.name);
+    } catch {
+      // Best-effort: never block opening the preview if recording fails.
+    }
   }
 
   return reply(200, "", {

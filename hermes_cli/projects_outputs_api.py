@@ -455,7 +455,11 @@ def retain_delivery(
     can never serve — outside the board's managed roots, or labelled
     ``path`` — is refused too: recording it would mark the output
     delivered on a file nobody can open."""
+    from hermes_cli.projects_links_apps import reject_loopback_ref
+
     ref = str(link_ref or "").strip()
+    if ref:
+        reject_loopback_ref(ref)
     if not ref or _is_web_url(ref) or not os.path.isabs(ref):
         if link_kind == "path" and ref:
             raise ValueError(

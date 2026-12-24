@@ -99,12 +99,14 @@ CREATE TABLE IF NOT EXISTS tool_runtime (
          'over_quota')),
     state_changed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+ALTER TABLE tool_runtime ADD COLUMN IF NOT EXISTS preview_opened_at TIMESTAMPTZ;
+ALTER TABLE tool_runtime ADD COLUMN IF NOT EXISTS preview_opened_by TEXT;
 """
 
 _RUNTIME_FIELDS = (
     "runtime", "unit", "port", "health", "consecutive_failures", "health_checked_at",
     "rss_bytes", "disk_bytes", "db_bytes", "last_visit_at", "lifecycle_state",
-    "runtime_state",
+    "runtime_state", "preview_opened_at", "preview_opened_by",
 )
 
 
@@ -443,6 +445,34 @@ class AppStore:
     ) -> Optional[Dict[str, Any]]:
         async def _run(conn):
             row = await conn.fetchrow("SELECT * FROM tool_runtime WHERE tool_id = $1", tool_id)
+            return {k: _iso(v) for k, v in dict(row).items()} if row is not None else None
+
+        return await self._with(_run, connection)
+
+    async def record_preview_open(
+        self,
+        tool_id: str,
+        user_id: str,
+        *,
+        connection: Optional["asyncpg.Connection"] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """Record the first human browser open of a dev preview (idempotent)."""
+        async def _run(conn):
+            row = await conn.fetchrow(
+                """
+                INSERT INTO tool_runtime (
+                    tool_id, runtime, last_visit_at, preview_opened_at, preview_opened_by
+                )
+                VALUES ($1, 'local', NOW(), NOW(), $2)
+                ON CONFLICT (tool_id) DO UPDATE SET
+                    last_visit_at = NOW(),
+                    preview_opened_at = COALESCE(tool_runtime.preview_opened_at, NOW()),
+                    preview_opened_by = COALESCE(tool_runtime.preview_opened_by, EXCLUDED.preview_opened_by)
+                RETURNING *
+                """,
+                tool_id,
+                user_id,
+            )
             return {k: _iso(v) for k, v in dict(row).items()} if row is not None else None
 
         return await self._with(_run, connection)

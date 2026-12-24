@@ -112,12 +112,12 @@ tool) see **create-in-house-tool**.
    ```
 
    Read the printed `path:` (the app source, `$HERMES_HOME/tools/<slug>`), the
-   `preview:` path and the MCP endpoint. Add `--shared` only if the user asked
-   for a team app. Link the app to the Project so it is one click away:
-
-   ```bash
-   hermes projects link <project> --kind url --ref /apps-dev/<slug> --label "<slug> (dev preview)"
-   ```
+   `preview:` path (`/apps-dev/<slug>/`) and the MCP endpoint. Add `--shared`
+   only if the user asked for a team app. Do **not** run `hermes projects link`:
+   when `hermes tool new` / `hermes tool build` runs inside a Project card,
+   linking the app to the Project and delivering `/apps-dev/<slug>/` to the
+   Project output happen automatically. Never deliver a `127.0.0.1` or
+   `localhost` URL — the server refuses loopback refs.
 4. **Cards.** Read the Project's board (`board_slug` from
    `hermes projects show <project> --json`). Create one card per
    reviewable slice, such as data model + migrations, the main screen, the MCP
@@ -142,33 +142,24 @@ tool) see **create-in-house-tool**.
      attached to the card.
    - The change is committed on the app's `dev` branch, with no `.env*` files
      and no secrets.
-5. **Preview.** When the cards are done, rebuild with `hermes tool build <slug>`
-   and give the user the dev preview. For local that is
-   `https://<aquarium host>/apps-dev/<slug>`, which `hermes tool preview <slug>`
-   prints. Tell them the preview sleeps when idle and wakes on the next build.
-   Its MCP tools reach chats in a new chat (rule 8).
+5. **Preview.** When the cards are done, rebuild with `hermes tool build <slug>`.
+   The first successful dev build automatically delivers `/apps-dev/<slug>/` to
+   the Project output and raises a Needs You review item for the owner. Point
+   the user to the **Tools** page (`/tools/<slug>?mode=dev`) and the **Project**
+   page in agent-home — do not give them CLI commands to review or promote.
+   Tell them to open the preview (`/apps-dev/<slug>/`) in their browser at least
+   once (accepting the Project output requires a human browser open first), that
+   the preview sleeps when idle and wakes on visit, and that its MCP tools reach
+   chats in a new chat (rule 8).
 6. **Feedback.** Feedback on a card that is still running becomes a comment on
    it (`hermes kanban comment <task-id> "<feedback>"`). Otherwise record it on
    the Project for the next run
    (`hermes projects guidance <project> add "<feedback>" --kind feedback`) and
    open a follow-up card.
-7. **Promote.** Promote only after the user explicitly signs off on the
-   preview:
-
-   ```bash
-   hermes tool promote <slug>
-   ```
-
-   If the command still shows an approval prompt, that prompt is the user's
-   sign-off. Don't ask them a second time.
-
-   For local apps, prod is then at `/apps/<slug>` and stays up while dev keeps
-   changing. Deliver the Project output with that URL as the ref. The human
-   accepts it:
-
-   ```bash
-   hermes projects outputs <project> deliver "running app v1" --ref /apps/<slug>
-   ```
+7. **Promote.** The human promotes the app from the **Tools** page or the
+   **Project** page in agent-home after opening and reviewing the preview.
+   Promotion moves the local app to `/apps/<slug>/` and resolves the Needs You
+   review item automatically while dev keeps changing.
 
 ## Later changes
 

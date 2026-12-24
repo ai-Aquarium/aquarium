@@ -2268,6 +2268,89 @@ def run_cards_all_settled(cards: List[dict]) -> bool:
     return bool(cards) and all(c.get("status") in ("done", "archived") for c in cards)
 
 
+def auto_deliver_run_apps(
+    pconn, bconn, *, project: projects_db.Project, run: dict
+) -> List[str]:
+    """Ensure every local app linked to the project (or named by a run step)
+    has a ``/apps-dev/<slug>/`` delivery on the project's output when the run
+    closes. Idempotent; never raises."""
+    try:
+        from hermes_cli import projects_links_apps as app_links
+        from hermes_cli.app_runtime import app_path, validate_slug
+
+        slugs: List[str] = []
+        seen: set[str] = set()
+        for link in projects_db.get_project_links(pconn, project.id, kind=app_links.LINK_KIND):
+            ref = (link.get("ref") or "").strip()
+            if ref and ref not in seen:
+                seen.add(ref)
+                slugs.append(ref)
+        plan_json = run.get("plan_json")
+        if isinstance(plan_json, str):
+            try:
+                plan_json = json.loads(plan_json)
+            except ValueError:
+                plan_json = None
+        if isinstance(plan_json, dict):
+            for step in plan_json.get("steps") or []:
+                app = (step.get("app") or "").strip() if isinstance(step, dict) else ""
+                if app and app not in seen:
+                    seen.add(app)
+                    slugs.append(app)
+        if not slugs:
+            return []
+        made: List[str] = []
+        existing = projects_db.get_output_deliveries(pconn, project_id=project.id)
+        for slug in slugs:
+            try:
+                validate_slug(slug)
+            except ValueError:
+                continue
+            dev_url = app_path(slug, "dev") + "/"
+            valid_paths = {app_path(slug, "dev"), app_path(slug, "prod")}
+            projects_db.add_project_link(
+                pconn,
+                project_id=project.id,
+                kind=app_links.LINK_KIND,
+                profile=app_links.DEFAULT_LINK_PROFILE,
+                ref=slug,
+                label=slug,
+                added_by=run.get("started_by") or project.owner_user_id,
+            )
+            already = any(
+                (d.get("link_ref") or "").rstrip("/") in valid_paths
+                and (d.get("run_id") == run["id"] or d.get("run_id") is None)
+                for d in existing
+            )
+            if already:
+                continue
+            oid = app_links._app_output(pconn, project, slug, slug, None)
+            did = projects_db.record_output_delivery(
+                pconn,
+                output_id=oid,
+                run_id=run["id"],
+                link_kind="url",
+                link_ref=dev_url,
+                profile=app_links.DEFAULT_LINK_PROFILE,
+                label=f"{app_links.OUTPUT_TITLE_PREFIX}{slug}",
+                note="dev",
+            )
+            out = next(
+                (o for o in projects_db.get_project_outputs(pconn, project.id) if o["id"] == oid),
+                None,
+            )
+            if out is not None and out["status"] in ("pending", "in_progress"):
+                projects_db.update_project_output(pconn, oid, status="delivered")
+            made.append(did)
+        return made
+    except Exception:
+        logger.warning(
+            "projects: app auto-delivery failed for %s run %s",
+            project.slug, run.get("run_no"), exc_info=True,
+        )
+        return []
+
+
 def maybe_close_completed_run(
     pconn, bconn, *, project: projects_db.Project, run: dict
 ) -> Optional[dict]:
@@ -2290,6 +2373,7 @@ def maybe_close_completed_run(
     if not run_cards_all_settled(cards):
         return None
     auto_deliver_run_files(pconn, bconn, project=project, run=run)
+    auto_deliver_run_apps(pconn, bconn, project=project, run=run)
     return close_run(pconn, run=run)
 
 

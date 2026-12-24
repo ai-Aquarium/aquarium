@@ -2428,6 +2428,10 @@ def add_project_link(
     """
     if kind not in VALID_LINK_KINDS:
         raise ValueError(f"link kind must be one of {sorted(VALID_LINK_KINDS)}")
+    if kind == "url":
+        from hermes_cli.projects_links_apps import reject_loopback_ref
+
+        reject_loopback_ref(ref)
     now = int(time.time())
     with write_txn(conn):
         cur = conn.execute(
@@ -2811,6 +2815,10 @@ def record_output_delivery(
     ``url`` delivery. A delivery made from a run's card (``task_id`` set,
     ``run_id`` not) is filed under that card's run, so the run's outcome
     counts it."""
+    if link_ref:
+        from hermes_cli.projects_links_apps import reject_loopback_ref
+
+        reject_loopback_ref(link_ref)
     if not link_kind and link_ref and urlparse(link_ref).scheme in ("http", "https"):
         link_kind = "url"
     did = _new_row_id("d")

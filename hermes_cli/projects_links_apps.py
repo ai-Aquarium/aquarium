@@ -22,9 +22,12 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import ipaddress
 import json
+import os
+import re
 import sys
-from typing import Any, List, Optional
+from typing import Any, List, Mapping, Optional
 from urllib.parse import urlparse
 
 from hermes_cli import projects_db
@@ -35,6 +38,69 @@ LINK_KIND = "tool"
 OUTPUT_KIND = "code"
 OUTPUT_TITLE_PREFIX = "App: "
 DEFAULT_LINK_PROFILE = "default"
+_DEV_APP_PATH_RE = re.compile(r"^/apps-dev/([a-z][a-z0-9-]{0,39})(?:/|$)")
+_APP_PATH_ANY_RE = re.compile(r"^/(apps-dev|apps)/([a-z][a-z0-9-]{0,39})(?:/|$)")
+_LOOPBACK_NAMES = frozenset({"localhost", "0.0.0.0", "::", "::1"})
+
+
+def is_loopback_ref(ref: Optional[str]) -> Optional[str]:
+    """Return the offending host if ``ref`` is a loopback/unspecified URL, else None."""
+    text = str(ref or "").strip()
+    if not text:
+        return None
+    parsed = urlparse(text)
+    if parsed.scheme not in ("http", "https"):
+        return None
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
+    if not host:
+        return None
+    if host in _LOOPBACK_NAMES or host.endswith(".localhost"):
+        return host
+    try:
+        ip = ipaddress.ip_address(host.split("%", 1)[0])
+    except ValueError:
+        return None
+    mapped = getattr(ip, "ipv4_mapped", None)
+    if mapped is not None:
+        ip = mapped
+    if ip.is_loopback or ip.is_unspecified:
+        return host
+    return None
+
+
+def reject_loopback_ref(ref: Optional[str]) -> None:
+    """Refuse loopback/unspecified URLs everywhere a delivery or link is recorded."""
+    host = is_loopback_ref(ref)
+    if host is None:
+        return
+    parsed = urlparse(str(ref or "").strip())
+    match = _APP_PATH_ANY_RE.match(parsed.path or "")
+    if match:
+        prefix, slug = match.group(1), match.group(2)
+        suggestion = f"/{prefix}/{slug}/"
+        raise ValueError(
+            f"Loopback URL ({host}) cannot be opened from a browser. "
+            f"Use the app's relative path '{suggestion}' instead."
+        )
+    raise ValueError(
+        f"Loopback URL ({host}) cannot be opened from a browser. "
+        "For a local app, use its '/apps-dev/<slug>/' path (or '/apps/<slug>/' after promotion)."
+    )
+
+
+def extract_dev_app_slugs(deliveries: List[dict]) -> List[str]:
+    """Unique local app slugs delivered via ``/apps-dev/<slug>`` paths."""
+    slugs: List[str] = []
+    seen: set[str] = set()
+    for d in deliveries:
+        ref = str(d.get("link_ref") or "").strip()
+        match = _DEV_APP_PATH_RE.match(ref)
+        if match:
+            slug = match.group(1)
+            if slug not in seen:
+                seen.add(slug)
+                slugs.append(slug)
+    return slugs
 
 
 class LinkRefused(PermissionError):
@@ -72,6 +138,7 @@ def app_url(
         parsed = urlparse(public_url)
         if parsed.scheme not in ("http", "https") or not parsed.netloc:
             raise ValueError(f"app url must be http(s): {public_url!r}")
+        reject_loopback_ref(public_url)
         return public_url
     if hosting != "local":
         raise ValueError(f"external app {slug!r} has no public_url to deliver")
@@ -280,14 +347,24 @@ def _app_output(conn, project, slug: str, label: str, output_id: Optional[str]) 
         raise LookupError(f"no output {output_id} in project {project.slug!r}")
     app_paths = {app_path(slug, m) for m in ("prod", "dev")}
     for out in outputs:
-        if out["kind"] != OUTPUT_KIND or out["status"] == "dropped":
+        if out["status"] == "dropped":
             continue
         for d in projects_db.get_output_deliveries(conn, output_id=out["id"]):
             ref = (d.get("link_ref") or "").rstrip("/")
             if ref in app_paths or d.get("label") == f"{OUTPUT_TITLE_PREFIX}{slug}":
                 return out["id"]
-        if out["title"] == f"{OUTPUT_TITLE_PREFIX}{label}":
+        if out["kind"] == OUTPUT_KIND and out["title"] == f"{OUTPUT_TITLE_PREFIX}{label}":
             return out["id"]
+    # Reuse an existing open required output rather than creating a duplicate
+    # (preferring kind='code', then any open required output).
+    open_required = [
+        out for out in outputs if out.get("required") and out.get("status") != "dropped"
+    ]
+    for out in open_required:
+        if out.get("kind") == OUTPUT_KIND:
+            return out["id"]
+    if open_required:
+        return open_required[0]["id"]
     return projects_db.add_project_output(
         conn,
         project_id=project.id,
@@ -331,21 +408,115 @@ def deliver_app(
     oid = _app_output(conn, project, slug, label, output_id)
     sha = _tool_field(tool, "release_sha")
     note = f"{mode} release {sha}" if sha else mode
-    delivery_id = projects_db.record_output_delivery(
-        conn,
-        output_id=oid,
-        run_id=run_id,
-        task_id=task_id,
-        link_kind="url",
-        link_ref=url,
-        profile=profile,
-        label=f"{OUTPUT_TITLE_PREFIX}{slug}",
-        note=note,
+    existing_deliveries = projects_db.get_output_deliveries(conn, output_id=oid)
+    dup = next(
+        (
+            d for d in existing_deliveries
+            if (d.get("link_ref") or "").rstrip("/") == url.rstrip("/")
+            and (run_id is None or d.get("run_id") == run_id)
+        ),
+        None,
     )
+    if dup is not None:
+        delivery_id = dup["id"]
+        duplicate = True
+    else:
+        delivery_id = projects_db.record_output_delivery(
+            conn,
+            output_id=oid,
+            run_id=run_id,
+            task_id=task_id,
+            link_kind="url",
+            link_ref=url,
+            profile=profile,
+            label=f"{OUTPUT_TITLE_PREFIX}{slug}",
+            note=note,
+        )
+        duplicate = False
     out = next(o for o in projects_db.get_project_outputs(conn, project.id) if o["id"] == oid)
     if out["status"] in ("pending", "in_progress"):
         projects_db.update_project_output(conn, oid, status="delivered")
-    return {**link, "output_id": oid, "delivery_id": delivery_id, "url": url}
+    return {
+        **link,
+        "output_id": oid,
+        "delivery_id": delivery_id,
+        "url": url,
+        "duplicate": duplicate,
+    }
+
+
+def resolve_kanban_project_context(
+    environ: Optional[Mapping[str, str]] = None,
+) -> Optional[dict]:
+    """If running inside a kanban card belonging to a project, return its context."""
+    env = os.environ if environ is None else environ
+    task_id = (env.get("HERMES_KANBAN_TASK") or "").strip()
+    if not task_id:
+        return None
+    try:
+        from hermes_cli import kanban_db
+
+        board = (env.get("HERMES_KANBAN_BOARD") or "").strip() or None
+        with kanban_db.connect_closing(board=board) as bconn:
+            task = kanban_db.get_task(bconn, task_id)
+        if task is None or not getattr(task, "project_id", None):
+            return None
+        if not projects_db.projects_db_path().exists():
+            return None
+        with projects_db.connect_closing() as pconn:
+            project = projects_db.get_project(pconn, task.project_id)
+            if project is None:
+                return None
+            row = pconn.execute(
+                "SELECT run_id FROM project_run_cards WHERE task_id = ? LIMIT 1",
+                (task.id,),
+            ).fetchone()
+            run_id = row[0] if row is not None else None
+        return {
+            "project_id": project.id,
+            "project_slug": project.slug,
+            "task_id": task.id,
+            "run_id": run_id,
+        }
+    except Exception:  # noqa: BLE001 - best-effort origin detection
+        return None
+
+
+async def auto_link_app(
+    tool: Any,
+    principal: Any,
+    registry: Any,
+    *,
+    environ: Optional[Mapping[str, str]] = None,
+    deliver: bool = False,
+    mode: str = "dev",
+) -> Optional[dict]:
+    """Automatically link (and optionally deliver) a project-built app.
+
+    Triggered by ``hermes tool new`` (link) and ``hermes tool build`` (link +
+    dev preview delivery) when running inside a project kanban card or when
+    ``tool.project_slug`` is already set. Idempotent.
+    """
+    ctx = resolve_kanban_project_context(environ)
+    project_slug = (ctx or {}).get("project_slug") or _tool_field(tool, "project_slug")
+    if not project_slug or not projects_db.projects_db_path().exists():
+        return None
+    slug = validate_slug(_tool_field(tool, "name") or "")
+    with projects_db.connect_closing() as conn:
+        if deliver:
+            result = deliver_app(
+                conn,
+                project_slug,
+                tool,
+                principal,
+                mode=mode,
+                run_id=(ctx or {}).get("run_id"),
+                task_id=(ctx or {}).get("task_id"),
+            )
+        else:
+            result = link_app(conn, project_slug, tool, principal)
+    result["mirrored"] = await mirror_project_slug(registry, principal, slug, project_slug)
+    return result
 
 
 # --- registry mirror -------------------------------------------------------

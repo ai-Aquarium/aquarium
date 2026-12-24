@@ -9,6 +9,7 @@ import type { Principal, Tool, ToolsResponse } from "@/types";
 const getPrincipal = vi.fn<() => Promise<Principal | null>>();
 const tools = vi.fn<(mode?: string) => Promise<ToolsResponse>>();
 const wakeTool = vi.fn<(name: string) => Promise<{ state: string }>>();
+const recordToolOpened = vi.fn<(name: string) => Promise<{ tool: string; mode: string; preview_opened_at: string | null }>>();
 
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => undefined }) }));
 
@@ -17,6 +18,7 @@ vi.mock("@/lib/auth/principal", () => ({
   apiClientForRequest: async () => ({
     tools: (mode?: string) => tools(mode),
     wakeTool: (name: string) => wakeTool(name),
+    recordToolOpened: (name: string) => recordToolOpened(name),
   }),
 }));
 
@@ -214,6 +216,21 @@ describe("GET /api/apps/auth (forward_auth)", () => {
       registry([tool({}), tool({ id: "t2", mode: "dev", visibility: "private" })]);
       expect((await call("/apps-dev/notes/", "notes/dev")).status).toBe(404);
       expect(wakeTool).not.toHaveBeenCalled();
+    });
+
+    it("records first human open on dev preview navigation", async () => {
+      registry([tool({ id: "t2", mode: "dev" })]);
+      wakeTool.mockResolvedValue({ state: "running" });
+      recordToolOpened.mockResolvedValue({
+        tool: "notes",
+        mode: "dev",
+        preview_opened_at: "2026-12-24T10:00:00+00:00",
+      });
+      const res = await call("/apps-dev/notes/", "notes/dev", {
+        "sec-fetch-mode": "navigate",
+      });
+      expect(res.status).toBe(200);
+      expect(recordToolOpened).toHaveBeenCalledWith("notes");
     });
   });
 });

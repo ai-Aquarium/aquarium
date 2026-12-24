@@ -329,6 +329,18 @@ export interface Tool {
   secret_names?: string[] | null;
   /** null = default by hosting (`internal-coder` / `external-coder`). */
   coder_profile?: string | null;
+  /** Originating chat session id for chat-created local apps. */
+  origin_session_id?: string | null;
+  /** True when the app exists only in dev (no prod row yet). */
+  preview_only?: boolean;
+  /** System-derived relative preview path (`/apps-dev/<slug>/`). */
+  preview_path?: string | null;
+  /** System-derived relative live path (`/apps/<slug>/`), null until promoted. */
+  live_path?: string | null;
+  /** User-facing app state across dev/prod registries. */
+  state?: "preview" | "live" | "asleep" | null;
+  /** ISO timestamp of the first human browser open of the dev preview. */
+  preview_opened_at?: string | null;
 }
 
 /** The C2-scoped tool registry from `/api/tools` for a datastore mode. */
@@ -3302,10 +3314,24 @@ export interface ProjectDirectivesResponse {
   applies_from: string;
 }
 
+/** One linked app resolved under the caller's C2 scope on `GET /api/projects/{slug}`. */
+export interface ProjectLinkedApp {
+  name: string;
+  display_name: string;
+  hosting?: ToolHosting | null;
+  preview_path: string | null;
+  live_path: string | null;
+  state: "preview" | "live" | "asleep";
+  can_promote: boolean;
+  preview_opened_at?: string | null;
+}
+
 /** The whole record in one read (`GET /{slug}`). */
 export interface ProjectDetail extends Project {
   /** The caller may change the record and make a playbook active. */
   can_write?: boolean;
+  /** Linked apps visible to the caller (C2-scoped), with derived paths & state. */
+  linked_apps?: ProjectLinkedApp[];
   /**
    * Optional in practice: the Python payload pops `folders` out of the base
    * row and the detail read does not re-attach it yet. Read defensively.

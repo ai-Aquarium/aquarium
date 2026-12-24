@@ -270,7 +270,8 @@ ALTER TABLE {table}
     ADD COLUMN IF NOT EXISTS always_on BOOLEAN,
     ADD COLUMN IF NOT EXISTS limits_json JSONB,
     ADD COLUMN IF NOT EXISTS secret_names TEXT[],
-    ADD COLUMN IF NOT EXISTS coder_profile TEXT;
+    ADD COLUMN IF NOT EXISTS coder_profile TEXT,
+    ADD COLUMN IF NOT EXISTS origin_session_id TEXT;
 DO $$
 DECLARE con record;
 BEGIN
@@ -293,7 +294,7 @@ _APP_COLUMN_NAMES: tuple[str, ...] = (
     "hosting", "display_name", "description", "icon", "icon_color",
     "icon_asset_id", "icon_source", "public_url", "dashboard_url", "repo_path",
     "release_sha", "project_slug", "build_state", "always_on", "limits_json",
-    "secret_names", "coder_profile",
+    "secret_names", "coder_profile", "origin_session_id",
 )
 
 _COLUMN_NAMES: tuple[str, ...] = (
@@ -343,6 +344,7 @@ class Tool:
     limits_json: Optional[dict] = None
     secret_names: Optional[tuple[str, ...]] = None
     coder_profile: Optional[str] = None
+    origin_session_id: Optional[str] = None
 
     @property
     def enabled(self) -> bool:
@@ -409,6 +411,7 @@ def _row_to_tool(row: "asyncpg.Record") -> Tool:
         limits_json=dict(limits) if limits is not None else None,
         secret_names=tuple(secret_names) if secret_names is not None else None,
         coder_profile=row["coder_profile"],
+        origin_session_id=row["origin_session_id"],
     )
 
 
@@ -512,6 +515,7 @@ class ToolRegistry:
         limits_json: Optional[Mapping[str, object]] = None,
         secret_names: Optional[Sequence[str]] = None,
         coder_profile: Optional[str] = None,
+        origin_session_id: Optional[str] = None,
         connection: Optional["asyncpg.Connection"] = None,
     ) -> Tool:
         """Create (or update-in-place) a tool as ``principal``.
@@ -542,6 +546,7 @@ class ToolRegistry:
             "project_slug": project_slug, "build_state": build_state,
             "always_on": always_on, "limits_json": limits_json,
             "secret_names": secret_names, "coder_profile": coder_profile,
+            "origin_session_id": origin_session_id,
         })
         if app["limits_json"] is not None:
             app["limits_json"] = json.dumps(app["limits_json"], sort_keys=True)
@@ -932,10 +937,9 @@ async def promote_tool(
         if tool.hosting == "local":
             import asyncio
 
-            from hermes_cli.app_runtime import AppRuntime
+            from hermes_cli.app_runtime import AppRuntime, app_path, unit_limits
 
             await connection.execute(approval_sql, approval_ref, f"tool:{name}", actor)
-            from hermes_cli.app_runtime import unit_limits
 
             has_prod_db = await _has_prod_app_database(connection, prod, name)
             limits = await unit_limits(tool)
@@ -943,7 +947,11 @@ async def promote_tool(
                 (runtime or AppRuntime()).promote_local,
                 tool, approval_ref=approval_ref, has_prod_db=has_prod_db, limits=limits,
             )
-            overrides = {"release_sha": plan.release_sha, "build_state": "ready"}
+            overrides = {
+                "release_sha": plan.release_sha,
+                "build_state": "ready",
+                "web_url": app_path(name, "prod") + "/",
+            }
             promoted_values = [
                 overrides.get(c, v) for c, v in zip(_PROMOTED_COLUMNS, promoted_values)
             ]
@@ -1039,6 +1047,8 @@ async def promote_tool(
 
         source_publish = await (runtime or AppRuntime()).publish_source(tool)
 
+    await _resolve_app_review_notification(prod_store, name)
+
     return ToolPromotionResult(
         promotion_ref=promotion_ref,
         approval_ref=approval_ref,
@@ -1046,6 +1056,32 @@ async def promote_tool(
         tool_name=name,
         source_publish=source_publish,
     )
+
+
+async def _resolve_app_review_notification(
+    prod_store: "SupabaseAppStore", name: str
+) -> None:
+    """Resolve any pending ``app-review:<name>`` Needs You item once promoted."""
+    try:
+        from hermes_cli.human_comms import NOTIFICATIONS_TABLE
+
+        conn = await prod_store.connect()
+        try:
+            if await conn.fetchval(f"SELECT to_regclass('{NOTIFICATIONS_TABLE}')") is None:
+                return
+            await conn.execute(
+                f"""
+                UPDATE {NOTIFICATIONS_TABLE}
+                SET status = 'answered', answer = 'promoted',
+                    answered_via = 'promote', answered_at = NOW()
+                WHERE dedupe_key = $1 AND status = 'pending'
+                """,
+                f"app-review:{name}",
+            )
+        finally:
+            await conn.close()
+    except Exception:  # noqa: BLE001 - best effort; promotion already committed
+        return
 
 
 #: Timestamps are left to the database when an undo/redo replays a row.

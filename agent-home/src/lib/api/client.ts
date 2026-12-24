@@ -1209,6 +1209,16 @@ export class HermesApiClient {
     });
   }
 
+  /** Record the first human browser open of a dev preview (idempotent). */
+  async recordToolOpened(
+    name: string,
+  ): Promise<{ tool: string; mode: StoreMode; preview_opened_at: string | null }> {
+    return this.request(`/api/tools/${encodeURIComponent(name)}/opened`, {
+      method: "POST",
+      json: { mode: "dev" },
+    });
+  }
+
   /**
    * List the principal's conversations (read path). Recent-first; callers
    * scope via `source`/`excludeSources` (the chat pane lists everything

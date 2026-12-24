@@ -347,6 +347,7 @@ _APP_FIELDS: dict = {
     "limits_json": {"memory_mb": 512},
     "secret_names": ["STRIPE_KEY", "MAPS_KEY"],
     "coder_profile": "external-coder",
+    "origin_session_id": "ses_notes_1",
 }
 
 

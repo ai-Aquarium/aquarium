@@ -400,14 +400,26 @@ async def _cmd_new_app(args, principal, registry, prod_store, mode) -> None:
             app_kind="local", secret_ref=ref,
         )
         endpoint_ref = endpoint.name
+    from hermes_cli import projects_links_apps as app_links
+
+    kanban_ctx = app_links.resolve_kanban_project_context()
+    origin_session_id = os.environ.get("HERMES_SESSION_ID", "").strip() or None
     tool = await registry.create(
         principal, name, "in_house" if hosting == "local" else "external",
         visibility=visibility, status="disabled", mcp_endpoint_ref=endpoint_ref,
-        web_url=f"http://127.0.0.1:{port}" if port else None, config=app_config,
+        web_url=app_links.app_url(name, "dev", hosting="local") if hosting == "local" else None,
+        config=app_config,
         hosting=hosting, repo_path=str(scaffold.root), build_state="draft",
+        project_slug=(kanban_ctx or {}).get("project_slug"),
+        origin_session_id=origin_session_id,
     )
     if hosting == "local":
         await runtime.record_dev_database(registry, tool, {**provisioned, "port": port})
+    if kanban_ctx is not None:
+        try:
+            await app_links.auto_link_app(tool, principal, registry, deliver=False)
+        except Exception as exc:  # noqa: BLE001 - best-effort auto-link
+            print(f"warning: could not auto-link app to project: {exc}")
     source_publish = await runtime.publish_source(tool)
     await _record_provenance(
         prod_store,
@@ -461,7 +473,17 @@ async def _cmd_app(args, action, principal, registry) -> None:
                 print("  - " + ", ".join(f"{k}={v}" for k, v in problem.items()))
             return
         if action == "build":
+            from hermes_cli import projects_links_apps as app_links
+
             result = await runtime.build(registry, principal, args.name)
+            try:
+                built_tool = await registry.get_for_principal(principal, args.name)
+                if built_tool is not None:
+                    await app_links.auto_link_app(
+                        built_tool, principal, registry, deliver=True, mode=registry.mode
+                    )
+            except Exception as exc:  # noqa: BLE001 - best-effort auto-deliver
+                print(f"warning: could not auto-deliver app to project: {exc}")
             print(f"Built {result['tool']!r} at {result['release_sha'][:12]}; "
                   f"dev preview: {result['path']}")
             _print_source_publish(result.get("source_publish"))
