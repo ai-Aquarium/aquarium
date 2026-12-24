@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import { Pill } from "@/components/ui/Pill";
@@ -234,7 +233,6 @@ export function ToolsRegistry({
   initialPins?: string[] | null;
 }) {
   const t = useT("tools");
-  const router = useRouter();
   const [adoptOpen, setAdoptOpen] = useState(false);
   const canAdopt = Boolean(viewer && viewer.role !== "viewer");
   const toolPins = useToolPins(initialPins);
@@ -316,7 +314,6 @@ export function ToolsRegistry({
       {adoptOpen ? (
         <AdoptExternalDialog
           onClose={() => setAdoptOpen(false)}
-          onAdopted={() => router.refresh()}
         />
       ) : null}
       <Section id="helpers" title={t("section.helpers")}>
