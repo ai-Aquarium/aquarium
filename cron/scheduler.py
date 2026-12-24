@@ -1890,7 +1890,9 @@ def _get_script_timeout() -> int:
     return _DEFAULT_SCRIPT_TIMEOUT
 
 
-def _run_job_script(script_path: str, job: Optional[dict] = None) -> tuple[bool, str]:
+def _run_job_script(
+    script_path: str, job: Optional[dict] = None, person: Optional[str] = None,
+) -> tuple[bool, str]:
     """Execute a cron job's data-collection script and capture its output.
 
     Scripts must reside within HERMES_HOME/scripts/.  Both relative and
@@ -1912,10 +1914,17 @@ def _run_job_script(script_path: str, job: Optional[dict] = None) -> tuple[bool,
     provider credentials and other Hermes-managed secrets are not inherited
     (SECURITY.md §2.3), matching terminal and MCP child processes.
 
+    The script acts for *person* (the job's run principal), as a kanban
+    card's worker acts for its owner: it carries a requester ticket for them,
+    so its ``hermes projects outputs deliver`` (and the other person-scoped
+    ``hermes`` commands) go through ``deploy/hermes-tools-cli`` as that
+    person. No person, no ticket — never one inherited from the gateway.
+
     Args:
         script_path: Path to the script.  Relative paths are resolved
             against HERMES_HOME/scripts/.  Absolute and ~-prefixed paths
             are also validated to ensure they stay within the scripts dir.
+        person: User id the run acts for, or None.
 
     Returns:
         (success, output) — on failure *output* contains the error message so the
@@ -1998,8 +2007,18 @@ def _run_job_script(script_path: str, job: Optional[dict] = None) -> tuple[bool,
         from tools.environments.local import _sanitize_subprocess_env
 
         popen_kwargs = {"creationflags": windows_hide_flags()} if sys.platform == "win32" else {}
+        from hermes_cli import principal_ticket
+
         run_env = _sanitize_subprocess_env(os.environ.copy())
         run_env.update(script_env(job))
+        ticket = principal_ticket.issue(
+            person,
+            ttl_seconds=max(principal_ticket.DEFAULT_TTL_SECONDS, script_timeout + 10 * 60),
+        )
+        if ticket:
+            run_env[principal_ticket.ENV_VAR] = ticket
+        else:
+            run_env.pop(principal_ticket.ENV_VAR, None)
         result = subprocess.run(
             argv,
             capture_output=True,
@@ -2625,7 +2644,9 @@ def run_job(job: dict) -> tuple[bool, str, str, Optional[str]]:
                 _prior_cwd = None
 
         try:
-            ok, output = _run_job_script(script_path, job)
+            ok, output = _run_job_script(
+                script_path, job, person=getattr(_principal, "user_id", None)
+            )
         finally:
             if _prior_cwd is not None:
                 try:
@@ -2714,7 +2735,9 @@ def run_job(job: dict) -> tuple[bool, str, str, Optional[str]]:
     prerun_script = None
     script_path = job.get("script")
     if script_path:
-        prerun_script = _run_job_script(script_path, job)
+        prerun_script = _run_job_script(
+            script_path, job, person=getattr(_principal, "user_id", None)
+        )
         _ran_ok, _script_output = prerun_script
         if _ran_ok and not _parse_wake_gate(_script_output):
             logger.info(
@@ -3190,6 +3213,14 @@ def run_job(job: dict) -> tuple[bool, str, str, Optional[str]]:
         # Preserve scheduler-scoped ContextVar state (for example skill-
         # declared env passthrough registrations) when the cron run hops into
         # the worker thread used for inactivity timeout monitoring.
+        # The agent's terminal acts for the job's person, as a chat turn's
+        # does: bind a requester ticket for them before the context is copied.
+        from hermes_cli import principal_ticket
+
+        principal_ticket.mint(
+            getattr(_principal, "user_id", None),
+            ttl_seconds=principal_ticket.WORKER_TTL_SECONDS,
+        )
         _cron_context = contextvars.copy_context()
         _session = spawn_seeded_session(
             prompt,
@@ -3379,6 +3410,12 @@ def run_job(job: dict) -> tuple[bool, str, str, Optional[str]]:
             _terminal_cwd_lock.release_read()
         # Clean up ContextVar session/delivery state for this job.
         clear_session_vars(_ctx_tokens)
+        try:
+            from hermes_cli import principal_ticket
+
+            principal_ticket.mint(None)
+        except Exception:  # noqa: BLE001 - never fail a run on cleanup
+            pass
         for _var_name in _cron_delivery_vars:
             _VAR_MAP[_var_name].set("")
         if _session_db:

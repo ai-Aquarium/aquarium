@@ -2793,7 +2793,7 @@ class TestRunJobWakeGate:
         import cron.scheduler as scheduler
 
         call_count = 0
-        def _script_stub(path, job=None):
+        def _script_stub(path, job=None, person=None):
             nonlocal call_count
             call_count += 1
             return (True, "regular output")
