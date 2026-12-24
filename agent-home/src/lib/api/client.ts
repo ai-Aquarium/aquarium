@@ -295,7 +295,7 @@ export interface TwoFactorResult {
 }
 
 /** `POST /api/tools/{name}/wake`: where a dev preview stands after a visit. */
-export type AppWakeState = "running" | "starting" | "stopped" | "no_release";
+export type AppWakeState = "running" | "starting" | "stopped" | "failed" | "no_release";
 
 export class HermesApiError extends Error {
   constructor(

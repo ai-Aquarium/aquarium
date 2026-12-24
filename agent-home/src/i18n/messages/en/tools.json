@@ -194,6 +194,10 @@
       "title": "This preview is stopped",
       "body": "Its owner stopped it. Start it from the app's tile on the Tools page."
     },
+    "failed": {
+      "title": "This preview couldn't start",
+      "body": "It stopped with an error. Its owner can check the logs and press Restart on the app's tile on the Tools page."
+    },
     "full": {
       "title": "The box is busy",
       "body": "There isn't enough free memory to start this preview right now. Try again in a few minutes, or stop another app on the Tools page."

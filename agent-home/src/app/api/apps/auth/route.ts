@@ -58,7 +58,7 @@ function escapeHtml(text: string): string {
   return text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 }
 
-async function waitPage(kind: "starting" | "held" | "full" | "unbuilt"): Promise<Response> {
+async function waitPage(kind: "starting" | "held" | "failed" | "full" | "unbuilt"): Promise<Response> {
   const t = await getT("tools");
   const reload = kind === "starting";
   const title = escapeHtml(t(`preview.${kind}.title`));
@@ -84,6 +84,7 @@ async function wakePreview(client: HermesApiClient, name: string): Promise<Respo
     const { state } = await client.wakeTool(name);
     if (state === "starting") return waitPage("starting");
     if (state === "stopped") return waitPage("held");
+    if (state === "failed") return waitPage("failed");
     if (state === "no_release") return waitPage("unbuilt");
     return null;
   } catch (error) {

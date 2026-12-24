@@ -107,3 +107,11 @@ def test_box_memory_refusal_is_an_admission_refusal(monkeypatch):
 def test_prod_is_never_woken(monkeypatch):
     with pytest.raises(ValueError):
         _wake(Box({}), mode="prod", monkeypatch=monkeypatch)
+
+
+def test_a_crashing_preview_is_not_restarted_by_visits(monkeypatch):
+    box = Box({"active_state": "activating", "sub_state": "auto-restart"})
+    assert _wake(box, monkeypatch=monkeypatch)[0]["state"] == "starting"
+    box2 = Box({"active_state": "failed", "sub_state": "failed"})
+    assert _wake(box2, monkeypatch=monkeypatch)[0]["state"] == "failed"
+    assert [v for v, _ in box.calls + box2.calls] == ["status", "status"]
