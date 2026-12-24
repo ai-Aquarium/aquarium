@@ -448,35 +448,71 @@ def deliver_app(
 def resolve_kanban_project_context(
     environ: Optional[Mapping[str, str]] = None,
 ) -> Optional[dict]:
-    """If running inside a kanban card belonging to a project, return its context."""
+    """If running inside a kanban card belonging to a project, return its context.
+
+    Resolves run cards via ``projects_db`` first and falls back to scanning
+    project boards when ``HERMES_KANBAN_BOARD`` is not forwarded (e.g. under
+    ``deploy/hermes-tools-cli``).
+    """
     env = os.environ if environ is None else environ
     task_id = (env.get("HERMES_KANBAN_TASK") or "").strip()
-    if not task_id:
+    if not task_id or not projects_db.projects_db_path().exists():
         return None
     try:
         from hermes_cli import kanban_db
 
+        with projects_db.connect_closing() as pconn:
+            row = pconn.execute(
+                "SELECT r.project_id, rc.run_id "
+                "FROM project_run_cards rc "
+                "JOIN project_runs r ON r.id = rc.run_id "
+                "WHERE rc.task_id = ? LIMIT 1",
+                (task_id,),
+            ).fetchone()
+            if row is not None:
+                project = projects_db.get_project(pconn, row[0])
+                if project is not None:
+                    return {
+                        "project_id": project.id,
+                        "project_slug": project.slug,
+                        "task_id": task_id,
+                        "run_id": row[1],
+                    }
+            board_slugs = [
+                str(r[0]).strip()
+                for r in pconn.execute(
+                    "SELECT DISTINCT board_slug FROM projects "
+                    "WHERE board_slug IS NOT NULL AND board_slug != ''"
+                ).fetchall()
+            ]
+
         board = (env.get("HERMES_KANBAN_BOARD") or "").strip() or None
-        with kanban_db.connect_closing(board=board) as bconn:
-            task = kanban_db.get_task(bconn, task_id)
+        candidate_boards: List[Optional[str]] = [board]
+        if board is None:
+            for b in board_slugs:
+                if b not in candidate_boards:
+                    candidate_boards.append(b)
+
+        task = None
+        for cand in candidate_boards:
+            try:
+                with kanban_db.connect_closing(board=cand) as bconn:
+                    task = kanban_db.get_task(bconn, task_id)
+            except Exception:  # noqa: BLE001
+                task = None
+            if task is not None:
+                break
         if task is None or not getattr(task, "project_id", None):
-            return None
-        if not projects_db.projects_db_path().exists():
             return None
         with projects_db.connect_closing() as pconn:
             project = projects_db.get_project(pconn, task.project_id)
             if project is None:
                 return None
-            row = pconn.execute(
-                "SELECT run_id FROM project_run_cards WHERE task_id = ? LIMIT 1",
-                (task.id,),
-            ).fetchone()
-            run_id = row[0] if row is not None else None
         return {
             "project_id": project.id,
             "project_slug": project.slug,
             "task_id": task.id,
-            "run_id": run_id,
+            "run_id": None,
         }
     except Exception:  # noqa: BLE001 - best-effort origin detection
         return None
