@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 
 import { useProjectAction } from "@/components/projects/useProjectAction";
 import { useT } from "@/i18n/client";
@@ -205,6 +205,8 @@ export function AppCard({
   const [localOutcome, setLocalOutcome] = useState<"live" | "approval_pending" | null>(null);
   const [approvalMessage, setApprovalMessage] = useState<string | null>(null);
   const [lastVisibility, setLastVisibility] = useState<LiveVisibility>("private");
+  const promotedDataRef = useRef<PromoteResult | null>(null);
+  const visibilityDoneRef = useRef<LiveVisibility | null>(null);
 
   const displayName = item.display_name?.trim() || item.name;
   const previewPath = item.preview_path ?? `/apps-dev/${encodeURIComponent(item.name)}/`;
@@ -239,28 +241,35 @@ export function AppCard({
   const runPromote = async (visibility: LiveVisibility) => {
     setLastVisibility(visibility);
     setConfirmOpen(false);
-    const res = await promote.run(`/api/tools/apps/${encodeURIComponent(item.name)}/promote`, {
-      method: "POST",
-      body: { mode: "dev" },
-      skipRefresh: true,
-    });
-    if (!res?.ok) return;
-    const promoteData: PromoteResult = res.data ?? {};
-    if (isApprovalPending(promoteData)) {
-      setLocalOutcome("approval_pending");
-      setApprovalMessage(promoteData.detail ?? null);
-      onPromoted?.(item, promoteData);
-      return;
-    }
-    const visRes = await visibilityAction.run(
-      `/api/tools/apps/${encodeURIComponent(item.name)}/visibility`,
-      {
-        method: "PUT",
-        body: { visibility, mode: "prod" },
+    let promoteData = promotedDataRef.current;
+    if (!promoteData) {
+      const res = await promote.run(`/api/tools/apps/${encodeURIComponent(item.name)}/promote`, {
+        method: "POST",
+        body: { mode: "dev" },
         skipRefresh: true,
-      },
-    );
-    if (!visRes?.ok) return;
+      });
+      if (!res?.ok) return;
+      promoteData = res.data ?? {};
+      if (isApprovalPending(promoteData)) {
+        setLocalOutcome("approval_pending");
+        setApprovalMessage(promoteData.detail ?? null);
+        onPromoted?.(item, promoteData);
+        return;
+      }
+      promotedDataRef.current = promoteData;
+    }
+    if (visibilityDoneRef.current !== visibility) {
+      const visRes = await visibilityAction.run(
+        `/api/tools/apps/${encodeURIComponent(item.name)}/visibility`,
+        {
+          method: "PUT",
+          body: { visibility, mode: "prod" },
+          skipRefresh: true,
+        },
+      );
+      if (!visRes?.ok) return;
+      visibilityDoneRef.current = visibility;
+    }
     const enableRes = await enableAction.run(
       `/api/tools/apps/${encodeURIComponent(item.name)}/enabled`,
       {

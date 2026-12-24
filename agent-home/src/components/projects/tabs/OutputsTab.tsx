@@ -15,16 +15,34 @@ import type { ProjectTabProps } from "@/components/projects/tabs/types";
 import { useServerState } from "@/components/ui/useRefresh";
 import type { ProjectArtifact, ProjectLinkedApp, ProjectOutputWithDeliveries } from "@/types";
 
-function normalizePath(value: string): string {
-  const withoutOrigin = value.replace(/^https?:\/\/[^/]+/i, "");
-  const withoutQuery = withoutOrigin.split(/[?#]/, 1)[0] ?? "";
+function safeDecode(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
+}
+
+function normalizeUrlOrPath(value: string): string {
+  const trimmed = value.trim();
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      return `${parsed.origin.toLowerCase()}${parsed.pathname.replace(/\/+$/, "")}`;
+    } catch {
+      return trimmed.split(/[?#]/, 1)[0]?.replace(/\/+$/, "") ?? trimmed;
+    }
+  }
+  const withoutQuery = trimmed.split(/[?#]/, 1)[0] ?? "";
   return withoutQuery.replace(/\/+$/, "");
 }
 
 function extractAppSlug(ref: string): string | null {
-  const normalized = normalizePath(ref.trim());
+  const trimmed = ref.trim();
+  if (/^https?:\/\//i.test(trimmed)) return null;
+  const normalized = normalizeUrlOrPath(trimmed);
   const match = /^\/apps(?:-dev)?\/([^/]+)(?:\/|$)/.exec(normalized);
-  return match ? decodeURIComponent(match[1]) : null;
+  return match ? safeDecode(match[1]) : null;
 }
 
 function matchesAppRef(ref: string, app: ProjectLinkedApp): boolean {
@@ -33,9 +51,9 @@ function matchesAppRef(ref: string, app: ProjectLinkedApp): boolean {
   if (trimmed === app.name) return true;
   const slug = extractAppSlug(trimmed);
   if (slug !== null && slug === app.name) return true;
-  const normalized = normalizePath(trimmed);
-  if (app.preview_path && normalized === normalizePath(app.preview_path)) return true;
-  if (app.live_path && normalized === normalizePath(app.live_path)) return true;
+  const normalized = normalizeUrlOrPath(trimmed);
+  if (app.preview_path && normalized === normalizeUrlOrPath(app.preview_path)) return true;
+  if (app.live_path && normalized === normalizeUrlOrPath(app.live_path)) return true;
   return false;
 }
 
