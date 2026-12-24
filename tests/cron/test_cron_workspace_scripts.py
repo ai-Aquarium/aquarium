@@ -158,3 +158,28 @@ def test_workspace_script_that_starts_a_project_run_is_refused(cron_env, run_as)
     result = _create(str(script))
     assert result["success"] is False
     assert "hermes projects schedule" in result["error"]
+
+
+# --- the script acts for the job's person ------------------------------------
+
+
+def test_a_script_carries_a_requester_ticket_for_the_runs_person(cron_env, run_as):
+    from cron.scheduler import _run_job_script
+    from hermes_cli import principal_ticket as pt
+
+    script = _write(cron_env / "workspaces" / "deliver.sh", 'echo "$HERMES_PRINCIPAL_TICKET"\n')
+    ok, out = _run_job_script(str(script), person="sam")
+    assert ok, out
+    # hermes-tools-cli checks it against the installation root's key, and
+    # turns `hermes projects outputs deliver` into `--actor=sam`.
+    assert pt.verify(out, home=cron_env) == "sam"
+
+
+def test_a_script_without_a_person_never_inherits_a_ticket(cron_env, run_as, monkeypatch):
+    from cron.scheduler import _run_job_script
+    from hermes_cli import principal_ticket as pt
+
+    monkeypatch.setenv(pt.ENV_VAR, pt.issue("someone-else", ttl_seconds=60))
+    script = _write(cron_env / "workspaces" / "deliver.sh",
+                    'echo "ticket=${HERMES_PRINCIPAL_TICKET:-none}"\n')
+    assert _run_job_script(str(script), person=None) == (True, "ticket=none")

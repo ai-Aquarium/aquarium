@@ -115,6 +115,46 @@ def test_a_run_binds_the_jobs_owner_as_the_agent(agent_stubs, monkeypatch):
     assert (built["internal_user_id"], built["internal_user_role"]) == ("sam", "member")
 
 
+def test_a_runs_terminal_carries_a_ticket_for_the_jobs_owner(agent_stubs, monkeypatch, tmp_path):
+    from hermes_cli import principal_ticket as pt
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    sam = Principal(user_id="sam", display="Sam", role="member")
+    monkeypatch.setattr(sched, "resolve_run_principal", lambda uid, **kw: (sam, None))
+    seen = []
+    monkeypatch.setattr(
+        agent_stubs, "run_conversation",
+        lambda self, *a, **k: (seen.append(pt.current()), {"final_response": "done", "messages": []})[1],
+    )
+
+    ok, _doc, _resp, error = sched.run_job(
+        {"id": "j3", "name": "tenders", "owner_user_id": "sam", "schedule_display": "manual"}
+    )
+
+    assert ok, error
+    [ticket] = seen
+    assert pt.verify(ticket, home=tmp_path) == "sam"
+    assert pt.current() == "", "the ticket does not outlive the run"
+
+
+def test_a_script_job_acts_for_the_jobs_owner(monkeypatch):
+    sam = Principal(user_id="sam", display="Sam", role="member")
+    monkeypatch.setattr(sched, "resolve_run_principal", lambda uid, **kw: (sam, None))
+    calls = []
+    monkeypatch.setattr(
+        sched, "_run_job_script",
+        lambda path, job=None, person=None: (calls.append(person), (True, "delivered"))[1],
+    )
+
+    ok, _doc, _resp, error = sched.run_job(
+        {"id": "j4", "name": "bm", "owner_user_id": "sam", "no_agent": True,
+         "script": "report.sh", "schedule_display": "manual"}
+    )
+
+    assert ok, error
+    assert calls == ["sam"]
+
+
 def test_a_refused_owner_never_starts_the_agent(agent_stubs, monkeypatch):
     monkeypatch.setattr(sched, "resolve_run_principal", lambda uid, **kw: (None, "gone"))
 
