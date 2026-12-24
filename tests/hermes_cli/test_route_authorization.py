@@ -100,6 +100,8 @@ HANDLER_CHECKED = {
     "POST /api/tools/{name}/start": ("member", "_app_tool_call"),
     "POST /api/tools/{name}/stop": ("member", "_app_tool_call"),
     "POST /api/tools/{name}/restart": ("member", "_app_tool_call"),
+    "POST /api/tools/{name}/wake": ("member", "_app_tool_call"),
+    "POST /api/tools/{name}/opened": ("member", "_app_tool_call"),
     "GET /api/tools/{name}/logs": ("member", "_app_tool_call"),
     "GET /api/tools/{name}/runtime": ("member", "_app_tool_call"),
     "GET /api/tools/{name}/database": ("member", "_app_tool_call"),

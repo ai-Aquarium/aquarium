@@ -486,6 +486,7 @@ async def test_local_app_scaffold_build_promote_undo_and_remove(
     await prod.initialize()
 
     # tool new --template nextjs-supabase --hosting local, as alice.
+    monkeypatch.setenv("HERMES_SESSION_ID", "ses_notes_e2e")
     args = SimpleNamespace(name="notes", template="nextjs-supabase", hosting="local",
                            provider=None, shared=False, root=str(tmp_path / "tools"))
     await tool_cmd._cmd_new_app(args, _ALICE, dev, prod_store, "dev")

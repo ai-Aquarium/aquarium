@@ -330,7 +330,14 @@ step) and goes to `internal-coder`. The Projects page's plan drafter does this
 by itself; do the same in a playbook you write. Never plan a step that runs
 SQL by hand or uses a hosted Supabase project, and never ask the person for
 database credentials. A SQL file or a spec does not deliver the app: the
-running `/apps-dev/<slug>` preview does.
+running `/apps-dev/<slug>/` preview does. Linking the app to the project and
+delivering `/apps-dev/<slug>/` to the project output happen automatically when
+`hermes tool new` / `hermes tool build` runs inside a project card (and when
+the run closes) — do **not** run `hermes projects link` or deliver a
+`127.0.0.1` / `localhost` URL (loopback refs are refused). Point people to the
+agent-home **Project** and **Tools** pages to open the preview, promote it, and
+accept the output (accepting an app output requires a human browser open of the
+preview first).
 
 ## Failure checks
 

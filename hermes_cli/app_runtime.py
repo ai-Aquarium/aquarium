@@ -748,9 +748,84 @@ class AppRuntime:
         await self._record(registry, principal, tool, f"hermes tool build {slug}",
                            {"release_sha": sha, "deployment": deployment,
                             "source_publish": source_publish})
+        review_notification = await self._maybe_raise_review_notification(tool)
+        project_delivery = await self._maybe_deliver_to_project(
+            registry, principal, slug, mode
+        )
         return {"tool": slug, "mode": mode, "release_sha": sha, "deployment": deployment,
                 "path": app_path(slug, mode), "log": _cap(built.get("output", ""), 4000),
-                "source_publish": source_publish}
+                "source_publish": source_publish,
+                "review_notification_id": review_notification,
+                "project_delivery": project_delivery}
+
+    async def _maybe_deliver_to_project(
+        self, registry: Any, principal: Any, slug: str, mode: str
+    ) -> Optional[Dict[str, Any]]:
+        """Auto-link and deliver a built app to its project (CLI or Tools-page build)."""
+        try:
+            from hermes_cli import projects_links_apps as app_links
+
+            built_tool = await registry.get_for_principal(principal, slug)
+            if built_tool is None:
+                return None
+            return await app_links.auto_link_app(
+                built_tool, principal, registry, deliver=True, mode=mode
+            )
+        except Exception as exc:  # noqa: BLE001 - best-effort auto-deliver
+            logger.warning("app build %s: could not auto-deliver to project: %s", slug, exc)
+            return None
+
+    async def _maybe_raise_review_notification(self, tool: Any) -> Optional[str]:
+        """Raise one deduped Needs You review item on first successful dev build."""
+        try:
+            from hermes_cli.datastore import get_store
+            from hermes_cli.human_comms import (
+                NOTIFICATIONS_TABLE,
+                NotificationStore,
+            )
+            from hermes_cli.tools_registry import ToolRegistry
+
+            prod_store = get_store("supabase-app", "prod", config=self.config)
+            prod_reg = ToolRegistry(prod_store)
+            await prod_reg.initialize()
+            if await prod_reg.get(tool.name) is not None:
+                return None
+
+            notif_store = NotificationStore(prod_store)
+            await notif_store.initialize()
+            dedupe_key = f"app-review:{tool.name}"
+            conn = await prod_store.connect()
+            try:
+                existing_id = await conn.fetchval(
+                    f"SELECT id FROM {NOTIFICATIONS_TABLE} WHERE dedupe_key = $1 LIMIT 1",
+                    dedupe_key,
+                )
+            finally:
+                await conn.close()
+            if existing_id is not None:
+                return str(existing_id)
+
+            label = tool.display_name or tool.name
+            preview_path = app_path(tool.name, "dev") + "/"
+            href = f"/tools/{tool.name}?mode=dev"
+            res = await notif_store.create(
+                kind="proactive_ask",
+                target_user_id=tool.owner_user_id,
+                title=f"Review your new app {label}",
+                body=f"Preview built at {preview_path}. Open {href} to review and promote.",
+                dedupe_key=dedupe_key,
+                visibility=tool.visibility,
+                context={
+                    "tool_name": tool.name,
+                    "mode": "dev",
+                    "preview_path": preview_path,
+                    "href": href,
+                },
+            )
+            return res.notification.id if res.notification is not None else None
+        except Exception as exc:  # noqa: BLE001 - best-effort notification
+            logger.warning("app %s: could not create review notification: %s", tool.name, exc)
+            return None
 
     async def control(self, registry: Any, principal: Principal, name: str, verb: str) -> dict:
         """``start|stop|restart`` the instance of the registry's mode."""
@@ -897,12 +972,52 @@ class AppRuntime:
             return {"ok": False, "problems": [{"kind": "helper", "detail": str(exc)}]}
         live = {(i.get("slug"), i.get("mode")): i for i in instances if isinstance(i, dict)}
         problems.extend({"kind": "host", "detail": d} for d in status.get("host_problems") or [])
+        from hermes_cli import projects_db
+        from hermes_cli.projects_links_apps import LINK_KIND, is_loopback_ref
+
         seen = set()
         sees_all = principal.is_owner or principal.role == "admin"
+        linked_tool_slugs: set[str] = set()
+        if projects_db.projects_db_path().exists():
+            try:
+                with projects_db.connect_closing() as pconn:
+                    for row in pconn.execute(
+                        "SELECT ref FROM project_links WHERE kind = ?", (LINK_KIND,)
+                    ).fetchall():
+                        if row[0]:
+                            linked_tool_slugs.add(str(row[0]))
+                    if sees_all:
+                        for row in pconn.execute(
+                            "SELECT id, output_id, link_ref FROM project_output_deliveries "
+                            "WHERE link_ref IS NOT NULL"
+                        ).fetchall():
+                            host = is_loopback_ref(row["link_ref"])
+                            if host is not None:
+                                problems.append({
+                                    "kind": "loopback_delivery",
+                                    "delivery_id": row["id"],
+                                    "output_id": row["output_id"],
+                                    "link_ref": row["link_ref"],
+                                })
+                        for row in pconn.execute(
+                            "SELECT project_id, ref FROM project_links WHERE kind = 'url'"
+                        ).fetchall():
+                            host = is_loopback_ref(row["ref"])
+                            if host is not None:
+                                problems.append({
+                                    "kind": "loopback_link",
+                                    "project_id": row["project_id"],
+                                    "ref": row["ref"],
+                                })
+            except Exception as exc:  # noqa: BLE001 - best-effort projects scan
+                logger.warning("app doctor: could not scan projects db: %s", exc)
+
+        tools_by_mode: Dict[str, Dict[str, Any]] = {}
         for mode, registry in registries.items():
             store = self._store_for(registry)
             await store.initialize()
             tools = {t.id: t for t in await registry.list_for_principal(principal)}
+            tools_by_mode[mode] = {t.name: t for t in tools.values()}
             for tool in tools.values():
                 if tool.hosting != "local":
                     continue
@@ -915,11 +1030,75 @@ class AppRuntime:
                 db = await store.get_database(tool.id, mode)
                 if db is None or db.status in ("dropped", "failed"):
                     problems.append({"kind": "missing_database", "tool": tool.name, "mode": mode})
+                if (
+                    not getattr(tool, "project_slug", None)
+                    and not getattr(tool, "origin_session_id", None)
+                    and tool.name not in linked_tool_slugs
+                ):
+                    problems.append({"kind": "missing_origin", "tool": tool.name, "mode": mode})
+                expected_path = app_path(tool.name, mode)
+                raw_url = (tool.web_url or "").strip()
+                if is_loopback_ref(raw_url) is not None:
+                    problems.append({
+                        "kind": "loopback_web_url",
+                        "tool": tool.name,
+                        "mode": mode,
+                        "web_url": raw_url,
+                    })
+                elif raw_url and raw_url.rstrip("/") != expected_path:
+                    problems.append({
+                        "kind": "unreachable_address",
+                        "tool": tool.name,
+                        "mode": mode,
+                        "web_url": raw_url,
+                        "expected": expected_path + "/",
+                    })
+                elif not raw_url and tool.release_sha:
+                    problems.append({
+                        "kind": "unreachable_address",
+                        "tool": tool.name,
+                        "mode": mode,
+                        "web_url": None,
+                        "expected": expected_path + "/",
+                    })
             if sees_all:
                 for db in await store.list_databases():
                     if db.tool_id not in tools and db.status != "dropped":
                         problems.append({"kind": "orphan_database", "db_name": db.db_name,
                                          "mode": mode})
+
+        # Check built dev-only apps have a review notification.
+        prod_reg = registries.get("prod")
+        dev_tools = tools_by_mode.get("dev") or {}
+        prod_tools = tools_by_mode.get("prod") or {}
+        if prod_reg is not None and dev_tools:
+            review_keys: Optional[set[str]] = None
+            try:
+                from hermes_cli.human_comms import NOTIFICATIONS_TABLE
+
+                conn = await prod_reg.store.connect()
+                try:
+                    if await conn.fetchval(f"SELECT to_regclass('{NOTIFICATIONS_TABLE}')") is not None:
+                        rows = await conn.fetch(
+                            f"SELECT dedupe_key FROM {NOTIFICATIONS_TABLE} "
+                            "WHERE dedupe_key LIKE 'app-review:%'"
+                        )
+                        review_keys = {str(r["dedupe_key"]) for r in rows}
+                finally:
+                    await conn.close()
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("app doctor: could not check review notifications: %s", exc)
+            if review_keys is not None:
+                for slug, tool in dev_tools.items():
+                    if tool.hosting != "local" or slug in prod_tools:
+                        continue
+                    if tool.build_state == "ready" and f"app-review:{slug}" not in review_keys:
+                        problems.append({
+                            "kind": "missing_review_item",
+                            "tool": slug,
+                            "mode": "dev",
+                        })
+
         if sees_all:
             for (slug, mode) in sorted(k for k in live if k not in seen and None not in k):
                 problems.append({"kind": "orphan_instance", "tool": slug, "mode": mode})

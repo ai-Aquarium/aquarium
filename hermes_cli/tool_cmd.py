@@ -400,14 +400,26 @@ async def _cmd_new_app(args, principal, registry, prod_store, mode) -> None:
             app_kind="local", secret_ref=ref,
         )
         endpoint_ref = endpoint.name
+    from hermes_cli import projects_links_apps as app_links
+
+    kanban_ctx = app_links.resolve_kanban_project_context()
+    origin_session_id = os.environ.get("HERMES_SESSION_ID", "").strip() or None
     tool = await registry.create(
         principal, name, "in_house" if hosting == "local" else "external",
         visibility=visibility, status="disabled", mcp_endpoint_ref=endpoint_ref,
-        web_url=f"http://127.0.0.1:{port}" if port else None, config=app_config,
+        web_url=app_links.app_url(name, "dev", hosting="local") if hosting == "local" else None,
+        config=app_config,
         hosting=hosting, repo_path=str(scaffold.root), build_state="draft",
+        project_slug=(kanban_ctx or {}).get("project_slug"),
+        origin_session_id=origin_session_id,
     )
     if hosting == "local":
         await runtime.record_dev_database(registry, tool, {**provisioned, "port": port})
+    if kanban_ctx is not None:
+        try:
+            await app_links.auto_link_app(tool, principal, registry, deliver=False)
+        except Exception as exc:  # noqa: BLE001 - best-effort auto-link
+            print(f"warning: could not auto-link app to project: {exc}")
     source_publish = await runtime.publish_source(tool)
     await _record_provenance(
         prod_store,

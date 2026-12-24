@@ -69,6 +69,7 @@ SEVERITY_BY_SOURCE = {
     "source_claim": "approval",
     "upload_approval": "approval",
     "goal_atlas": "review",
+    "app_review": "review",
 }
 
 #: Notification ``context`` keys copied onto the entry: the routed batch
@@ -375,6 +376,15 @@ def notification_entries(notifications: Iterable[Any], user_id: str) -> list[dic
             source, severity = "notification", "review"
             href = f"/sites/{quote(site_id, safe='')}" if site_id else "/sites"
             context = {"site_id": site_id}
+        elif key.startswith("app-review:"):
+            # ``app-review:<slug>`` — first successful dev build of a local app.
+            app_slug = key.split(":", 1)[1]
+            source, severity = "app_review", "review"
+            href = (
+                f"/tools/{quote(app_slug, safe='')}?mode=dev"
+                if app_slug else "/tools"
+            )
+            context = {"tool_name": app_slug, "mode": "dev"}
         else:
             source = "notification"
             href = "/inbox"

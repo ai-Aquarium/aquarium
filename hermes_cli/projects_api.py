@@ -1944,6 +1944,99 @@ def _detail_sync(project, principal, *, include_address: bool) -> dict:
     return detail
 
 
+async def _linked_apps_for_project(
+    project: Any, detail: dict[str, Any], principal: Any
+) -> list[dict[str, Any]]:
+    """C2-scoped linked apps for ``GET /api/projects/{slug}``."""
+    from hermes_cli.app_runtime import app_path
+    from hermes_cli.datastore import get_store
+    from hermes_cli.tools_api import _app_state, _can_manage, _iso_or_none, _runtime_rows
+    from hermes_cli.tools_registry import ToolRegistry
+
+    link_slugs: list[str] = []
+    seen: set[str] = set()
+    for link in (detail.get("links") or {}).get("tool") or []:
+        ref = str(link.get("ref") or "").strip()
+        if ref and ref not in seen:
+            seen.add(ref)
+            link_slugs.append(ref)
+
+    dev_tools: dict[str, Any] = {}
+    prod_tools: dict[str, Any] = {}
+    dev_reg = None
+    prod_reg = None
+    for m in ("dev", "prod"):
+        try:
+            store = get_store("supabase-app", m)
+            if not hasattr(store, "connect"):
+                continue
+            reg = ToolRegistry(store)
+            await reg.initialize()
+            visible = await reg.list_for_principal(principal)
+        except Exception:
+            continue
+        if m == "dev":
+            dev_reg = reg
+            dev_tools = {t.name: t for t in visible}
+        else:
+            prod_reg = reg
+            prod_tools = {t.name: t for t in visible}
+        for t in visible:
+            if getattr(t, "project_slug", None) == project.slug and t.name not in seen:
+                seen.add(t.name)
+                link_slugs.append(t.name)
+
+    if not link_slugs:
+        return []
+
+    dev_rt = (
+        await _runtime_rows(
+            dev_reg,
+            [str(dev_tools[s].id) for s in link_slugs if s in dev_tools and getattr(dev_tools[s], "hosting", None) == "local"],
+        )
+        if dev_reg is not None
+        else {}
+    )
+    prod_rt = (
+        await _runtime_rows(
+            prod_reg,
+            [str(prod_tools[s].id) for s in link_slugs if s in prod_tools and getattr(prod_tools[s], "hosting", None) == "local"],
+        )
+        if prod_reg is not None
+        else {}
+    )
+
+    apps: list[dict[str, Any]] = []
+    for slug in link_slugs:
+        dt = dev_tools.get(slug)
+        pt = prod_tools.get(slug)
+        tool = pt or dt
+        if tool is None:
+            # C2: never leak existence of an app the caller cannot see.
+            continue
+        hosting = getattr(tool, "hosting", None)
+        has_prod = pt is not None
+        d_rt = dev_rt.get(str(dt.id)) if dt is not None else None
+        p_rt = prod_rt.get(str(pt.id)) if pt is not None else None
+        if hosting == "local":
+            preview_path: Optional[str] = app_path(slug, "dev") + "/"
+            live_path: Optional[str] = app_path(slug, "prod") + "/" if has_prod else None
+        else:
+            preview_path = getattr(dt, "public_url", None) if dt is not None else None
+            live_path = getattr(pt, "public_url", None) if pt is not None else None
+        apps.append({
+            "name": slug,
+            "display_name": getattr(tool, "display_name", None) or slug,
+            "hosting": hosting,
+            "preview_path": preview_path,
+            "live_path": live_path,
+            "state": _app_state(tool, has_prod=has_prod, dev_runtime=d_rt, prod_runtime=p_rt) or ("live" if has_prod else "preview"),
+            "can_promote": bool(dt is not None and _can_manage(principal, dt)),
+            "preview_opened_at": _iso_or_none((d_rt or {}).get("preview_opened_at")),
+        })
+    return apps
+
+
 @router.get("/{slug}")
 async def get_project_detail(request: Request) -> dict[str, Any]:
     project, role, _profiles, principal = await _require_read(request)
@@ -1959,6 +2052,7 @@ async def get_project_detail(request: Request) -> dict[str, Any]:
     # What the caller may do here: the chat's project card offers "Make
     # active & run 1" only to someone who can (the routes still decide).
     out["can_write"] = _can_write(project, role, principal)
+    out["linked_apps"] = await _linked_apps_for_project(project, out, principal)
     return out
 
 
@@ -2647,6 +2741,60 @@ async def deliver_output(request: Request, output_id: str) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail=str(exc))
 
 
+async def _require_delivered_apps_opened(output_id: str) -> None:
+    """Refuse accepting an output that delivers a dev preview until a person
+    has opened that preview in a browser at least once (platform invariant)."""
+    from hermes_cli.app_store import AppStore
+    from hermes_cli.datastore import get_store
+    from hermes_cli.projects_links_apps import extract_dev_app_slugs
+    from hermes_cli.tools_registry import ToolRegistry
+
+    def _deliveries() -> list[dict]:
+        with projects_db.connect_closing() as conn:
+            return projects_db.get_output_deliveries(conn, output_id=output_id)
+
+    deliveries = await asyncio.to_thread(_deliveries)
+    slugs = extract_dev_app_slugs(deliveries)
+    if not slugs:
+        return
+
+    try:
+        dev_store = get_store("supabase-app", "dev")
+        if not hasattr(dev_store, "connect"):
+            return
+        dev_reg = ToolRegistry(dev_store)
+        await dev_reg.initialize()
+        app_store = AppStore(dev_store)
+        await app_store.initialize()
+    except Exception:
+        return
+
+    prod_reg = None
+    try:
+        prod_store = get_store("supabase-app", "prod")
+        if hasattr(prod_store, "connect"):
+            prod_reg = ToolRegistry(prod_store)
+            await prod_reg.initialize()
+    except Exception:
+        prod_reg = None
+
+    for slug in slugs:
+        if prod_reg is not None and await prod_reg.get(slug) is not None:
+            continue
+        dev_tool = await dev_reg.get(slug)
+        if dev_tool is None:
+            continue
+        rt_row = await app_store.get_runtime(dev_tool.id)
+        if not (rt_row and rt_row.get("preview_opened_at")):
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"Open the app preview at /apps-dev/{slug}/ in your browser "
+                    "at least once before accepting this output."
+                ),
+            )
+
+
 @router.post("/{slug}/outputs/{output_id}/accept")
 async def accept_output(request: Request, output_id: str) -> dict[str, Any]:
     """Only a human accepts an output (§6.1) — a member judgement act with
@@ -2661,6 +2809,7 @@ async def accept_output(request: Request, output_id: str) -> dict[str, Any]:
     )
     _refuse_if_archived(project, "accepting an output")
     subject = await _require_human(request, "accepting an output")
+    await _require_delivered_apps_opened(output_id)
 
     def _accept_sync() -> dict:
         with projects_db.connect_closing() as conn:
