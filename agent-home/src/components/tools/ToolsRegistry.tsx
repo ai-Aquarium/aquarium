@@ -291,9 +291,11 @@ export function ToolsRegistry({
         tools={previews}
         health={health}
         viewer={viewer}
-        pinnedIds={toolPins.available ? new Set(toolPins.pins) : undefined}
-        pinBusy={pinAction.pending}
-        onTogglePin={toolPins.available ? (id) => void pinAction.run(id) : undefined}
+        pinnedIds={data.mode === "dev" && toolPins.available ? new Set(toolPins.pins) : undefined}
+        pinBusy={data.mode === "dev" ? pinAction.pending : undefined}
+        onTogglePin={
+          data.mode === "dev" && toolPins.available ? (id) => void pinAction.run(id) : undefined
+        }
       />
       {local.length || builds.length ? (
         <Section id="local" title={t("section.local")} hint={t("section.localHint")}>
