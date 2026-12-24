@@ -242,6 +242,7 @@ export function MakeItLiveDialog({
             busy={busy}
             pendingLabel={t("appCard.makingLive")}
             data-action="confirm-make-live"
+            data-appmcp-deny="consent"
             data-appmcp-hint="Confirm and make this app live"
             onClick={() => onConfirm(visibility)}
             className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--color-accent)] px-4 text-sm font-semibold text-[var(--color-accent-fg)] hover:opacity-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent)] disabled:opacity-60"
