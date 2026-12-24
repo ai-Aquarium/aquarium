@@ -222,6 +222,17 @@ kanban:
   dispatch_interval_seconds: 60    # default
 ```
 
+A second gateway run for one profile (`hermes -p <profile> gateway run`, e.g.
+an API-only profile serving an outside service) should leave box-wide work to
+the main gateway. Set both flags in that profile's `config.yaml`:
+
+```yaml
+kanban:
+  dispatch_in_gateway: false   # no dispatcher or notifier here
+projects:
+  reconcile_in_gateway: false  # no project-run sweep here
+```
+
 Override the config flag at runtime via `HERMES_KANBAN_DISPATCH_IN_GATEWAY=0`
 for debugging. Standard gateway supervision applies: run `hermes gateway
 start` directly, or wire the gateway up as a systemd user unit (see the

@@ -94,6 +94,10 @@ def projects_runtime_config() -> Dict[str, Any]:
             raw.get("reconcile_interval_seconds"),
             DEFAULT_RECONCILE_INTERVAL_SECONDS,
         ),
+        # False in a profile gateway that serves one outside service: the
+        # sweep covers every project on the box, so it belongs in the main
+        # gateway, whose settings reach the box's stores.
+        "reconcile_in_gateway": raw.get("reconcile_in_gateway", True) is not False,
     }
     _CONFIG_CACHE = out
     return out

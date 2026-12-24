@@ -1319,7 +1319,8 @@ class GatewayKanbanWatchersMixin:
 
         Disabled entirely when the Projects store isn't configured or
         importable — most installs don't use Projects, and this must cost
-        them nothing.
+        them nothing — or by ``projects.reconcile_in_gateway: false`` in a
+        profile gateway whose settings can't reach the root's stores.
         """
         try:
             from hermes_cli import projects_reconcile
@@ -1333,6 +1334,11 @@ class GatewayKanbanWatchersMixin:
         except Exception:
             logger.warning("projects reconcile: cannot load config; using defaults")
             cfg = {}
+        if not cfg.get("reconcile_in_gateway", True):
+            logger.info(
+                "projects reconcile: disabled via config projects.reconcile_in_gateway=false"
+            )
+            return
         interval = cfg.get(
             "reconcile_interval_seconds",
             _projects_run.DEFAULT_RECONCILE_INTERVAL_SECONDS,
