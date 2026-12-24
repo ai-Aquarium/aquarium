@@ -184,5 +184,23 @@
   "undo": {
     "shown": "{name} is back on the grid",
     "hidden": "{name} hidden from the grid"
+  },
+  "preview": {
+    "starting": {
+      "title": "Starting the preview…",
+      "body": "It was paused after a while with no visits. This page reloads by itself in a few seconds."
+    },
+    "held": {
+      "title": "This preview is stopped",
+      "body": "Its owner stopped it. Start it from the app's tile on the Tools page."
+    },
+    "full": {
+      "title": "The box is busy",
+      "body": "There isn't enough free memory to start this preview right now. Try again in a few minutes, or stop another app on the Tools page."
+    },
+    "unbuilt": {
+      "title": "This preview isn't built yet",
+      "body": "Build the app first; the preview opens here once a build has finished."
+    }
   }
 }

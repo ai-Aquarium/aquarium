@@ -11,7 +11,7 @@ arguments; the request is one JSON object on stdin:
     allocate    {"slug", "mode"}                       port + env file
     build       {"slug", "mode", "sha"[, "approval_ref"]}   build + point <mode> at it
     start       {"slug", "mode"}
-    stop        {"slug", "mode"}
+    stop        {"slug", "mode"}                       a person's stop: held down until a start
     restart     {"slug", "mode"}
     route       {"slug", "mode"}                       Caddy include (forward_auth)
     unroute     {"slug", "mode"}
@@ -409,6 +409,9 @@ def paths(conf, slug, mode):
         "ticket_key": os.path.join(ETC_APPS, slug, f"ticket-{mode}.key"),
         "base_path": BASE_PATHS[mode].format(slug=slug),
         "idle_state": os.path.join(RUN_DIR, f"{inst}.idle.json"),
+        # Present while a person's Stop holds the instance down; an idle stop
+        # leaves none, so the next visit may start it again.
+        "held": os.path.join(ETC_APPS, slug, f"{mode}.stopped"),
     }
 
 
@@ -873,9 +876,10 @@ def status_doc(conf, slug, mode):
     props = show(p["unit"], "ActiveState", "SubState", "UnitFileState", "MemoryCurrent",
                  "NRestarts", "ActiveEnterTimestamp")
     mem = props.get("MemoryCurrent", "")
+    port = int(env["PORT"]) if env.get("PORT", "").isdigit() else None
     return {
         "slug": slug, "mode": mode, "unit": p["unit"],
-        "port": int(env["PORT"]) if env.get("PORT", "").isdigit() else None,
+        "port": port,
         "base_path": p["base_path"],
         "release": current_release(p),
         "active_state": props.get("ActiveState") or "inactive",
@@ -885,6 +889,8 @@ def status_doc(conf, slug, mode):
         "restarts": int(props["NRestarts"]) if props.get("NRestarts", "").isdigit() else 0,
         "active_since": props.get("ActiveEnterTimestamp") if props.get("ActiveEnterTimestamp") not in ("", "n/a") else None,
         "routed": os.path.isfile(p["caddy"]),
+        "listening": port is not None and _listening(port),
+        "stopped_by_owner": os.path.isfile(p["held"]),
         "secret_names": secret_names(p),
     }
 
@@ -1031,6 +1037,8 @@ def _start(conf, slug, mode, restart=False, owner=None):
     if mode == "prod":
         systemctl("enable", "--quiet", p["unit"])
     systemctl("restart" if (restart or was_active) else "start", p["unit"], timeout=90)
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(p["held"])
     if mode == "dev":
         start_idle_timer(p)
     return status_doc(conf, slug, mode)
@@ -1072,7 +1080,9 @@ def _stop(conf, slug, mode):
 def cmd_stop(conf, spec):
     spec_keys(spec, ())
     with flock(f"{spec['slug']}.lock"):
-        _stop(conf, spec["slug"], spec["mode"])
+        p = _stop(conf, spec["slug"], spec["mode"])
+        if os.path.isdir(p["etc"]):
+            write_atomic(p["held"], "", 0o600)
         return status_doc(conf, spec["slug"], spec["mode"])
 
 
@@ -1371,20 +1381,29 @@ def cmd_configure(conf, spec):
             "limits": read_limits()}
 
 
-def _established(port):
-    """Open TCP connections to 127.0.0.1:<port> (the Caddy proxy's)."""
-    n = 0
+def _tcp_states(port):
+    """TCP states (hex ``st`` column) of local sockets on 127.0.0.1:<port>."""
+    out = []
     for path in PROC_NET_TCP:
         try:
             with open(path, encoding="ascii") as fh:
                 next(fh, None)
                 for line in fh:
                     cols = line.split()
-                    if len(cols) > 3 and cols[3] == "01" and cols[1].rsplit(":", 1)[-1] == f"{port:04X}":
-                        n += 1
+                    if len(cols) > 3 and cols[1].rsplit(":", 1)[-1] == f"{port:04X}":
+                        out.append(cols[3])
         except OSError:
             continue
-    return n
+    return out
+
+
+def _listening(port):
+    return "0A" in _tcp_states(port)
+
+
+def _established(port):
+    """Open TCP connections to 127.0.0.1:<port> (the Caddy proxy's)."""
+    return _tcp_states(port).count("01")
 
 
 def cmd_idle_check(conf, inst):
