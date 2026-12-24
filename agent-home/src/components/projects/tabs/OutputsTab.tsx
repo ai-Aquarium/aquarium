@@ -15,27 +15,38 @@ import type { ProjectTabProps } from "@/components/projects/tabs/types";
 import { useServerState } from "@/components/ui/useRefresh";
 import type { ProjectArtifact, ProjectLinkedApp, ProjectOutputWithDeliveries } from "@/types";
 
+function normalizePath(value: string): string {
+  const withoutOrigin = value.replace(/^https?:\/\/[^/]+/i, "");
+  const withoutQuery = withoutOrigin.split(/[?#]/, 1)[0] ?? "";
+  return withoutQuery.replace(/\/+$/, "");
+}
+
+function extractAppSlug(ref: string): string | null {
+  const normalized = normalizePath(ref.trim());
+  const match = /^\/apps(?:-dev)?\/([^/]+)(?:\/|$)/.exec(normalized);
+  return match ? decodeURIComponent(match[1]) : null;
+}
+
+function matchesAppRef(ref: string, app: ProjectLinkedApp): boolean {
+  const trimmed = ref.trim();
+  if (!trimmed) return false;
+  if (trimmed === app.name) return true;
+  const slug = extractAppSlug(trimmed);
+  if (slug !== null && slug === app.name) return true;
+  const normalized = normalizePath(trimmed);
+  if (app.preview_path && normalized === normalizePath(app.preview_path)) return true;
+  if (app.live_path && normalized === normalizePath(app.live_path)) return true;
+  return false;
+}
+
 function matchLinkedApps(
   output: ProjectOutputWithDeliveries,
   linkedApps: ProjectLinkedApp[],
-  fallbackOutputId: string | null,
 ): ProjectLinkedApp[] {
   if (!linkedApps.length) return [];
-  const direct = linkedApps.filter((app) =>
-    output.deliveries.some((d) => {
-      const ref = (d.link_ref ?? "").trim();
-      if (!ref) return false;
-      return (
-        ref === app.name ||
-        ref.includes(`/apps-dev/${app.name}`) ||
-        ref.includes(`/apps/${app.name}`) ||
-        (app.preview_path ? ref.includes(app.preview_path) : false) ||
-        (app.live_path ? ref.includes(app.live_path) : false)
-      );
-    }),
+  return linkedApps.filter((app) =>
+    output.deliveries.some((d) => matchesAppRef(d.link_ref ?? "", app)),
   );
-  if (direct.length > 0) return direct;
-  return output.id === fallbackOutputId ? linkedApps : [];
 }
 
 /** Undelivered required outputs first, then required, then the rest;
@@ -71,8 +82,6 @@ export function OutputsTab({
   const archived = project.archived;
   const linkedApps = project.linked_apps ?? [];
   const sorted = [...outputs].sort((a, b) => rank(a) - rank(b) || a.seq - b.seq);
-  const fallbackAppOutputId =
-    (sorted.find((o) => o.status === "delivered") ?? sorted.find((o) => o.status !== "dropped"))?.id ?? null;
   // With every output delivered, files no output owns are just working
   // files: list them after the result instead of above it.
   const workingFilesOnly =
@@ -178,7 +187,7 @@ export function OutputsTab({
                 slug={project.slug}
                 output={output}
                 artifacts={files.artifacts}
-                linkedApps={matchLinkedApps(output, linkedApps, fallbackAppOutputId)}
+                linkedApps={matchLinkedApps(output, linkedApps)}
                 archived={archived}
                 onAccepted={onAccepted}
                 onUpdated={onUpdated}
