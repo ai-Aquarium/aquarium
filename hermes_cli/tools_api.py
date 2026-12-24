@@ -405,14 +405,15 @@ async def _runtime_rows(registry: Any, tool_ids: List[str]) -> Dict[str, dict]:
             return {}
         try:
             rows = await conn.fetch(
-                "SELECT tool_id, health, runtime_state, health_checked_at, "
+                "SELECT tool_id, health, runtime_state, lifecycle_state, health_checked_at, "
                 "consecutive_failures, preview_opened_at, preview_opened_by "
                 "FROM tool_runtime WHERE tool_id = ANY($1::text[])",
                 tool_ids,
             )
         except Exception:  # noqa: BLE001 - older schema before preview_opened_* migration
             rows = await conn.fetch(
-                "SELECT tool_id, health, runtime_state, health_checked_at, consecutive_failures "
+                "SELECT tool_id, health, runtime_state, lifecycle_state, health_checked_at, "
+                "consecutive_failures "
                 "FROM tool_runtime WHERE tool_id = ANY($1::text[])",
                 tool_ids,
             )
@@ -425,8 +426,11 @@ async def _runtime_rows(registry: Any, tool_ids: List[str]) -> Dict[str, dict]:
 
 def _local_health(tool: Any, row: Optional[dict]) -> dict:
     state = (row or {}).get("runtime_state")
+    lifecycle = (row or {}).get("lifecycle_state")
     health = (row or {}).get("health")
-    if getattr(tool, "build_state", None) == "building" or state in ("building", "starting"):
+    if lifecycle in ("archived", "purged"):
+        verdict = "off"
+    elif getattr(tool, "build_state", None) == "building" or state in ("building", "starting"):
         verdict = "building"
     elif state == "running":
         verdict = health if health in ("ok", "degraded", "down") else "ok"
@@ -439,6 +443,7 @@ def _local_health(tool: Any, row: Optional[dict]) -> dict:
     checked = (row or {}).get("health_checked_at")
     return {
         "state": verdict, "source": "runtime", "runtime_state": state,
+        "lifecycle_state": lifecycle,
         "checked_at": checked.isoformat() if hasattr(checked, "isoformat") else checked,
     }
 
@@ -484,6 +489,10 @@ async def health_for(registry: Any, tools: List[Any]) -> Dict[str, dict]:
 # -- registry list + reads ---------------------------------------------------
 
 
+def _is_purged_runtime(runtime_row: Optional[dict]) -> bool:
+    return (runtime_row or {}).get("lifecycle_state") == "purged"
+
+
 def _app_state(
     tool: Any,
     *,
@@ -491,13 +500,15 @@ def _app_state(
     dev_runtime: Optional[dict],
     prod_runtime: Optional[dict],
 ) -> Optional[str]:
-    """User-facing app state: ``preview``, ``live``, or ``asleep``."""
+    """User-facing app state: ``preview``, ``live``, ``asleep``, or ``archived``."""
     hosting = getattr(tool, "hosting", None)
     if hosting is None:
         return None
     if hosting != "local":
         return "live" if has_prod else "preview"
     active_rt = prod_runtime if has_prod else dev_runtime
+    if (active_rt or {}).get("lifecycle_state") == "archived":
+        return "archived"
     rt_state = (active_rt or {}).get("runtime_state")
     if rt_state in ("idle_stopped", "stopped"):
         return "asleep"
@@ -531,12 +542,16 @@ def _decorate_tool_row(
     else:
         preview_path = getattr(dev_tool, "public_url", None) if dev_tool is not None else None
         live_path = getattr(prod_tool, "public_url", None) if prod_tool is not None else None
-    row["preview_only"] = not has_prod
-    row["preview_path"] = preview_path
-    row["live_path"] = live_path
-    row["state"] = _app_state(
+    state = _app_state(
         tool, has_prod=has_prod, dev_runtime=dev_runtime, prod_runtime=prod_runtime
     )
+    active_rt = prod_runtime if has_prod else dev_runtime
+    row["preview_only"] = (not has_prod) and state != "archived"
+    row["preview_path"] = preview_path
+    row["live_path"] = live_path
+    row["state"] = state
+    if hosting == "local" and active_rt is not None and active_rt.get("lifecycle_state"):
+        row["lifecycle_state"] = active_rt.get("lifecycle_state")
     row["preview_opened_at"] = _iso_or_none((dev_runtime or {}).get("preview_opened_at"))
     return row
 
@@ -574,13 +589,13 @@ async def list_tools(request: Request, mode: Optional[str] = None, include: str 
 
     dev_reg = primary_reg if resolved_mode == "dev" else other_reg
     prod_reg = primary_reg if resolved_mode == "prod" else other_reg
-    dev_by_name = {t.name: t for t in (primary_tools if resolved_mode == "dev" else other_tools)}
-    prod_by_name = {t.name: t for t in (primary_tools if resolved_mode == "prod" else other_tools)}
+    raw_dev_tools = primary_tools if resolved_mode == "dev" else other_tools
+    raw_prod_tools = primary_tools if resolved_mode == "prod" else other_tools
 
     dev_rt = (
         await _runtime_rows(
             dev_reg,
-            [str(t.id) for t in dev_by_name.values() if getattr(t, "hosting", None) == "local"],
+            [str(t.id) for t in raw_dev_tools if getattr(t, "hosting", None) == "local"],
         )
         if dev_reg is not None
         else {}
@@ -588,11 +603,31 @@ async def list_tools(request: Request, mode: Optional[str] = None, include: str 
     prod_rt = (
         await _runtime_rows(
             prod_reg,
-            [str(t.id) for t in prod_by_name.values() if getattr(t, "hosting", None) == "local"],
+            [str(t.id) for t in raw_prod_tools if getattr(t, "hosting", None) == "local"],
         )
         if prod_reg is not None
         else {}
     )
+
+    primary_rt = dev_rt if resolved_mode == "dev" else prod_rt
+    other_rt = prod_rt if resolved_mode == "dev" else dev_rt
+    primary_tools = [
+        t for t in primary_tools
+        if not (
+            getattr(t, "hosting", None) == "local"
+            and _is_purged_runtime(primary_rt.get(str(t.id)))
+        )
+    ]
+    other_tools = [
+        t for t in other_tools
+        if not (
+            getattr(t, "hosting", None) == "local"
+            and _is_purged_runtime(other_rt.get(str(t.id)))
+        )
+    ]
+
+    dev_by_name = {t.name: t for t in (primary_tools if resolved_mode == "dev" else other_tools)}
+    prod_by_name = {t.name: t for t in (primary_tools if resolved_mode == "prod" else other_tools)}
 
     primary_names = {t.name for t in primary_tools}
     extra_apps = [

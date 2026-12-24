@@ -2287,8 +2287,12 @@ def _ready_local_app_slugs(slugs: List[str]) -> Optional[set[str]]:
             return None
 
         async def _check() -> set[str]:
+            from hermes_cli.app_store import AppStore
+
             reg = ToolRegistry(store)
             await reg.initialize()
+            app_store = AppStore(store)
+            await app_store.initialize()
             ready: set[str] = set()
             for slug in slugs:
                 tool = await reg.get(slug)
@@ -2297,6 +2301,9 @@ def _ready_local_app_slugs(slugs: List[str]) -> Optional[set[str]]:
                     and getattr(tool, "hosting", None) == "local"
                     and getattr(tool, "build_state", None) == "ready"
                 ):
+                    rt_row = await app_store.get_runtime(tool.id)
+                    if (rt_row or {}).get("lifecycle_state") in ("purged", "archived"):
+                        continue
                     ready.add(slug)
             return ready
 

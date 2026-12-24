@@ -65,7 +65,7 @@ export function ToolActionsSheet({
   const name = displayName(tool);
   const url = openUrl(tool);
   const manage = canManageApp(viewer, tool);
-  const archived = (tool as Tool & { lifecycle_state?: string }).lifecycle_state === "archived";
+  const archived = tool.lifecycle_state === "archived" || tool.state === "archived";
   const running = health === "running" || health === "dev";
   const isDev = tool.mode === "dev" || tool.preview_only === true;
   const isPreviewOnly = tool.preview_only === true;
@@ -104,7 +104,7 @@ export function ToolActionsSheet({
         <div className="mb-2 flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
             <h2 className="truncate text-base font-semibold">{name}</h2>
-            {isPreviewOnly ? (
+            {isPreviewOnly && !archived ? (
               <span className="inline-flex shrink-0 items-center rounded-full border border-[var(--color-accent)]/40 bg-[var(--color-accent)]/15 px-2.5 py-0.5 text-xs font-medium text-[var(--color-accent)]">
                 {tool.state === "asleep" ? t("appCard.stateAsleepShort") : t("appCard.statePreview")}
               </span>
@@ -114,7 +114,7 @@ export function ToolActionsSheet({
             ✕
           </button>
         </div>
-        {isPreviewOnly ? (
+        {isPreviewOnly && !archived ? (
           <div className="mb-3">
             <AppCard
               item={itemFromTool(tool, manage)}
@@ -129,7 +129,7 @@ export function ToolActionsSheet({
           </p>
         )}
         <ul className="flex flex-col gap-1">
-          {url && !isPreviewOnly ? (
+          {url && !isPreviewOnly && !archived ? (
             <li>
               <a className={BTN} href={url} target="_blank" rel="noopener noreferrer">
                 {t("actions.open")}

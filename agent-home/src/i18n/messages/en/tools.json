@@ -215,6 +215,7 @@
     "statePreview": "Preview",
     "stateAsleep": "Preview · Asleep",
     "stateAsleepShort": "Asleep",
+    "stateArchived": "Archived",
     "makingLive": "Making live…",
     "stateLive": "Live",
     "stateApprovalPending": "Waiting for approval",

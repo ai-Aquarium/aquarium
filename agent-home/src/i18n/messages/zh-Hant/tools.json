@@ -215,6 +215,7 @@
     "statePreview": "預覽",
     "stateAsleep": "預覽 · 休眠中",
     "stateAsleepShort": "休眠中",
+    "stateArchived": "已封存",
     "makingLive": "正在上線…",
     "stateLive": "正式上線",
     "stateApprovalPending": "等待核准",

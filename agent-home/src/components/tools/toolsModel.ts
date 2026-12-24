@@ -57,7 +57,14 @@ export function healthByName(data: ToolsHealthResponse | null | undefined): Map<
 }
 
 export function deriveHealth(tool: Tool, h: AppHealth | null | undefined): HealthState {
-  if (!tool.enabled || h?.lifecycle_state === "archived") return "off";
+  if (
+    !tool.enabled ||
+    tool.lifecycle_state === "archived" ||
+    tool.state === "archived" ||
+    h?.lifecycle_state === "archived"
+  ) {
+    return "off";
+  }
   const runtime = h?.runtime_state ?? null;
   const health = h?.health ?? h?.state ?? null;
   if (tool.build_state === "building" || runtime === "building" || runtime === "starting") {
