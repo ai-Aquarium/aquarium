@@ -200,6 +200,7 @@ export function AppCard({
   const t = useT("tools");
   const promote = useProjectAction<PromoteResult>(fetchImpl);
   const visibilityAction = useProjectAction(fetchImpl);
+  const enableAction = useProjectAction(fetchImpl);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [localOutcome, setLocalOutcome] = useState<"live" | "approval_pending" | null>(null);
   const [approvalMessage, setApprovalMessage] = useState<string | null>(null);
@@ -210,11 +211,17 @@ export function AppCard({
   const targetLivePath = item.live_path ?? `/apps/${encodeURIComponent(item.name)}/`;
   const canPromote = item.can_promote !== false;
 
+  const activeError = promote.error ?? visibilityAction.error ?? enableAction.error;
+  const anyPending =
+    promote.phase === "pending" ||
+    visibilityAction.phase === "pending" ||
+    enableAction.phase === "pending";
+
   const derivedState: AppCardState = stateOverride
     ? stateOverride
-    : promote.phase === "pending"
+    : anyPending
       ? "making_live"
-      : promote.error
+      : activeError
         ? "failed"
         : localOutcome === "live"
           ? "live"
@@ -222,8 +229,12 @@ export function AppCard({
             ? "approval_pending"
             : initialCardState(item);
 
-  const errorText = errorOverride ?? promote.error;
-  const isBusy = derivedState === "making_live" || promote.busy || visibilityAction.busy;
+  const errorText = errorOverride ?? activeError;
+  const isBusy =
+    derivedState === "making_live" ||
+    promote.busy ||
+    visibilityAction.busy ||
+    enableAction.busy;
 
   const runPromote = async (visibility: LiveVisibility) => {
     setLastVisibility(visibility);
@@ -231,31 +242,39 @@ export function AppCard({
     const res = await promote.run(`/api/tools/apps/${encodeURIComponent(item.name)}/promote`, {
       method: "POST",
       body: { mode: "dev" },
-      skipRefresh,
-      onSuccess: (data) => {
-        if (isApprovalPending(data)) {
-          setLocalOutcome("approval_pending");
-          setApprovalMessage(data.detail ?? null);
-        } else {
-          setLocalOutcome("live");
-        }
-        onPromoted?.(item, data);
-      },
+      skipRefresh: true,
     });
-    if (res?.ok && !isApprovalPending(res.data) && visibility === "shared") {
-      void visibilityAction.run(`/api/tools/apps/${encodeURIComponent(item.name)}/visibility`, {
-        method: "PUT",
-        body: { visibility: "shared", mode: "prod" },
-        skipRefresh: true,
-      });
+    if (!res?.ok) return;
+    if (isApprovalPending(res.data)) {
+      setLocalOutcome("approval_pending");
+      setApprovalMessage(res.data.detail ?? null);
+      onPromoted?.(item, res.data);
+      return;
     }
+    const visRes = await visibilityAction.run(
+      `/api/tools/apps/${encodeURIComponent(item.name)}/visibility`,
+      {
+        method: "PUT",
+        body: { visibility, mode: "prod" },
+        skipRefresh: true,
+      },
+    );
+    if (!visRes?.ok) return;
+    const enableRes = await enableAction.run(
+      `/api/tools/apps/${encodeURIComponent(item.name)}/enabled`,
+      {
+        method: "POST",
+        body: { enabled: true, mode: "prod" },
+        skipRefresh,
+      },
+    );
+    if (!enableRes?.ok) return;
+    setLocalOutcome("live");
+    onPromoted?.(item, res.data);
   };
 
   const retryPromote = async () => {
-    const res = await promote.retry();
-    if (!res) {
-      await runPromote(lastVisibility);
-    }
+    await runPromote(lastVisibility);
   };
 
   const color = appIconHex(appIconColor(item.name, item.icon_color));

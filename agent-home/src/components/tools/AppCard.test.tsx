@@ -149,7 +149,7 @@ describe("AppCard states & MakeItLiveDialog", () => {
           headers: { "content-type": "application/json" },
         }),
       )
-      .mockResolvedValueOnce(
+      .mockResolvedValue(
         new Response(JSON.stringify({ ok: true, tool_name: "expense-tracker" }), {
           status: 200,
           headers: { "content-type": "application/json" },
@@ -171,7 +171,17 @@ describe("AppCard states & MakeItLiveDialog", () => {
     await waitFor(() => {
       expect(screen.getByTestId("app-state-pill").textContent).toContain("Live");
     });
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(fetchMock.mock.calls[2][0]).toBe("/api/tools/apps/expense-tracker/visibility");
+    expect(JSON.parse(String(fetchMock.mock.calls[2][1]?.body))).toEqual({
+      visibility: "private",
+      mode: "prod",
+    });
+    expect(fetchMock.mock.calls[3][0]).toBe("/api/tools/apps/expense-tracker/enabled");
+    expect(JSON.parse(String(fetchMock.mock.calls[3][1]?.body))).toEqual({
+      enabled: true,
+      mode: "prod",
+    });
   });
 });
 

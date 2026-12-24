@@ -10,7 +10,7 @@ import { useUndoToast } from "@/components/ui/UndoToast";
 import { useT } from "@/i18n/client";
 import type { Tool } from "@/types";
 
-import { AppCard, itemFromTool } from "./AppCard";
+import { AppCard, isApprovalPending, itemFromTool, type PromoteResult } from "./AppCard";
 import { IconPicker } from "./IconPicker";
 import { MakeItLiveDialog } from "./MakeItLiveDialog";
 import {
@@ -55,7 +55,9 @@ export function ToolActionsSheet({
   onClose: () => void;
 }) {
   const t = useT("tools");
-  const action = useProjectAction();
+  const action = useProjectAction<PromoteResult>();
+  const postPromoteVisibility = useProjectAction();
+  const postPromoteEnable = useProjectAction();
   const undo = useUndoToast();
   const [danger, setDanger] = useState<Danger | null>(null);
   const [picking, setPicking] = useState(false);
@@ -301,21 +303,27 @@ export function ToolActionsSheet({
             iconAssetId: tool.icon_asset_id,
             initialVisibility: tool.visibility === "shared" ? "shared" : "private",
           }}
-          busy={action.busy}
+          busy={action.busy || postPromoteVisibility.busy || postPromoteEnable.busy}
           onConfirm={(visibility) => {
             setPromoteConfirm(false);
-            void action.run(appApiPath(tool, "/promote"), {
-              method: "POST",
-              body: { mode: "dev" },
-              onSuccess: () => {
-                if (visibility === "shared") {
-                  void action.run(appApiPath(tool, "/visibility"), {
-                    method: "PUT",
-                    body: { visibility: "shared", mode: "prod" },
-                  });
-                }
-              },
-            });
+            void (async () => {
+              const res = await action.run(appApiPath(tool, "/promote"), {
+                method: "POST",
+                body: { mode: "dev" },
+                skipRefresh: true,
+              });
+              if (!res?.ok || isApprovalPending(res.data)) return;
+              const visRes = await postPromoteVisibility.run(appApiPath(tool, "/visibility"), {
+                method: "PUT",
+                body: { visibility, mode: "prod" },
+                skipRefresh: true,
+              });
+              if (!visRes?.ok) return;
+              await postPromoteEnable.run(appApiPath(tool, "/enabled"), {
+                method: "POST",
+                body: { enabled: true, mode: "prod" },
+              });
+            })();
           }}
           onClose={() => setPromoteConfirm(false)}
         />
