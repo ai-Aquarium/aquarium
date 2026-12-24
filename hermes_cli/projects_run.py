@@ -2327,12 +2327,15 @@ def auto_deliver_run_apps(
             if ref and ref not in seen:
                 seen.add(ref)
                 slugs.append(ref)
+        playbook_slugs: set[str] = set()
         playbook = projects_db.get_playbook(pconn, project.id, rev=run.get("playbook_rev"))
         for step in (playbook or {}).get("steps") or []:
             app = (step.get("app") or "").strip() if isinstance(step, dict) else ""
-            if app and app not in seen:
-                seen.add(app)
-                slugs.append(app)
+            if app:
+                playbook_slugs.add(app)
+                if app not in seen:
+                    seen.add(app)
+                    slugs.append(app)
         if not slugs:
             return []
         valid_slugs: List[str] = []
@@ -2363,12 +2366,20 @@ def auto_deliver_run_apps(
                 label=slug,
                 added_by=run.get("started_by") or project.owner_user_id,
             )
-            already = any(
+            already_this_run = any(
                 (d.get("link_ref") or "").rstrip("/") in valid_paths
                 and d.get("run_id") == run["id"]
                 for d in existing
             )
-            if already:
+            if already_this_run:
+                continue
+            already_other_run = any(
+                (d.get("link_ref") or "").rstrip("/") in valid_paths
+                and d.get("run_id") is not None
+                and d.get("run_id") != run["id"]
+                for d in existing
+            )
+            if already_other_run and slug not in playbook_slugs:
                 continue
             oid = app_links._app_output(pconn, project, slug, slug, None)
             did = projects_db.record_output_delivery(
