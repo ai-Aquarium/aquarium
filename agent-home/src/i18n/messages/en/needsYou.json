@@ -57,7 +57,8 @@
     "data_health": "Source health",
     "source_claim": "Source claim",
     "upload_approval": "Upload approval",
-    "schedule_resume": "Paused schedule"
+    "schedule_resume": "Paused schedule",
+    "app_review": "App review"
   },
   "suggestedOrigin": {
     "analysis": "System insight",
@@ -84,7 +85,8 @@
     "Dismiss": "Dismiss",
     "Resume schedule": "Resume schedule",
     "Keep paused": "Keep paused",
-    "Open run": "Open run"
+    "Open run": "Open run",
+    "Not now": "Not now"
   },
   "scheduleToast": {
     "resumedBadge": "Resumed",

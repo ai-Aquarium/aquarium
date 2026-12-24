@@ -29,6 +29,8 @@ export type NeedsYouSource =
   | "upload_approval"
   /** A run finished while the project's schedule is paused: offer to resume. */
   | "schedule_resume"
+  /** A preview-only app is ready for human review and promotion. */
+  | "app_review"
   /** A pending notification that maps to no source above (e.g. a proactive ask). */
   | "notification";
 
@@ -93,6 +95,13 @@ export interface NeedsYouEntry {
     schedule_display?: string | null;
     paused_at?: number | null;
     paused_reason?: string | null;
+    /** `app_review`: preview app waiting for review/promotion. */
+    tool_name?: string | null;
+    mode?: string | null;
+    display_name?: string | null;
+    preview_path?: string | null;
+    live_path?: string | null;
+    app_state?: "preview" | "live" | "asleep" | null;
   };
   created_at: number;
   href: string;

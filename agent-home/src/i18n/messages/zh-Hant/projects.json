@@ -640,5 +640,9 @@
     "understoodTitle": "我的理解",
     "understoodHint": "有出入嗎？在這裡告訴我，我會更新計畫。",
     "understoodPrefill": "請更新計畫："
+  },
+  "outputs": {
+    "previewGateNotice": "接受前請至少開啟預覽一次。接受代表你已經試用過這個應用程式。",
+    "acceptLockedHint": "請先開啟應用程式預覽再接受這項輸出"
   }
 }

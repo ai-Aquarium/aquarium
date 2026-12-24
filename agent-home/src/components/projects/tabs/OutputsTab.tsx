@@ -13,7 +13,30 @@ import { outputsAwaitingDelivery } from "@/components/projects/outputs/artifacts
 import { useProjectArtifacts } from "@/components/projects/outputs/useProjectArtifacts";
 import type { ProjectTabProps } from "@/components/projects/tabs/types";
 import { useServerState } from "@/components/ui/useRefresh";
-import type { ProjectArtifact, ProjectOutputWithDeliveries } from "@/types";
+import type { ProjectArtifact, ProjectLinkedApp, ProjectOutputWithDeliveries } from "@/types";
+
+function matchLinkedApps(
+  output: ProjectOutputWithDeliveries,
+  linkedApps: ProjectLinkedApp[],
+  fallbackOutputId: string | null,
+): ProjectLinkedApp[] {
+  if (!linkedApps.length) return [];
+  const direct = linkedApps.filter((app) =>
+    output.deliveries.some((d) => {
+      const ref = (d.link_ref ?? "").trim();
+      if (!ref) return false;
+      return (
+        ref === app.name ||
+        ref.includes(`/apps-dev/${app.name}`) ||
+        ref.includes(`/apps/${app.name}`) ||
+        (app.preview_path ? ref.includes(app.preview_path) : false) ||
+        (app.live_path ? ref.includes(app.live_path) : false)
+      );
+    }),
+  );
+  if (direct.length > 0) return direct;
+  return output.id === fallbackOutputId ? linkedApps : [];
+}
 
 /** Undelivered required outputs first, then required, then the rest;
  * superseded ones last. */
@@ -46,7 +69,10 @@ export function OutputsTab({
   const opener = useFileRefOpener();
   const [offersClosure, setOffersClosure] = useState(false);
   const archived = project.archived;
+  const linkedApps = project.linked_apps ?? [];
   const sorted = [...outputs].sort((a, b) => rank(a) - rank(b) || a.seq - b.seq);
+  const fallbackAppOutputId =
+    (sorted.find((o) => o.status === "delivered") ?? sorted.find((o) => o.status !== "dropped"))?.id ?? null;
   // With every output delivered, files no output owns are just working
   // files: list them after the result instead of above it.
   const workingFilesOnly =
@@ -152,14 +178,16 @@ export function OutputsTab({
                 slug={project.slug}
                 output={output}
                 artifacts={files.artifacts}
+                linkedApps={matchLinkedApps(output, linkedApps, fallbackAppOutputId)}
                 archived={archived}
                 onAccepted={onAccepted}
                 onUpdated={onUpdated}
                 onRemoved={onRemoved}
                 onChangeRequest={onChangeRequest}
                 onOpenFile={opener.open}
-          onDownloadFile={opener.download}
+                onDownloadFile={opener.download}
                 resolving={opener.resolving}
+                fetchImpl={fetchImpl}
               />
             ))}
           </ul>

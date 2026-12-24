@@ -5,6 +5,9 @@
   "loadFailed": "Couldn't load the list of apps ({error}).",
   "notFound": "That app doesn't exist, or you can't see it.",
   "section": {
+    "previews": "Previews",
+    "previewsHint": "Apps built for you that aren't live yet. Only you can see them until you make them live.",
+    "previewsReady": "{count} ready to review",
     "local": "On this box",
     "localHint": "Runs here, on this Aquarium box.",
     "external": "Hosted elsewhere",
@@ -207,5 +210,43 @@
       "body": "Build the app first; the preview opens here once a build has finished."
     },
     "manage": "Open the preview in Tools"
+  },
+  "appCard": {
+    "statePreview": "Preview",
+    "stateAsleep": "Preview · Asleep",
+    "stateAsleepShort": "Asleep",
+    "makingLive": "Making live…",
+    "stateLive": "Live",
+    "stateApprovalPending": "Waiting for approval",
+    "stateFailed": "Couldn't make live",
+    "previewAddress": "Preview · {path}",
+    "liveAddress": "Live address · {path}",
+    "asleepNotice": "Paused while idle — opens automatically in a few seconds.",
+    "makingLiveDetail": "Copying app to live address & starting live database…",
+    "approvalPendingNotice": "Waiting for approval before this app goes live.",
+    "failedFallback": "Couldn't start the live copy. Try again or stop an unused app.",
+    "openPreview": "Open preview",
+    "wakeAndOpen": "Wake & open preview",
+    "openLive": "Open live app",
+    "tryAgain": "Try again",
+    "reviewAndMakeLive": "Review & make it live",
+    "deletePreview": "Delete preview…",
+    "previewsWaiting": "{count} previews waiting",
+    "previewsWaitingOne": "1 preview waiting"
+  },
+  "makeLive": {
+    "title": "Make {name} live?",
+    "whatHappens": "What happens",
+    "stepAddressTitle": "Copied to your live address",
+    "stepAddressBody": "Published at {livePath} and listed under On this box in Tools.",
+    "stepDbTitle": "Starts its own live database",
+    "stepDbBody": "Begins fresh from the seeded data — your preview test data stays separate.",
+    "stepPreviewTitle": "Preview stays for further changes",
+    "stepPreviewBody": "Your preview copy stays available so you can test edits without affecting live.",
+    "whoCanSee": "Who can see it",
+    "privateTitle": "Only you (Private)",
+    "privateBody": "Recommended · You can share it with everyone later from Tools.",
+    "sharedTitle": "Everyone on this box",
+    "sharedBody": "All signed-in members can open the live app."
   }
 }

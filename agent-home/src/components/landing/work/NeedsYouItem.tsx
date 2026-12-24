@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 
 import { useProjectAction } from "@/components/projects/useProjectAction";
+import { AppCard } from "@/components/tools/AppCard";
 import { withTargetProfileQuery } from "@/lib/chat/profile";
 import { post } from "@/lib/post";
 import { usePopover } from "@/components/landing/topbar/usePopover";
@@ -158,10 +159,21 @@ export function NeedsYouItem({
           .filter(Boolean)
           .join(" · ");
 
+  const isAppReview = entry.source === "app_review" && Boolean(entry.context.tool_name);
+  const appReviewSlug = entry.context.tool_name ?? "";
+  const appReviewDisplayName =
+    entry.context.display_name?.trim() ||
+    text
+      .title(entry)
+      .replace(/^Review your new app\s+/i, "")
+      .trim() ||
+    appReviewSlug;
+
   return (
     <li
       data-component="NeedsYouItem"
       data-severity={entry.severity}
+      data-source={entry.source}
       data-new={isNew || undefined}
       className={`flex gap-3 rounded-[var(--radius-lg)] border p-3 ${tone.card} ${
         isNew ? "ring-2 ring-[var(--color-accent)] ring-offset-1 ring-offset-[var(--color-bg)]" : ""
@@ -221,6 +233,31 @@ export function NeedsYouItem({
           align="end"
           recentRoutingHref={sourceRoutingHref}
         />
+        {isAppReview ? (
+          <div className="w-full pt-1" data-testid="needs-you-app-review">
+            <AppCard
+              item={{
+                name: appReviewSlug,
+                display_name: appReviewDisplayName,
+                preview_path:
+                  entry.context.preview_path ??
+                  `/apps-dev/${encodeURIComponent(appReviewSlug)}/`,
+                live_path: entry.context.live_path ?? null,
+                state: entry.context.app_state ?? "preview",
+                preview_only: true,
+                can_promote: !entry.foreign,
+              }}
+              variant="compact"
+              skipRefresh
+              onPromoted={() => onActed?.(entry)}
+              extraActions={
+                !entry.foreign && entry.notification_id ? (
+                  <NotNowButton entry={entry} profile={profile} onActed={onActed} />
+                ) : null
+              }
+            />
+          </div>
+        ) : (
         <div className="flex flex-wrap items-center gap-2 pt-1">
           {primaryOpens ? (
             <button
@@ -275,6 +312,7 @@ export function NeedsYouItem({
             <NotificationActions entry={entry} profile={profile} onActed={onActed} />
           ) : null}
         </div>
+        )}
       </div>
     </li>
   );
@@ -282,6 +320,64 @@ export function NeedsYouItem({
 
 const SECONDARY =
   "border border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-fg)] hover:bg-[var(--color-surface-2)]";
+
+/** "Not now" button for app_review Needs You items — dismisses or snoozes the review prompt. */
+function NotNowButton({
+  entry,
+  profile,
+  onActed,
+}: {
+  entry: NeedsYouEntry;
+  profile?: string;
+  onActed?: (entry: NeedsYouEntry) => void;
+}) {
+  const text = useNeedsYouText();
+  const [error, setError] = useState<string | null>(null);
+  const dismiss = (entry.actions ?? []).find(
+    (a): a is NeedsYouAction & { endpoint: string } =>
+      a.id === "dismiss" && isBffPath(a.endpoint),
+  );
+  const { run, pending } = useAction(async () => {
+    setError(null);
+    const target = dismiss
+      ? {
+          endpoint: profile ? withTargetProfileQuery(dismiss.endpoint, profile) : dismiss.endpoint,
+          body: dismiss.body ?? { answer: "dismissed" },
+        }
+      : {
+          endpoint: profile
+            ? withTargetProfileQuery(
+                `/api/comms/notifications/${encodeURIComponent(entry.notification_id!)}/snooze`,
+                profile,
+              )
+            : `/api/comms/notifications/${encodeURIComponent(entry.notification_id!)}/snooze`,
+          body: { until: snoozeUntil(24 * 60 * 60 * 1000).toISOString() },
+        };
+    const problem = await post(target.endpoint, target.body);
+    if (problem) return setError(problem);
+    onActed?.(entry);
+  });
+
+  return (
+    <>
+      <button
+        type="button"
+        data-action="needs-you-not-now"
+        data-appmcp-hint="Dismiss this app review reminder for now"
+        disabled={pending}
+        onClick={() => void run()}
+        className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-2)] px-4 text-sm font-medium text-[var(--color-muted)] hover:bg-[var(--color-border)]/40 hover:text-[var(--color-fg)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent)] disabled:opacity-50"
+      >
+        {text.action("Not now")}
+      </button>
+      {error ? (
+        <span role="alert" className="text-[12px] leading-[16px] text-[var(--color-danger)]">
+          {error}
+        </span>
+      ) : null}
+    </>
+  );
+}
 
 /**
  * The snooze popover on a notification-backed item — "not now" on every

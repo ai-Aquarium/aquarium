@@ -5,6 +5,9 @@
   "loadFailed": "無法載入應用程式清單（{error}）。",
   "notFound": "這個應用程式不存在，或你沒有權限查看。",
   "section": {
+    "previews": "預覽",
+    "previewsHint": "為你建置但尚未上線的應用程式。在你上線之前，只有你看得到。",
+    "previewsReady": "{count} 個待檢視",
     "local": "在本機上",
     "localHint": "在這部 Aquarium 主機上執行。",
     "external": "託管於其他地方",
@@ -207,5 +210,43 @@
       "body": "請先建置應用程式；建置完成後，預覽會在這裡開啟。"
     },
     "manage": "在「工具」中開啟預覽"
+  },
+  "appCard": {
+    "statePreview": "預覽",
+    "stateAsleep": "預覽 · 休眠中",
+    "stateAsleepShort": "休眠中",
+    "makingLive": "正在上線…",
+    "stateLive": "正式上線",
+    "stateApprovalPending": "等待核准",
+    "stateFailed": "無法上線",
+    "previewAddress": "預覽 · {path}",
+    "liveAddress": "正式網址 · {path}",
+    "asleepNotice": "閒置時已暫停 — 開啟後會在幾秒內自動喚醒。",
+    "makingLiveDetail": "正在複製應用程式到正式網址並啟動正式資料庫…",
+    "approvalPendingNotice": "正在等待核准，核准後就會正式上線。",
+    "failedFallback": "無法啟動正式版本。請再試一次，或停止未使用的應用程式。",
+    "openPreview": "開啟預覽",
+    "wakeAndOpen": "喚醒並開啟預覽",
+    "openLive": "開啟正式應用程式",
+    "tryAgain": "再試一次",
+    "reviewAndMakeLive": "檢視並正式上線",
+    "deletePreview": "刪除預覽…",
+    "previewsWaiting": "{count} 個預覽待檢視",
+    "previewsWaitingOne": "1 個預覽待檢視"
+  },
+  "makeLive": {
+    "title": "要讓「{name}」正式上線嗎？",
+    "whatHappens": "將會發生什麼事",
+    "stepAddressTitle": "複製到正式網址",
+    "stepAddressBody": "將發佈於 {livePath}，並顯示在「工具」的「在此主機上」區塊。",
+    "stepDbTitle": "啟動獨立的正式資料庫",
+    "stepDbBody": "會從初始資料全新開始 — 你的預覽測試資料會保持分開。",
+    "stepPreviewTitle": "保留預覽以便後續修改",
+    "stepPreviewBody": "預覽版本仍會保留，讓你可以先測試修改而不影響正式版。",
+    "whoCanSee": "誰看得到",
+    "privateTitle": "只有你（私人）",
+    "privateBody": "建議選項 · 你之後隨時可以在「工具」中分享給大家。",
+    "sharedTitle": "此主機上的所有人",
+    "sharedBody": "所有已登入的成員都可以開啟正式應用程式。"
   }
 }
