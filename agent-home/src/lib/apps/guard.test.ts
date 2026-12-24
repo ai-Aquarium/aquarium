@@ -75,6 +75,21 @@ describe("guardAppRequest: one app's page cannot drive another app", () => {
     expect(guardAppRequest(notes, navigationFrom(null)).ok).toBe(true);
   });
 
+  it("allows a navigation agent-home's service worker re-fetched, but not a frame", () => {
+    const viaWorker = (path: string | null) =>
+      headers({
+        "sec-fetch-site": "same-origin",
+        "sec-fetch-mode": "navigate",
+        "sec-fetch-dest": "empty",
+        ...(path ? { referer: `https://${HOST}${path}` } : {}),
+      });
+    expect(guardAppRequest(notes, viaWorker("/tools")).ok).toBe(true);
+    expect(guardAppRequest(notes, viaWorker(null)).ok).toBe(true);
+    expect(guardAgentHomeRequest("GET", "/tools", viaWorker("/apps/notes/")).ok).toBe(true);
+    const frame = fromPage("/apps/other/", { "sec-fetch-mode": "navigate", "sec-fetch-dest": "iframe" });
+    expect(guardAppRequest(notes, frame).ok).toBe(false);
+  });
+
   it("refuses subresource requests from another app, its dev build, or agent-home", () => {
     for (const page of ["/apps/other/", "/apps/notes2/", "/apps-dev/notes/", "/tools"]) {
       expect(guardAppRequest(notes, fromPage(page)).ok, page).toBe(false);

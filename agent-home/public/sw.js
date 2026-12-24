@@ -57,6 +57,10 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
+  // Local apps (/apps/*, /apps-dev/*) load straight from the network: a
+  // navigation this worker re-fetches reaches their front door as a non-page request.
+  if (/^\/apps(-dev)?(\/|$)/.test(url.pathname)) return;
+
   if (request.mode === "navigate") {
     event.respondWith(
       fetch(request).catch(() =>

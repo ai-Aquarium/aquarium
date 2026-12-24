@@ -79,10 +79,14 @@ function sameHostReferer(headers: HeaderBag): URL | null {
   return url;
 }
 
+/**
+ * A page load. Chrome reports a navigation re-fetched by a service worker
+ * (`fetch(event.request)`) as mode `navigate` with dest `empty`; a page's own
+ * fetch() can't use mode `navigate`, and frames report their own dest.
+ */
 function isTopLevelNavigation(headers: HeaderBag): boolean {
-  return (
-    headers.get("sec-fetch-mode") === "navigate" && headers.get("sec-fetch-dest") === "document"
-  );
+  const dest = headers.get("sec-fetch-dest");
+  return headers.get("sec-fetch-mode") === "navigate" && (dest === "document" || dest === "empty");
 }
 
 export function guardAgentHomeRequest(
