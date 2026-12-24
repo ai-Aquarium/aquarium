@@ -35,11 +35,39 @@ class TestChromiumSearchRoots:
     def test_always_includes_default_ms_playwright_cache(self, monkeypatch):
         monkeypatch.delenv("PLAYWRIGHT_BROWSERS_PATH", raising=False)
         roots = bt._chromium_search_roots()
-        home = os.path.expanduser("~")
+        home = bt._browser_subprocess_home()
         assert any(r == os.path.join(home, ".cache", "ms-playwright") for r in roots)
+
+    def test_searches_the_home_agent_browser_runs_with(self, monkeypatch, tmp_path):
+        # A profile-home subprocess HOME (containers) must be searched, not
+        # this process's HOME: agent-browser only looks under its own HOME.
+        monkeypatch.delenv("PLAYWRIGHT_BROWSERS_PATH", raising=False)
+        sub_home = tmp_path / "profile-home"
+        monkeypatch.setattr(bt, "_build_browser_env", lambda: {"HOME": str(sub_home)})
+        roots = bt._chromium_search_roots()
+        assert os.path.join(str(sub_home), ".agent-browser", "browsers") in roots
+        assert os.path.join(str(sub_home), ".cache", "ms-playwright") in roots
+        assert os.path.join(os.path.expanduser("~"), ".cache", "ms-playwright") not in roots
 
 
 class TestChromiumInstalled:
+    def test_cached_result_is_per_browser_home(self, monkeypatch, tmp_path):
+        # Profiles in one gateway process can have different browser homes.
+        monkeypatch.delenv("PLAYWRIGHT_BROWSERS_PATH", raising=False)
+        monkeypatch.delenv("AGENT_BROWSER_EXECUTABLE_PATH", raising=False)
+        monkeypatch.setattr(bt.shutil, "which", lambda name: None)
+        with_chrome = tmp_path / "a"
+        (with_chrome / ".agent-browser" / "browsers" / "chrome-159.0.1").mkdir(parents=True)
+        without = tmp_path / "b"
+        without.mkdir()
+        home = {"HOME": str(without)}
+        monkeypatch.setattr(bt, "_build_browser_env", lambda: dict(home))
+        assert bt._chromium_installed() is False
+        home["HOME"] = str(with_chrome)
+        assert bt._chromium_installed() is True
+        home["HOME"] = str(without)
+        assert bt._chromium_installed() is False
+
     def test_true_when_plain_chromium_on_path(self, monkeypatch):
         monkeypatch.delenv("AGENT_BROWSER_EXECUTABLE_PATH", raising=False)
         monkeypatch.setattr(
@@ -62,6 +90,25 @@ class TestChromiumInstalled:
 
 
 
+
+    def test_true_when_agent_browser_installed_chrome(self, monkeypatch, tmp_path):
+        monkeypatch.delenv("AGENT_BROWSER_EXECUTABLE_PATH", raising=False)
+        monkeypatch.delenv("PLAYWRIGHT_BROWSERS_PATH", raising=False)
+        monkeypatch.setattr(bt.shutil, "which", lambda name: None)
+        monkeypatch.setattr(bt, "_build_browser_env", lambda: {"HOME": str(tmp_path)})
+        (tmp_path / ".agent-browser" / "browsers" / "chrome-159.0.8154.112").mkdir(parents=True)
+        assert bt._chromium_installed() is True
+
+    def test_false_when_only_this_process_home_has_a_browser(self, monkeypatch, tmp_path):
+        monkeypatch.delenv("AGENT_BROWSER_EXECUTABLE_PATH", raising=False)
+        monkeypatch.delenv("PLAYWRIGHT_BROWSERS_PATH", raising=False)
+        monkeypatch.setattr(bt.shutil, "which", lambda name: None)
+        own_home, sub_home = tmp_path / "own", tmp_path / "sub"
+        (own_home / ".cache" / "ms-playwright" / "chromium-1243").mkdir(parents=True)
+        sub_home.mkdir()
+        monkeypatch.setenv("HOME", str(own_home))
+        monkeypatch.setattr(bt, "_build_browser_env", lambda: {"HOME": str(sub_home)})
+        assert bt._chromium_installed() is False
 
     def test_result_cached(self, monkeypatch, tmp_path):
         monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(tmp_path))
