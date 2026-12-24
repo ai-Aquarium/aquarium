@@ -10,6 +10,7 @@ import {
 
 import { SecretRequestPrompt } from "@/components/chat/SecretRequestPrompt";
 import { ApprovalCard } from "@/components/chat/ApprovalCard";
+import { ChatSessionApps } from "@/components/chat/ChatSessionApps";
 import { Composer, type ComposerDraft } from "@/components/chat/Composer";
 import { QueueWaitingChip } from "@/components/chat/QueueWaitingChip";
 import { ChatTranscript, type OlderHistory } from "@/components/chat/ChatTranscript";
@@ -182,6 +183,7 @@ export function ChatConversationView({
             onResolved={conv.resolveSecretRequest}
           />
         ) : null}
+        <ChatSessionApps sessionId={sessionId} messageCount={messages.length} busy={selBusy} />
       </ChatTranscript>
 
       {error ? (

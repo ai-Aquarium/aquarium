@@ -10,7 +10,9 @@ import { useUndoToast } from "@/components/ui/UndoToast";
 import { useT } from "@/i18n/client";
 import type { Tool } from "@/types";
 
+import { AppCard, isApprovalPending, itemFromTool, type PromoteResult } from "./AppCard";
 import { IconPicker } from "./IconPicker";
+import { MakeItLiveDialog } from "./MakeItLiveDialog";
 import {
   appApiPath,
   askAgentHref,
@@ -53,17 +55,21 @@ export function ToolActionsSheet({
   onClose: () => void;
 }) {
   const t = useT("tools");
-  const action = useProjectAction();
+  const action = useProjectAction<PromoteResult>();
+  const postPromoteVisibility = useProjectAction();
+  const postPromoteEnable = useProjectAction();
   const undo = useUndoToast();
   const [danger, setDanger] = useState<Danger | null>(null);
   const [picking, setPicking] = useState(false);
+  const [promoteConfirm, setPromoteConfirm] = useState(false);
   const name = displayName(tool);
   const url = openUrl(tool);
   const manage = canManageApp(viewer, tool);
   const archived = (tool as Tool & { lifecycle_state?: string }).lifecycle_state === "archived";
   const running = health === "running" || health === "dev";
-  const isDev = tool.mode === "dev";
-  const mode = tool.mode;
+  const isDev = tool.mode === "dev" || tool.preview_only === true;
+  const isPreviewOnly = tool.preview_only === true;
+  const mode = isPreviewOnly ? "dev" : tool.mode;
 
   const post = (suffix: string, body: Record<string, unknown> = {}) =>
     void action.run(appApiPath(tool, suffix), { method: "POST", body: { mode, ...body } });
@@ -95,18 +101,35 @@ export function ToolActionsSheet({
       }}
     >
       <div className="max-h-[85vh] w-full max-w-md overflow-y-auto rounded-t-2xl bg-[var(--color-surface)] p-4 sm:rounded-2xl">
-        <div className="mb-2 flex items-center justify-between">
-          <h2 className="text-base font-semibold">{name}</h2>
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2">
+            <h2 className="truncate text-base font-semibold">{name}</h2>
+            {isPreviewOnly ? (
+              <span className="inline-flex shrink-0 items-center rounded-full border border-[var(--color-accent)]/40 bg-[var(--color-accent)]/15 px-2.5 py-0.5 text-xs font-medium text-[var(--color-accent)]">
+                {tool.state === "asleep" ? t("appCard.stateAsleepShort") : t("appCard.statePreview")}
+              </span>
+            ) : null}
+          </div>
           <button type="button" className="min-h-[44px] min-w-[44px]" aria-label={t("sheet.close")} onClick={onClose}>
             ✕
           </button>
         </div>
-        <p className="mb-3 text-xs text-[var(--color-muted)]">
-          {t(`kind.${kind}`)} · {t(`health.${health}`)}
-          {isDev ? ` · ${t("sheet.devCopy")}` : ""}
-        </p>
+        {isPreviewOnly ? (
+          <div className="mb-3">
+            <AppCard
+              item={itemFromTool(tool, manage)}
+              variant="compact"
+              onPromoted={() => onClose()}
+            />
+          </div>
+        ) : (
+          <p className="mb-3 text-xs text-[var(--color-muted)]">
+            {t(`kind.${kind}`)} · {t(`health.${health}`)}
+            {isDev ? ` · ${t("sheet.devCopy")}` : ""}
+          </p>
+        )}
         <ul className="flex flex-col gap-1">
-          {url ? (
+          {url && !isPreviewOnly ? (
             <li>
               <a className={BTN} href={url} target="_blank" rel="noopener noreferrer">
                 {t("actions.open")}
@@ -166,9 +189,14 @@ export function ToolActionsSheet({
               </a>
             </li>
           ) : null}
-          {manage && isDev && !archived ? (
+          {manage && isDev && !isPreviewOnly && !archived ? (
             <li>
-              <ActionButton busy={action.busy} className={BTN} onClick={() => post("/promote")}>
+              <ActionButton
+                busy={action.busy}
+                className={BTN}
+                data-appmcp-hint={`Review and make ${name} live`}
+                onClick={() => setPromoteConfirm(true)}
+              >
                 {t("actions.promote")}
               </ActionButton>
             </li>
@@ -234,7 +262,7 @@ export function ToolActionsSheet({
                   </button>
                 ) : null}
                 <button type="button" data-appmcp-deny="consent" className={`${BTN} text-[var(--color-danger)]`} onClick={() => setDanger("delete")}>
-                  {kind === "external" ? t("actions.unlink") : t("actions.delete")}
+                  {kind === "external" ? t("actions.unlink") : isPreviewOnly ? t("appCard.deletePreview") : t("actions.delete")}
                 </button>
               </li>
             </>
@@ -261,6 +289,44 @@ export function ToolActionsSheet({
             }}
           />
         </div>
+      ) : null}
+      {promoteConfirm ? (
+        <MakeItLiveDialog
+          target={{
+            name: tool.name,
+            displayName: name,
+            previewPath: tool.preview_path ?? `/apps-dev/${encodeURIComponent(tool.name)}/`,
+            livePath: tool.live_path ?? `/apps/${encodeURIComponent(tool.name)}/`,
+            icon: tool.icon,
+            iconColor: tool.icon_color,
+            iconSource: tool.icon_source,
+            iconAssetId: tool.icon_asset_id,
+            initialVisibility: tool.visibility === "shared" ? "shared" : "private",
+          }}
+          busy={action.busy || postPromoteVisibility.busy || postPromoteEnable.busy}
+          onConfirm={(visibility) => {
+            setPromoteConfirm(false);
+            void (async () => {
+              const res = await action.run(appApiPath(tool, "/promote"), {
+                method: "POST",
+                body: { mode: "dev" },
+                skipRefresh: true,
+              });
+              if (!res?.ok || isApprovalPending(res.data)) return;
+              const visRes = await postPromoteVisibility.run(appApiPath(tool, "/visibility"), {
+                method: "PUT",
+                body: { visibility, mode: "prod" },
+                skipRefresh: true,
+              });
+              if (!visRes?.ok) return;
+              await postPromoteEnable.run(appApiPath(tool, "/enabled"), {
+                method: "POST",
+                body: { enabled: true, mode: "prod" },
+              });
+            })();
+          }}
+          onClose={() => setPromoteConfirm(false)}
+        />
       ) : null}
       {undo.toast}
     </div>

@@ -640,5 +640,9 @@
     "understoodTitle": "What I understood",
     "understoodHint": "Something off? Tell me here and I'll update the plan.",
     "understoodPrefill": "Update the plan: "
+  },
+  "outputs": {
+    "previewGateNotice": "Open the preview at least once before accepting. Accepting confirms you've tried the app.",
+    "acceptLockedHint": "Open the app preview before accepting this output"
   }
 }

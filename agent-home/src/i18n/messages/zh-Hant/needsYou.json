@@ -57,7 +57,8 @@
     "data_health": "來源健康",
     "source_claim": "來源申領",
     "upload_approval": "上載批准",
-    "schedule_resume": "已暫停排程"
+    "schedule_resume": "已暫停排程",
+    "app_review": "應用程式審閱"
   },
   "suggestedOrigin": {
     "analysis": "系統洞察",
@@ -84,7 +85,8 @@
     "Dismiss": "關閉",
     "Resume schedule": "恢復排程",
     "Keep paused": "維持暫停",
-    "Open run": "開啟執行紀錄"
+    "Open run": "開啟執行紀錄",
+    "Not now": "暫時不用"
   },
   "scheduleToast": {
     "resumedBadge": "已恢復",

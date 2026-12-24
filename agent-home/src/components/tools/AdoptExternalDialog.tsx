@@ -2,6 +2,9 @@
 
 import { useState } from "react";
 
+import { useProjectAction } from "@/components/projects/useProjectAction";
+import { ActionButton } from "@/components/ui/ActionButton";
+
 export interface AdoptComponentDraft {
   role: string;
   provider: "vercel" | "railway" | "supabase" | "github";
@@ -43,8 +46,8 @@ export function AdoptExternalDialog({
   const [mcpUrl, setMcpUrl] = useState("");
   const [mcpSecretRef, setMcpSecretRef] = useState("");
   const [approved, setApproved] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [validationError, setValidationError] = useState<string | null>(null);
+  const adoptAction = useProjectAction();
 
   const updateComponent = (index: number, patch: Partial<AdoptComponentDraft>) => {
     setComponents((prev) =>
@@ -67,56 +70,47 @@ export function AdoptExternalDialog({
     e.preventDefault();
     const cleanedSlug = slug.trim().toLowerCase();
     if (!cleanedSlug) {
-      setError("Solution slug is required.");
+      setValidationError("Solution slug is required.");
       return;
     }
     if (!approved) {
-      setError("Confirm the C6 approval checkbox before adopting.");
+      setValidationError("Confirm the C6 approval checkbox before adopting.");
       return;
     }
-    setSaving(true);
-    setError(null);
-    try {
-      const normalizedComponents = components
-        .filter((c) => c.resource_ref.trim())
-        .map((c) => ({
-          role: c.role.trim().toLowerCase() || "service",
-          provider: c.provider,
-          resource_ref: c.resource_ref.trim(),
-          ...(c.credential_provider.trim() && c.credential_name.trim()
-            ? {
-                credential_provider: c.credential_provider.trim(),
-                credential_name: c.credential_name.trim(),
-              }
-            : {}),
-        }));
-      const res = await fetch("/api/tools/hosting/adopt", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: cleanedSlug,
-          display_name: displayName.trim() || undefined,
-          public_url: publicUrl.trim() || undefined,
-          monthly_spend_cap_usd: spendCap.trim() ? Number(spendCap) : undefined,
-          visibility: visibility === "shared" ? "shared" : undefined,
-          components: normalizedComponents,
-          mcp_url: mcpUrl.trim() || undefined,
-          mcp_secret_ref: mcpSecretRef.trim() || undefined,
-          approved: true,
-        }),
-      });
-      const body = (await res.json().catch(() => ({}))) as { detail?: string; error?: string };
-      if (!res.ok) {
-        throw new Error(body.detail || body.error || `Adoption failed (${res.status})`);
-      }
-      onAdopted?.(cleanedSlug);
-      onClose();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to adopt external solution.");
-    } finally {
-      setSaving(false);
-    }
+    setValidationError(null);
+    const normalizedComponents = components
+      .filter((c) => c.resource_ref.trim())
+      .map((c) => ({
+        role: c.role.trim().toLowerCase() || "service",
+        provider: c.provider,
+        resource_ref: c.resource_ref.trim(),
+        ...(c.credential_provider.trim() && c.credential_name.trim()
+          ? {
+              credential_provider: c.credential_provider.trim(),
+              credential_name: c.credential_name.trim(),
+            }
+          : {}),
+      }));
+    await adoptAction.run("/api/tools/hosting/adopt", {
+      method: "POST",
+      body: {
+        name: cleanedSlug,
+        display_name: displayName.trim() || undefined,
+        public_url: publicUrl.trim() || undefined,
+        monthly_spend_cap_usd: spendCap.trim() ? Number(spendCap) : undefined,
+        visibility: visibility === "shared" ? "shared" : undefined,
+        components: normalizedComponents,
+        mcp_url: mcpUrl.trim() || undefined,
+        mcp_secret_ref: mcpSecretRef.trim() || undefined,
+        approved: true,
+      },
+      onSuccess: () => {
+        onAdopted?.(cleanedSlug);
+        onClose();
+      },
+    });
   };
+  const error = validationError ?? adoptAction.error;
 
   return (
     <div
@@ -145,7 +139,7 @@ export function AdoptExternalDialog({
           </button>
         </div>
 
-        <form onSubmit={(e) => void submit(e)} className="mt-4 flex flex-col gap-4">
+        <form onSubmit={submit} className="mt-4 flex flex-col gap-4">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <label className="flex flex-col gap-1 text-xs">
               <span>Solution slug *</span>
@@ -359,15 +353,17 @@ export function AdoptExternalDialog({
             >
               Cancel
             </button>
-            <button
+            <ActionButton
               type="submit"
-              disabled={saving || !approved}
+              busy={adoptAction.busy}
+              busyLabel="Adopting…"
+              disabled={!approved}
               aria-label="Confirm and adopt external solution"
               data-appmcp-hint="Submit external solution adoption"
               className="min-h-[40px] rounded-xl bg-[var(--color-accent)] px-4 text-sm text-[var(--color-accent-fg)] disabled:opacity-50"
             >
-              {saving ? "Adopting…" : "Adopt solution"}
-            </button>
+              Adopt solution
+            </ActionButton>
           </div>
         </form>
       </div>

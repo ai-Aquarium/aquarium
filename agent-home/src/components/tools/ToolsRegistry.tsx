@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import { Pill } from "@/components/ui/Pill";
@@ -12,12 +11,17 @@ import type { Tool, ToolsResponse } from "@/types";
 
 import { AdoptExternalDialog } from "./AdoptExternalDialog";
 import { AppGrid } from "./AppGrid";
+import { AppIcon } from "./AppIcon";
 import { QuotaStrip, type AppQuotaSummary } from "./QuotaStrip";
+import { ToolActionsSheet } from "./ToolActionsSheet";
 import { useToolPins } from "./useToolPins";
 import {
+  deriveHealth,
   displayName,
   healthByName,
+  providerOf,
   sectionOf,
+  type AppHealth,
   type ToolsHealthResponse,
   type Viewer,
 } from "./toolsModel";
@@ -125,6 +129,123 @@ function EmptyApps() {
   );
 }
 
+function PreviewTile({
+  tool,
+  health: raw,
+  viewer,
+  pinned,
+  pinBusy,
+  onTogglePin,
+}: {
+  tool: Tool;
+  health?: AppHealth | null;
+  viewer: Viewer | null;
+  pinned?: boolean;
+  pinBusy?: boolean;
+  onTogglePin?: (toolId: string) => void;
+}) {
+  const t = useT("tools");
+  const [open, setOpen] = useState(false);
+  const health = deriveHealth(tool, raw);
+  const name = displayName(tool);
+  const isAsleep = tool.state === "asleep";
+
+  return (
+    <li data-component="PreviewTile" data-app-name={tool.name} data-state={tool.state ?? "preview"}>
+      <button
+        type="button"
+        data-action="open-preview-actions"
+        data-appmcp-hint={`Open preview actions for ${name}`}
+        aria-label={t("tile.actions", { name })}
+        onClick={() => setOpen(true)}
+        className={`flex min-h-[44px] w-28 flex-col items-center gap-1.5 rounded-2xl border p-2.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent)] ${
+          open
+            ? "border-[var(--color-accent)] bg-[var(--color-accent)]/10"
+            : "border-transparent hover:border-[var(--color-border)] hover:bg-[var(--color-surface-2)]/60"
+        }`}
+      >
+        <AppIcon tool={tool} kind="local" provider={providerOf(tool)} health={isAsleep ? "off" : "dev"} />
+        <span
+          className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium ${
+            isAsleep
+              ? "border-[var(--color-border)] bg-[var(--color-surface-2)] text-[var(--color-muted)]"
+              : "border-[var(--color-accent)]/40 bg-[var(--color-accent)]/15 text-[var(--color-accent)]"
+          }`}
+        >
+          {isAsleep ? t("appCard.stateAsleepShort") : t("appCard.statePreview")}
+        </span>
+        <span className="line-clamp-2 w-full break-words text-center text-xs font-medium leading-tight text-[var(--color-fg)]">
+          {name}
+        </span>
+      </button>
+      {open ? (
+        <ToolActionsSheet
+          tool={tool}
+          kind="local"
+          health={health}
+          viewer={viewer}
+          pinned={pinned}
+          pinBusy={pinBusy}
+          onTogglePin={onTogglePin}
+          onClose={() => setOpen(false)}
+        />
+      ) : null}
+    </li>
+  );
+}
+
+function PreviewsSection({
+  tools,
+  health,
+  viewer,
+  pinnedIds,
+  pinBusy,
+  onTogglePin,
+}: {
+  tools: Tool[];
+  health: Map<string, AppHealth>;
+  viewer: Viewer | null;
+  pinnedIds?: Set<string>;
+  pinBusy?: boolean;
+  onTogglePin?: (toolId: string) => void;
+}) {
+  const t = useT("tools");
+  if (!tools.length) return null;
+  return (
+    <section
+      data-component="ToolsSection"
+      data-section="previews"
+      aria-labelledby="tools-previews"
+      className="flex flex-col gap-3 rounded-2xl border border-[var(--color-accent)]/35 bg-[var(--color-surface)] p-4"
+    >
+      <div className="flex flex-col gap-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 id="tools-previews" className="text-xs font-semibold uppercase tracking-wider text-[var(--color-muted)]">
+            {t("section.previews")}
+          </h2>
+          <span className="inline-flex items-center rounded-full border border-[var(--color-accent)]/40 bg-[var(--color-accent)]/15 px-2.5 py-0.5 text-xs font-medium text-[var(--color-accent)]">
+            {t("section.previewsReady", { count: tools.length })}
+          </span>
+        </div>
+        <p className="text-xs text-[var(--color-muted)]">{t("section.previewsHint")}</p>
+      </div>
+      <ul data-component="PreviewsGrid" className="flex flex-wrap gap-3">
+        {tools.map((tool) => (
+          <PreviewTile
+            key={tool.id}
+            tool={tool}
+            health={health.get(tool.name)}
+            viewer={viewer}
+            pinned={pinnedIds?.has(tool.id)}
+            pinBusy={pinBusy}
+            onTogglePin={onTogglePin}
+          />
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 export function ToolsRegistry({
   data,
   viewer = null,
@@ -135,7 +256,6 @@ export function ToolsRegistry({
   initialPins?: string[] | null;
 }) {
   const t = useT("tools");
-  const router = useRouter();
   const [adoptOpen, setAdoptOpen] = useState(false);
   const canAdopt = Boolean(viewer && viewer.role !== "viewer");
   const toolPins = useToolPins(initialPins);
@@ -154,18 +274,27 @@ export function ToolsRegistry({
     );
   }
   const health = healthByName(data);
-  const local = data.tools.filter((tool) => sectionOf(tool) === "local");
+  const previews = data.tools.filter((tool) => tool.preview_only === true && sectionOf(tool) !== "external");
+  const local = data.tools.filter((tool) => sectionOf(tool) === "local" && tool.preview_only !== true);
   const external = data.tools.filter((tool) => sectionOf(tool) === "external");
-  const helpers = data.tools.filter((tool) => sectionOf(tool) === "helper");
+  const helpers = data.tools.filter((tool) => sectionOf(tool) === "helper" && tool.preview_only !== true);
   const builds = data.builds ?? [];
-  const noApps = !local.length && !external.length && !builds.length;
+  const noApps = !previews.length && !local.length && !external.length && !builds.length;
   return (
     <div data-component="ToolsRegistry" className="flex flex-col gap-6">
       <div className="flex flex-col gap-1">
         <p className="text-sm text-[var(--color-muted)]">{t("intro")}</p>
-        <QuotaStrip quota={data.quota} />
+        <QuotaStrip quota={data.quota} previewCount={previews.length} />
       </div>
       {noApps ? <EmptyApps /> : null}
+      <PreviewsSection
+        tools={previews}
+        health={health}
+        viewer={viewer}
+        pinnedIds={toolPins.available ? new Set(toolPins.pins) : undefined}
+        pinBusy={pinAction.pending}
+        onTogglePin={toolPins.available ? (id) => void pinAction.run(id) : undefined}
+      />
       {local.length || builds.length ? (
         <Section id="local" title={t("section.local")} hint={t("section.localHint")}>
           <BuildingTiles builds={builds} />
@@ -215,7 +344,6 @@ export function ToolsRegistry({
       {adoptOpen ? (
         <AdoptExternalDialog
           onClose={() => setAdoptOpen(false)}
-          onAdopted={() => router.refresh()}
         />
       ) : null}
       <Section id="helpers" title={t("section.helpers")}>
