@@ -306,3 +306,88 @@ def test_listing_failure_never_fails_the_create(cron_env, monkeypatch):
                 inputs=["/d/*.csv"], input_period="daily")
     assert out["success"] is True
     assert "could not list input files" in out["inputs_error"]
+
+
+# --- fixed files with tokens, and optional inputs ----------------------------
+
+
+def _touch(path, when):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("x")
+    os.utime(path, (when.timestamp(), when.timestamp()))
+
+
+@pytest.mark.parametrize(
+    "pattern, period, expected",
+    [
+        ("/d/{yyyy}/master.xlsx", "weekly-mon+1", False),
+        ("/d/{yyyy}/{yyyy}-{mm}/rates.csv", "daily", False),
+        ("/d/{yyyy}/{yyyy}-{mm}/{period}/orders.csv", "weekly-mon", True),
+        ("/d/{yyyy}/{mm}/{dd}.csv", "weekly-sun", True),
+        ("/d/{yyyy}/{mm}/report.csv", "monthly", True),
+        ("/d/{yyyy}/plan.xlsx", "monthly", False),
+        ("/d/fixed.csv", "daily", False),
+    ],
+)
+def test_only_tokens_as_fine_as_the_period_make_an_input_per_period(pattern, period, expected):
+    assert inputs.per_period(pattern, period) is expected
+
+
+def test_a_yearly_master_edited_midweek_is_a_fixed_file_not_a_late_input(cron_env, tmp_path):
+    from datetime import timezone
+
+    tz = timezone.utc
+    now = datetime(2026, 12, 23, 9, 0, tzinfo=tz)
+    master = tmp_path / "data" / "2026" / "Master files" / "SKU - PRIME.xlsx"
+    _touch(master, datetime(2026, 12, 22, 15, 19, tzinfo=tz))  # edited Tuesday afternoon
+    pattern = f"{tmp_path}/data/{{yyyy}}/Master files/SKU - *.xlsx"
+
+    [entry] = inputs.arrival_profile([pattern], "weekly-mon+1", now)
+
+    assert entry["static"] and entry["present"]
+    runs = [datetime(2026, 12, 28, 12, 0, tzinfo=tz)]  # Monday noon, before Tue 15:19
+    assert inputs.schedule_warnings([entry], "weekly-mon+1", runs) == []
+
+
+def test_a_yearly_master_missing_for_the_current_year_is_warned(cron_env, tmp_path):
+    from datetime import timezone
+
+    tz = timezone.utc
+    _touch(tmp_path / "data" / "2026" / "Period.xlsx", datetime(2026, 12, 1, tzinfo=tz))
+    pattern = f"{tmp_path}/data/{{yyyy}}/Period.xlsx"
+
+    # The week of Mon 2027-01-04 needs 2027's file; 2026's does not count.
+    profile = inputs.arrival_profile([pattern], "weekly-mon+1", datetime(2027, 1, 5, tzinfo=tz))
+
+    assert profile[0]["present"] is False
+    assert inputs.schedule_warnings(profile, "weekly-mon+1", []) == [
+        f"{pattern}: missing — check the path, and that the job's user can read it."
+    ]
+
+
+def test_optional_inputs_are_listed_but_never_warned(cron_env, tmp_path):
+    data = tmp_path / "data"
+    mondays, tz = _past_mondays(4)
+    for monday in mondays:
+        _land(data, monday, 34, tz)  # lands Tuesday 10:00, after a Monday run
+    late = f"?{data}/{{yyyy}}/{{yyyy}}-{{mm}}/{{period}}/*.csv"
+    never = f"?{tmp_path}/none/{{period}}/*.xlsx"
+    absent = f"?{tmp_path}/refs/absent.csv"
+
+    out = _cron(action="create", schedule="0 12 * * 1", prompt="p",
+                inputs=[late, never, absent], input_period="weekly-mon")
+
+    assert out["success"] is True
+    assert ": Tue " in out["inputs_arrival"][late][0]
+    assert out["inputs_arrival"][absent] == "missing"
+    assert "warnings" not in out
+
+
+def test_optional_marker_is_kept_validated_and_deduplicated():
+    assert inputs.normalize_inputs(["? /a/{period}.csv", "/a/{period}.csv", "/b.csv"]) == [
+        "?/a/{period}.csv", "/b.csv",
+    ]
+    with pytest.raises(ValueError, match="absolute"):
+        inputs.normalize_inputs(["?a/{period}.csv"])
+    with pytest.raises(ValueError, match="unknown token"):
+        inputs.normalize_inputs(["?/a/{week}.csv"])

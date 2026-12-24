@@ -50,9 +50,13 @@ step is not finished until the whole list is re-checked.
 2. **Pick the schedule from step 1, then read it back.** Pass every input
    from step 1 as `inputs` (absolute globs; `{period}`, `{yyyy}`, `{mm}`,
    `{dd}` expand from the period a run processes) with `input_period`.
-   Patterns without tokens are treated as fixed lookup files (reported
-   present/missing with their last-modified time, and warned only when
-   missing). If a period's folder is sometimes dated a day or two after the
+   Patterns without tokens, or whose tokens are all coarser than the
+   period (a yearly master `{yyyy}/Master files/*.xlsx` in a weekly job),
+   are treated as fixed files (the current period's file reported
+   present/missing with its last-modified time, and warned only when
+   missing). Prefix an input the job can run without with `?` (e.g. an
+   official report a forward estimate is later checked against): its
+   arrivals are listed but never warned about. If a period's folder is sometimes dated a day or two after the
    period start (for example a Tuesday-dated folder for a Monday-starting
    week, including across a month boundary), append `+1`..`+6` to
    `input_period` (e.g. `weekly-mon+2`). `cronjob` create/update then
