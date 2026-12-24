@@ -245,10 +245,11 @@ export function AppCard({
       skipRefresh: true,
     });
     if (!res?.ok) return;
-    if (isApprovalPending(res.data)) {
+    const promoteData: PromoteResult = res.data ?? {};
+    if (isApprovalPending(promoteData)) {
       setLocalOutcome("approval_pending");
-      setApprovalMessage(res.data.detail ?? null);
-      onPromoted?.(item, res.data);
+      setApprovalMessage(promoteData.detail ?? null);
+      onPromoted?.(item, promoteData);
       return;
     }
     const visRes = await visibilityAction.run(
@@ -270,7 +271,7 @@ export function AppCard({
     );
     if (!enableRes?.ok) return;
     setLocalOutcome("live");
-    onPromoted?.(item, res.data);
+    onPromoted?.(item, promoteData);
   };
 
   const retryPromote = async () => {
