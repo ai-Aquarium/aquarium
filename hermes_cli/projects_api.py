@@ -2525,7 +2525,30 @@ async def get_project_detail(request: Request) -> dict[str, Any]:
     # What the caller may do here: the chat's project card offers "Make
     # active & run 1" only to someone who can (the routes still decide).
     out["can_write"] = _can_write(project, role, principal)
-    out["linked_apps"] = await _linked_apps_for_project(project, out, principal)
+    linked_apps = await _linked_apps_for_project(project, out, principal)
+    out["linked_apps"] = linked_apps
+    # C2-scope raw tool / tool_item link rows to apps visible to the caller so
+    # private app slugs and item references are never leaked via detail["links"].
+    links_map = out.get("links")
+    if isinstance(links_map, dict):
+        visible_slugs = {
+            a.get("name") for a in linked_apps if isinstance(a, dict) and a.get("name")
+        }
+        if "tool_item" in links_map and isinstance(links_map["tool_item"], list):
+            from hermes_cli.projects_links_apps import parse_item_ref
+
+            links_map["tool_item"] = [
+                row
+                for row in links_map["tool_item"]
+                if (parsed := parse_item_ref(row.get("ref", ""))) is not None
+                and parsed[0] in visible_slugs
+            ]
+        if "tool" in links_map and isinstance(links_map["tool"], list):
+            links_map["tool"] = [
+                row
+                for row in links_map["tool"]
+                if row.get("ref") in visible_slugs
+            ]
     return out
 
 
