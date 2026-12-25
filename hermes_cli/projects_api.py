@@ -4190,7 +4190,10 @@ def _plan_draft_prompt(
         try:
             with projects_db.connect_closing() as conn:
                 clarify_lines = projects_clarify_context.clarify_context_lines(
-                    conn, project.id
+                    conn,
+                    project.id,
+                    max_chars=projects_clarify_context.PLAN_MAX_CHARS,
+                    answer_max_chars=None,
                 )
         except Exception:  # pragma: no cover - never block a draft on this
             logger.warning("plan draft: agreed scope unavailable", exc_info=True)
