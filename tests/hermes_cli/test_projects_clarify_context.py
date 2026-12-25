@@ -194,6 +194,22 @@ def test_plan_prompt_with_only_unconfirmed_answers(db):
     assert "not confirmed a scope yet" in prompt
 
 
+def test_plan_prompt_keeps_a_long_answer_whole(db):
+    # A list answer longer than a run's per-answer cut reaches the plan
+    # draft whole: its last item must not be lost.
+    items = [f"- Project {i}, development done, now on maintenance;" for i in range(30)]
+    answer = "Yes, here is the list:\n" + "\n".join(items)
+    assert len(answer) > cc.ANSWER_MAX_CHARS
+    _, (a,) = _round(db, [{"question": "Do you have a list of projects?"}])
+    _answer(db, [{"id": a["id"], "answer": answer}])
+    prompt = projects_api._plan_draft_prompt(_project(db), OUTPUTS)
+    assert "Project 29, development done" in prompt
+    assert cc.OMITTED_MARKER not in prompt
+    # A run's guidance still cuts it.
+    run_lines = "\n".join(_lines(db))
+    assert "Project 29" not in run_lines and "…" in run_lines
+
+
 def test_plan_prompt_explicit_lines_skip_the_store(db, monkeypatch):
     def boom(*a, **k):
         raise AssertionError("store read")

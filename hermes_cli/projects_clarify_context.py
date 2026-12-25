@@ -28,6 +28,9 @@ PENDING_HEADING = "### Owner's answers so far (not yet confirmed)"
 OMITTED_MARKER = "…[further clarifications omitted]"
 
 DEFAULT_MAX_CHARS = 3_000
+#: The plan draft reads every answer whole: it is written once, and a list
+#: cut short there drops work from the plan for good.
+PLAN_MAX_CHARS = 16_000
 UNDERSTANDING_MAX_CHARS = 1_500
 QUESTION_MAX_CHARS = 300
 ANSWER_MAX_CHARS = 600
@@ -90,13 +93,23 @@ def clarify_context(conn: sqlite3.Connection, project_id: str) -> dict:
     }
 
 
-def pair_line(pair: dict) -> str:
+def pair_line(pair: dict, answer_max_chars: Optional[int] = ANSWER_MAX_CHARS) -> str:
+    """One Q→A line; ``answer_max_chars=None`` keeps the answer whole."""
     q = _one_line(pair["question"], QUESTION_MAX_CHARS)
-    a = _one_line(pair["answer"], ANSWER_MAX_CHARS)
+    a = (
+        _one_line(pair["answer"], answer_max_chars)
+        if answer_max_chars
+        else " ".join(str(pair["answer"] or "").split())
+    )
     return f"- {q} → {a}"
 
 
-def render_lines(ctx: dict, *, max_chars: int = DEFAULT_MAX_CHARS) -> List[str]:
+def render_lines(
+    ctx: dict,
+    *,
+    max_chars: int = DEFAULT_MAX_CHARS,
+    answer_max_chars: Optional[int] = ANSWER_MAX_CHARS,
+) -> List[str]:
     """Render :func:`clarify_context` data; ``[]`` when there is nothing."""
     head: List[str] = []
     if ctx.get("understanding"):
@@ -118,7 +131,7 @@ def render_lines(ctx: dict, *, max_chars: int = DEFAULT_MAX_CHARS) -> List[str]:
         section = (["", heading] if lines else [heading])
         added = False
         for pair in pairs:
-            line = pair_line(pair)
+            line = pair_line(pair, answer_max_chars)
             extra = [*section, line] if not added else [line]
             cost = len("\n".join(extra)) + (1 if lines else 0)
             reserve = len(OMITTED_MARKER) + 1
@@ -140,12 +153,18 @@ def clarify_context_lines(
     project_id: str,
     *,
     max_chars: int = DEFAULT_MAX_CHARS,
+    answer_max_chars: Optional[int] = ANSWER_MAX_CHARS,
 ) -> List[str]:
     """The agreed scope + clarifications as prompt lines (``[]`` if none).
 
     The block is at most ``max_chars`` characters; Q→A lines that do not
-    fit are replaced by :data:`OMITTED_MARKER`."""
-    return render_lines(clarify_context(conn, project_id), max_chars=max_chars)
+    fit are replaced by :data:`OMITTED_MARKER`. Each answer is cut at
+    ``answer_max_chars`` (``None``: kept whole)."""
+    return render_lines(
+        clarify_context(conn, project_id),
+        max_chars=max_chars,
+        answer_max_chars=answer_max_chars,
+    )
 
 
 def has_confirmed_scope(lines: Optional[List[str]]) -> bool:
