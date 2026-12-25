@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-import { invalidRequest, withPrincipal } from "../../hermes-bridge";
+import { invalidRequest, withPrincipal } from "../../projects/hermes-bridge";
 
 export async function GET(req: Request): Promise<NextResponse> {
   const { searchParams } = new URL(req.url);

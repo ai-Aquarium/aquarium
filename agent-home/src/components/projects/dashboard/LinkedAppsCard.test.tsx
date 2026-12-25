@@ -87,7 +87,7 @@ describe("LinkedAppsCard", () => {
     const unlinkButtons = screen.getAllByRole("button", { name: "Unlink" });
     fireEvent.click(unlinkButtons[0]!);
     await waitFor(() => {
-      expect(calls.some((c) => c.url === "/api/projects/app-link" && c.method === "DELETE")).toBe(true);
+      expect(calls.some((c) => c.url === "/api/app-link" && c.method === "DELETE")).toBe(true);
     });
 
     fireEvent.click(screen.getByRole("button", { name: /\+ Link external app/ }));

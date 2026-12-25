@@ -94,7 +94,7 @@ export function ProjectLinkPicker({
         name: cleanName,
         return: cleanReturn,
       });
-      const res = await fetchImpl(`/api/projects/app-link/options?${qs.toString()}`, {
+      const res = await fetchImpl(`/api/app-link/options?${qs.toString()}`, {
         cache: "no-store",
       });
       const body = (await res.json().catch(() => ({}))) as Partial<PickerOptionsResponse> & {
@@ -148,7 +148,7 @@ export function ProjectLinkPicker({
       setBusyKey(action === "create_and_link" ? "create" : `link:${projectSlug ?? ""}`);
       setCommitError(null);
       try {
-        const res = await fetchImpl("/api/projects/app-link", {
+        const res = await fetchImpl("/api/app-link", {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({

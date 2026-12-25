@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-import { invalidRequest, readBody, withPrincipal } from "../hermes-bridge";
+import { invalidRequest, readBody, withPrincipal } from "../projects/hermes-bridge";
 
 export async function POST(req: Request): Promise<NextResponse> {
   const body = await readBody(req);

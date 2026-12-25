@@ -67,7 +67,7 @@ export function LinkedAppsCard({
     setUnlinkingKey(rowKey);
     try {
       if (app.link_kind === "tool_item" && app.item_id) {
-        const res = await action.run("/api/projects/app-link", {
+        const res = await action.run("/api/app-link", {
           method: "DELETE",
           body: {
             app: app.name,
