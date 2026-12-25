@@ -2096,11 +2096,12 @@ async def app_link_commit(request: Request) -> dict[str, Any]:
                     f"Aquarium Project linked to {app_info['display_name']} "
                     f"item \"{item_name}\"."
                 )
+                project_name = item_name[:60].strip() or item_id[:60].strip()
                 pid = projects_db.create_full_project(
                     conn,
                     goal=goal,
                     description=description,
-                    name=item_name,
+                    name=project_name,
                     owner_user_id=principal.user_id,
                     cadence="one_off",
                     autonomy="supervised",

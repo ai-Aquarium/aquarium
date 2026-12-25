@@ -548,3 +548,72 @@ def test_picker_post_permission_checks(api_env):
         },
     )
     assert r_redir.status_code == 400
+
+
+def test_picker_review_regressions_atomic_long_name_and_private_links(api_env):
+    client = api_env["client"]
+    set_user = api_env["set_user"]
+    set_user(api_env["alice"])
+
+    # 1. Invalid external_app URL must fail BEFORE creating a project or saving any item link
+    with projects_db.connect_closing() as conn:
+        before_count = len(projects_db.list_projects(conn, include_archived=True))
+
+    r_bad_ext = client.post(
+        "/api/registry/projects/app-link",
+        json={
+            "action": "create_and_link",
+            "app": "project-dashboard",
+            "item_id": "atomic-item",
+            "item_name": "Atomic Item",
+            "return_url": "/apps-dev/project-dashboard/",
+            "external_app": {"name": "Bad", "url": "http://insecure.example.com"},
+        },
+    )
+    assert r_bad_ext.status_code == 400
+    with projects_db.connect_closing() as conn:
+        after_count = len(projects_db.list_projects(conn, include_archived=True))
+    assert after_count == before_count
+
+    # 2. Long item name (>60 chars) succeeds on create_and_link (project name capped at 60, full label kept)
+    long_name = "CEDD Civil Engineering & Development Department — Phase 2 Maintenance Tracker"
+    assert len(long_name) > 60
+    r_long = client.post(
+        "/api/registry/projects/app-link",
+        json={
+            "action": "create_and_link",
+            "app": "project-dashboard",
+            "item_id": "cedd-long",
+            "item_name": long_name,
+            "return_url": "/apps-dev/project-dashboard/",
+        },
+    )
+    assert r_long.status_code == 200, r_long.text
+    assert len(r_long.json()["project"]["name"]) <= 60
+    assert r_long.json()["project"]["goal"] == f"Maintain and support {long_name}"
+
+    # 3. Private app item links are C2-scoped out of detail["links"]["tool_item"] for other members
+    with projects_db.connect_closing() as conn:
+        projects_db.add_project_member(conn, project_id=api_env["p_alice"], user_id="bob", role="viewer")
+    r_priv_link = client.post(
+        "/api/registry/projects/app-link",
+        json={
+            "action": "link",
+            "app": "alice-private-app",
+            "item_id": "secret-row",
+            "item_name": "Secret Row",
+            "project_slug": "hairkiss",
+            "return_url": "/apps-dev/alice-private-app/",
+        },
+    )
+    assert r_priv_link.status_code == 200, r_priv_link.text
+
+    # Bob can read HairKiss project, but must NOT see alice-private-app in linked_apps OR links["tool_item"]
+    set_user(api_env["bob"])
+    r_detail = client.get("/api/registry/projects/hairkiss")
+    assert r_detail.status_code == 200, r_detail.text
+    body = r_detail.json()
+    assert all(a["name"] != "alice-private-app" for a in body["linked_apps"])
+    raw_items = body.get("links", {}).get("tool_item", [])
+    assert all("alice-private-app" not in row.get("ref", "") for row in raw_items)
+
