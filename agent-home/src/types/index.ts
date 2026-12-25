@@ -3364,6 +3364,7 @@ export interface PickerOptionsResponse {
   item_id: string;
   item_name: string;
   return_url: string;
+  can_create?: boolean;
   projects: PickerProjectOption[];
 }
 

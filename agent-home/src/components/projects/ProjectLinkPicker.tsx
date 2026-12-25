@@ -189,6 +189,8 @@ export function ProjectLinkPicker({
   const appDisplayName =
     loadState.status === "ready" ? loadState.data.app.display_name || cleanApp : cleanApp;
 
+  const canCreate = loadState.status === "ready" && loadState.data.can_create !== false;
+
   const projects = useMemo(
     () => (loadState.status === "ready" ? loadState.data.projects : []),
     [loadState],
@@ -362,42 +364,46 @@ export function ProjectLinkPicker({
                 <p className="max-w-md text-xs text-[var(--color-muted)]">
                   {t("picker.emptyBody", { item: cleanName, app: appDisplayName })}
                 </p>
-                <button
-                  type="button"
-                  disabled={busyKey !== null}
-                  data-action="create-and-link"
-                  data-appmcp-hint={`Create Aquarium Project ${cleanName} and link it`}
-                  onClick={() => void commit("create_and_link")}
-                  className="inline-flex min-h-[44px] items-center justify-center rounded-xl bg-[var(--color-accent)] px-5 text-sm font-semibold text-[var(--color-accent-fg)] disabled:opacity-60"
-                >
-                  {busyKey === "create"
-                    ? t("picker.creating")
-                    : `+ ${t("picker.emptyCreateAction", { item: cleanName })}`}
-                </button>
-              </div>
-            ) : (
-              <>
-                {/* Create & link banner */}
-                <div className="flex flex-col justify-between gap-3 rounded-xl border border-[var(--color-accent)]/50 bg-[var(--color-accent)]/10 p-4 sm:flex-row sm:items-center">
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold text-[var(--color-fg)]">
-                      {t("picker.createTitle", { item: cleanName })}
-                    </p>
-                    <p className="mt-0.5 text-xs text-[var(--color-muted)]">
-                      {t("picker.createSubtitle", { app: appDisplayName, item: cleanName })}
-                    </p>
-                  </div>
+                {canCreate ? (
                   <button
                     type="button"
                     disabled={busyKey !== null}
                     data-action="create-and-link"
-                    data-appmcp-hint={`Create new project ${cleanName} and link`}
+                    data-appmcp-hint={`Create Aquarium Project ${cleanName} and link it`}
                     onClick={() => void commit("create_and_link")}
-                    className="inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-xl bg-[var(--color-accent)] px-4 text-sm font-semibold text-[var(--color-accent-fg)] disabled:opacity-60"
+                    className="inline-flex min-h-[44px] items-center justify-center rounded-xl bg-[var(--color-accent)] px-5 text-sm font-semibold text-[var(--color-accent-fg)] disabled:opacity-60"
                   >
-                    {busyKey === "create" ? t("picker.creating") : `+ ${t("picker.createAction")}`}
+                    {busyKey === "create"
+                      ? t("picker.creating")
+                      : `+ ${t("picker.emptyCreateAction", { item: cleanName })}`}
                   </button>
-                </div>
+                ) : null}
+              </div>
+            ) : (
+              <>
+                {/* Create & link banner */}
+                {canCreate ? (
+                  <div className="flex flex-col justify-between gap-3 rounded-xl border border-[var(--color-accent)]/50 bg-[var(--color-accent)]/10 p-4 sm:flex-row sm:items-center">
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-[var(--color-fg)]">
+                        {t("picker.createTitle", { item: cleanName })}
+                      </p>
+                      <p className="mt-0.5 text-xs text-[var(--color-muted)]">
+                        {t("picker.createSubtitle", { app: appDisplayName, item: cleanName })}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={busyKey !== null}
+                      data-action="create-and-link"
+                      data-appmcp-hint={`Create new project ${cleanName} and link`}
+                      onClick={() => void commit("create_and_link")}
+                      className="inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-xl bg-[var(--color-accent)] px-4 text-sm font-semibold text-[var(--color-accent-fg)] disabled:opacity-60"
+                    >
+                      {busyKey === "create" ? t("picker.creating") : `+ ${t("picker.createAction")}`}
+                    </button>
+                  </div>
+                ) : null}
 
                 {/* Search box */}
                 <div className="relative">
@@ -424,18 +430,20 @@ export function ProjectLinkPicker({
                     <p className="max-w-md text-xs text-[var(--color-muted)]">
                       {t("picker.noResultsBody")}
                     </p>
-                    <button
-                      type="button"
-                      disabled={busyKey !== null}
-                      data-action="create-and-link-no-results"
-                      data-appmcp-hint={`Create and link ${cleanName}`}
-                      onClick={() => void commit("create_and_link")}
-                      className="inline-flex min-h-[44px] items-center justify-center rounded-xl bg-[var(--color-accent)] px-5 text-sm font-semibold text-[var(--color-accent-fg)] disabled:opacity-60"
-                    >
-                      {busyKey === "create"
-                        ? t("picker.creating")
-                        : `+ ${t("picker.noResultsCreateAction", { item: cleanName })}`}
-                    </button>
+                    {canCreate ? (
+                      <button
+                        type="button"
+                        disabled={busyKey !== null}
+                        data-action="create-and-link-no-results"
+                        data-appmcp-hint={`Create and link ${cleanName}`}
+                        onClick={() => void commit("create_and_link")}
+                        className="inline-flex min-h-[44px] items-center justify-center rounded-xl bg-[var(--color-accent)] px-5 text-sm font-semibold text-[var(--color-accent-fg)] disabled:opacity-60"
+                      >
+                        {busyKey === "create"
+                          ? t("picker.creating")
+                          : `+ ${t("picker.noResultsCreateAction", { item: cleanName })}`}
+                      </button>
+                    ) : null}
                   </div>
                 ) : (
                   <div className="flex flex-col gap-2">

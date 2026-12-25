@@ -196,4 +196,21 @@ describe("ProjectLinkPicker", () => {
     );
     expect(screen.getByTestId("picker-invalid-state")).toBeTruthy();
   });
+
+  it("hides Create & link actions when API reports can_create: false (viewer)", () => {
+    render(
+      wrap(
+        <ProjectLinkPicker
+          app="project-dashboard"
+          item="cedd"
+          name="CEDD"
+          returnUrl="/apps-dev/project-dashboard/"
+          initialData={{ ...SAMPLE_OPTIONS, can_create: false }}
+          onNavigate={vi.fn()}
+        />,
+      ),
+    );
+    expect(screen.queryByRole("button", { name: /Create & link/i })).toBeNull();
+    expect(screen.getAllByTestId("picker-project-row")).toHaveLength(2);
+  });
 });
