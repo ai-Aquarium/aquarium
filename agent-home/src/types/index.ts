@@ -309,6 +309,8 @@ export interface Tool {
   mcp_endpoint_ref: string | null;
   web_url: string | null;
   config_json: Record<string, unknown>;
+  /** User-facing app kind (`internal` = runs on this box, `external` = hosted elsewhere). */
+  app_kind?: "internal" | "external" | null;
   /* FG-33 app columns: optional so an older backend still type-checks. */
   hosting?: ToolHosting | null;
   display_name?: string | null;
@@ -3321,11 +3323,62 @@ export interface ProjectLinkedApp {
   name: string;
   display_name: string;
   hosting?: ToolHosting | null;
+  /** User-facing kind returned by backend so UI never infers it. */
+  app_kind?: "internal" | "external" | null;
+  /** Link kind: whole-app (`tool`), item-level (`tool_item`), or project-scoped external (`external_app`). */
+  link_kind?: "tool" | "tool_item" | "external_app";
+  /** For `tool_item` links: the dashboard item's id and display name. */
+  item_id?: string | null;
+  item_name?: string | null;
+  /** For external apps: the browser-facing https URL. */
+  url?: string | null;
   preview_path: string | null;
   live_path: string | null;
   state: "preview" | "live" | "asleep" | "archived";
   can_promote: boolean;
   preview_opened_at?: string | null;
+}
+
+/** One linkable project returned by `GET /api/projects/app-link/options`. */
+export interface PickerProjectOption {
+  id: string;
+  slug: string;
+  short_ref?: string | null;
+  name: string;
+  goal: string;
+  status: string;
+  run_count: number;
+  created_at: number;
+  already_linked: boolean;
+  url: string;
+}
+
+export interface PickerOptionsResponse {
+  app: {
+    name: string;
+    display_name: string;
+    app_kind: "internal" | "external";
+    hosting: string;
+    mode: string;
+  };
+  item_id: string;
+  item_name: string;
+  return_url: string;
+  can_create?: boolean;
+  projects: PickerProjectOption[];
+}
+
+export interface PickerLinkResponse {
+  ok: boolean;
+  created?: boolean;
+  project: {
+    id: string;
+    slug: string;
+    name: string;
+    url: string;
+  };
+  link: Record<string, unknown>;
+  return_url: string;
 }
 
 /** The whole record in one read (`GET /{slug}`). */

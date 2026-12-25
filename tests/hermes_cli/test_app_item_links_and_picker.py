@@ -592,6 +592,23 @@ def test_picker_review_regressions_atomic_long_name_and_private_links(api_env):
     assert len(r_long.json()["project"]["name"]) <= 60
     assert r_long.json()["project"]["goal"] == f"Maintain and support {long_name}"
 
+    # 2b. Very long item name (140-200 chars) also caps goal at 160 chars cleanly
+    very_long_name = "CEDD Infrastructure Programme " + ("Z" * 150)
+    assert 160 < len(very_long_name) <= 200
+    r_vlong = client.post(
+        "/api/registry/projects/app-link",
+        json={
+            "action": "create_and_link",
+            "app": "project-dashboard",
+            "item_id": "vlong-item",
+            "item_name": very_long_name,
+            "return_url": "/apps-dev/project-dashboard/",
+        },
+    )
+    assert r_vlong.status_code == 200, r_vlong.text
+    assert len(r_vlong.json()["project"]["name"]) <= 60
+    assert len(r_vlong.json()["project"]["goal"]) <= 160
+
     # 3. Private app item links are C2-scoped out of detail["links"]["tool_item"] for other members
     with projects_db.connect_closing() as conn:
         projects_db.add_project_member(conn, project_id=api_env["p_alice"], user_id="bob", role="viewer")

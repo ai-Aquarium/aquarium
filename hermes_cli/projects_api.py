@@ -2091,7 +2091,7 @@ async def app_link_commit(request: Request) -> dict[str, Any]:
         with projects_db.connect_closing() as conn:
             created = False
             if action == "create_and_link":
-                goal = f"Maintain and support {item_name}"
+                goal = f"Maintain and support {item_name}"[:160].strip()
                 description = (
                     f"Aquarium Project linked to {app_info['display_name']} "
                     f"item \"{item_name}\"."

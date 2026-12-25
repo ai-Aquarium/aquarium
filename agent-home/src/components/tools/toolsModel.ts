@@ -34,8 +34,8 @@ export const PROVIDERS = ["vercel", "railway", "aws_amplify", "alibaba_fc", "sup
 export type ProviderId = (typeof PROVIDERS)[number] | "globe";
 
 export function sectionOf(tool: Tool): ToolSection {
-  if (tool.kind === "external" || tool.hosting === "external") return "external";
-  if (tool.hosting === "local") return "local";
+  if (tool.app_kind === "external" || tool.kind === "external" || tool.hosting === "external") return "external";
+  if (tool.app_kind === "internal" || tool.hosting === "local") return "local";
   // Unknown kinds and pre-FG-33 rows fall back to the text row.
   return "helper";
 }

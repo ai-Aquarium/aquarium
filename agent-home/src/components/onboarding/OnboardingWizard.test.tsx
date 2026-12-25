@@ -107,7 +107,7 @@ describe("ToolsRegistry", () => {
   it("explains the page in plain words and links to chat tools", () => {
     const html = renderToStaticMarkup(<ToolsRegistry data={data} />);
     expect(html).toContain('data-component="ToolsRegistry"');
-    expect(html).toContain("Apps the agent built for you");
+    expect(html).toContain("Internal apps run on this Aquarium box.");
     expect(html).toContain('href="/settings/tools"');
     expect(html).toContain("Tools &amp; Integrations");
   });

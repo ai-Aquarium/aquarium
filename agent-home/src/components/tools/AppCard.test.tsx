@@ -250,7 +250,7 @@ describe("ToolsRegistry Previews section", () => {
     expect(screen.queryByRole("button", { name: /Make it live/i })).toBeNull();
   });
 
-  it("renders preview_only apps in the Previews section while keeping live and archived apps in On this box", () => {
+  it("renders preview_only apps in the Previews sub-group while keeping live and archived apps in Internal apps", () => {
     const archivedTool: Tool = {
       ...previewTool,
       id: "t-archived-1",
@@ -286,14 +286,15 @@ describe("ToolsRegistry Previews section", () => {
     expect(previewsSection?.textContent).toContain("Expense Tracker");
     expect(previewsSection?.textContent).toContain("1 ready to review");
     expect(previewsSection?.textContent).not.toContain("Archived Probe");
-    expect(localSection?.textContent).toContain("CRM Lite");
-    expect(localSection?.textContent).toContain("Archived Probe");
-    expect(localSection?.textContent).not.toContain("Expense Tracker");
+    const localGrid = localSection?.querySelector('[data-component="AppGrid"]');
+    expect(localGrid?.textContent).toContain("CRM Lite");
+    expect(localGrid?.textContent).toContain("Archived Probe");
+    expect(localGrid?.textContent).not.toContain("Expense Tracker");
 
     // Clicking the archived tile opens ToolActionsSheet with Restore & Purge, not Open preview / Make it live.
     fireEvent.click(
-      within(localSection as HTMLElement).getByRole("button", {
-        name: /^Archived Probe, on this box, Off$/i,
+      within(localGrid as HTMLElement).getByRole("button", {
+        name: /^Archived Probe, internal app, Off$/i,
       }),
     );
     const dialog = screen.getByRole("dialog");

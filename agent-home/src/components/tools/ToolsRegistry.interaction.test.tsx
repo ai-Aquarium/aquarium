@@ -70,9 +70,11 @@ describe("ToolsRegistry v2", () => {
     const ext = container.querySelector('[data-section="external"] [data-component="AppTile"]')!;
     expect(local.getAttribute("data-kind")).toBe("local");
     expect(local.querySelector("[data-shape]")!.getAttribute("data-shape")).toBe("squircle");
-    expect(local.querySelector('[data-provider="box"]')).not.toBeNull();
+    expect(local.querySelector('[data-component="AppKindBadge"][data-app-kind="internal"]')).not.toBeNull();
+    expect(local.querySelector('[aria-label="Internal app"]')).not.toBeNull();
     expect(ext.querySelector("[data-shape]")!.getAttribute("data-shape")).toBe("circle");
-    expect(ext.querySelector('[data-provider="vercel"]')).not.toBeNull();
+    expect(ext.querySelector('[data-component="AppKindBadge"][data-app-kind="external"]')).not.toBeNull();
+    expect(ext.querySelector('[aria-label="External app"]')).not.toBeNull();
     expect(ext.querySelector("[data-external-arrow]")!.textContent).toBe("↗");
     const helpers = container.querySelector('[data-section="helpers"]')!;
     expect(within(helpers as HTMLElement).getByText("pdf-helper")).toBeTruthy();
