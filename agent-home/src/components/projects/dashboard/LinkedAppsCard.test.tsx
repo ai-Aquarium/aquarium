@@ -101,4 +101,24 @@ describe("LinkedAppsCard", () => {
       expect(screen.getByText("GitHub Repo")).toBeTruthy();
     });
   });
+
+  it("shows link controls to ordinary project members even when can_write is false, but hides them from viewers", () => {
+    const memberProject = {
+      ...BASE_PROJECT,
+      can_write: false,
+      members: [
+        { user_id: "u_member", role: "member" },
+        { user_id: "u_viewer", role: "viewer" },
+      ],
+    } as unknown as ProjectDetail;
+
+    render(wrap(<LinkedAppsCard project={memberProject} callerUserId="u_member" />));
+    expect(screen.getByRole("button", { name: /\+ Link external app/ })).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: "Unlink" })).toHaveLength(2);
+    cleanup();
+
+    render(wrap(<LinkedAppsCard project={memberProject} callerUserId="u_viewer" />));
+    expect(screen.queryByRole("button", { name: /\+ Link external app/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Unlink" })).toBeNull();
+  });
 });

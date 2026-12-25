@@ -36,9 +36,13 @@ function displayHost(url: string): string {
  */
 export function LinkedAppsCard({
   project,
+  callerUserId,
+  canLead,
   fetchImpl,
 }: {
   project: ProjectDetail;
+  callerUserId?: string | null;
+  canLead?: boolean;
   fetchImpl?: typeof fetch;
 }) {
   const t = useT("tools");
@@ -49,7 +53,12 @@ export function LinkedAppsCard({
   const [unlinkingKey, setUnlinkingKey] = useState<string | null>(null);
   const action = useProjectAction(fetchImpl);
 
-  const canEdit = Boolean(project.can_write) && !project.archived;
+  const callerRole = callerUserId
+    ? project.members?.find((m) => m.user_id === callerUserId)?.role
+    : undefined;
+  const canEdit =
+    (Boolean(project.can_write) || Boolean(canLead) || callerRole === "member") &&
+    !project.archived;
 
   // Hide completely only when there are no linked apps and the viewer cannot add one.
   if (apps.length === 0 && !canEdit) return null;

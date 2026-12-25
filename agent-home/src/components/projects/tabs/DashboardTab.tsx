@@ -41,7 +41,7 @@ export function DashboardTab({
           onNavigate={onNavigate}
           onChangeRequest={onChangeRequest}
         />
-        <LinkedAppsCard project={project} />
+        <LinkedAppsCard project={project} callerUserId={callerUserId} canLead={canLead} />
         <LatestOutputsShelf project={project} onShowAll={() => onNavigate("outputs")} />
       </div>
       <div data-column="right" className="flex min-w-0 flex-col gap-4">
