@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { IDEMPOTENCY_HEADER, newIdempotencyKey } from "@/components/projects/useProjectAction";
 import { AppKindIcon, AppKindPill } from "@/components/tools/AppKindBadge";
 import { useT } from "@/i18n/client";
 import { useAction } from "@/lib/use-action";
@@ -82,6 +83,7 @@ export function ProjectLinkPicker({
   const [query, setQuery] = useState("");
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [commitError, setCommitError] = useState<string | null>(null);
+  const idempotencyKeysRef = useRef<Map<string, string>>(new Map());
 
   const fetchOptions = useCallback(async (): Promise<LoadState> => {
     if (!cleanApp || !cleanItem || !cleanReturn || !returnSafe) {
@@ -145,12 +147,21 @@ export function ProjectLinkPicker({
 
   const commitAction = useAction(
     async (action: "create_and_link" | "link", projectSlug?: string) => {
-      setBusyKey(action === "create_and_link" ? "create" : `link:${projectSlug ?? ""}`);
+      const attemptSlot = action === "create_and_link" ? "create" : `link:${projectSlug ?? ""}`;
+      setBusyKey(attemptSlot);
       setCommitError(null);
+      let idempotencyKey = idempotencyKeysRef.current.get(attemptSlot);
+      if (!idempotencyKey) {
+        idempotencyKey = newIdempotencyKey();
+        idempotencyKeysRef.current.set(attemptSlot, idempotencyKey);
+      }
       try {
         const res = await fetchImpl("/api/app-link", {
           method: "POST",
-          headers: { "content-type": "application/json" },
+          headers: {
+            "content-type": "application/json",
+            [IDEMPOTENCY_HEADER]: idempotencyKey,
+          },
           body: JSON.stringify({
             action,
             app: cleanApp,

@@ -213,4 +213,58 @@ describe("ProjectLinkPicker", () => {
     expect(screen.queryByRole("button", { name: /Create & link/i })).toBeNull();
     expect(screen.getAllByTestId("picker-project-row")).toHaveLength(2);
   });
+
+  it("reuses the same Idempotency-Key when retrying Create & link after a failed attempt", async () => {
+    const keys: string[] = [];
+    let attempt = 0;
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      attempt += 1;
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      keys.push(headers["Idempotency-Key"] ?? "");
+      if (attempt === 1) {
+        throw new Error("network lost");
+      }
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          created: true,
+          project: { id: "p_new", slug: "cedd", name: "CEDD", url: "/projects/cedd" },
+          link: {},
+          return_url: "/apps-dev/project-dashboard/?linked=1&linked_project_slug=cedd",
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }) as unknown as typeof fetch;
+
+    const onNavigate = vi.fn();
+    render(
+      wrap(
+        <ProjectLinkPicker
+          app="project-dashboard"
+          item="cedd"
+          name="CEDD"
+          returnUrl="/apps-dev/project-dashboard/"
+          initialData={SAMPLE_OPTIONS}
+          fetchImpl={fetchMock}
+          onNavigate={onNavigate}
+        />,
+      ),
+    );
+
+    const createBtn = screen.getByRole("button", { name: /\+ Create & link/ });
+    fireEvent.click(createBtn);
+    await waitFor(() => {
+      expect(screen.getByTestId("picker-commit-error")).toBeTruthy();
+    });
+
+    fireEvent.click(createBtn);
+    await waitFor(() => {
+      expect(onNavigate).toHaveBeenCalledWith(
+        "/apps-dev/project-dashboard/?linked=1&linked_project_slug=cedd",
+      );
+    });
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).toBeTruthy();
+    expect(keys[0]).toBe(keys[1]);
+  });
 });
