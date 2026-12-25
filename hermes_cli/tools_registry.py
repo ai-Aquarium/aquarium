@@ -77,6 +77,19 @@ _TOOL_KINDS: tuple[ToolKind, ...] = ("in_house", "remote", "builtin", "external"
 ToolHosting = Literal["local", "external"]
 _TOOL_HOSTINGS: tuple[ToolHosting, ...] = ("local", "external")
 
+#: User-facing app kind derived from ``hosting``: ``internal`` runs on this box
+#: (``hosting='local'``); ``external`` runs elsewhere (``hosting='external'``).
+AppKind = Literal["internal", "external"]
+
+
+def app_kind_for(hosting: Optional[str]) -> Optional[AppKind]:
+    """Map registry ``hosting`` to the user-facing ``app_kind``."""
+    if hosting == "local":
+        return "internal"
+    if hosting == "external":
+        return "external"
+    return None
+
 ToolBuildState = Literal["draft", "building", "ready", "failed"]
 _TOOL_BUILD_STATES: tuple[ToolBuildState, ...] = (
     "draft", "building", "ready", "failed",
@@ -355,6 +368,7 @@ class Tool:
             "id": self.id,
             "name": self.name,
             "kind": self.kind,
+            "app_kind": app_kind_for(self.hosting),
             "stack": self.stack,
             "owner_user_id": self.owner_user_id,
             "visibility": self.visibility,

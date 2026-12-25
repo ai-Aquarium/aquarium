@@ -2432,6 +2432,17 @@ def add_project_link(
         from hermes_cli.projects_links_apps import reject_loopback_ref
 
         reject_loopback_ref(ref)
+    elif kind == "external_app":
+        from hermes_cli.projects_links_apps import validate_external_app_url
+
+        validate_external_app_url(ref)
+    elif kind == "tool_item":
+        from hermes_cli.projects_links_apps import parse_item_ref
+
+        if parse_item_ref(ref) is None:
+            raise ValueError(
+                "tool_item link ref must be '<app_slug>:<item_id>' with a valid app slug"
+            )
     now = int(time.time())
     with write_txn(conn):
         cur = conn.execute(
@@ -2599,6 +2610,12 @@ VALID_LINK_KINDS = (
     "conversation", "sample", "reference", "url",
     # FG-33 2.8: an app (``tools.name``) linked to the project.
     "tool",
+    # Item-level link to a specific item inside an internal app
+    # (ref = ``<app_slug>:<item_id>``, label = ``<item_name>``).
+    "tool_item",
+    # Project-level external app link
+    # (ref = ``https://...``, label = ``<display_name>``).
+    "external_app",
 )
 VALID_OUTPUT_KINDS = ("artifact", "file", "message", "decision", "report", "code")
 VALID_OUTPUT_STATUSES = ("pending", "in_progress", "delivered", "accepted", "dropped")

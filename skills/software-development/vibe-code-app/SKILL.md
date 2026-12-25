@@ -171,6 +171,41 @@ tool) see **create-in-house-tool**.
 3. Preview on the dev path, get the user's sign-off and promote again. Never
    edit the prod release or its database directly.
 
+## Linking App Items to Aquarium Projects
+
+Internal apps are sandboxed — they only receive the front door's identity header
+and cannot read Aquarium Projects directly. When an internal app manages a list
+of items (for example client projects in a dashboard) and each item needs a
+**Link Aquarium Project** button, navigate the browser to agent-home's picker
+route:
+
+```text
+/link-project?app=<slug>&item=<item_id>&name=<item_name>&return=<return_path>
+```
+
+| Param | Meaning |
+|---|---|
+| `app` | This internal app's slug (e.g. `project-dashboard`). |
+| `item` | Stable item ID inside the app (e.g. `cedd`). |
+| `name` | Human-readable item name (e.g. `CEDD`). Used as the default name if the user chooses **Create & link**. |
+| `return` | Same-origin path under `/apps/<slug>/` or `/apps-dev/<slug>/` (other paths, schemes, hosts, and `..` traversals are rejected). |
+
+On success, Aquarium records the item link on the chosen (or newly created)
+Project and redirects back to `<return>` with these query parameters appended
+(preserving any existing query parameters and fragment):
+
+- `linked=1`
+- `linked_project_id=<project_id>`
+- `linked_project_slug=<project_slug>`
+- `linked_project_name=<project_name>`
+- `linked_project_url=/projects/<project_slug>`
+- `linked_item=<item_id>`
+
+Read those parameters on load, persist the linked Project's id/slug/URL against
+your item, and switch the button from **Link Aquarium Project** to **Open in
+Aquarium** (pointing at `linked_project_url`). If the user clicks **Cancel &
+return**, Aquarium navigates back to `<return>` unchanged.
+
 ## Pitfalls
 
 - External needs the provider credentials in the app's secrets. If the deploy

@@ -25,19 +25,27 @@ import asyncio
 import ipaddress
 import json
 import os
+import posixpath
 import re
 import sys
-from typing import Any, List, Mapping, Optional
-from urllib.parse import urlparse
+from typing import Any, List, Mapping, Optional, Tuple
+from urllib.parse import parse_qsl, urlencode, urlparse, urlsplit, urlunsplit
 
 from hermes_cli import projects_db
 from hermes_cli.app_runtime import app_path, validate_mode, validate_slug
 from hermes_cli.mcp_endpoints import APP_NAME_PREFIXES
+from hermes_cli.tools_registry import app_kind_for
 
 LINK_KIND = "tool"
+ITEM_LINK_KIND = "tool_item"
+EXTERNAL_APP_LINK_KIND = "external_app"
 OUTPUT_KIND = "code"
 OUTPUT_TITLE_PREFIX = "App: "
 DEFAULT_LINK_PROFILE = "default"
+MAX_ITEM_ID_CHARS = 200
+MAX_ITEM_NAME_CHARS = 200
+MAX_EXTERNAL_URL_CHARS = 2048
+_CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]")
 _DEV_APP_PATH_RE = re.compile(r"^/apps-dev/([a-z][a-z0-9-]{0,39})(?:/|$)")
 _APP_PATH_ANY_RE = re.compile(r"^/(apps-dev|apps)/([a-z][a-z0-9-]{0,39})(?:/|$)")
 _LOOPBACK_NAMES = frozenset({"localhost", "0.0.0.0", "::", "::1"})
@@ -293,6 +301,7 @@ def link_app(
     return {
         "project": project.slug,
         "app": slug,
+        "app_kind": app_kind_for(_tool_hosting(tool)),
         "linked": linked,
         "toolset": toolset,
         "toolset_attached": attached,
@@ -353,6 +362,276 @@ def projects_for_app(conn, slug: str) -> List[str]:
         (LINK_KIND, slug),
     ).fetchall()
     return [r[0] for r in rows]
+
+
+# --- item-level internal app links & external app links ---------------------
+
+
+def encode_item_ref(app_slug: str, item_id: str) -> str:
+    """Encode ``(app_slug, item_id)`` into a ``project_links.ref`` key.
+
+    ``app_slug`` is strictly ``[a-z][a-z0-9-]{0,39}`` so ``:`` never appears in
+    it; splitting on the first ``:`` recovers both parts unambiguously even if
+    ``item_id`` itself contains colons or slashes.
+    """
+    slug = validate_slug(app_slug)
+    cleaned_id = str(item_id or "").strip()
+    if not cleaned_id or len(cleaned_id) > MAX_ITEM_ID_CHARS or _CONTROL_CHARS_RE.search(cleaned_id):
+        raise ValueError("item_id must be a non-empty string without control characters")
+    return f"{slug}:{cleaned_id}"
+
+
+def parse_item_ref(ref: str) -> Optional[Tuple[str, str]]:
+    """Decode ``<app_slug>:<item_id>`` or return ``None`` if malformed."""
+    text = str(ref or "")
+    if ":" not in text:
+        return None
+    slug, item_id = text.split(":", 1)
+    try:
+        slug = validate_slug(slug)
+    except ValueError:
+        return None
+    item_id = item_id.strip()
+    if not item_id or len(item_id) > MAX_ITEM_ID_CHARS or _CONTROL_CHARS_RE.search(item_id):
+        return None
+    return slug, item_id
+
+
+def validate_external_app_url(url: str) -> str:
+    """Validate an External app URL: strict ``https://`` with non-loopback host."""
+    cleaned = str(url or "").strip()
+    if not cleaned or len(cleaned) > MAX_EXTERNAL_URL_CHARS or _CONTROL_CHARS_RE.search(cleaned):
+        raise ValueError("External app URL must be a valid https:// URL")
+    parsed = urlparse(cleaned)
+    if parsed.scheme != "https" or not parsed.hostname:
+        raise ValueError("External app URL must start with https:// and include a hostname")
+    reject_loopback_ref(cleaned)
+    return cleaned
+
+
+def validate_picker_return_url(return_url: str, app_slug: str) -> str:
+    """Validate a picker ``return`` URL to prevent open redirects.
+
+    Only same-origin relative paths under ``/apps/<slug>/`` or
+    ``/apps-dev/<slug>/`` (or the exact prefix without trailing slash) are
+    accepted. Schemes, hostnames, protocol-relative ``//`` prefixes,
+    backslashes, control characters, and ``..`` traversals escaping the app's
+    prefix are all refused.
+    """
+    slug = validate_slug(app_slug)
+    raw = str(return_url or "").strip()
+    if not raw or _CONTROL_CHARS_RE.search(raw) or "\\" in raw:
+        raise ValueError("Invalid return URL")
+    if raw.startswith("//") or not raw.startswith("/"):
+        raise ValueError("Return URL must be a same-origin path under /apps/<slug>/ or /apps-dev/<slug>/")
+    parts = urlsplit(raw)
+    if parts.scheme or parts.netloc:
+        raise ValueError("Return URL must not include a scheme or host")
+    norm_path = posixpath.normpath(parts.path or "/")
+    allowed_prefixes = (f"/apps/{slug}", f"/apps-dev/{slug}")
+    if not any(norm_path == p or norm_path.startswith(p + "/") for p in allowed_prefixes):
+        raise ValueError(
+            f"Return URL must stay under /apps/{slug}/ or /apps-dev/{slug}/"
+        )
+    # Preserve trailing slash if the caller passed one and normpath stripped it.
+    if parts.path.endswith("/") and not norm_path.endswith("/"):
+        norm_path += "/"
+    return urlunsplit(("", "", norm_path, parts.query, parts.fragment))
+
+
+def build_picker_return_url(
+    return_url: str,
+    *,
+    app_slug: str,
+    project_id: str,
+    project_slug: str,
+    project_name: str,
+    project_url: str,
+    item_id: Optional[str] = None,
+) -> str:
+    """Validate ``return_url`` and append the linked Project's query params."""
+    safe = validate_picker_return_url(return_url, app_slug)
+    parts = urlsplit(safe)
+    existing = [
+        (k, v)
+        for k, v in parse_qsl(parts.query, keep_blank_values=True)
+        if k not in (
+            "linked",
+            "linked_project_id",
+            "linked_project_slug",
+            "linked_project_name",
+            "linked_project_url",
+            "linked_item",
+        )
+    ]
+    existing.append(("linked", "1"))
+    existing.append(("linked_project_id", project_id))
+    existing.append(("linked_project_slug", project_slug))
+    existing.append(("linked_project_name", project_name))
+    existing.append(("linked_project_url", project_url))
+    if item_id:
+        existing.append(("linked_item", item_id))
+    return urlunsplit(("", "", parts.path, urlencode(existing), parts.fragment))
+
+
+def link_app_item(
+    conn,
+    project_ref: str,
+    *,
+    app_slug: str,
+    item_id: str,
+    item_name: Optional[str],
+    principal: Any,
+    profile: str = DEFAULT_LINK_PROFILE,
+) -> dict:
+    """Link a specific item inside an internal app to a Project.
+
+    Requires ``_can_member_act`` on the Project and refuses archived Projects.
+    Caller must already have verified the principal can open ``app_slug``.
+    Idempotent: re-linking the same item refreshes its ``label`` if changed.
+    """
+    slug = validate_slug(app_slug)
+    ref = encode_item_ref(slug, item_id)
+    cleaned_name = str(item_name or "").strip()[:MAX_ITEM_NAME_CHARS] or item_id.strip()
+    project = _resolve_project(conn, project_ref)
+    if project.archived:
+        raise LinkRefused(f"project {project.slug!r} is archived")
+    _require_project_act(conn, project, principal)
+    linked = projects_db.add_project_link(
+        conn,
+        project_id=project.id,
+        kind=ITEM_LINK_KIND,
+        profile=profile,
+        ref=ref,
+        label=cleaned_name,
+        added_by=principal.user_id,
+    )
+    if not linked:
+        with projects_db.write_txn(conn):
+            conn.execute(
+                "UPDATE project_links SET label = ? "
+                "WHERE project_id = ? AND kind = ? AND profile = ? AND ref = ?",
+                (cleaned_name, project.id, ITEM_LINK_KIND, profile, ref),
+            )
+    return {
+        "project": project.slug,
+        "project_id": project.id,
+        "app": slug,
+        "app_kind": "internal",
+        "item_id": item_id.strip(),
+        "item_name": cleaned_name,
+        "ref": ref,
+        "linked": linked,
+    }
+
+
+def unlink_app_item(
+    conn,
+    project_ref: str,
+    *,
+    app_slug: str,
+    item_id: str,
+    principal: Any,
+) -> dict:
+    """Remove an item-level internal app link from a Project."""
+    slug = validate_slug(app_slug)
+    ref = encode_item_ref(slug, item_id)
+    project = _resolve_project(conn, project_ref)
+    _require_project_act(conn, project, principal)
+    removed = False
+    for link in projects_db.get_project_links(conn, project.id, kind=ITEM_LINK_KIND):
+        if link["ref"] == ref:
+            removed |= projects_db.remove_project_link(
+                conn,
+                project_id=project.id,
+                kind=ITEM_LINK_KIND,
+                profile=link["profile"],
+                ref=ref,
+            )
+    return {
+        "project": project.slug,
+        "app": slug,
+        "app_kind": "internal",
+        "item_id": item_id.strip(),
+        "unlinked": removed,
+    }
+
+
+def link_external_app(
+    conn,
+    project_ref: str,
+    *,
+    name: str,
+    url: str,
+    principal: Any,
+    profile: str = DEFAULT_LINK_PROFILE,
+) -> dict:
+    """Record an External app (name + https URL) on a Project."""
+    cleaned_name = str(name or "").strip()[:MAX_ITEM_NAME_CHARS]
+    if not cleaned_name or _CONTROL_CHARS_RE.search(cleaned_name):
+        raise ValueError("External app name is required")
+    safe_url = validate_external_app_url(url)
+    project = _resolve_project(conn, project_ref)
+    if project.archived:
+        raise LinkRefused(f"project {project.slug!r} is archived")
+    _require_project_act(conn, project, principal)
+    linked = projects_db.add_project_link(
+        conn,
+        project_id=project.id,
+        kind=EXTERNAL_APP_LINK_KIND,
+        profile=profile,
+        ref=safe_url,
+        label=cleaned_name,
+        added_by=principal.user_id,
+    )
+    if not linked:
+        with projects_db.write_txn(conn):
+            conn.execute(
+                "UPDATE project_links SET label = ? "
+                "WHERE project_id = ? AND kind = ? AND profile = ? AND ref = ?",
+                (cleaned_name, project.id, EXTERNAL_APP_LINK_KIND, profile, safe_url),
+            )
+    return {
+        "project": project.slug,
+        "name": cleaned_name,
+        "display_name": cleaned_name,
+        "url": safe_url,
+        "hosting": "external",
+        "app_kind": "external",
+        "link_kind": EXTERNAL_APP_LINK_KIND,
+        "linked": linked,
+    }
+
+
+def unlink_external_app(
+    conn,
+    project_ref: str,
+    *,
+    url: str,
+    principal: Any,
+) -> dict:
+    """Remove an External app link from a Project."""
+    safe_url = str(url or "").strip()
+    if not safe_url:
+        raise ValueError("External app URL is required")
+    project = _resolve_project(conn, project_ref)
+    _require_project_act(conn, project, principal)
+    removed = False
+    for link in projects_db.get_project_links(conn, project.id, kind=EXTERNAL_APP_LINK_KIND):
+        if link["ref"] == safe_url:
+            removed |= projects_db.remove_project_link(
+                conn,
+                project_id=project.id,
+                kind=EXTERNAL_APP_LINK_KIND,
+                profile=link["profile"],
+                ref=safe_url,
+            )
+    return {
+        "project": project.slug,
+        "url": safe_url,
+        "app_kind": "external",
+        "unlinked": removed,
+    }
 
 
 # --- code output + url deliveries ------------------------------------------
