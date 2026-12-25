@@ -2065,7 +2065,18 @@ async def app_link_commit(request: Request) -> dict[str, Any]:
             detail="app, item_id, and return_url are required",
         )
     try:
+        from hermes_cli.projects_links_apps import (
+            MAX_ITEM_NAME_CHARS,
+            encode_item_ref,
+            validate_external_app_url,
+        )
+
         safe_return = validate_picker_return_url(return_url, app_slug)
+        encode_item_ref(app_slug, item_id)
+        if len(item_name) > MAX_ITEM_NAME_CHARS or any(ord(ch) < 32 or ord(ch) == 127 for ch in item_name):
+            raise ValueError("item_name must be a clean string under 200 characters")
+        if isinstance(external_app, dict) and external_app.get("url"):
+            validate_external_app_url(str(external_app.get("url") or ""))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
