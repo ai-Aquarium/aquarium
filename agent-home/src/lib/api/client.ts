@@ -3486,6 +3486,67 @@ export class HermesApiClient {
     );
   }
 
+  /** Picker options: linkable projects for an internal app item. */
+  async appLinkOptions(params: {
+    app: string;
+    item: string;
+    name?: string;
+    returnUrl: string;
+    q?: string;
+  }): Promise<Record<string, unknown>> {
+    const qs = new URLSearchParams({
+      app: params.app,
+      item: params.item,
+      return: params.returnUrl,
+    });
+    if (params.name) qs.set("name", params.name);
+    if (params.q) qs.set("q", params.q);
+    return this.request(`/api/registry/projects/app-link/options?${qs.toString()}`);
+  }
+
+  /** Picker commit: link existing project or create & link a new project. */
+  async commitAppLink(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.request("/api/registry/projects/app-link", {
+      method: "POST",
+      json: payload,
+    });
+  }
+
+  /** Picker / project page: unlink an item-level app link. */
+  async unlinkAppItem(payload: {
+    app: string;
+    item_id: string;
+    project_slug?: string;
+    project_id?: string;
+  }): Promise<Record<string, unknown>> {
+    return this.request("/api/registry/projects/app-link", {
+      method: "DELETE",
+      json: payload,
+    });
+  }
+
+  /** Record a project-scoped External app link (name + https URL). */
+  async linkExternalApp(
+    slug: string,
+    payload: { name: string; url: string },
+  ): Promise<Record<string, unknown>> {
+    return this.request(
+      `/api/registry/projects/${encodeURIComponent(slug)}/external-apps`,
+      { method: "POST", json: payload },
+    );
+  }
+
+  /** Remove a project-scoped External app link. */
+  async unlinkExternalApp(
+    slug: string,
+    payload: { url: string },
+  ): Promise<Record<string, unknown>> {
+    return this.request(
+      `/api/registry/projects/${encodeURIComponent(slug)}/external-apps`,
+      { method: "DELETE", json: payload },
+    );
+  }
+
   /** The method: active revision + all revisions (§7). */
   async projectPlaybook(slug: string): Promise<ProjectPlaybookResponse> {
     return this.request(

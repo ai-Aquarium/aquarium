@@ -239,6 +239,7 @@ export function NeedsYouItem({
               item={{
                 name: appReviewSlug,
                 display_name: appReviewDisplayName,
+                app_kind: entry.context.app_kind ?? "internal",
                 preview_path:
                   entry.context.preview_path ??
                   `/apps-dev/${encodeURIComponent(appReviewSlug)}/`,

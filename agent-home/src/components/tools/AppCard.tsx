@@ -6,7 +6,7 @@ import { useProjectAction } from "@/components/projects/useProjectAction";
 import { useT } from "@/i18n/client";
 import type { ProjectLinkedApp, Tool } from "@/types";
 
-import { appIconColor, appIconHex } from "./appIconColor";
+import { AppKindIcon, AppKindPill, type ResolvedAppKind } from "./AppKindBadge";
 import { MakeItLiveDialog, type LiveVisibility } from "./MakeItLiveDialog";
 
 export type AppCardState =
@@ -22,6 +22,8 @@ export type AppCardState =
 export interface AppCardItem {
   name: string;
   display_name?: string | null;
+  app_kind?: ResolvedAppKind | null;
+  url?: string | null;
   preview_path?: string | null;
   live_path?: string | null;
   state?: "preview" | "live" | "asleep" | "archived" | null;
@@ -54,15 +56,21 @@ export function isApprovalPending(data: PromoteResult | null | undefined): boole
 }
 
 export function itemFromTool(tool: Tool, canPromote = true): AppCardItem {
+  const appKind: ResolvedAppKind =
+    tool.app_kind === "external" || tool.hosting === "external" || tool.kind === "external"
+      ? "external"
+      : "internal";
   return {
     name: tool.name,
     display_name: tool.display_name,
+    app_kind: appKind,
+    url: tool.public_url ?? null,
     preview_path: tool.preview_path ?? `/apps-dev/${encodeURIComponent(tool.name)}/`,
     live_path: tool.live_path ?? (tool.preview_only ? null : tool.mode === "prod" ? `/apps/${encodeURIComponent(tool.name)}/` : null),
     state: tool.state ?? (tool.preview_only ? "preview" : tool.mode === "prod" ? "live" : "preview"),
     preview_only: tool.preview_only,
     preview_opened_at: tool.preview_opened_at,
-    can_promote: canPromote,
+    can_promote: appKind === "internal" ? canPromote : false,
     icon: tool.icon,
     icon_color: tool.icon_color,
     icon_source: tool.icon_source,
@@ -72,22 +80,22 @@ export function itemFromTool(tool: Tool, canPromote = true): AppCardItem {
 }
 
 export function itemFromLinkedApp(app: ProjectLinkedApp): AppCardItem {
+  const appKind: ResolvedAppKind =
+    app.app_kind === "external" || app.hosting === "external" || app.link_kind === "external_app"
+      ? "external"
+      : "internal";
   return {
     name: app.name,
     display_name: app.display_name,
-    preview_path: app.preview_path ?? `/apps-dev/${encodeURIComponent(app.name)}/`,
+    app_kind: appKind,
+    url: app.url ?? null,
+    preview_path: app.preview_path ?? (appKind === "internal" ? `/apps-dev/${encodeURIComponent(app.name)}/` : null),
     live_path: app.live_path,
     state: app.state,
-    preview_only: !app.live_path && app.state !== "live" && app.state !== "archived",
+    preview_only: appKind === "internal" && !app.live_path && app.state !== "live" && app.state !== "archived",
     preview_opened_at: app.preview_opened_at,
-    can_promote: app.can_promote,
+    can_promote: appKind === "internal" ? app.can_promote : false,
   };
-}
-
-function monogramOf(display: string): string {
-  const words = display.split(/[\s_-]+/).filter(Boolean);
-  const letters = words.length > 1 ? words[0][0] + words[1][0] : (words[0] ?? "?").slice(0, 2);
-  return letters.toUpperCase();
 }
 
 function initialCardState(item: AppCardItem): "preview" | "asleep" | "archived" | "live" {
@@ -289,13 +297,8 @@ export function AppCard({
     await runPromote(lastVisibility);
   };
 
-  const color = appIconHex(appIconColor(item.name, item.icon_color));
-  const image =
-    (item.icon_source === "uploaded" || item.icon_source === "favicon") && item.icon_asset_id
-      ? `/api/files/${encodeURIComponent(item.icon_asset_id)}/content`
-      : null;
-  const glyph = item.icon?.trim() || monogramOf(displayName);
-  const iconSize = variant === "compact" ? "h-10 w-10 text-sm" : "h-11 w-11 text-base";
+  const resolvedKind: ResolvedAppKind = item.app_kind === "external" ? "external" : "internal";
+  const iconPx = variant === "compact" ? 40 : 44;
 
   const dotClass =
     derivedState === "live"
@@ -316,41 +319,40 @@ export function AppCard({
         : "border-[var(--color-border)]";
 
   const pathLine =
-    derivedState === "live"
-      ? t("appCard.liveAddress", { path: targetLivePath })
-      : t("appCard.previewAddress", { path: previewPath });
+    resolvedKind === "external" && item.url
+      ? item.url
+      : derivedState === "live"
+        ? t("appCard.liveAddress", { path: targetLivePath })
+        : t("appCard.previewAddress", { path: previewPath });
 
   return (
     <div
       data-component="AppCard"
       data-variant={variant}
       data-state={derivedState}
+      data-app-kind={resolvedKind}
       data-app-name={item.name}
       className={`flex flex-col gap-3 rounded-2xl border bg-[var(--color-surface)] ${cardBorder} ${
         variant === "compact" ? "p-3" : "p-4"
       }`}
     >
       <div className="flex items-start gap-3">
-        <span className={`relative inline-flex shrink-0 ${iconSize}`} aria-hidden="true">
-          <span
-            className={`flex h-full w-full items-center justify-center overflow-hidden rounded-[22%] font-semibold text-white`}
-            style={{ background: color }}
-          >
-            {image ? (
-              // eslint-disable-next-line @next/next/no-img-element -- user asset, already sized
-              <img src={image} alt="" className="h-full w-full object-cover" />
-            ) : (
-              glyph
-            )}
-          </span>
-          <span
-            className={`absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border-2 border-[var(--color-surface)] ${dotClass}`}
-          />
-        </span>
+        <AppKindIcon
+          name={item.name}
+          displayName={displayName}
+          kind={resolvedKind}
+          icon={item.icon}
+          iconColor={item.icon_color}
+          iconSource={item.icon_source}
+          iconAssetId={item.icon_asset_id}
+          size={iconPx}
+          dotClass={dotClass}
+        />
 
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <span className="truncate text-sm font-semibold text-[var(--color-fg)]">{displayName}</span>
+            <AppKindPill kind={resolvedKind} />
             {derivedState === "preview" ? (
               <span
                 data-testid="app-state-pill"

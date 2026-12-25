@@ -98,6 +98,7 @@ export interface NeedsYouEntry {
     /** `app_review`: preview app waiting for review/promotion. */
     tool_name?: string | null;
     mode?: string | null;
+    app_kind?: "internal" | "external" | null;
     display_name?: string | null;
     preview_path?: string | null;
     live_path?: string | null;

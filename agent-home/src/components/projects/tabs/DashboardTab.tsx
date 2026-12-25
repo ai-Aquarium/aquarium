@@ -1,6 +1,7 @@
 "use client";
 
 import { ActivityCard } from "@/components/projects/dashboard/ActivityCard";
+import { LinkedAppsCard } from "@/components/projects/dashboard/LinkedAppsCard";
 import { NeedsYouCard } from "@/components/projects/dashboard/NeedsYouCard";
 import { RequirementsCard } from "@/components/projects/dashboard/RequirementsCard";
 import { WhereItStands } from "@/components/projects/dashboard/WhereItStands";
@@ -40,6 +41,7 @@ export function DashboardTab({
           onNavigate={onNavigate}
           onChangeRequest={onChangeRequest}
         />
+        <LinkedAppsCard project={project} />
         <LatestOutputsShelf project={project} onShowAll={() => onNavigate("outputs")} />
       </div>
       <div data-column="right" className="flex min-w-0 flex-col gap-4">

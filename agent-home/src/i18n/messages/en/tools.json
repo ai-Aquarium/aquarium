@@ -1,6 +1,6 @@
 {
   "title": "Tools",
-  "intro": "Apps the agent built for you, and the helpers it uses. You see your own and the ones shared with everyone.",
+  "intro": "Internal apps run on this Aquarium box. External apps live on another provider and open in a new tab.",
   "notConfigured": "This list isn't set up on this installation yet.",
   "loadFailed": "Couldn't load the list of apps ({error}).",
   "notFound": "That app doesn't exist, or you can't see it.",
@@ -8,15 +8,17 @@
     "previews": "Previews",
     "previewsHint": "Apps built for you that aren't live yet. Only you can see them until you make them live.",
     "previewsReady": "{count} ready to review",
-    "local": "On this box",
+    "local": "Internal apps",
     "localHint": "Runs here, on this Aquarium box.",
-    "external": "Hosted elsewhere",
+    "live": "Live",
+    "external": "External apps",
     "externalHint": "Runs on another provider; opens in a new tab.",
     "helpers": "Helpers & services"
   },
   "kind": {
-    "local": "On this box",
-    "external": "Hosted elsewhere"
+    "local": "Internal app",
+    "internal": "Internal app",
+    "external": "External app"
   },
   "health": {
     "running": "Running",
@@ -27,17 +29,17 @@
     "unknown": "Status unknown"
   },
   "provider": {
-    "box": "On this box",
+    "box": "Internal app",
     "vercel": "Vercel",
     "railway": "Railway",
     "aws_amplify": "AWS Amplify",
     "alibaba_fc": "Alibaba Cloud",
     "supabase": "Supabase",
-    "globe": "Hosted elsewhere"
+    "globe": "External app"
   },
   "tile": {
-    "openLocal": "{name}, on this box, {status}",
-    "openExternal": "{name}, hosted on {provider}, {status}",
+    "openLocal": "{name}, internal app, {status}",
+    "openExternal": "{name}, external app, {status}",
     "actions": "Actions for {name}",
     "building": "{name} is being built — see the run",
     "pin": "Pin {name} to Home",
@@ -146,7 +148,7 @@
     "in_house": "Built by the agent",
     "remote": "External service",
     "builtin": "Comes with Aquarium",
-    "external": "Hosted elsewhere"
+    "external": "External app"
   },
   "detail": {
     "back": "All tools",
@@ -239,7 +241,7 @@
     "title": "Make {name} live?",
     "whatHappens": "What happens",
     "stepAddressTitle": "Copied to your live address",
-    "stepAddressBody": "Published at {livePath} and listed under On this box in Tools.",
+    "stepAddressBody": "Published at {livePath} and listed under Internal apps in Tools.",
     "stepDbTitle": "Starts its own live database",
     "stepDbBody": "Begins fresh from the seeded data — your preview test data stays separate.",
     "stepPreviewTitle": "Preview stays for further changes",
@@ -249,5 +251,56 @@
     "privateBody": "Recommended · You can share it with everyone later from Tools.",
     "sharedTitle": "Everyone on this box",
     "sharedBody": "All signed-in members can open the live app."
+  },
+  "linkedApps": {
+    "title": "Linked apps",
+    "empty": "No apps linked to this project yet.",
+    "linkedFromItem": "Linked from dashboard item \"{item}\" · {path}",
+    "open": "Open",
+    "unlink": "Unlink",
+    "unlinking": "Unlinking…",
+    "addExternal": "Link external app",
+    "externalNameLabel": "App name",
+    "externalNamePlaceholder": "e.g. HairKiss — iOS App Store",
+    "externalUrlLabel": "HTTPS URL",
+    "externalUrlPlaceholder": "https://…",
+    "saveExternal": "Link app",
+    "savingExternal": "Linking…",
+    "cancel": "Cancel"
+  },
+  "picker": {
+    "pageTitle": "Link an app item to an Aquarium Project",
+    "linkingHeader": "Linking \"{item}\" from {app}",
+    "sandboxHint": "Apps run in a sandbox and can't read your Aquarium Projects directly — pick one here to link it.",
+    "createTitle": "Create a new Aquarium Project named \"{item}\"",
+    "createSubtitle": "Creates the project, links {app} · {item}, and returns you to the app.",
+    "createAction": "Create & link",
+    "creating": "Creating…",
+    "searchPlaceholder": "Search your Aquarium Projects…",
+    "existingHeading": "Or link an existing Aquarium Project",
+    "linkAction": "Link",
+    "linkedBadge": "Linked",
+    "linking": "Linking…",
+    "privacyNote": "Only links the project you choose",
+    "cancelAndReturn": "Cancel & return",
+    "cancelAndReturnToApp": "Cancel & return to {app}",
+    "returnToApp": "Return to {app}",
+    "emptyTitle": "No Aquarium Projects yet",
+    "emptyBody": "Create your first Aquarium Project for \"{item}\" and link it to {app} in one step.",
+    "emptyCreateAction": "Create Aquarium Project \"{item}\"",
+    "noResultsTitle": "No projects match \"{query}\"",
+    "noResultsBody": "You can create a new project with this exact name and link it right away.",
+    "noResultsCreateAction": "Create & link \"{item}\"",
+    "errorTitle": "Couldn't load your Aquarium Projects",
+    "errorBody": "The box didn't respond in time. Your item wasn't changed — try again or return to the app.",
+    "tryAgain": "Try again",
+    "notAllowedTitle": "You can't link this app",
+    "notAllowedBody": "You don't have permission to open {app} or link projects to it.",
+    "invalidParamsTitle": "Invalid link request",
+    "invalidParamsBody": "This link is missing required app details or has an unsafe return address.",
+    "backToTools": "Back to Tools",
+    "runsCount": "{count} runs",
+    "runsCountOne": "1 run",
+    "noRunsYet": "No runs yet"
   }
 }

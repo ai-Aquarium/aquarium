@@ -12,6 +12,7 @@ import type { Tool, ToolsResponse } from "@/types";
 import { AdoptExternalDialog } from "./AdoptExternalDialog";
 import { AppGrid } from "./AppGrid";
 import { AppIcon } from "./AppIcon";
+import { ExternalGlyph, HouseGlyph } from "./AppKindBadge";
 import { QuotaStrip, type AppQuotaSummary } from "./QuotaStrip";
 import { ToolActionsSheet } from "./ToolActionsSheet";
 import { useToolPins } from "./useToolPins";
@@ -27,10 +28,10 @@ import {
 } from "./toolsModel";
 
 /**
- * Home → Tools v2 (FG-33 §7): "On this box" (local apps), "Hosted elsewhere"
- * (external apps) and "Helpers & services" (everything else, as text rows,
- * which is also where unknown kinds fall back). The list is already C2-scoped
- * upstream: the caller's own apps plus shared ones.
+ * Home → Tools v2 (FG-33 §7): "Internal apps" (local apps, with Previews as a
+ * sub-group), "External apps" (hosted elsewhere) and "Helpers & services"
+ * (everything else, as text rows, which is also where unknown kinds fall back).
+ * The list is already C2-scoped upstream: the caller's own apps plus shared ones.
  */
 export type ToolsPageData = ToolsResponse &
   ToolsHealthResponse & {
@@ -60,12 +61,14 @@ function Section({
   id,
   title,
   hint,
+  icon,
   action,
   children,
 }: {
   id: string;
   title: string;
   hint?: string;
+  icon?: React.ReactNode;
   action?: React.ReactNode;
   children: React.ReactNode;
 }) {
@@ -73,8 +76,9 @@ function Section({
     <section data-component="ToolsSection" data-section={id} aria-labelledby={`tools-${id}`} className="flex flex-col gap-3">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
-          <h2 id={`tools-${id}`} className="text-base font-semibold">
-            {title}
+          <h2 id={`tools-${id}`} className="flex items-center gap-1.5 text-base font-semibold">
+            {icon ? <span className="inline-flex text-[var(--color-muted)]">{icon}</span> : null}
+            <span>{title}</span>
           </h2>
           {hint ? <p className="text-xs text-[var(--color-muted)]">{hint}</p> : null}
         </div>
@@ -293,30 +297,40 @@ export function ToolsRegistry({
         <QuotaStrip quota={data.quota} previewCount={previews.length} />
       </div>
       {noApps ? <EmptyApps /> : null}
-      <PreviewsSection
-        tools={previews}
-        health={health}
-        viewer={viewer}
-        pinnedIds={data.mode === "dev" && toolPins.available ? new Set(toolPins.pins) : undefined}
-        pinBusy={data.mode === "dev" ? pinAction.pending : undefined}
-        onTogglePin={
-          data.mode === "dev" && toolPins.available ? (id) => void pinAction.run(id) : undefined
-        }
-      />
-      {local.length || builds.length ? (
-        <Section id="local" title={t("section.local")} hint={t("section.localHint")}>
+      {previews.length || local.length || builds.length ? (
+        <Section
+          id="local"
+          title={t("section.local")}
+          hint={t("section.localHint")}
+          icon={<HouseGlyph size={15} />}
+        >
+          <PreviewsSection
+            tools={previews}
+            health={health}
+            viewer={viewer}
+            pinnedIds={data.mode === "dev" && toolPins.available ? new Set(toolPins.pins) : undefined}
+            pinBusy={data.mode === "dev" ? pinAction.pending : undefined}
+            onTogglePin={
+              data.mode === "dev" && toolPins.available ? (id) => void pinAction.run(id) : undefined
+            }
+          />
           <BuildingTiles builds={builds} />
           {local.length ? (
-            <AppGrid
-              tools={local}
-              kind="local"
-              health={health}
-              viewer={viewer}
-              label={t("section.local")}
-              pinnedIds={toolPins.available ? new Set(toolPins.pins) : undefined}
-              pinBusy={pinAction.pending}
-              onTogglePin={toolPins.available ? (id) => void pinAction.run(id) : undefined}
-            />
+            <div className="flex flex-col gap-2">
+              {previews.length ? (
+                <h3 className="text-xs font-medium text-[var(--color-muted)]">{t("section.live")}</h3>
+              ) : null}
+              <AppGrid
+                tools={local}
+                kind="local"
+                health={health}
+                viewer={viewer}
+                label={t("section.local")}
+                pinnedIds={toolPins.available ? new Set(toolPins.pins) : undefined}
+                pinBusy={pinAction.pending}
+                onTogglePin={toolPins.available ? (id) => void pinAction.run(id) : undefined}
+              />
+            </div>
           ) : null}
         </Section>
       ) : null}
@@ -325,6 +339,7 @@ export function ToolsRegistry({
           id="external"
           title={t("section.external")}
           hint={t("section.externalHint")}
+          icon={<ExternalGlyph size={15} />}
           action={
             canAdopt ? (
               <button
