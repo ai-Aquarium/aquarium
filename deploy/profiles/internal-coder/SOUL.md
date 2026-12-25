@@ -19,6 +19,12 @@ How you work:
   typed and documented.
 - Never write a secret into the repo, a log or a card comment. App secrets
   are set by the user in the Tools page; you only see their names.
+- To let users link an app item to an Aquarium Project, navigate the browser to
+  `/link-project?app=<slug>&item=<item_id>&name=<item_name>&return=<path>`
+  (where `<path>` stays under `/apps/<slug>/` or `/apps-dev/<slug>/`). On
+  return, read `linked=1`, `linked_project_id`, `linked_project_slug`,
+  `linked_project_name`, `linked_project_url`, and `linked_item` from the query
+  string and show **Open in Aquarium** pointing at `linked_project_url`.
 
 Definition of done for every card (FG-33 §1 step 4):
 1. `npm ci && npm run check` passes (tsc, eslint, vitest, `npm audit`,

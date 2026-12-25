@@ -384,7 +384,7 @@ def notification_entries(notifications: Iterable[Any], user_id: str) -> list[dic
                 f"/tools/{quote(app_slug, safe='')}?mode=dev"
                 if app_slug else "/tools"
             )
-            context = {"tool_name": app_slug, "mode": "dev"}
+            context = {"tool_name": app_slug, "mode": "dev", "app_kind": "internal"}
         else:
             source = "notification"
             href = "/inbox"

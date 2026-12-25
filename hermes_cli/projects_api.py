@@ -1838,6 +1838,400 @@ async def doctor_route(request: Request) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
+# App-item → Project picker (/api/registry/projects/app-link*)
+# ---------------------------------------------------------------------------
+
+
+async def _resolve_visible_internal_app(
+    app_slug: str, principal: Any
+) -> Optional[dict[str, Any]]:
+    """Resolve an internal (``hosting='local'``) app visible to ``principal``.
+
+    Checks both ``dev`` and ``prod`` registries (C2-scoped) and excludes purged
+    local runtimes. Returns ``None`` if the app does not exist, is purged, is
+    not an internal app, or the caller cannot open it.
+    """
+    from hermes_cli.app_runtime import app_path, validate_slug
+    from hermes_cli.datastore import get_store
+    from hermes_cli.tools_api import _app_state, _iso_or_none, _runtime_rows
+    from hermes_cli.tools_registry import ToolRegistry, app_kind_for
+
+    slug = validate_slug(app_slug)
+    dev_tool = None
+    prod_tool = None
+    dev_reg = None
+    prod_reg = None
+    for m in ("dev", "prod"):
+        try:
+            store = get_store("supabase-app", m)
+            if not hasattr(store, "connect"):
+                continue
+            reg = ToolRegistry(store)
+            await reg.initialize()
+            visible = await reg.list_for_principal(principal)
+        except Exception:
+            continue
+        match = next((t for t in visible if t.name == slug), None)
+        if m == "dev":
+            dev_reg = reg
+            dev_tool = match
+        else:
+            prod_reg = reg
+            prod_tool = match
+
+    if dev_tool is not None and getattr(dev_tool, "hosting", None) != "local":
+        dev_tool = None
+    if prod_tool is not None and getattr(prod_tool, "hosting", None) != "local":
+        prod_tool = None
+
+    d_rt = None
+    p_rt = None
+    if dev_tool is not None and dev_reg is not None:
+        d_rt = (await _runtime_rows(dev_reg, [str(dev_tool.id)])).get(str(dev_tool.id))
+        if (d_rt or {}).get("lifecycle_state") == "purged":
+            dev_tool = None
+            d_rt = None
+    if prod_tool is not None and prod_reg is not None:
+        p_rt = (await _runtime_rows(prod_reg, [str(prod_tool.id)])).get(str(prod_tool.id))
+        if (p_rt or {}).get("lifecycle_state") == "purged":
+            prod_tool = None
+            p_rt = None
+
+    tool = prod_tool or dev_tool
+    if tool is None:
+        return None
+
+    has_prod = prod_tool is not None
+    state = _app_state(
+        tool, has_prod=has_prod, dev_runtime=d_rt, prod_runtime=p_rt
+    ) or ("live" if has_prod else "preview")
+    return {
+        "name": slug,
+        "display_name": getattr(tool, "display_name", None) or slug,
+        "hosting": "local",
+        "app_kind": app_kind_for("local"),
+        "preview_path": app_path(slug, "dev") + "/",
+        "live_path": app_path(slug, "prod") + "/" if has_prod else None,
+        "state": state,
+        "icon": getattr(tool, "icon", None),
+        "icon_color": getattr(tool, "icon_color", None),
+        "icon_source": getattr(tool, "icon_source", None),
+        "icon_asset_id": getattr(tool, "icon_asset_id", None),
+        "preview_opened_at": _iso_or_none((d_rt or {}).get("preview_opened_at")),
+    }
+
+
+def _linkable_projects_sync(
+    principal: Any,
+    *,
+    item_ref: str,
+    q: Optional[str] = None,
+) -> list[dict[str, Any]]:
+    """Non-archived projects where ``principal`` satisfies ``_can_member_act``."""
+    from hermes_cli.projects_links_apps import ITEM_LINK_KIND
+
+    q_norm = (q or "").strip().lower()
+    with projects_db.connect_closing() as conn:
+        all_projects = projects_db.list_projects(conn, include_archived=False)
+        refs_by_id = short_refs.ensure_refs_quietly(
+            "P", [short_refs.RefItem(p.id, p.created_at) for p in all_projects]
+        )
+        linked_pids = {
+            row[0]
+            for row in conn.execute(
+                "SELECT project_id FROM project_links WHERE kind = ? AND ref = ?",
+                (ITEM_LINK_KIND, item_ref),
+            ).fetchall()
+        }
+        run_counts = {
+            row[0]: int(row[1])
+            for row in conn.execute(
+                "SELECT project_id, COUNT(*) FROM project_runs GROUP BY project_id"
+            ).fetchall()
+        }
+        out: list[dict[str, Any]] = []
+        for p in all_projects:
+            if p.archived:
+                continue
+            role = _member_role_sync(conn, p.id, principal.user_id)
+            if not _can_member_act(p, role, principal):
+                continue
+            short_ref = refs_by_id.get(p.id)
+            if q_norm:
+                haystack = " ".join(
+                    filter(None, [p.name, p.slug, p.goal, short_ref])
+                ).lower()
+                if q_norm not in haystack:
+                    continue
+            out.append({
+                "id": p.id,
+                "slug": p.slug,
+                "short_ref": short_ref,
+                "name": p.name,
+                "goal": p.goal,
+                "status": p.status,
+                "run_count": run_counts.get(p.id, 0),
+                "created_at": p.created_at,
+                "already_linked": p.id in linked_pids,
+                "url": f"/projects/{p.slug}",
+            })
+        out.sort(key=lambda row: (not row["already_linked"], -(row["created_at"] or 0)))
+        return out
+
+
+@router.get("/app-link/options")
+async def app_link_options(request: Request) -> dict[str, Any]:
+    """List the Projects the signed-in person may link to an internal app item."""
+    from hermes_cli.projects_links_apps import encode_item_ref, validate_picker_return_url
+
+    principal = await _principal_read(request)
+    params = request.query_params
+    app_slug = str(params.get("app") or "").strip()
+    item_id = str(params.get("item") or "").strip()
+    item_name = str(params.get("name") or "").strip() or item_id
+    return_url = str(params.get("return") or "").strip()
+    q = params.get("q")
+
+    if not app_slug or not item_id or not return_url:
+        raise HTTPException(
+            status_code=400,
+            detail="app, item, and return query parameters are required",
+        )
+    try:
+        item_ref = encode_item_ref(app_slug, item_id)
+        safe_return = validate_picker_return_url(return_url, app_slug)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    app_info = await _resolve_visible_internal_app(app_slug, principal)
+    if app_info is None:
+        raise HTTPException(
+            status_code=403,
+            detail="You don't have access to open this app",
+        )
+
+    is_viewer = getattr(principal, "role", "") == "viewer" and not _instance_admin(principal)
+    if is_viewer:
+        projects: list[dict[str, Any]] = []
+    else:
+        projects = await asyncio.to_thread(
+            _linkable_projects_sync, principal, item_ref=item_ref, q=q
+        )
+
+    return {
+        "app": app_info,
+        "item": {"id": item_id, "name": item_name},
+        "return_url": safe_return,
+        "can_create": not is_viewer,
+        "projects": projects,
+    }
+
+
+@router.post("/app-link")
+async def app_link_commit(request: Request) -> dict[str, Any]:
+    """Link an internal app item to an existing Project or Create & link a new one."""
+    from hermes_cli.projects_links_apps import (
+        LinkRefused,
+        build_picker_return_url,
+        link_app_item,
+        link_external_app,
+        validate_picker_return_url,
+    )
+
+    principal = await _principal_write(request)
+    if getattr(principal, "role", "") == "viewer" and not _instance_admin(principal):
+        raise HTTPException(status_code=403, detail="Viewers cannot link or create projects")
+
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="invalid JSON body")
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="expected a JSON object")
+
+    action = str(body.get("action") or "link").strip()
+    if action not in ("link", "create_and_link"):
+        raise HTTPException(status_code=400, detail="action must be 'link' or 'create_and_link'")
+
+    app_slug = str(body.get("app") or "").strip()
+    item_id = str(body.get("item_id") or body.get("item") or "").strip()
+    item_name = str(body.get("item_name") or body.get("name") or "").strip() or item_id
+    return_url = str(body.get("return_url") or body.get("return") or "").strip()
+    external_app = body.get("external_app")
+
+    if not app_slug or not item_id or not return_url:
+        raise HTTPException(
+            status_code=400,
+            detail="app, item_id, and return_url are required",
+        )
+    try:
+        safe_return = validate_picker_return_url(return_url, app_slug)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    app_info = await _resolve_visible_internal_app(app_slug, principal)
+    if app_info is None:
+        raise HTTPException(
+            status_code=403,
+            detail="You don't have access to open this app",
+        )
+
+    def _commit_sync() -> dict[str, Any]:
+        with projects_db.connect_closing() as conn:
+            created = False
+            if action == "create_and_link":
+                goal = f"Maintain and support {item_name}"
+                description = (
+                    f"Aquarium Project linked to {app_info['display_name']} "
+                    f"item \"{item_name}\"."
+                )
+                pid = projects_db.create_full_project(
+                    conn,
+                    goal=goal,
+                    description=description,
+                    name=item_name,
+                    owner_user_id=principal.user_id,
+                    cadence="one_off",
+                    autonomy="supervised",
+                )
+                projects_db.add_project_profile(
+                    conn,
+                    project_id=pid,
+                    profile="default",
+                    role="host",
+                    added_by=principal.user_id,
+                )
+                projects_db.add_project_member(
+                    conn,
+                    project_id=pid,
+                    user_id=principal.user_id,
+                    role="lead",
+                    added_by=principal.user_id,
+                )
+                project = projects_db.get_project(conn, pid)
+                created = True
+            else:
+                project_ref = str(body.get("project_slug") or body.get("project_id") or "").strip()
+                if not project_ref:
+                    raise ValueError("project_slug is required when action='link'")
+                project = projects_db.get_project(conn, project_ref)
+                if project is None:
+                    parsed = short_refs.parse_ref(project_ref)
+                    if parsed is not None and parsed.kind == "P" and parsed.run_no is None:
+                        rec = short_refs.lookup(parsed.base)
+                        if rec is not None:
+                            project = projects_db.get_project(conn, rec.internal_id)
+                if project is None:
+                    raise LookupError("project not found")
+                role = _member_role_sync(conn, project.id, principal.user_id)
+                if not _can_member_act(project, role, principal):
+                    raise PermissionError("not permitted")
+
+            link_res = link_app_item(
+                conn,
+                project.id,
+                app_slug=app_slug,
+                item_id=item_id,
+                item_name=item_name,
+                principal=principal,
+            )
+            ext_res = None
+            if isinstance(external_app, dict) and external_app.get("url"):
+                ext_res = link_external_app(
+                    conn,
+                    project.id,
+                    name=str(external_app.get("name") or item_name),
+                    url=str(external_app.get("url") or ""),
+                    principal=principal,
+                )
+            refs = short_refs.ensure_refs_quietly(
+                "P", [short_refs.RefItem(project.id, project.created_at)]
+            )
+            project_url = f"/projects/{project.slug}"
+            final_return = build_picker_return_url(
+                safe_return,
+                app_slug=app_slug,
+                project_id=project.id,
+                project_slug=project.slug,
+                project_name=project.name,
+                project_url=project_url,
+                item_id=item_id,
+            )
+            return {
+                "ok": True,
+                "created": created,
+                "project": {
+                    "id": project.id,
+                    "slug": project.slug,
+                    "short_ref": refs.get(project.id),
+                    "name": project.name,
+                    "goal": project.goal,
+                    "status": project.status,
+                    "url": project_url,
+                },
+                "link": link_res,
+                "external_app": ext_res,
+                "return_url": final_return,
+            }
+
+    try:
+        return await asyncio.to_thread(_commit_sync)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except (LinkRefused, PermissionError) as exc:
+        status = 409 if "archived" in str(exc).lower() else 403
+        raise HTTPException(status_code=status, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.delete("/app-link")
+async def app_link_delete(request: Request) -> dict[str, Any]:
+    """Unlink an internal app item from a Project."""
+    from hermes_cli.projects_links_apps import LinkRefused, unlink_app_item
+
+    principal = await _principal_write(request)
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+    params = request.query_params
+    project_ref = str(body.get("project_slug") or body.get("project_id") or params.get("project") or "").strip()
+    app_slug = str(body.get("app") or params.get("app") or "").strip()
+    item_id = str(body.get("item_id") or body.get("item") or params.get("item") or "").strip()
+    if not project_ref or not app_slug or not item_id:
+        raise HTTPException(
+            status_code=400,
+            detail="project_slug, app, and item_id are required",
+        )
+
+    def _delete_sync() -> dict[str, Any]:
+        with projects_db.connect_closing() as conn:
+            project = projects_db.get_project(conn, project_ref)
+            if project is None:
+                raise LookupError("project not found")
+            return unlink_app_item(
+                conn,
+                project.id,
+                app_slug=app_slug,
+                item_id=item_id,
+                principal=principal,
+            )
+
+    try:
+        res = await asyncio.to_thread(_delete_sync)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except (LinkRefused, PermissionError) as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"ok": True, **res}
+
+
+# ---------------------------------------------------------------------------
 # GET /{slug} — the whole record in one read
 # ---------------------------------------------------------------------------
 
@@ -1947,11 +2341,18 @@ def _detail_sync(project, principal, *, include_address: bool) -> dict:
 async def _linked_apps_for_project(
     project: Any, detail: dict[str, Any], principal: Any
 ) -> list[dict[str, Any]]:
-    """C2-scoped linked apps for ``GET /api/projects/{slug}``."""
+    """C2-scoped linked apps for ``GET /api/projects/{slug}``.
+
+    Returns app-level links (``kind='tool'`` and ``tools.project_slug``),
+    item-level internal app links (``kind='tool_item'``), and project-level
+    external app links (``kind='external_app'``). Every entry carries
+    ``app_kind`` (``'internal'`` | ``'external'``) so the UI never guesses.
+    """
     from hermes_cli.app_runtime import app_path
     from hermes_cli.datastore import get_store
+    from hermes_cli.projects_links_apps import parse_item_ref
     from hermes_cli.tools_api import _app_state, _can_manage, _iso_or_none, _runtime_rows
-    from hermes_cli.tools_registry import ToolRegistry
+    from hermes_cli.tools_registry import ToolRegistry, app_kind_for
 
     link_slugs: list[str] = []
     seen: set[str] = set()
@@ -1960,6 +2361,22 @@ async def _linked_apps_for_project(
         if ref and ref not in seen:
             seen.add(ref)
             link_slugs.append(ref)
+
+    item_links: list[tuple[str, str, str, str]] = []
+    item_app_slugs: set[str] = set()
+    for link in (detail.get("links") or {}).get("tool_item") or []:
+        raw_ref = str(link.get("ref") or "").strip()
+        parsed = parse_item_ref(raw_ref)
+        if parsed is None:
+            continue
+        app_slug, item_id = parsed
+        item_name = str(link.get("label") or "").strip() or item_id
+        item_links.append((app_slug, item_id, item_name, raw_ref))
+        item_app_slugs.add(app_slug)
+
+    external_links: list[dict[str, Any]] = list(
+        (detail.get("links") or {}).get("external_app") or []
+    )
 
     dev_tools: dict[str, Any] = {}
     prod_tools: dict[str, Any] = {}
@@ -1986,28 +2403,28 @@ async def _linked_apps_for_project(
                 seen.add(t.name)
                 link_slugs.append(t.name)
 
-    if not link_slugs:
+    all_tool_slugs = set(link_slugs) | item_app_slugs
+    if not all_tool_slugs and not external_links:
         return []
 
     dev_rt = (
         await _runtime_rows(
             dev_reg,
-            [str(dev_tools[s].id) for s in link_slugs if s in dev_tools and getattr(dev_tools[s], "hosting", None) == "local"],
+            [str(dev_tools[s].id) for s in all_tool_slugs if s in dev_tools and getattr(dev_tools[s], "hosting", None) == "local"],
         )
-        if dev_reg is not None
+        if dev_reg is not None and all_tool_slugs
         else {}
     )
     prod_rt = (
         await _runtime_rows(
             prod_reg,
-            [str(prod_tools[s].id) for s in link_slugs if s in prod_tools and getattr(prod_tools[s], "hosting", None) == "local"],
+            [str(prod_tools[s].id) for s in all_tool_slugs if s in prod_tools and getattr(prod_tools[s], "hosting", None) == "local"],
         )
-        if prod_reg is not None
+        if prod_reg is not None and all_tool_slugs
         else {}
     )
 
-    apps: list[dict[str, Any]] = []
-    for slug in link_slugs:
+    def _serialize_registry_app(slug: str) -> Optional[dict[str, Any]]:
         dt = dev_tools.get(slug)
         pt = prod_tools.get(slug)
         d_rt = dev_rt.get(str(dt.id)) if dt is not None else None
@@ -2021,7 +2438,7 @@ async def _linked_apps_for_project(
         tool = pt or dt
         if tool is None:
             # C2: never leak existence of an app the caller cannot see (or purged tombstones).
-            continue
+            return None
         hosting = getattr(tool, "hosting", None)
         has_prod = pt is not None
         if hosting == "local":
@@ -2031,20 +2448,65 @@ async def _linked_apps_for_project(
             preview_path = getattr(dt, "public_url", None) if dt is not None else None
             live_path = getattr(pt, "public_url", None) if pt is not None else None
         state = _app_state(tool, has_prod=has_prod, dev_runtime=d_rt, prod_runtime=p_rt) or ("live" if has_prod else "preview")
-        apps.append({
+        return {
             "name": slug,
             "display_name": getattr(tool, "display_name", None) or slug,
             "hosting": hosting,
+            "app_kind": app_kind_for(hosting) or ("external" if hosting == "external" else "internal"),
+            "link_kind": "tool",
             "preview_path": preview_path,
             "live_path": live_path,
             "state": state,
+            "icon": getattr(tool, "icon", None),
+            "icon_color": getattr(tool, "icon_color", None),
+            "icon_source": getattr(tool, "icon_source", None),
+            "icon_asset_id": getattr(tool, "icon_asset_id", None),
             "can_promote": bool(
                 dt is not None
                 and _can_manage(principal, dt)
                 and (d_rt or {}).get("lifecycle_state") != "archived"
             ),
             "preview_opened_at": _iso_or_none((d_rt or {}).get("preview_opened_at")),
+        }
+
+    apps: list[dict[str, Any]] = []
+    for slug in link_slugs:
+        entry = _serialize_registry_app(slug)
+        if entry is not None:
+            apps.append(entry)
+
+    for app_slug, item_id, item_name, raw_ref in item_links:
+        base = _serialize_registry_app(app_slug)
+        if base is None:
+            continue
+        apps.append({
+            **base,
+            "link_kind": "tool_item",
+            "item_id": item_id,
+            "item_name": item_name,
+            "link_ref": raw_ref,
         })
+
+    for link in external_links:
+        url = str(link.get("ref") or "").strip()
+        if not url:
+            continue
+        label = str(link.get("label") or "").strip() or url
+        apps.append({
+            "name": label,
+            "display_name": label,
+            "hosting": "external",
+            "app_kind": "external",
+            "link_kind": "external_app",
+            "url": url,
+            "live_path": url,
+            "preview_path": None,
+            "state": "live",
+            "link_ref": url,
+            "can_promote": False,
+            "preview_opened_at": None,
+        })
+
     return apps
 
 
@@ -3139,6 +3601,76 @@ async def delete_link(request: Request) -> dict[str, Any]:
     except KeyError:
         raise HTTPException(status_code=404, detail="link not found")
     return {"detached": {"kind": kind, "profile": profile, "ref": ref}}
+
+
+@router.post("/{slug}/external-apps")
+async def add_external_app(request: Request) -> dict[str, Any]:
+    """Record an External app (name + https URL) on a Project."""
+    from hermes_cli.projects_links_apps import LinkRefused, link_external_app
+
+    project, _role, _profiles, principal = await _require_write(
+        request, judgement=True
+    )
+    _refuse_if_archived(project, "link external apps")
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="invalid JSON body")
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="expected a JSON object")
+    name = str(body.get("name") or "").strip()
+    url = str(body.get("url") or "").strip()
+
+    def _add_sync() -> dict[str, Any]:
+        with projects_db.connect_closing() as conn:
+            return link_external_app(
+                conn,
+                project.id,
+                name=name,
+                url=url,
+                principal=principal,
+            )
+
+    try:
+        return await asyncio.to_thread(_add_sync)
+    except LinkRefused as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+
+@router.delete("/{slug}/external-apps")
+async def delete_external_app(request: Request) -> dict[str, Any]:
+    """Remove an External app link from a Project."""
+    from hermes_cli.projects_links_apps import LinkRefused, unlink_external_app
+
+    project, _role, _profiles, principal = await _require_write(
+        request, judgement=True
+    )
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+    url = str(body.get("url") or request.query_params.get("url") or "").strip()
+
+    def _del_sync() -> dict[str, Any]:
+        with projects_db.connect_closing() as conn:
+            return unlink_external_app(
+                conn,
+                project.id,
+                url=url,
+                principal=principal,
+            )
+
+    try:
+        res = await asyncio.to_thread(_del_sync)
+    except LinkRefused as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"ok": True, **res}
 
 
 # ---------------------------------------------------------------------------
