@@ -77,6 +77,7 @@ if callable(gate):
 PY
 fi
 
+mkdir -p "$(dirname "$PREFIX")"
 stage="$(mktemp -d "${PREFIX}.stage.XXXXXX")"
 trap 'rm -rf "$stage"' EXIT
 

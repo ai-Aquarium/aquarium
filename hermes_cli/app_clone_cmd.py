@@ -47,12 +47,14 @@ from hermes_cli.app_clone_safety import (
     get_clone_config,
     normalize_origin,
     require_clone_enabled,
+    validate_origin_allowed,
     validate_target_url,
 )
 from hermes_cli.app_clone_store import (
     AppCloneRecord,
     AppCloneStore,
     EvidenceStore,
+    extract_blocked_third_party_origins,
     extract_routes_and_endpoints,
     redact_evidence,
     unwrap_evidence_record,
@@ -80,16 +82,27 @@ def _agent_requester() -> Optional[str]:
     return user_id
 
 
-def _resolve_actor(as_user: Optional[str]) -> str:
-    """Resolve the acting user_id, enforcing principal ticket verification from agent shells."""
+def _resolve_actor_context(as_user: Optional[str]) -> tuple[str, bool]:
+    """Return ``(actor_id, is_ticket_restricted)`` for ownership checks."""
     requester = _agent_requester()
     if requester is not None:
         if as_user and as_user != requester:
             raise SystemExit("refused: --as does not match the requester's principal ticket.")
-        return requester
+        return requester, True
     if as_user and as_user.strip():
-        return as_user.strip()
-    return os.environ.get("USER") or "owner"
+        return as_user.strip(), False
+    return (os.environ.get("USER") or "owner"), False
+
+
+def _resolve_actor(as_user: Optional[str]) -> str:
+    """Resolve the acting user_id, enforcing principal ticket verification from agent shells."""
+    actor, _ = _resolve_actor_context(as_user)
+    return actor
+
+
+def _require_clone_access(record: AppCloneRecord, actor: str, is_ticket_restricted: bool) -> None:
+    if is_ticket_restricted and record.requester != actor:
+        raise SystemExit(f"Clone {record.id!r} not found.")
 
 
 @contextlib.contextmanager
@@ -134,16 +147,16 @@ def _raise_approval_notification(record: AppCloneRecord) -> Optional[str]:
                 target_user_id=record.requester,
                 title=f"Approve copying {host}",
                 body=(
-                    f"Clone request {record.id} for {', '.join(record.allowed_origins)}. "
-                    f"Permission statement: {record.permission_statement}"
+                    f"Clone request {record.id} for {host} is pending owner/admin approval "
+                    f"via /api/app-clones/{record.id}/approve."
                 ),
                 dedupe_key=f"app-clone-approve:{record.id}",
-                visibility="shared",
+                visibility="private",
                 context={
                     "clone_id": record.id,
-                    "allowed_origins": record.allowed_origins,
-                    "source_urls": record.source_urls,
-                    "permission_statement": record.permission_statement,
+                    "host": host,
+                    "approve_endpoint": f"/api/app-clones/{record.id}/approve",
+                    "decline_endpoint": f"/api/app-clones/{record.id}/decline",
                 },
             )
             return str(getattr(res, "id", "") or "") or None
@@ -174,41 +187,50 @@ def _rea_env(cfg: Mapping[str, Any]) -> Dict[str, str]:
     return env
 
 
+def _terminate_process_group(proc: subprocess.Popen[str]) -> None:
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+    except OSError:
+        proc.terminate()
+    try:
+        proc.communicate(timeout=10)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            proc.kill()
+        proc.communicate()
+
+
 def _run_rea_subprocess(
     argv: Sequence[str],
     *,
     env: Mapping[str, str],
     timeout_seconds: int = 300,
     cwd: Optional[Path] = None,
+    stdin_text: Optional[str] = None,
 ) -> subprocess.CompletedProcess[str]:
     """Run an REA CLI command, terminating cleanly with SIGTERM (never SIGKILL first)."""
     proc = subprocess.Popen(
         list(argv),
         cwd=str(cwd) if cwd is not None else None,
         env=dict(env),
+        stdin=subprocess.PIPE if stdin_text is not None else None,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
         start_new_session=True,
     )
     try:
-        stdout, stderr = proc.communicate(timeout=timeout_seconds)
+        stdout, stderr = proc.communicate(input=stdin_text, timeout=timeout_seconds)
     except subprocess.TimeoutExpired:
-        try:
-            os.killpg(proc.pid, signal.SIGTERM)
-        except OSError:
-            proc.terminate()
-        try:
-            stdout, stderr = proc.communicate(timeout=10)
-        except subprocess.TimeoutExpired:
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except OSError:
-                proc.kill()
-            stdout, stderr = proc.communicate()
+        _terminate_process_group(proc)
         raise TimeoutError(
             f"REA command timed out after {timeout_seconds}s: {' '.join(argv[:3])}"
         )
+    except BaseException:
+        _terminate_process_group(proc)
+        raise
     return subprocess.CompletedProcess(list(argv), proc.returncode, stdout, stderr)
 
 
@@ -228,7 +250,7 @@ def _audit_captured_redirects(
     start_url: str,
     allowed_origins: Sequence[str],
 ) -> None:
-    """Verify every visited page URL in the captured Evidence stayed on the approved origin."""
+    """Verify every visited page URL in the captured Evidence stayed on an approved origin."""
     rec = unwrap_evidence_record(bundle)
     norm = rec.get("normalized_result") if isinstance(rec.get("normalized_result"), Mapping) else rec
     steps = norm.get("steps") if isinstance(norm, Mapping) else None
@@ -239,7 +261,7 @@ def _audit_captured_redirects(
             artifacts = step.get("artifacts") if isinstance(step.get("artifacts"), Mapping) else {}
             url_val = artifacts.get("url") or step.get("url")
             if isinstance(url_val, str) and url_val.startswith(("http://", "https://")):
-                assert_same_origin_redirect(start_url, url_val, allowed_origins)
+                validate_origin_allowed(url_val, allowed_origins)
 
 
 def _free_loopback_port() -> int:
@@ -357,7 +379,7 @@ def cmd_clone_capture(
     allow_loopback: bool = False,
 ) -> int:
     """Capture an approved clone's source URLs with REA into the private Evidence store."""
-    actor = _resolve_actor(getattr(args, "as_user", None))
+    actor, is_ticket_restricted = _resolve_actor_context(getattr(args, "as_user", None))
     cfg = require_clone_enabled(config)
     clone_store = store or AppCloneStore()
     ev_store = evidence_store or EvidenceStore()
@@ -365,6 +387,7 @@ def cmd_clone_capture(
     record = clone_store.get(args.clone_id)
     if record is None:
         raise SystemExit(f"Clone {args.clone_id!r} not found.")
+    _require_clone_access(record, actor, is_ticket_restricted)
     if record.status != "approved":
         raise ApprovalRequiredError(
             f"Clone {record.id!r} is not approved (status={record.status!r}). "
@@ -381,6 +404,16 @@ def cmd_clone_capture(
         )
         verified_targets.append({"url": url, "origin": origin, "ips": ips})
 
+    sandbox_bin = "/usr/local/sbin/aquarium-capture-run"
+    slice_unit = Path("/etc/systemd/system/aquarium-capture.slice")
+    if not allow_loopback:
+        if not (os.access(sandbox_bin, os.X_OK) and slice_unit.is_file()):
+            raise CloneSafetyError(
+                "Refusing unsandboxed capture: /usr/local/sbin/aquarium-capture-run or "
+                "/etc/systemd/system/aquarium-capture.slice is not installed. "
+                "Run `hermes app clone doctor` to inspect sandbox prerequisites."
+            )
+
     rea = _rea_bin(cfg)
     if not rea.exists():
         raise SystemExit(
@@ -392,7 +425,15 @@ def cmd_clone_capture(
         requester=actor,
         title=f"Capture {record.allowed_origins[0]} ({record.id})",
     ) as unit_id:
+        # Re-check approval after waiting in the queue so duplicate queued captures cannot overwrite evidence.
+        latest = clone_store.get(record.id)
+        if latest is None or latest.status != "approved":
+            raise ApprovalRequiredError(
+                f"Clone {record.id!r} is no longer in 'approved' state "
+                f"(status={latest.status if latest else 'missing'!r})."
+            )
         record = clone_store.update_status(record.id, "capturing", queue_unit_id=unit_id)
+        work_dir: Optional[Path] = None
         try:
             chromium = find_chromium_executable(cfg)
             scenario: Dict[str, Any] = {
@@ -435,69 +476,79 @@ def cmd_clone_capture(
                     scenario["browser"].setdefault("mode", "launch")
                     scenario["browser"].setdefault("executable_path", chromium)
 
-            with tempfile.TemporaryDirectory(prefix="aquarium-rea-capture-") as tmpdir:
-                tmp = Path(tmpdir)
-                scenario_path = tmp / "scenario.json"
-                scenario_path.write_text(json.dumps(scenario, indent=2), encoding="utf-8")
-                out_path = tmp / "browser-scenario.evidence.json"
+            # Place staging workdir inside the clone's private directory (never /tmp, which PrivateTmp hides).
+            clone_root_dir = ev_store.clone_dir(record.id)
+            work_dir = Path(tempfile.mkdtemp(prefix="work-", dir=str(clone_root_dir)))
+            os.chmod(work_dir, 0o700)
+            scenario_path = work_dir / "scenario.json"
+            scenario_path.write_text(json.dumps(scenario, indent=2), encoding="utf-8")
+            out_path = work_dir / "browser-scenario.evidence.json"
 
-                rea_argv = [
-                    str(rea),
-                    "capture-browser-scenario",
-                    str(scenario_path),
-                    "--detail",
-                    "summary",
-                    "--evidence_output",
-                    str(out_path),
-                    "--json",
-                ]
-                sandbox_bin = "/usr/local/sbin/aquarium-capture-run"
-                if (
-                    not allow_loopback
-                    and os.access(sandbox_bin, os.X_OK)
-                    and Path("/etc/systemd/system/aquarium-capture.slice").is_file()
-                ):
-                    all_ips = sorted({ip for t in verified_targets for ip in t["ips"]})
-                    run_argv = [
-                        sandbox_bin,
-                        "--unit-name",
-                        f"aquarium-capture-{record.id}",
-                        "--memory-max-mb",
-                        str(int(cfg["memory_max_mb"])),
-                        "--timeout-seconds",
-                        str(int(cfg["capture_timeout_seconds"])),
-                        "--workdir",
-                        str(tmp),
-                    ]
-                    for ip in all_ips:
-                        run_argv.extend(["--allow-ip", ip])
-                    run_argv.append("--")
-                    run_argv.extend(rea_argv)
-                else:
-                    run_argv = rea_argv
-
+            if not allow_loopback:
+                helper_req = json.dumps(
+                    {
+                        "clone_id": record.id,
+                        "scenario_path": str(scenario_path),
+                        "evidence_output": str(out_path),
+                        "allowed_origins": record.allowed_origins,
+                        "memory_max_mb": int(cfg["memory_max_mb"]),
+                        "timeout_seconds": int(cfg["capture_timeout_seconds"]),
+                        "clones_root": str(ev_store.root),
+                        "rea_prefix": str(cfg.get("rea_prefix") or "/opt/aquarium/rea"),
+                    }
+                )
                 res = _run_rea_subprocess(
-                    run_argv,
+                    ["sudo", "-n", sandbox_bin, "capture"],
+                    env=_rea_env(cfg),
+                    timeout_seconds=int(cfg["capture_timeout_seconds"]) + 15,
+                    cwd=work_dir,
+                    stdin_text=helper_req,
+                )
+            else:
+                res = _run_rea_subprocess(
+                    [
+                        str(rea),
+                        "capture-browser-scenario",
+                        str(scenario_path),
+                        "--detail",
+                        "summary",
+                        "--evidence_output",
+                        str(out_path),
+                        "--json",
+                    ],
                     env=_rea_env(cfg),
                     timeout_seconds=int(cfg["capture_timeout_seconds"]),
-                    cwd=tmp,
+                    cwd=work_dir,
                 )
-                if res.returncode != 0 or not out_path.exists():
-                    err_detail = (res.stderr.strip() or res.stdout.strip())[:500]
-                    raise RuntimeError(
-                        f"REA capture failed (rc={res.returncode}): {err_detail}"
-                    )
-                raw_bytes = out_path.read_bytes()
-                parsed_bundle = json.loads(raw_bytes.decode("utf-8"))
-                _audit_captured_redirects(parsed_bundle, record.source_urls[0], record.allowed_origins)
-                _, digest = ev_store.write_raw(record.id, "browser-scenario.evidence.json", raw_bytes)
-                record = clone_store.record_evidence_digest(
-                    record.id, "raw/browser-scenario.evidence.json", digest
+
+            if res.returncode != 0 or not out_path.exists():
+                err_detail = (res.stderr.strip() or res.stdout.strip())[:500]
+                raise RuntimeError(
+                    f"REA capture failed (rc={res.returncode}): {err_detail}"
+                )
+            raw_bytes = out_path.read_bytes()
+            parsed_bundle = json.loads(raw_bytes.decode("utf-8"))
+            _audit_captured_redirects(parsed_bundle, record.source_urls[0], record.allowed_origins)
+            blocked_origins = extract_blocked_third_party_origins(
+                parsed_bundle, record.allowed_origins
+            )
+            _, digest = ev_store.write_raw(record.id, "browser-scenario.evidence.json", raw_bytes)
+            record = clone_store.record_evidence_digest(
+                record.id, "raw/browser-scenario.evidence.json", digest
+            )
+            if blocked_origins:
+                record = clone_store.update_metadata(
+                    record.id, {"blocked_third_party_origins": blocked_origins}
                 )
             record = clone_store.update_status(record.id, "captured", rea_version=_rea_version(cfg))
-        except Exception as exc:
-            clone_store.update_status(record.id, "failed", error=str(exc))
+        except BaseException as exc:
+            clone_store.update_status(record.id, "failed", error=str(exc) or type(exc).__name__)
             raise
+        finally:
+            if work_dir is not None and work_dir.exists():
+                import shutil as _shutil
+
+                _shutil.rmtree(work_dir, ignore_errors=True)
 
     _emit(record.to_dict(), as_json=bool(getattr(args, "json", False)))
     return 0
@@ -511,7 +562,7 @@ def cmd_clone_analyze(
     config: Optional[Mapping[str, Any]] = None,
 ) -> int:
     """Run offline REA analysis on a captured clone's raw Evidence."""
-    actor = _resolve_actor(getattr(args, "as_user", None))
+    actor, is_ticket_restricted = _resolve_actor_context(getattr(args, "as_user", None))
     cfg = require_clone_enabled(config)
     clone_store = store or AppCloneStore()
     ev_store = evidence_store or EvidenceStore()
@@ -519,6 +570,7 @@ def cmd_clone_analyze(
     record = clone_store.get(args.clone_id)
     if record is None:
         raise SystemExit(f"Clone {args.clone_id!r} not found.")
+    _require_clone_access(record, actor, is_ticket_restricted)
     if record.status not in ("captured", "analyzed"):
         raise SystemExit(
             f"Clone {record.id!r} must be captured before analyze (status={record.status!r})."
@@ -666,6 +718,11 @@ def cmd_clone_analyze(
                         manifest_data = redact_evidence(json.loads(res_env.stdout))
                     except Exception:
                         manifest_data = {}
+                if res_env.returncode != 0:
+                    err_detail = (res_env.stderr.strip() or res_env.stdout.strip())[:500]
+                    raise RuntimeError(
+                        f"REA environment-build failed (rc={res_env.returncode}): {err_detail}"
+                    )
                 if manifest_data:
                     _, m_digest = ev_store.write_artifact_json(
                         record.id, "derived", "environment-manifest.json", manifest_data
@@ -674,12 +731,21 @@ def cmd_clone_analyze(
                         record.id, "derived/environment-manifest.json", m_digest
                     )
 
+                blocked_origins = extract_blocked_third_party_origins(
+                    raw_bundle, record.allowed_origins
+                )
+                if blocked_origins:
+                    record = clone_store.update_metadata(
+                        record.id, {"blocked_third_party_origins": blocked_origins}
+                    )
+
                 summary = redact_evidence(
                     {
                         "clone_id": record.id,
                         "routes": routes_endpoints["routes"],
                         "endpoints": routes_endpoints["endpoints"],
                         "has_environment_manifest": bool(manifest_data),
+                        "blocked_third_party_origins": blocked_origins,
                     }
                 )
                 _, sum_digest = ev_store.write_artifact_json(
@@ -689,8 +755,8 @@ def cmd_clone_analyze(
                     record.id, "derived/analysis-summary.json", sum_digest
                 )
             record = clone_store.update_status(record.id, "analyzed")
-        except Exception as exc:
-            clone_store.update_status(record.id, "failed", error=str(exc))
+        except BaseException as exc:
+            clone_store.update_status(record.id, "failed", error=str(exc) or type(exc).__name__)
             raise
 
     _emit(record.to_dict(), as_json=bool(getattr(args, "json", False)))
@@ -703,12 +769,13 @@ def cmd_clone_status(
     store: Optional[AppCloneStore] = None,
     evidence_store: Optional[EvidenceStore] = None,
 ) -> int:
-    _resolve_actor(getattr(args, "as_user", None))
+    actor, is_ticket_restricted = _resolve_actor_context(getattr(args, "as_user", None))
     clone_store = store or AppCloneStore()
     ev_store = evidence_store or EvidenceStore()
     record = clone_store.get(args.clone_id)
     if record is None:
         raise SystemExit(f"Clone {args.clone_id!r} not found.")
+    _require_clone_access(record, actor, is_ticket_restricted)
     payload = record.to_dict()
     payload["artifacts"] = ev_store.list_artifacts(record.id)
     _emit(payload, as_json=bool(getattr(args, "json", False)))
@@ -720,10 +787,11 @@ def cmd_clone_list(
     *,
     store: Optional[AppCloneStore] = None,
 ) -> int:
-    _resolve_actor(getattr(args, "as_user", None))
+    actor, is_ticket_restricted = _resolve_actor_context(getattr(args, "as_user", None))
     clone_store = store or AppCloneStore()
     records = clone_store.list(
         project=getattr(args, "project", None),
+        requester=actor if is_ticket_restricted else None,
         status=getattr(args, "status", None),
         limit=getattr(args, "limit", 50),
     )

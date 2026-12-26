@@ -25,8 +25,12 @@ from hermes_cli.app_clone_cmd import (
     cmd_clone_capture,
 )
 from hermes_cli.app_clone_doctor import check_rea_runtime, find_chromium_executable
-from hermes_cli.app_clone_safety import OriginNotAllowedError
-from hermes_cli.app_clone_store import AppCloneStore, EvidenceStore
+from hermes_cli.app_clone_safety import CloneSafetyError, OriginNotAllowedError
+from hermes_cli.app_clone_store import (
+    AppCloneStore,
+    EvidenceStore,
+    extract_blocked_third_party_origins,
+)
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -40,34 +44,150 @@ def _load_capture_run():
     return mod
 
 
-def test_capture_sandbox_nftables_and_systemd_run():
+def test_capture_sandbox_nftables_and_systemd_run(tmp_path: Path):
     mod = _load_capture_run()
 
-    rules = mod.build_nftables_ruleset(["93.184.216.34", "2606:2800:220:1:248:1893:25c8:1946"])
-    assert "table inet aquarium_capture" in rules
-    assert 'aquarium.slice/aquarium-capture.slice' in rules
+    unit_a = "aquarium-capture-clone_0123456789abcdef-1111aaaa"
+    unit_b = "aquarium-capture-clone_fedcba9876543210-2222bbbb"
+    table_a = mod.make_nft_table_name(unit_a)
+    table_b = mod.make_nft_table_name(unit_b)
+    assert table_a != table_b
+
+    # Per-unit table + level-3 cgroupv2 match + loopback LOCKED DOWN (no 127.0.0.1 accept!)
+    rules = mod.build_nftables_ruleset(
+        ["93.184.216.34", "2606:2800:220:1:248:1893:25c8:1946"],
+        table_name=table_a,
+        unit_name=unit_a,
+        allow_dns_stub=False,
+    )
+    assert f"table inet {table_a}" in rules
+    assert f'socket cgroupv2 level 3 "aquarium.slice/aquarium-capture.slice/{unit_a}.service"' in rules
     assert "93.184.216.34" in rules
     assert "2606:2800:220:1:248:1893:25c8:1946" in rules
     assert "tcp dport { 80, 443 } accept" in rules
-    assert 'oifname "lo" ip daddr 127.0.0.1 accept' in rules
+    assert "127.0.0.1" not in rules
+    assert "::1" not in rules
+    assert "127.0.0.53" not in rules
     assert "drop" in rules
+
+    # Optional DNS stub allows ONLY 127.0.0.53:53, never 127.0.0.1
+    rules_dns = mod.build_nftables_ruleset(
+        ["93.184.216.34"],
+        table_name=table_a,
+        unit_name=unit_a,
+        allow_dns_stub=True,
+    )
+    assert "ip daddr 127.0.0.53 udp dport 53 accept" in rules_dns
+    assert "127.0.0.1" not in rules_dns
 
     for bad_ip in ("127.0.0.1", "10.0.0.1", "169.254.169.254", "100.64.0.1", "192.168.1.5"):
         with pytest.raises(ValueError):
-            mod.build_nftables_ruleset([bad_ip])
+            mod.build_nftables_ruleset([bad_ip], table_name=table_a, unit_name=unit_a)
+
+    # Refuses privileged run users (root, hermes)
+    for bad_user in ("root", "hermes"):
+        with pytest.raises(ValueError):
+            mod.select_unprivileged_user(bad_user)
+        with pytest.raises(ValueError):
+            mod.build_systemd_run_argv(
+                ["/opt/aquarium/rea/node_modules/.bin/rea"],
+                unit_name=unit_a,
+                table_name=table_a,
+                allowed_ips=["93.184.216.34"],
+                run_user=bad_user,
+            )
+
+    # Validates clone paths stay strictly inside clones_root/<clone_id>/
+    clone_id = "clone_0123456789abcdef"
+    cdir = tmp_path / clone_id
+    cdir.mkdir()
+    scen = cdir / "scenario.json"
+    scen.write_text("{}", encoding="utf-8")
+    mod.validate_clone_paths(clone_id, str(scen), str(cdir / "out.json"), clones_root=tmp_path)
+    with pytest.raises(ValueError):
+        mod.validate_clone_paths(clone_id, str(scen), "/tmp/escape.json", clones_root=tmp_path)
+
+    # Re-resolves and rejects unstable DNS or private IPs inside root helper
+    ips, host_map = mod.resolve_and_validate_origins(
+        ["https://example.com"],
+        resolver=lambda h, p: ["93.184.216.34"],
+    )
+    assert ips == ["93.184.216.34"]
+    assert "MAP example.com 93.184.216.34" in mod.build_host_resolver_rules(host_map)
+    with pytest.raises(ValueError):
+        mod.resolve_and_validate_origins(
+            ["https://internal.local"],
+            resolver=lambda h, p: ["127.0.0.1"],
+        )
 
     argv = mod.build_systemd_run_argv(
-        ["/opt/aquarium/rea/node_modules/.bin/rea", "capture-browser-scenario", "s.json"],
-        unit_name="aquarium-capture-test",
+        ["/opt/aquarium/rea/node_modules/.bin/rea", "capture-browser-scenario", str(scen)],
+        unit_name=unit_a,
+        table_name=table_a,
+        allowed_ips=["93.184.216.34"],
+        run_user="nobody",
         memory_max_mb=1536,
         timeout_seconds=300,
     )
     assert "--slice=aquarium-capture.slice" in argv
+    assert "--uid=nobody" in argv
     assert "--property=MemoryMax=1536M" in argv
     assert "--property=KillSignal=SIGTERM" in argv
     assert "--property=RuntimeMaxSec=300" in argv
     assert "--property=PrivateTmp=yes" in argv
     assert "--setenv=NO_UPDATE_NOTIFIER=1" in argv
+    assert any(a.startswith("--property=ExecStartPre=+") and f"attach-nft {table_a} {unit_a}" in a for a in argv)
+    assert any(a.startswith("--property=ExecStopPost=+") and f"detach-nft {table_a}" in a for a in argv)
+
+
+def test_capture_fails_closed_when_sandbox_missing(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    store = AppCloneStore(db_path=tmp_path / "app_clones.db")
+    ev = EvidenceStore(root=tmp_path / "clones")
+    rec = store.create(
+        requester="yan",
+        source_urls=["https://example.com"],
+        allowed_origins=["https://example.com"],
+        permission_statement="Owner test",
+    )
+    store.approve(rec.id, confirmed_by="yan", role="owner")
+    cfg = {"apps": {"clone": {"enabled": True, "rea_prefix": str(tmp_path)}}}
+
+    with (
+        patch("hermes_cli.app_clone_cmd.validate_target_url", return_value=("https://example.com", ["93.184.216.34"])),
+        patch("os.access", return_value=False),
+    ):
+        with pytest.raises(CloneSafetyError, match="Refusing unsandboxed capture"):
+            cmd_clone_capture(
+                argparse.Namespace(clone_id=rec.id, scenario_file=None, json=True, as_user="yan"),
+                store=store,
+                evidence_store=ev,
+                config=cfg,
+                allow_loopback=False,
+            )
+
+
+def test_extract_blocked_third_party_origins_marked_unknown():
+    bundle = {
+        "records": [
+            {
+                "normalized_result": {
+                    "events": [
+                        {"kind": "network", "url": "https://app.example.com/api/tasks", "status": 200},
+                        {"kind": "network", "url": "https://fonts.googleapis.com/css2?family=Inter", "error": "net::ERR_CONNECTION_TIMED_OUT"},
+                        {"kind": "network", "url": "https://cdn.analytics.test/v1.js", "status": 0},
+                    ]
+                }
+            }
+        ]
+    }
+    blocked = extract_blocked_third_party_origins(bundle, ["https://app.example.com"])
+    assert [b["origin"] for b in blocked] == [
+        "https://cdn.analytics.test",
+        "https://fonts.googleapis.com",
+    ]
+    assert all(b["status"] == "unknown" for b in blocked)
+    assert all(b["reason"] == "blocked_by_capture_egress_policy" for b in blocked)
 
 
 def test_doctor_checks_rea_version_digest_chromium_and_ps(tmp_path: Path):

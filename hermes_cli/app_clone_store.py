@@ -682,11 +682,25 @@ class EvidenceStore:
     def _write_bytes(self, target: Path, payload: bytes) -> Tuple[Path, str]:
         self._ensure_private_dir(target.parent)
         digest = hashlib.sha256(payload).hexdigest()
-        tmp = target.with_suffix(target.suffix + ".tmp")
+        tmp = target.with_name(f".{target.name}.{secrets.token_hex(6)}.tmp")
         fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         try:
-            os.write(fd, payload)
-        finally:
+            view = memoryview(payload)
+            written = 0
+            while written < len(view):
+                n = os.write(fd, view[written:])
+                if n <= 0:
+                    raise OSError("short write while persisting clone artifact")
+                written += n
+            os.fsync(fd)
+        except BaseException:
+            os.close(fd)
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+            raise
+        else:
             os.close(fd)
         os.replace(tmp, target)
         try:
@@ -820,3 +834,73 @@ class EvidenceStore:
                 if store.get(entry.name) is not None:
                     store.mark_raw_purged(entry.name)
         return purged
+
+
+def extract_blocked_third_party_origins(
+    evidence_payload: Any,
+    allowed_origins: Sequence[str],
+) -> List[Dict[str, Any]]:
+    """Identify third-party origins blocked by capture egress policy and mark them ``unknown``.
+
+    Walks network transactions / events / failed requests in captured Evidence.
+    Any HTTP(S) URL whose origin is NOT in *allowed_origins* (e.g., CDNs, fonts,
+    analytics) is recorded with ``status: "unknown"`` so downstream spec
+    generation never silently drops third-party dependencies.
+    """
+    from urllib.parse import urlparse
+    from hermes_cli.app_clone_safety import normalize_origin
+
+    allowed = {normalize_origin(o) for o in allowed_origins}
+    by_origin: Dict[str, Dict[str, Any]] = {}
+
+    def _record_url(url: str, *, failed: bool = False) -> None:
+        if not isinstance(url, str) or not url.startswith(("http://", "https://")):
+            return
+        try:
+            orig = normalize_origin(url)
+        except Exception:
+            return
+        if orig in allowed:
+            return
+        entry = by_origin.setdefault(
+            orig,
+            {
+                "origin": orig,
+                "status": "unknown",
+                "reason": "blocked_by_capture_egress_policy",
+                "request_count": 0,
+                "failed_count": 0,
+                "sample_urls": [],
+            },
+        )
+        entry["request_count"] += 1
+        if failed:
+            entry["failed_count"] += 1
+        if len(entry["sample_urls"]) < 3:
+            parsed = urlparse(url)
+            clean_url = f"{orig}{parsed.path}"
+            if clean_url not in entry["sample_urls"]:
+                entry["sample_urls"].append(clean_url)
+
+    def _walk(obj: Any) -> None:
+        if isinstance(obj, Mapping):
+            u = obj.get("url") or obj.get("request_url")
+            if isinstance(u, str) and u.startswith(("http://", "https://")):
+                failed = bool(
+                    obj.get("error")
+                    or obj.get("failure")
+                    or obj.get("error_text")
+                    or obj.get("status") in (0, None)
+                    and (obj.get("kind") == "network" or obj.get("method"))
+                )
+                _record_url(u, failed=failed)
+            for v in obj.values():
+                if isinstance(v, (Mapping, list)):
+                    _walk(v)
+        elif isinstance(obj, list):
+            for item in obj:
+                if isinstance(item, (Mapping, list)):
+                    _walk(item)
+
+    _walk(unwrap_evidence_record(evidence_payload))
+    return sorted(by_origin.values(), key=lambda x: x["origin"])

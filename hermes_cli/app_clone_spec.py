@@ -898,6 +898,7 @@ def build_clone_spec(
     source_urls: Optional[Sequence[str]] = None,
     clone_id: Optional[str] = None,
     rea_version: Optional[str] = None,
+    blocked_third_party_origins: Optional[Sequence[Mapping[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """Convert one or more REA Evidence files/payloads into ``clone-spec.json``."""
     payloads = load_evidence_payloads(sources)
@@ -987,6 +988,25 @@ def build_clone_spec(
                     "fields": sorted(ep.get("request_fields", {}).keys()),
                     "provenance": ep["provenance"],
                     "evidence_ids": list(ep["evidence_ids"]),
+                }
+            )
+
+    # Record third-party subresource origins blocked by capture egress policy as explicit unknowns.
+    for entry in blocked_third_party_origins or []:
+        if isinstance(entry, Mapping) and entry.get("origin"):
+            origin = str(entry["origin"])
+            count = int(entry.get("request_count") or 1)
+            unknowns.append(
+                {
+                    "area": "third_party_subresource",
+                    "origin": origin,
+                    "description": (
+                        f"Third-party origin {origin} ({count} request(s)) was blocked by "
+                        "the capture sandbox egress policy; replace with a clean-room or "
+                        "first-party alternative."
+                    ),
+                    "provenance": "unknown",
+                    "evidence_ids": [e["evidence_id"] for e in evidence_index[:1]],
                 }
             )
 
@@ -1276,6 +1296,7 @@ def generate_spec_for_clone(
         source_urls=record.source_urls,
         clone_id=record.id,
         rea_version=record.rea_version,
+        blocked_third_party_origins=(record.metadata or {}).get("blocked_third_party_origins"),
     )
     spec_json_text = json.dumps(spec, indent=2, sort_keys=True) + "\n"
     spec_md_text = render_clone_spec_markdown(spec)
