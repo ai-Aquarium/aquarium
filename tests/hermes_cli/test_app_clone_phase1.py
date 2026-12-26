@@ -190,6 +190,71 @@ def test_extract_blocked_third_party_origins_marked_unknown():
     assert all(b["reason"] == "blocked_by_capture_egress_policy" for b in blocked)
 
 
+def test_audit_captured_redirects_rejects_structured_off_origin_urls():
+    from hermes_cli.app_clone_cmd import _audit_captured_redirects
+
+    # Structured artifacts.url dict (REA 7.2.0 format) redirecting off-origin
+    bundle_art = {
+        "records": [
+            {
+                "normalized_result": {
+                    "steps": [
+                        {
+                            "step_index": 0,
+                            "before_url": "https://app.example.com/",
+                            "artifacts": {"url": {"value": "https://evil.example.org/phish"}},
+                        }
+                    ]
+                }
+            }
+        ]
+    }
+    with pytest.raises(CloneSafetyError):
+        _audit_captured_redirects(bundle_art, "https://app.example.com/", ["https://app.example.com"])
+
+    # Step after_url redirecting off-origin
+    bundle_after = {
+        "records": [
+            {
+                "normalized_result": {
+                    "steps": [
+                        {
+                            "step_index": 0,
+                            "before_url": "https://app.example.com/",
+                            "after_url": "https://other.example.net/login",
+                        }
+                    ]
+                }
+            }
+        ]
+    }
+    with pytest.raises(CloneSafetyError):
+        _audit_captured_redirects(bundle_after, "https://app.example.com/", ["https://app.example.com"])
+
+    # Second approved origin is permitted
+    bundle_ok = {
+        "records": [
+            {
+                "normalized_result": {
+                    "steps": [
+                        {
+                            "step_index": 0,
+                            "before_url": "https://app.example.com/",
+                            "after_url": "https://api.example.com/v1",
+                            "artifacts": {"url": {"value": "https://api.example.com/v1"}},
+                        }
+                    ]
+                }
+            }
+        ]
+    }
+    _audit_captured_redirects(
+        bundle_ok,
+        "https://app.example.com/",
+        ["https://app.example.com", "https://api.example.com"],
+    )
+
+
 def test_doctor_checks_rea_version_digest_chromium_and_ps(tmp_path: Path):
     deploy_rea = tmp_path / "deploy_rea"
     deploy_rea.mkdir()

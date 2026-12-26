@@ -245,6 +245,18 @@ def _rea_version(cfg: Mapping[str, Any]) -> Optional[str]:
     return None
 
 
+def _extract_url_candidate(value: Any) -> Optional[str]:
+    """Extract an HTTP(S) URL from either a plain string or REA's structured URL dict."""
+    if isinstance(value, str):
+        return value if value.startswith(("http://", "https://")) else None
+    if isinstance(value, Mapping):
+        for key in ("value", "url", "href"):
+            candidate = value.get(key)
+            if isinstance(candidate, str) and candidate.startswith(("http://", "https://")):
+                return candidate
+    return None
+
+
 def _audit_captured_redirects(
     bundle: Mapping[str, Any],
     start_url: str,
@@ -253,15 +265,32 @@ def _audit_captured_redirects(
     """Verify every visited page URL in the captured Evidence stayed on an approved origin."""
     rec = unwrap_evidence_record(bundle)
     norm = rec.get("normalized_result") if isinstance(rec.get("normalized_result"), Mapping) else rec
-    steps = norm.get("steps") if isinstance(norm, Mapping) else None
+    if not isinstance(norm, Mapping):
+        return
+
+    for top_key in ("start_url", "final_url", "url"):
+        top_url = _extract_url_candidate(norm.get(top_key))
+        if top_url:
+            validate_origin_allowed(top_url, allowed_origins)
+
+    steps = norm.get("steps")
     if isinstance(steps, list):
         for step in steps:
             if not isinstance(step, Mapping):
                 continue
             artifacts = step.get("artifacts") if isinstance(step.get("artifacts"), Mapping) else {}
-            url_val = artifacts.get("url") or step.get("url")
-            if isinstance(url_val, str) and url_val.startswith(("http://", "https://")):
-                validate_origin_allowed(url_val, allowed_origins)
+            candidates = (
+                step.get("before_url"),
+                step.get("after_url"),
+                step.get("final_url"),
+                step.get("url"),
+                artifacts.get("url"),
+                artifacts.get("final_url"),
+            )
+            for raw_val in candidates:
+                url_val = _extract_url_candidate(raw_val)
+                if url_val:
+                    validate_origin_allowed(url_val, allowed_origins)
 
 
 def _free_loopback_port() -> int:
