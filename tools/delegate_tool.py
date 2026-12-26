@@ -2282,7 +2282,7 @@ def _run_single_child(
                 )
             except Exception as e:
                 logger.debug("Progress callback failure relay failed: %s", e)
-        return {
+        err_entry = {
             "task_index": task_index,
             "status": "error",
             "summary": None,
@@ -2291,6 +2291,16 @@ def _run_single_child(
             "duration_seconds": duration,
             "_child_role": getattr(child, "_delegate_role", None),
         }
+        try:
+            from tools.browser_tool import clear_browser_checkpoint, read_browser_checkpoint
+            _child_tid = getattr(child, "task_id", None)
+            _ckpt = read_browser_checkpoint(_child_tid) if _child_tid else None
+            if _ckpt is not None:
+                err_entry["partial_checkpoint"] = _ckpt
+                clear_browser_checkpoint(_child_tid)
+        except Exception:
+            pass
+        return err_entry
 
     finally:
         # Stop the heartbeat thread so it doesn't keep touching parent activity

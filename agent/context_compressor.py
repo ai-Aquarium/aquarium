@@ -460,6 +460,51 @@ def _strip_images_from_content(content: Any) -> Any:
     return new_parts
 
 
+PRUNE_TOOL_IMAGES_AT = 20
+KEEP_TOOL_IMAGE_RESULTS = 2
+
+
+def prune_tool_images_batch(
+    messages: List[Dict[str, Any]],
+    *,
+    prune_at: int = PRUNE_TOOL_IMAGES_AT,
+    keep_recent: int = KEEP_TOOL_IMAGE_RESULTS,
+) -> List[Dict[str, Any]]:
+    """Prompt-cache-safe batch pruning for tool-returned screenshots.
+
+    Rewriting an earlier message on every new screenshot busts the LLM
+    provider's prompt cache on every turn. Instead, wait until *prune_at*
+    tool messages carry images, then strip all but the newest *keep_recent*
+    in a single batch. Returns *messages* unchanged when below threshold.
+    """
+    if not messages or prune_at <= 0:
+        return messages
+    tool_img_indices = [
+        i
+        for i, msg in enumerate(messages)
+        if isinstance(msg, dict)
+        and msg.get("role") == "tool"
+        and _content_has_images(msg.get("content"))
+    ]
+    if len(tool_img_indices) < prune_at:
+        return messages
+
+    keep_count = max(0, int(keep_recent))
+    to_strip = set(tool_img_indices[:-keep_count] if keep_count else tool_img_indices)
+    if not to_strip:
+        return messages
+
+    result: List[Dict[str, Any]] = []
+    for i, msg in enumerate(messages):
+        if i in to_strip:
+            copied = dict(msg)
+            copied["content"] = _strip_images_from_content(msg.get("content"))
+            result.append(copied)
+        else:
+            result.append(msg)
+    return result
+
+
 def _strip_historical_media(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Replace image parts in older messages with placeholder text.
 

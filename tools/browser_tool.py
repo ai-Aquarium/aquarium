@@ -1962,7 +1962,7 @@ BROWSER_TOOL_SCHEMAS = [
     },
     {
         "name": "browser_type",
-        "description": "Type text into an input field identified by its ref ID. Clears the field first, then types the new text. Requires browser_navigate and browser_snapshot to be called first.",
+        "description": "Type text into an input field identified by its ref ID. Clears the field first, then types the new text. For passwords, API keys, or 2FA seeds, pass secret_name (from list_secrets) instead of text — optionally with allowed_domains and totp=true — so the secret is resolved in-process and never enters model context.",
         "parameters": {
             "type": "object",
             "properties": {
@@ -1972,10 +1972,24 @@ BROWSER_TOOL_SCHEMAS = [
                 },
                 "text": {
                     "type": "string",
-                    "description": "The text to type into the field"
+                    "description": "The text to type into the field (omit when using secret_name)"
+                },
+                "secret_name": {
+                    "type": "string",
+                    "description": "Optional stored secret reference from list_secrets (e.g. 'portal-login.password' or 'portal-2fa'). Resolved in-process and never echoed to context."
+                },
+                "allowed_domains": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Optional list of allowed hostnames/domain suffixes (e.g. ['login.example.com', 'example.com']) when using secret_name. Typing is refused if the active tab does not match."
+                },
+                "totp": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "If true with secret_name, treats the stored secret as a base32 RFC 6238 TOTP seed and types the current 6-digit code."
                 }
             },
-            "required": ["ref", "text"]
+            "required": ["ref"]
         }
     },
     {
@@ -2077,7 +2091,7 @@ BROWSER_TOOL_SCHEMAS = [
                         "properties": {
                             "action": {
                                 "type": "string",
-                                "enum": ["navigate", "click", "type", "press", "scroll", "back", "wait_idle", "snapshot"],
+                                "enum": ["navigate", "click", "type", "press", "scroll", "back", "wait_idle", "snapshot", "checkpoint"],
                                 "description": "Action to perform in this step"
                             },
                             "url": {
@@ -2091,6 +2105,27 @@ BROWSER_TOOL_SCHEMAS = [
                             "text": {
                                 "type": "string",
                                 "description": "Text to fill into the input (for action='type')"
+                            },
+                            "secret_name": {
+                                "type": "string",
+                                "description": "Stored secret name from list_secrets (for action='type' without exposing secret to context)"
+                            },
+                            "allowed_domains": {
+                                "type": "array",
+                                "items": {"type": "string"},
+                                "description": "Allowed hostnames/domain suffixes when typing secret_name"
+                            },
+                            "totp": {
+                                "type": "boolean",
+                                "description": "If true with secret_name, generates and types the current 6-digit RFC 6238 TOTP code"
+                            },
+                            "data": {
+                                "type": "object",
+                                "description": "Partial JSON payload to atomically checkpoint (for action='checkpoint')"
+                            },
+                            "label": {
+                                "type": "string",
+                                "description": "Optional checkpoint label (for action='checkpoint')"
                             },
                             "key": {
                                 "type": "string",
@@ -3241,23 +3276,222 @@ def browser_click(ref: str, task_id: Optional[str] = None) -> str:
         return json.dumps(_copy_fallback_warning(response, result), ensure_ascii=False)
 
 
-def browser_type(ref: str, text: str, task_id: Optional[str] = None) -> str:
+def _generate_totp(
+    secret_b32: str,
+    *,
+    period: int = 30,
+    digits: int = 6,
+    now: Optional[float] = None,
+) -> str:
+    """Compute an RFC 6238 HMAC-SHA1 TOTP code from a base32 seed (stdlib only)."""
+    import base64
+    import hashlib
+    import hmac
+    import struct
+
+    cleaned = re.sub(r"[\s-]+", "", secret_b32).upper()
+    if not cleaned:
+        raise ValueError("TOTP secret is empty")
+    pad_len = (-len(cleaned)) % 8
+    key = base64.b32decode(cleaned + ("=" * pad_len), casefold=True)
+    counter = int((time.time() if now is None else now) // period)
+    msg = struct.pack(">Q", counter)
+    digest = hmac.new(key, msg, hashlib.sha1).digest()
+    offset = digest[-1] & 0x0F
+    code_int = struct.unpack(">I", digest[offset : offset + 4])[0] & 0x7FFFFFFF
+    return str(code_int % (10 ** digits)).zfill(digits)
+
+
+def _host_matches_allowed_domains(url: str, allowed_domains: List[str]) -> bool:
+    """Return True if *url*'s hostname matches any entry in *allowed_domains*."""
+    from urllib.parse import urlparse
+
+    if not url or not allowed_domains:
+        return False
+    parsed = urlparse(url)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        return False
+    host = parsed.hostname.lower().rstrip(".")
+    for raw_dom in allowed_domains:
+        dom = str(raw_dom or "").strip().lower().lstrip("*.").rstrip(".")
+        if not dom:
+            continue
+        if host == dom or host.endswith("." + dom):
+            return True
+    return False
+
+
+def _current_page_url_for_secret_guard(effective_task_id: str) -> Optional[str]:
+    """Best-effort active tab URL for domain-scoped secret typing."""
+    with _cleanup_lock:
+        cached = _last_snapshot_state.get(effective_task_id)
+        cached_url = cached.get("url") if cached else None
+    if not _is_camofox_mode():
+        try:
+            url_res = _run_browser_command(
+                effective_task_id, "eval", ["window.location.href"],
+                timeout=5, _engine_override="auto",
+            )
+            if url_res.get("success"):
+                live = (
+                    str(url_res.get("data", {}).get("result", ""))
+                    .strip().strip('"').strip("'")
+                )
+                if live.startswith(("http://", "https://")):
+                    return live
+        except Exception:
+            pass
+    return cached_url
+
+
+def _mask_secret_values(value: Any, secrets_to_mask: List[str]) -> Any:
+    """Recursively mask any literal or encoded form of *secrets_to_mask*."""
+    if not secrets_to_mask:
+        return value
+    from tools.secret_list_tool import secret_masks
+
+    masks = secret_masks(secrets_to_mask)
+    if not masks:
+        return value
+
+    def _scrub(obj: Any) -> Any:
+        if isinstance(obj, str):
+            out = obj
+            for m in masks:
+                if m in out:
+                    out = out.replace(m, "[REDACTED]")
+            return out
+        if isinstance(obj, dict):
+            return {k: _scrub(v) for k, v in obj.items()}
+        if isinstance(obj, list):
+            return [_scrub(v) for v in obj]
+        return obj
+
+    return _scrub(value)
+
+
+def _checkpoint_path(task_id: str) -> Path:
+    from hermes_cli.config import get_hermes_home
+
+    safe_id = re.sub(r"[^A-Za-z0-9._-]+", "_", str(task_id or "default")).strip("._") or "default"
+    return Path(get_hermes_home()) / "browser_checkpoints" / f"{safe_id[:96]}.json"
+
+
+def save_browser_checkpoint(
+    task_id: str,
+    data: Any,
+    *,
+    label: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Atomically save a redacted partial JSON checkpoint for *task_id*."""
+    path = _checkpoint_path(task_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "task_id": task_id,
+        "label": str(label) if label else "",
+        "updated_at": time.time(),
+        "data": _redact_browser_output(data),
+    }
+    tmp_path = path.with_suffix(f".tmp.{os.getpid()}.{threading.get_ident()}")
+    tmp_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp_path, path)
+    return {"success": True, "checkpoint_label": payload["label"], "path": str(path)}
+
+
+def read_browser_checkpoint(task_id: str) -> Optional[Dict[str, Any]]:
+    """Read the latest partial browser checkpoint for *task_id*, if any."""
+    if not task_id:
+        return None
+    path = _checkpoint_path(task_id)
+    if not path.is_file():
+        return None
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+
+
+def clear_browser_checkpoint(task_id: str) -> None:
+    """Remove any saved browser checkpoint file for *task_id*."""
+    if not task_id:
+        return
+    try:
+        _checkpoint_path(task_id).unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def browser_type(
+    ref: str,
+    text: str = "",
+    task_id: Optional[str] = None,
+    secret_name: Optional[str] = None,
+    allowed_domains: Optional[List[str]] = None,
+    totp: bool = False,
+) -> str:
     """
-    Type text into an input field.
+    Type text (or a domain-scoped stored secret / TOTP code) into an input field.
 
     Args:
         ref: Element reference (e.g., "@e3")
-        text: Text to type
+        text: Text to type (ignored when *secret_name* is supplied)
         task_id: Task identifier for session isolation
+        secret_name: Optional stored secret name from ``list_secrets``
+        allowed_domains: Optional domain allowlist enforced against active tab URL
+        totp: When True with *secret_name*, compute and type a 6-digit RFC 6238 code
 
     Returns:
         JSON string with type result
     """
+    effective_task_id = _last_session_key(task_id or "default")
+    secrets_to_mask: List[str] = []
+    secret_label: Optional[str] = None
+
+    if secret_name:
+        from tools.secret_list_tool import SecretEnvError, resolve_secret_env
+
+        if allowed_domains:
+            current_url = _current_page_url_for_secret_guard(effective_task_id)
+            if not current_url or not _host_matches_allowed_domains(current_url, allowed_domains):
+                return json.dumps({
+                    "success": False,
+                    "error": (
+                        f"Blocked secret typing for {secret_name!r}: active tab URL "
+                        f"({current_url or 'unknown'}) does not match allowed_domains {allowed_domains!r}"
+                    ),
+                }, ensure_ascii=False)
+        try:
+            raw_secret = resolve_secret_env({"_BROWSER_SECRET": secret_name})["_BROWSER_SECRET"]
+        except SecretEnvError as exc:
+            return json.dumps({"success": False, "error": str(exc)}, ensure_ascii=False)
+        secrets_to_mask.append(raw_secret)
+        if totp:
+            try:
+                text = _generate_totp(raw_secret)
+            except Exception as exc:
+                return json.dumps({
+                    "success": False,
+                    "error": f"Failed to generate TOTP code for {secret_name!r}: {exc}",
+                }, ensure_ascii=False)
+            secrets_to_mask.append(text)
+            secret_label = f"[totp:{secret_name}]"
+        else:
+            text = raw_secret
+            secret_label = f"[secret:{secret_name}]"
+
     if _is_camofox_mode():
         from tools.browser_camofox import camofox_type
-        return camofox_type(ref, text, task_id)
+        raw_out = camofox_type(ref, text, task_id)
+        if secrets_to_mask:
+            try:
+                parsed = json.loads(raw_out)
+                if parsed.get("success") and secret_label:
+                    parsed["typed"] = secret_label
+                return json.dumps(_mask_secret_values(parsed, secrets_to_mask), ensure_ascii=False)
+            except Exception:
+                return _mask_secret_values(raw_out, secrets_to_mask)
+        return raw_out
 
-    effective_task_id = _last_session_key(task_id or "default")
     blocked = _blocked_private_page_action(effective_task_id, "type")
     if blocked is not None:
         return blocked
@@ -3274,20 +3508,17 @@ def browser_type(ref: str, text: str, task_id: Optional[str] = None) -> str:
         redact_tool_args_for_display,
     )
 
-    display_text = (redact_tool_args_for_display("browser_type", {"text": text}) or {})["text"]
+    display_text = secret_label or (redact_tool_args_for_display("browser_type", {"text": text}) or {})["text"]
 
     if result.get("success"):
         response = {
             "success": True,
-            # Run typed text through the secret-pattern redactor so API keys /
-            # tokens don't leak into tool progress or chat history.  Normal
-            # text passes through unchanged.  The raw value was already sent
-            # to the browser command above.
             "typed": display_text,
             "element": ref
         }
         response = _copy_fallback_warning(response, result)
         response = redact_browser_typed_text_for_display(response, text)
+        response = _mask_secret_values(response, secrets_to_mask)
         return json.dumps(response, ensure_ascii=False)
     else:
         response = {
@@ -3296,6 +3527,7 @@ def browser_type(ref: str, text: str, task_id: Optional[str] = None) -> str:
         }
         response = _copy_fallback_warning(response, result)
         response = redact_browser_typed_text_for_display(response, text)
+        response = _mask_secret_values(response, secrets_to_mask)
         return json.dumps(response, ensure_ascii=False)
 
 
@@ -3435,7 +3667,7 @@ def browser_press(key: str, task_id: Optional[str] = None) -> str:
 
 
 MAX_BATCH_STEPS = 20
-_BATCH_ACTIONS = frozenset({"navigate", "click", "type", "press", "scroll", "back", "wait_idle", "snapshot"})
+_BATCH_ACTIONS = frozenset({"navigate", "click", "type", "press", "scroll", "back", "wait_idle", "snapshot", "checkpoint"})
 _BATCH_SNAPSHOT_MODES = frozenset({"diff", "full", "none"})
 
 
@@ -3636,12 +3868,33 @@ def browser_batch(
             elif action == "type":
                 ref = step.get("ref", "")
                 text = step.get("text")
+                secret_name = step.get("secret_name")
+                allowed_domains = step.get("allowed_domains")
+                totp = bool(step.get("totp", False))
                 if not isinstance(ref, str) or not ref.strip():
                     parsed = {"success": False, "error": "type step requires a non-empty 'ref'"}
+                elif secret_name:
+                    parsed = json.loads(
+                        browser_type(
+                            ref=ref,
+                            task_id=task_id,
+                            secret_name=str(secret_name),
+                            allowed_domains=allowed_domains if isinstance(allowed_domains, list) else None,
+                            totp=totp,
+                        )
+                    )
                 elif not isinstance(text, str):
-                    parsed = {"success": False, "error": "type step requires a string 'text'"}
+                    parsed = {"success": False, "error": "type step requires a string 'text' or 'secret_name'"}
                 else:
                     parsed = json.loads(browser_type(ref=ref, text=text, task_id=task_id))
+            elif action == "checkpoint":
+                data = step.get("data")
+                if data is None:
+                    parsed = {"success": False, "error": "checkpoint step requires 'data'"}
+                else:
+                    parsed = save_browser_checkpoint(
+                        task_id or "default", data, label=step.get("label")
+                    )
             elif action == "press":
                 key = step.get("key", "")
                 if not isinstance(key, str) or not key.strip():
@@ -5248,7 +5501,14 @@ registry.register(
     name="browser_type",
     toolset="browser",
     schema=_BROWSER_SCHEMA_MAP["browser_type"],
-    handler=lambda args, **kw: browser_type(ref=args.get("ref", ""), text=args.get("text", ""), task_id=kw.get("task_id")),
+    handler=lambda args, **kw: browser_type(
+        ref=args.get("ref", ""),
+        text=args.get("text", ""),
+        task_id=kw.get("task_id"),
+        secret_name=args.get("secret_name"),
+        allowed_domains=args.get("allowed_domains"),
+        totp=bool(args.get("totp", False)),
+    ),
     check_fn=check_browser_requirements,
     emoji="⌨️",
 )
