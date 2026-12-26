@@ -229,6 +229,20 @@ COMMANDS = {
         "preview": _APP,
         "doctor": {"--json": F},
     }},
+    # Permission-gated REA web-app cloning wrapper (requires verified principal ticket).
+    "app": {"subs": {
+        "clone": {"subs": {
+            "start": {"--url": V, "--allow-origin": V, "--permission-statement": V,
+                      "--project": _NAME, "--hosting": HOSTINGS, "--target-slug": _NAME,
+                      "--login-method": frozenset({"none", "credentials", "har_upload"}),
+                      "--json": F},
+            "capture": {ARGS: _one("clone id"), "--json": F},
+            "analyze": {ARGS: _one("clone id"), "--json": F},
+            "status": {ARGS: _one("clone id"), "--json": F},
+            "list": {"--project": _NAME, "--status": V, "--limit": _NUM, "--json": F},
+            "doctor": {"--json": F},
+        }},
+    }},
     "cron": {"subs": {
         "list": {"--all": F},
         "status": {},
@@ -488,6 +502,7 @@ def _ticket_key(home, uids, bad_gids):
 #: Commands that act as the chatting person, and the option that names them.
 AS_REQUESTER = {
     ("tool",): "--as",
+    ("app",): "--as",
     ("projects",): "--actor",
     ("memory", "rag"): "--as",
     ("files",): "--as",
@@ -498,7 +513,7 @@ AS_REQUESTER = {
 }
 #: Refused here without a valid ticket (the CLI would otherwise take ``--as``
 #: or act as the owner); ``hermes tool`` refuses by itself.
-TICKET_ONLY = frozenset({("projects",), ("memory", "rag"), ("files",),
+TICKET_ONLY = frozenset({("app",), ("projects",), ("memory", "rag"), ("files",),
                          *(f for f in AS_REQUESTER if f[0] == "incomings")})
 
 

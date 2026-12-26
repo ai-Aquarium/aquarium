@@ -12297,7 +12297,7 @@ def _build_provider_choices() -> list[str]:
 # to parse.
 _BUILTIN_SUBCOMMANDS = frozenset(
     {
-        "acp", "auth", "backup", "bundles", "checkpoints", "claw", "completion",
+        "acp", "app", "auth", "backup", "bundles", "checkpoints", "claw", "completion",
         "computer-use",
         "changes", "config", "cron", "curator", "dashboard", "serve", "debug", "doctor",
         "incomings",
@@ -13135,6 +13135,13 @@ def main():
     from hermes_cli.tool_cmd import register_tool_subparser
 
     register_tool_subparser(subparsers)
+
+    # =========================================================================
+    # app command — web-app cloning workflows (REA CLI wrapper, rung 2)
+    # =========================================================================
+    from hermes_cli.app_clone_cmd import register_app_subparser
+
+    register_app_subparser(subparsers)
 
     # =========================================================================
     # oss command — acquire OSS capabilities (remote adapt-and-wrap or

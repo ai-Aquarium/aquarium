@@ -22592,6 +22592,8 @@ if _app_lifecycle_router is not None:
 from hermes_cli.tools_api import list_tools, tool_health  # noqa: E402,F401
 from hermes_cli.tools_api import router as _tools_router  # noqa: E402
 app.include_router(_tools_router)
+from hermes_cli.app_clone_api import router as _app_clone_router  # noqa: E402
+app.include_router(_app_clone_router)
 
 # Mount plugin API routes before the SPA catch-all.
 _mount_plugin_api_routes()
