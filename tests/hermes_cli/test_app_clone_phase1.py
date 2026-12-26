@@ -1189,7 +1189,7 @@ def test_approve_clone_queues_capture_when_enabled_and_sandbox_present(tmp_path:
     owner = SimpleNamespace(user_id="yan", role="owner")
     queued_calls: list[tuple[str, str | None]] = []
 
-    def _record_enqueue(cid: str, *, as_user: str | None = None) -> None:
+    def _record_enqueue(cid: str, *, as_user: str | None = None, **_kw) -> None:
         queued_calls.append((cid, as_user))
 
     with (
@@ -1252,6 +1252,259 @@ def test_approve_clone_queues_capture_when_enabled_and_sandbox_present(tmp_path:
             assert body3["status"] == "approved"
             assert body3["error"] and "aquarium-capture-run" in body3["error"]
             assert len(queued_calls) == 1
+
+
+def test_capture_startup_failure_marks_approved_clone_failed_safely(tmp_path: Path, monkeypatch):
+    """Startup errors (including SystemExit) mark the same approved clone failed without clobbering edits."""
+    import threading
+    from hermes_cli.app_clone_api import _enqueue_capture_retry
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    store = AppCloneStore(db_path=tmp_path / "app_clones.db")
+
+    # 1. SystemExit (e.g. missing REA binary) marks still-approved clone as failed
+    rec_sys = store.create(
+        requester="alice",
+        source_urls=["https://app.example.com"],
+        allowed_origins=["https://app.example.com"],
+        permission_statement="I own this app",
+    )
+    approved_sys = store.approve(rec_sys.id, confirmed_by="yan", role="owner")
+    done1 = threading.Event()
+
+    def _boom_sysexit(_args):
+        try:
+            raise SystemExit("REA binary not found at /opt/aquarium/rea/node_modules/.bin/rea")
+        finally:
+            done1.set()
+
+    with (
+        patch("hermes_cli.app_clone_api._get_store", return_value=store),
+        patch("hermes_cli.app_clone_cmd.cmd_clone_capture", side_effect=_boom_sysexit),
+    ):
+        _enqueue_capture_retry(
+            approved_sys.id,
+            as_user="alice",
+            expected_confirmed_at=approved_sys.confirmed_at,
+        )
+        assert done1.wait(timeout=5)
+        # Allow the worker's except handler to flush SQLite write
+        for _ in range(50):
+            cur = store.get(approved_sys.id)
+            if cur and cur.status == "failed":
+                break
+            import time as _t
+            _t.sleep(0.02)
+        cur = store.get(approved_sys.id)
+        assert cur is not None
+        assert cur.status == "failed"
+        assert cur.error and "REA binary not found" in cur.error
+
+    # 2. If origins were edited (status -> pending_approval) before startup fails, do NOT clobber
+    rec_edit = store.create(
+        requester="alice",
+        source_urls=["https://app.example.com"],
+        allowed_origins=["https://app.example.com"],
+        permission_statement="I own this app",
+    )
+    approved_edit = store.approve(rec_edit.id, confirmed_by="yan", role="owner")
+    store.update_allowed_origins(
+        approved_edit.id,
+        allowed_origins=["https://other.example.com"],
+        updated_by="alice",
+    )
+    done2 = threading.Event()
+
+    def _boom_safety(_args):
+        try:
+            raise CloneSafetyError("origin mismatch")
+        finally:
+            done2.set()
+
+    with (
+        patch("hermes_cli.app_clone_api._get_store", return_value=store),
+        patch("hermes_cli.app_clone_cmd.cmd_clone_capture", side_effect=_boom_safety),
+    ):
+        _enqueue_capture_retry(
+            approved_edit.id,
+            as_user="alice",
+            expected_confirmed_at=approved_edit.confirmed_at,
+        )
+        assert done2.wait(timeout=5)
+        import time as _t
+        _t.sleep(0.05)
+        cur2 = store.get(approved_edit.id)
+        assert cur2 is not None
+        assert cur2.status == "pending_approval"
+        assert cur2.error is None
+
+    # 3. If a requester retries (requeue_failed preserves confirmed_at but updates updated_at),
+    # an older worker's failure handler must NOT cancel the new retry attempt.
+    rec_retry = store.create(
+        requester="alice",
+        source_urls=["https://app.example.com"],
+        allowed_origins=["https://app.example.com"],
+        permission_statement="I own this app",
+    )
+    approved_retry = store.approve(rec_retry.id, confirmed_by="yan", role="owner")
+    store.update_status(approved_retry.id, "failed", error="first failure")
+    requeued = store.requeue_failed(approved_retry.id, requested_by="alice")
+    assert requeued.confirmed_at == approved_retry.confirmed_at
+    assert requeued.updated_at != approved_retry.updated_at
+
+    # Old worker tries to mark failed with old updated_at -> must NOT match
+    assert (
+        store.mark_failed_if_approved(
+            approved_retry.id,
+            error="stale worker error",
+            expected_confirmed_at=approved_retry.confirmed_at,
+            expected_updated_at=approved_retry.updated_at,
+        )
+        is False
+    )
+    cur3 = store.get(approved_retry.id)
+    assert cur3 is not None
+    assert cur3.status == "approved"
+    assert cur3.error is None
+
+    # New worker with requeued.updated_at DOES match
+    assert (
+        store.mark_failed_if_approved(
+            approved_retry.id,
+            error="new worker error",
+            expected_confirmed_at=requeued.confirmed_at,
+            expected_updated_at=requeued.updated_at,
+        )
+        is True
+    )
+    cur3_after = store.get(approved_retry.id)
+    assert cur3_after is not None
+    assert cur3_after.status == "failed"
+    assert cur3_after.error == "new worker error"
+
+
+def test_claim_approved_for_capture_is_atomic(tmp_path: Path):
+    """claim_approved_for_capture transitions approved->capturing atomically and rejects revoked/active clones."""
+    store = AppCloneStore(db_path=tmp_path / "app_clones.db")
+    rec = store.create(
+        requester="alice",
+        source_urls=["https://app.example.com"],
+        allowed_origins=["https://app.example.com"],
+        permission_statement="I own this app",
+    )
+    # Pending clone cannot be claimed
+    with pytest.raises(ValueError, match="no longer in 'approved' state"):
+        store.claim_approved_for_capture(rec.id, queue_unit_id="u1")
+
+    # Approve, then claim once -> succeeds; second claim fails; concurrent origin edit fails
+    store.approve(rec.id, confirmed_by="yan", role="owner")
+    claimed = store.claim_approved_for_capture(rec.id, queue_unit_id="u1")
+    assert claimed.status == "capturing"
+    assert claimed.queue_unit_id == "u1"
+
+    with pytest.raises(ValueError, match="no longer in 'approved' state"):
+        store.claim_approved_for_capture(rec.id, queue_unit_id="u2")
+
+    with pytest.raises(ValueError, match="currently 'capturing'"):
+        store.update_allowed_origins(
+            rec.id,
+            allowed_origins=["https://evil.example.com"],
+            updated_by="alice",
+        )
+
+
+def test_doctor_inconclusive_on_unreadable_env_file(tmp_path: Path, monkeypatch):
+    """Non-root doctor does not false-fail when a root-owned EnvironmentFile is unreadable."""
+    if os.geteuid() == 0:
+        pytest.skip("PermissionError test requires non-root user")
+
+    deploy_rea = tmp_path / "deploy_rea"
+    deploy_rea.mkdir()
+    (deploy_rea / "package.json").write_text(
+        json.dumps({"dependencies": {"rea-agents": "7.2.0"}}), encoding="utf-8"
+    )
+    lock_bytes = b'{"name":"aquarium-rea-runtime","lockfileVersion":3}\n'
+    (deploy_rea / "package-lock.json").write_bytes(lock_bytes)
+    lock_sha = hashlib.sha256(lock_bytes).hexdigest()
+    (deploy_rea / "node.json").write_text(json.dumps({"version": "22.24.0", "sha256": {}}), encoding="utf-8")
+
+    prefix = tmp_path / "rea_prefix"
+    rea_bin = prefix / "node_modules" / ".bin" / "rea"
+    rea_bin.parent.mkdir(parents=True)
+    rea_bin.write_text("#!/bin/sh\necho 7.2.0\n", encoding="utf-8")
+    rea_bin.chmod(0o755)
+    pkg_dir = prefix / "node_modules" / "rea-agents"
+    pkg_dir.mkdir(parents=True)
+    (pkg_dir / "package.json").write_text(json.dumps({"version": "7.2.0"}), encoding="utf-8")
+    (prefix / ".rea-lock-sha256").write_text(lock_sha + "\n", encoding="utf-8")
+
+    node_prefix = tmp_path / "node"
+    fake_node = node_prefix / "bin" / "node"
+    fake_node.parent.mkdir(parents=True)
+    fake_node.write_text("#!/bin/sh\necho v22.24.0\n", encoding="utf-8")
+    fake_node.chmod(0o755)
+
+    browsers = tmp_path / "browsers"
+    fake_chrome = browsers / "chromium-1234" / "chrome-linux" / "chrome"
+    fake_chrome.parent.mkdir(parents=True)
+    fake_chrome.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    fake_chrome.chmod(0o755)
+
+    priv_home = tmp_path / "private-home"
+    (priv_home / "clones").mkdir(parents=True)
+    secret_env = tmp_path / "secret.env"
+    secret_env.write_text(f"HERMES_HOME={priv_home}\n", encoding="utf-8")
+    secret_env.chmod(0o000)
+
+    systemd_dir = tmp_path / "systemd"
+    systemd_dir.mkdir(mode=0o755)
+    unit = systemd_dir / "hermes-gateway.service"
+    unit.write_text(f"[Service]\nEnvironmentFile=-{secret_env}\n", encoding="utf-8")
+    unit.chmod(0o644)
+
+    cfg = {
+        "apps": {
+            "clone": {
+                "enabled": True,
+                "rea_prefix": str(prefix),
+                "node_prefix": str(node_prefix),
+                "browsers_path": str(browsers),
+            }
+        }
+    }
+    uids = {os.getuid()}
+
+    try:
+        monkeypatch.setenv("HERMES_HOME", str(priv_home))
+        report = check_rea_runtime(
+            cfg,
+            deploy_rea_dir=deploy_rea,
+            systemd_dir=systemd_dir,
+            helper_path=_REPO_ROOT / "deploy" / "aquarium-capture-run",
+            trusted_uids=uids,
+        )
+        assert report["ok"] is True
+        assert report["checks"]["capture_sandbox"]["clones_root_allowed"] is None
+        assert "unreadable" in (report["checks"]["capture_sandbox"]["clones_root_error"] or "").lower()
+        assert not any(p["kind"] == "clones_root_not_allowed" for p in report["problems"])
+
+        # A symlinked HERMES_HOME must STILL be reported as a definite rejection, even with
+        # an unrelated unreadable EnvironmentFile present.
+        sym_home = tmp_path / "symlinked-home"
+        sym_home.symlink_to(priv_home)
+        monkeypatch.setenv("HERMES_HOME", str(sym_home))
+        sym_report = check_rea_runtime(
+            cfg,
+            deploy_rea_dir=deploy_rea,
+            systemd_dir=systemd_dir,
+            helper_path=_REPO_ROOT / "deploy" / "aquarium-capture-run",
+            trusted_uids=uids,
+        )
+        assert sym_report["ok"] is False
+        assert sym_report["checks"]["capture_sandbox"]["clones_root_allowed"] is False
+        assert any(p["kind"] == "clones_root_not_allowed" for p in sym_report["problems"])
+    finally:
+        secret_env.chmod(0o600)
 
 
 def test_capture_staging_is_not_on_noexec_run(monkeypatch, tmp_path: Path):
