@@ -96,6 +96,7 @@ export function ScheduleCalendarView({
                   <li key={job.id}>
                     <button
                       type="button"
+                      data-appmcp-hint={`Inspect scheduled job ${job.name}`}
                       onClick={() => onSelectJob?.(job.id)}
                       className="w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-2)] px-2 py-1 text-left text-[11px] hover:border-[var(--color-accent)]"
                     >
@@ -125,6 +126,7 @@ export function ScheduleCalendarView({
               <button
                 key={job.id}
                 type="button"
+                data-appmcp-hint={`Inspect scheduled job ${job.name}`}
                 onClick={() => onSelectJob?.(job.id)}
                 className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2 py-1 text-[11px] text-[var(--color-fg)] hover:border-[var(--color-accent)]"
               >

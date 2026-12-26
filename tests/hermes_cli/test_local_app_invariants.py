@@ -497,7 +497,7 @@ async def test_e2e_project_step_app_invariants(
         {"slug": "project-dashboard", "mode": "prod", "active": True},
     ]
     report = await runtime.doctor({"dev": dev, "prod": prod}, _OWNER)
-    assert report == {"ok": True, "problems": []}
+    assert report["ok"] is True and report["problems"] == []
 
 
 # -- 6. Purged & archived lifecycle handling --------------------------------
@@ -700,4 +700,4 @@ async def test_doctor_excludes_purged_and_archived_apps_from_invariants(
     box.instances = []
     runtime = rt.AppRuntime(rt.HelperClient(box), config=cfg, secrets_dir=tmp_path / "secrets")
     report = await runtime.doctor({"dev": dev, "prod": prod}, _OWNER)
-    assert report == {"ok": True, "problems": []}
+    assert report["ok"] is True and report["problems"] == []

@@ -231,16 +231,24 @@ def _rea_env(cfg: Mapping[str, Any]) -> Dict[str, str]:
 
 
 def _terminate_process_group(proc: subprocess.Popen[str]) -> None:
-    try:
-        os.killpg(proc.pid, signal.SIGTERM)
-    except OSError:
+    killpg = getattr(os, "killpg", None)
+    sigkill = getattr(signal, "SIGKILL", signal.SIGTERM)
+    if killpg is not None:
+        try:
+            killpg(proc.pid, signal.SIGTERM)
+        except OSError:
+            proc.terminate()
+    else:
         proc.terminate()
     try:
         proc.communicate(timeout=10)
     except subprocess.TimeoutExpired:
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except OSError:
+        if killpg is not None:
+            try:
+                killpg(proc.pid, sigkill)
+            except OSError:
+                proc.kill()
+        else:
             proc.kill()
         proc.communicate()
 
@@ -374,16 +382,24 @@ def _ephemeral_cdp_chrome(chromium_path: str, initial_url: str) -> Iterator[Opti
                     time.sleep(0.15)
             yield cdp_url if ready else None
         finally:
-            try:
-                os.killpg(proc.pid, signal.SIGTERM)
-            except OSError:
+            killpg = getattr(os, "killpg", None)
+            sigkill = getattr(signal, "SIGKILL", signal.SIGTERM)
+            if killpg is not None:
+                try:
+                    killpg(proc.pid, signal.SIGTERM)
+                except OSError:
+                    proc.terminate()
+            else:
                 proc.terminate()
             try:
                 proc.wait(timeout=8)
             except subprocess.TimeoutExpired:
-                try:
-                    os.killpg(proc.pid, signal.SIGKILL)
-                except OSError:
+                if killpg is not None:
+                    try:
+                        killpg(proc.pid, sigkill)
+                    except OSError:
+                        proc.kill()
+                else:
                     proc.kill()
                 proc.wait()
 

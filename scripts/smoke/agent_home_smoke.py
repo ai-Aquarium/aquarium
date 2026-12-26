@@ -121,6 +121,7 @@ PAGES: Tuple[PageSpec, ...] = (
     PageSpec("/projects?view=task", redirect="/projects"),
     PageSpec("/projects?view=project", redirect="/projects"),
     PageSpec("/projects/new", ("NewProjectStart", "NewProjectForm")),
+    PageSpec("/link-project", ("ProjectLinkPicker",)),
     PageSpec("/projects/templates/zz-smoke-missing", not_found=True),
     PageSpec("/projects/zz-smoke-missing", not_found=True),
     PageSpec("/projects/zz-smoke-missing/cards/zz-smoke-missing", not_found=True),
