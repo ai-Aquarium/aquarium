@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 
 import { BrandingProvider } from "@/components/brand/BrandingProvider";
 import { ChunkErrorListener } from "@/components/ChunkErrorListener";
+import { CommandPalette } from "@/components/search/CommandPalette";
 import { ServiceWorkerRegister } from "@/components/ServiceWorkerRegister";
 import { ThemeScript } from "@/components/ThemeScript";
 import { htmlLang, I18nProvider } from "@/i18n";
@@ -32,7 +33,10 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
       </head>
       <body data-component="RootLayout">
         <I18nProvider locale={locale} messages={loadMessages(locale)}>
-          <BrandingProvider initial={branding}>{children}</BrandingProvider>
+          <BrandingProvider initial={branding}>
+            {children}
+            <CommandPalette />
+          </BrandingProvider>
         </I18nProvider>
         <ServiceWorkerRegister />
         <ChunkErrorListener />

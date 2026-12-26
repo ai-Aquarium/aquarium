@@ -11,6 +11,7 @@ import {
 } from "react";
 
 import { ChevronLeftIcon, ChevronRightIcon, CopyIcon, MaximizeIcon } from "@/components/ui/icons";
+import { SaveReplyDialog } from "@/components/chat/SaveReplyDialog";
 import {
   cancelHandOff,
   handOffMaximized,
@@ -61,6 +62,26 @@ function CopyButton({ text, inReader = false }: { text: string; inReader?: boole
   );
 }
 
+/** 1-click Save reply to a Project File (.md) or Kanban Plan Card. */
+function SaveReplyButton({ text, inReader = false }: { text: string; inReader?: boolean }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button
+        type="button"
+        data-component="SaveReply"
+        aria-label="Save reply to project"
+        title="Save reply to a project file or plan card"
+        onClick={() => setOpen(true)}
+        className={inReader ? READER_BUTTON : `${TOOL} w-auto px-1.5 text-xs`}
+      >
+        Save
+      </button>
+      {open ? <SaveReplyDialog text={text} onClose={() => setOpen(false)} /> : null}
+    </>
+  );
+}
+
 /** The agent's other replies in the same thread (the live one included), nearest first. */
 function neighbourReply(from: Element | null, step: -1 | 1): HTMLButtonElement | null {
   const thread = threadOf(from);
@@ -104,6 +125,7 @@ function ReaderToolbar({ text }: { text: string }) {
         <ChevronRightIcon size={14} />
       </button>
       <span className="flex-1" />
+      {text !== "" ? <SaveReplyButton text={text} inReader /> : null}
       {text !== "" ? <CopyButton text={text} inReader /> : null}
     </div>
   );
@@ -252,6 +274,7 @@ export function ReplyReader({
                   <MaximizeIcon size={14} />
                 </MaximizeToggle>
                 {text !== "" ? <CopyButton text={text} /> : null}
+                {text !== "" ? <SaveReplyButton text={text} /> : null}
               </div>
             </>
           )
