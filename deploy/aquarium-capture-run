@@ -521,12 +521,17 @@ def _cmd_capture() -> int:
         )
 
         proc = subprocess.Popen(run_argv)
+        systemctl_bin = shutil.which("systemctl") or "/usr/bin/systemctl"
+        unit_service = f"{unit_name}.service"
 
         def _forward_term(signum, _frame):
-            try:
-                proc.send_signal(signal.SIGTERM)
-            except OSError:
-                pass
+            # Stop the transient systemd unit itself (not just the systemd-run client)
+            # so Chromium/target pages exit before firewall teardown.
+            subprocess.run(
+                [systemctl_bin, "stop", "--no-block", unit_service],
+                check=False,
+                stderr=subprocess.DEVNULL,
+            )
 
         signal.signal(signal.SIGTERM, _forward_term)
         signal.signal(signal.SIGINT, _forward_term)
@@ -544,6 +549,13 @@ def _cmd_capture() -> int:
             )
         return rc
     finally:
+        # Ensure the transient unit (and all processes in its cgroup) have fully exited
+        # BEFORE removing its per-unit nftables egress firewall table.
+        subprocess.run(
+            [shutil.which("systemctl") or "/usr/bin/systemctl", "stop", f"{unit_name}.service"],
+            check=False,
+            stderr=subprocess.DEVNULL,
+        )
         subprocess.run(
             [_nft_bin(), "delete", "table", "inet", table_name],
             check=False,
