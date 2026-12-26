@@ -184,6 +184,7 @@ def _enqueue_capture_retry(
     *,
     as_user: Optional[str] = None,
     expected_confirmed_at: Optional[str] = None,
+    expected_updated_at: Optional[str] = None,
 ) -> None:
     """Spawn a daemon thread to run ``cmd_clone_capture`` through the shared ``web-capture`` queue."""
     ctx = contextvars.copy_context()
@@ -209,6 +210,7 @@ def _enqueue_capture_retry(
                     clone_id,
                     error=err_msg,
                     expected_confirmed_at=expected_confirmed_at,
+                    expected_updated_at=expected_updated_at,
                 )
             except Exception as store_exc:
                 logger.warning("Failed to record capture startup failure for %s: %s", clone_id, store_exc)
@@ -361,6 +363,7 @@ async def approve_clone(request: Request, clone_id: str) -> Dict[str, Any]:
             record.id,
             as_user=record.requester,
             expected_confirmed_at=record.confirmed_at,
+            expected_updated_at=record.updated_at,
         )
 
     queue_map = _queue_info_for_clones()
@@ -418,6 +421,7 @@ async def retry_clone(request: Request, clone_id: str) -> Dict[str, Any]:
         updated.id,
         as_user=user_id,
         expected_confirmed_at=updated.confirmed_at,
+        expected_updated_at=updated.updated_at,
     )
     queue_map = _queue_info_for_clones()
     return _serialize_clone(updated, queue_map=queue_map, ev_store=_get_evidence_store())

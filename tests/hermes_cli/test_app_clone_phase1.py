@@ -1338,6 +1338,50 @@ def test_capture_startup_failure_marks_approved_clone_failed_safely(tmp_path: Pa
         assert cur2.status == "pending_approval"
         assert cur2.error is None
 
+    # 3. If a requester retries (requeue_failed preserves confirmed_at but updates updated_at),
+    # an older worker's failure handler must NOT cancel the new retry attempt.
+    rec_retry = store.create(
+        requester="alice",
+        source_urls=["https://app.example.com"],
+        allowed_origins=["https://app.example.com"],
+        permission_statement="I own this app",
+    )
+    approved_retry = store.approve(rec_retry.id, confirmed_by="yan", role="owner")
+    store.update_status(approved_retry.id, "failed", error="first failure")
+    requeued = store.requeue_failed(approved_retry.id, requested_by="alice")
+    assert requeued.confirmed_at == approved_retry.confirmed_at
+    assert requeued.updated_at != approved_retry.updated_at
+
+    # Old worker tries to mark failed with old updated_at -> must NOT match
+    assert (
+        store.mark_failed_if_approved(
+            approved_retry.id,
+            error="stale worker error",
+            expected_confirmed_at=approved_retry.confirmed_at,
+            expected_updated_at=approved_retry.updated_at,
+        )
+        is False
+    )
+    cur3 = store.get(approved_retry.id)
+    assert cur3 is not None
+    assert cur3.status == "approved"
+    assert cur3.error is None
+
+    # New worker with requeued.updated_at DOES match
+    assert (
+        store.mark_failed_if_approved(
+            approved_retry.id,
+            error="new worker error",
+            expected_confirmed_at=requeued.confirmed_at,
+            expected_updated_at=requeued.updated_at,
+        )
+        is True
+    )
+    cur3_after = store.get(approved_retry.id)
+    assert cur3_after is not None
+    assert cur3_after.status == "failed"
+    assert cur3_after.error == "new worker error"
+
 
 def test_claim_approved_for_capture_is_atomic(tmp_path: Path):
     """claim_approved_for_capture transitions approved->capturing atomically and rejects revoked/active clones."""

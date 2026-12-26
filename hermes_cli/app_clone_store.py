@@ -513,8 +513,9 @@ class AppCloneStore:
         *,
         error: str,
         expected_confirmed_at: Optional[str] = None,
+        expected_updated_at: Optional[str] = None,
     ) -> bool:
-        """Atomically mark a still-approved clone ``failed`` if it has not been edited or started.
+        """Atomically mark a still-approved clone ``failed`` if it has not been edited, retried, or started.
 
         Returns True iff the row was transitioned from ``approved`` to ``failed``.
         """
@@ -522,28 +523,24 @@ class AppCloneStore:
         conn = self._connect()
         try:
             with write_txn(conn):
+                clauses = ["id = ?", "status = 'approved'"]
+                params: List[Any] = [error, now, clone_id]
                 if expected_confirmed_at is not None:
-                    cur = conn.execute(
-                        """
-                        UPDATE app_clones
-                        SET status = 'failed',
-                            error = ?,
-                            updated_at = ?
-                        WHERE id = ? AND status = 'approved' AND confirmed_at = ?
-                        """,
-                        (error, now, clone_id, expected_confirmed_at),
-                    )
-                else:
-                    cur = conn.execute(
-                        """
-                        UPDATE app_clones
-                        SET status = 'failed',
-                            error = ?,
-                            updated_at = ?
-                        WHERE id = ? AND status = 'approved'
-                        """,
-                        (error, now, clone_id),
-                    )
+                    clauses.append("confirmed_at = ?")
+                    params.append(expected_confirmed_at)
+                if expected_updated_at is not None:
+                    clauses.append("updated_at = ?")
+                    params.append(expected_updated_at)
+                cur = conn.execute(
+                    f"""
+                    UPDATE app_clones
+                    SET status = 'failed',
+                        error = ?,
+                        updated_at = ?
+                    WHERE {' AND '.join(clauses)}
+                    """,
+                    tuple(params),
+                )
                 return cur.rowcount == 1
         finally:
             conn.close()
