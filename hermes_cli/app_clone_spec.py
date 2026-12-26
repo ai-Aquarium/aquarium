@@ -1341,12 +1341,13 @@ def generate_spec_for_clone(
 
 
 def _build_spec_subparser(clone_sub: argparse._SubParsersAction) -> None:
-    from hermes_cli.app_clone_cmd import cmd_app
+    from hermes_cli.app_clone_cmd import _add_as_user_arg, cmd_app
 
     p_spec = clone_sub.add_parser(
         "spec",
         help="Generate clean-room clone-spec.json + CLONE_SPEC.md from captured REA Evidence",
     )
+    _add_as_user_arg(p_spec)
     p_spec.add_argument("clone_id", help="Clone ID from `hermes app clone start`")
     p_spec.add_argument(
         "--app-dir",

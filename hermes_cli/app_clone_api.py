@@ -154,37 +154,10 @@ def _normalize_hosting(hosting: Optional[str], target_hosting: Optional[str]) ->
 
 
 async def _raise_clone_approval(record: AppCloneRecord) -> Optional[str]:
-    """Raise a private Needs You approval notification for *record* (best-effort)."""
-    try:
-        from urllib.parse import urlparse
-        from hermes_cli.notifications import NotificationStore
-        from hermes_cli.storage_service import get_store
+    """Raise a durable clone approval notification for *record* (best-effort)."""
+    from hermes_cli.app_clone_cmd import raise_clone_approval_notification
 
-        host = urlparse(record.source_urls[0]).hostname or record.source_urls[0]
-        prod_store = get_store("supabase-app", "prod")
-        notif_store = NotificationStore(prod_store)
-        await notif_store.initialize()
-        res = await notif_store.create(
-            kind="proactive_ask",
-            target_user_id=record.requester,
-            title=f"Approve copying {host}",
-            body=(
-                f"Clone request {record.id} for {host} is pending owner/admin approval "
-                f"via /api/app-clones/{record.id}/approve."
-            ),
-            dedupe_key=f"app-clone-approve:{record.id}",
-            visibility="private",
-            context={
-                "clone_id": record.id,
-                "host": host,
-                "approve_endpoint": f"/api/app-clones/{record.id}/approve",
-                "decline_endpoint": f"/api/app-clones/{record.id}/decline",
-            },
-        )
-        return str(getattr(res, "id", "") or "") or None
-    except Exception as exc:
-        logger.debug("Could not raise Needs You notification for %s: %s", record.id, exc)
-        return None
+    return await raise_clone_approval_notification(record)
 
 
 def _enqueue_capture_retry(clone_id: str, *, as_user: Optional[str] = None) -> None:
@@ -267,6 +240,11 @@ async def start_clone(request: Request, body: StartCloneRequest) -> Dict[str, An
     meta: Dict[str, Any] = {}
     if body.pages_or_flows and body.pages_or_flows.strip():
         meta["pages_or_flows"] = body.pages_or_flows.strip()
+    display = getattr(principal, "display", None)
+    if isinstance(display, str) and display.strip():
+        meta["requester_name"] = display.strip()
+    if _role:
+        meta["requester_role"] = _role
 
     store = _get_store()
     record = store.create(
