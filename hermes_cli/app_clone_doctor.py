@@ -14,16 +14,20 @@ Verifies:
 from __future__ import annotations
 
 import hashlib
+import importlib.machinery
+import importlib.util
 import json
 import os
 import shutil
 import subprocess
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional
+from typing import AbstractSet, Any, Dict, List, Mapping, Optional, Tuple
 
 from hermes_cli.app_clone_safety import get_clone_config
+from hermes_cli.app_clone_store import clones_store_root
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
+_DEFAULT_HELPER_PATH = Path("/usr/local/sbin/aquarium-capture-run")
 
 
 def find_chromium_executable(cfg: Optional[Mapping[str, Any]] = None) -> Optional[str]:
@@ -107,10 +111,77 @@ def _expected_rea_spec(deploy_rea_dir: Optional[Path] = None) -> tuple[Optional[
     return expected_ver, expected_sha
 
 
+def _load_capture_helper_module(helper_path: Path):
+    """Load ``aquarium-capture-run`` without executing its CLI entrypoint."""
+    loader = importlib.machinery.SourceFileLoader("_aquarium_capture_run_doctor", str(helper_path))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    if spec is None:
+        return None
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+def check_clones_root_accepted(
+    clones_root: Optional[Path] = None,
+    *,
+    helper_path: Optional[Path] = None,
+    systemd_dir: Optional[Path] = None,
+    trusted_uids: Optional[AbstractSet[int]] = None,
+) -> Tuple[bool, Optional[str]]:
+    """Return ``(accepted, reason)`` for whether ``aquarium-capture-run`` would accept *clones_root*."""
+    target = Path(clones_root) if clones_root is not None else clones_store_root()
+    candidate_helper = helper_path
+    if candidate_helper is None:
+        if _DEFAULT_HELPER_PATH.is_file() and os.access(_DEFAULT_HELPER_PATH, os.R_OK):
+            candidate_helper = _DEFAULT_HELPER_PATH
+        else:
+            candidate_helper = _REPO_ROOT / "deploy" / "aquarium-capture-run"
+
+    if not candidate_helper.is_file():
+        return False, f"Capture helper not found at {candidate_helper}"
+
+    try:
+        mod = _load_capture_helper_module(candidate_helper)
+    except Exception as exc:
+        return False, f"Could not inspect capture helper at {candidate_helper}: {exc}"
+    if mod is None:
+        return False, f"Could not load capture helper spec from {candidate_helper}"
+
+    resolver = getattr(mod, "resolve_allowed_clones_root", None)
+    if callable(resolver):
+        kwargs: Dict[str, Any] = {}
+        if systemd_dir is not None:
+            kwargs["systemd_dir"] = systemd_dir
+        if trusted_uids is not None:
+            kwargs["trusted_uids"] = trusted_uids
+        try:
+            resolver(str(target), **kwargs)
+            return True, None
+        except ValueError as exc:
+            return False, str(exc)
+
+    # Stale helper installed on disk without allowlist support (hardcoded DEFAULT_CLONES_ROOT).
+    default_root = getattr(mod, "DEFAULT_CLONES_ROOT", Path("/home/hermes/.hermes/clones"))
+    try:
+        if target.resolve() == Path(default_root).resolve() and not target.is_symlink():
+            return True, None
+    except OSError:
+        pass
+    return (
+        False,
+        f"Installed {candidate_helper} only accepts {default_root}, not {target}; "
+        "reinstall deploy/aquarium-capture-run",
+    )
+
+
 def check_rea_runtime(
     config: Optional[Mapping[str, Any]] = None,
     *,
     deploy_rea_dir: Optional[Path] = None,
+    systemd_dir: Optional[Path] = None,
+    helper_path: Optional[Path] = None,
+    trusted_uids: Optional[AbstractSet[int]] = None,
 ) -> Dict[str, Any]:
     """Run all REA cloning doctor checks and return a structured report."""
     cfg = get_clone_config(config)
@@ -193,13 +264,34 @@ def check_rea_runtime(
         problems.append({"kind": "ps_missing", "detail": "/bin/ps or /usr/bin/ps not found (required by REA)"})
     checks["ps"] = {"ok": ps_ok, "path": ps_path}
 
-    # 4. Capture sandbox slice + runner (advisory on non-systemd dev hosts)
+    # 4. Capture sandbox slice + runner + clones_root allowlist check
+    #    (missing sandbox is advisory on non-systemd dev hosts; once installed,
+    #    an unaccepted clones_root is flagged as a blocking problem).
     slice_installed = Path("/etc/systemd/system/aquarium-capture.slice").is_file()
-    runner_installed = os.access("/usr/local/sbin/aquarium-capture-run", os.X_OK)
+    runner_path = helper_path if helper_path is not None else _DEFAULT_HELPER_PATH
+    runner_installed = runner_path.is_file() and os.access(runner_path, os.X_OK)
+    clones_root = clones_store_root()
+    clones_root_ok, clones_root_reason = check_clones_root_accepted(
+        clones_root,
+        helper_path=runner_path if runner_installed else None,
+        systemd_dir=systemd_dir,
+        trusted_uids=trusted_uids,
+    )
+    if (runner_installed or systemd_dir is not None) and not clones_root_ok:
+        problems.append({
+            "kind": "clones_root_not_allowed",
+            "detail": (
+                f"Profile clones root {clones_root} is not accepted by aquarium-capture-run: "
+                f"{clones_root_reason}"
+            ),
+        })
     checks["capture_sandbox"] = {
-        "ok": slice_installed and runner_installed,
+        "ok": slice_installed and runner_installed and clones_root_ok,
         "slice_installed": slice_installed,
         "runner_installed": runner_installed,
+        "clones_root": str(clones_root),
+        "clones_root_allowed": clones_root_ok,
+        "clones_root_error": clones_root_reason,
     }
 
     return {
