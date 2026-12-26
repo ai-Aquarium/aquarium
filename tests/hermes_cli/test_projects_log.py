@@ -510,3 +510,21 @@ def test_card_edits_name_the_fields_and_the_editor_not_the_values(env):
     assert (row["actor"], row["who"]) == ("person", "leo")
     assert row["detail"] == {"card": "Draft digest", "fields": ["body"]}
     assert row["link"] == {"type": "card", "id": tid}
+
+
+def test_a_diffed_edit_does_not_crowd_comments_out_of_recent_events(env):
+    client, _, _ = env
+    project = _create(env)
+    with kanban_db.connect_closing() as bconn:
+        tid = kanban_db.create_task(bconn, title="Draft digest", project_id=project["id"])
+        for n in range(3):
+            kanban_db.add_comment(bconn, tid, "leo", f"note {n}")
+    r = client.patch(
+        f"{_PREFIX}/{project['slug']}/cards/{tid}",
+        json={"title": "Final digest", "assignee": "default"},
+    )
+    assert r.status_code == 200, r.text
+    events = client.get(f"{_PREFIX}/{project['slug']}").json()["recent_events"]
+    kinds = [e["kind"] for e in events if e["task_id"] == tid]
+    assert kinds.count("commented") == 3
+    assert "task_updated" in kinds

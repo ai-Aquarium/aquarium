@@ -2248,6 +2248,21 @@ async def app_link_delete(request: Request) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
+#: Older kinds written beside a ``task_updated`` for the same edit.
+_EDIT_COMPANIONS = frozenset({"edited", "assigned", "reprioritized"})
+
+
+def _without_edit_companions(events: list) -> list:
+    """Drop the generic events a ``task_updated`` diff already covers."""
+    diffed = {
+        ev.created_at for ev in events if ev.kind == kanban_db.TASK_UPDATED_EVENT
+    }
+    return [
+        ev for ev in events
+        if ev.kind not in _EDIT_COMPANIONS or ev.created_at not in diffed
+    ]
+
+
 def _detail_sync(project, principal, *, include_address: bool) -> dict:
     with projects_db.connect_closing() as conn:
         pid = project.id
@@ -2293,7 +2308,7 @@ def _detail_sync(project, principal, *, include_address: bool) -> dict:
         ]
         events: list[dict] = []
         for tid in recent_task_ids:
-            for ev in kanban_db.list_events(bconn, tid)[-5:]:
+            for ev in _without_edit_companions(kanban_db.list_events(bconn, tid))[-5:]:
                 events.append(_event_dict(ev))
         project_cards = [
             (row[0], row[1])

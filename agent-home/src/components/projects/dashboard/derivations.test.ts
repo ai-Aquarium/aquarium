@@ -211,7 +211,7 @@ describe("activityEntries", () => {
     expect(entries[3].actor).toBe("default");
   });
 
-  it("shows one field-level line for an edit the server records twice", () => {
+  it("names the edited fields", () => {
     const ev = (id: number, kind: string, payload: Record<string, unknown> | null, at: number) => ({
       id, task_id: "t1", kind, payload, created_at: at,
     });
@@ -219,9 +219,7 @@ describe("activityEntries", () => {
     const p = project({
       recent_events: [
         ev(1, "task_updated", { changes: { body: change, max_retries: change } }, NOW - 10),
-        ev(2, "edited", null, NOW - 10),
         ev(3, "task_updated", { changes: { assignee: change } }, NOW - 20),
-        ev(4, "assigned", { assignee: "b" }, NOW - 20),
       ],
     });
     expect(activityEntries(p, b).map((e) => e.text)).toEqual([
