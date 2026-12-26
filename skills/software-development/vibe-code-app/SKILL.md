@@ -8,7 +8,7 @@ metadata:
   hermes:
     tags: [apps, vibe-coding, nextjs, supabase, kanban, projects, dev-prod, mcp]
     category: software-development
-    related_skills: [create-in-house-tool, projects, promote-artifact]
+    related_skills: [clone-web-app, create-in-house-tool, projects, promote-artifact]
 ---
 
 # Vibe-Code App Skill
@@ -34,6 +34,9 @@ Two hostings (FG-33):
   with a UI" built for them.
 - The user wants to change, fix or extend an app that already exists
   (see "Later changes").
+- The user wants to rebuild an existing authorized web app from observed
+  behavior ("clone `<url>`") — also follow **clone-web-app** for clean-room
+  capture, spec generation, and parity/copy checks.
 
 Do not use this for a one-off script, a document, or a new *core* model tool.
 For the registry chores themselves (enable/disable/config of an existing

@@ -755,7 +755,20 @@ def register_clone_verb(name: str, builder: VerbBuilder, handler: VerbHandler) -
     CLONE_VERBS[name] = (builder, handler)
 
 
+def _register_builtin_extension_verbs() -> None:
+    """Register Phase 2 ``spec`` and ``compare`` verbs if not already present."""
+    if "spec" not in CLONE_VERBS:
+        from hermes_cli.app_clone_spec import _build_spec_subparser, cmd_clone_spec
+
+        register_clone_verb("spec", _build_spec_subparser, cmd_clone_spec)
+    if "compare" not in CLONE_VERBS:
+        from hermes_cli.app_clone_compare import _build_compare_subparser, cmd_clone_compare
+
+        register_clone_verb("compare", _build_compare_subparser, cmd_clone_compare)
+
+
 def _dispatch_clone(args: argparse.Namespace) -> int:
+    _register_builtin_extension_verbs()
     verb = getattr(args, "clone_verb", None)
     if verb == "start":
         return cmd_clone_start(args)
@@ -886,6 +899,7 @@ def register_app_subparser(subparsers: argparse._SubParsersAction) -> argparse.A
     p_ls.set_defaults(func=cmd_app, app_action="clone", clone_verb="list")
 
     # Extension verbs registered by Phase 2 (`spec`, `compare`, ...)
+    _register_builtin_extension_verbs()
     for verb_name, (builder, _handler) in CLONE_VERBS.items():
         builder(clone_sub)
 

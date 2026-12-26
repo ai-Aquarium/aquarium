@@ -142,7 +142,17 @@ def validate_tool_config(config: object) -> dict:
         raise ToolConfigError("Tool config_json must be a JSON object")
     _reject_env_var_keys(config, path="config")
     # Round-trip through JSON so the stored value is plain, ordered data.
-    return json.loads(json.dumps(config))
+    normalized = json.loads(json.dumps(config))
+    if "clone_source" in normalized and normalized["clone_source"] is not None:
+        from hermes_cli.app_clone_spec import validate_clone_source_config
+
+        try:
+            normalized["clone_source"] = validate_clone_source_config(
+                normalized["clone_source"]
+            )
+        except ValueError as exc:
+            raise ToolConfigError(f"Invalid config_json.clone_source: {exc}") from exc
+    return normalized
 
 
 def _reject_env_var_keys(node: object, *, path: str) -> None:

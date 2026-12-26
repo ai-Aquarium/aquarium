@@ -10,6 +10,7 @@ description: >-
 # Repo skills copied into the profile's skills/ (paths under skills/).
 skills:
   - software-development/vibe-code-app
+  - software-development/clone-web-app
   - software-development/create-in-house-tool
   - software-development/test-driven-development
   - software-development/systematic-debugging
