@@ -208,7 +208,7 @@ describe("CardEditor", () => {
 
 describe("EditBriefSheet optimistic locking", () => {
   it("sends lock_version and shows a conflict banner with Reload on HTTP 409", async () => {
-    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+    const fetchMock = vi.fn((_url: string, init?: RequestInit) => {
       if (init?.method === "PATCH") {
         return Promise.resolve(
           jsonResponse(409, {
