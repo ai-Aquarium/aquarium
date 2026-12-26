@@ -2266,6 +2266,15 @@ def _run_single_child(
             except Exception as e:
                 logger.debug("Progress callback completion failed: %s", e)
 
+        try:
+            from tools.browser_tool import read_browser_checkpoint
+
+            _ckpt = read_browser_checkpoint(child_task_id)
+            if _ckpt is not None:
+                entry["partial_checkpoint"] = _ckpt
+        except Exception:
+            pass
+
         return entry
 
     except Exception as exc:
@@ -2292,12 +2301,11 @@ def _run_single_child(
             "_child_role": getattr(child, "_delegate_role", None),
         }
         try:
-            from tools.browser_tool import clear_browser_checkpoint, read_browser_checkpoint
-            _child_tid = getattr(child, "task_id", None)
-            _ckpt = read_browser_checkpoint(_child_tid) if _child_tid else None
+            from tools.browser_tool import read_browser_checkpoint
+
+            _ckpt = read_browser_checkpoint(child_task_id)
             if _ckpt is not None:
                 err_entry["partial_checkpoint"] = _ckpt
-                clear_browser_checkpoint(_child_tid)
         except Exception:
             pass
         return err_entry
@@ -2316,6 +2324,13 @@ def _run_single_child(
         # child was never registered (e.g. ID missing on test doubles).
         if _subagent_id:
             _unregister_subagent(_subagent_id)
+
+        try:
+            from tools.browser_tool import clear_browser_checkpoint
+
+            clear_browser_checkpoint(child_task_id)
+        except Exception:
+            pass
 
         if child_pool is not None and leased_cred_id is not None:
             try:
