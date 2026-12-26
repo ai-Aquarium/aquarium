@@ -22,8 +22,8 @@ describe("gatedToDefaultProfile (FG-28 B3)", () => {
     }
   });
 
-  it("lets profile-local pages follow the session profile", () => {
-    for (const path of ["/", "/chat", "/memory", "/projects/acme", "/todos", "/settings", "/filesystem", "/api/files", "/default-profile-only"]) {
+  it("lets profile-local pages and shared /queue follow the session profile", () => {
+    for (const path of ["/", "/chat", "/memory", "/projects/acme", "/queue", "/todos", "/settings", "/filesystem", "/api/files", "/default-profile-only"]) {
       expect(gatedToDefaultProfile(path, "hr")).toBe(false);
     }
   });

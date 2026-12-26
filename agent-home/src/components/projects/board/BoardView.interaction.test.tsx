@@ -14,6 +14,11 @@ vi.mock("next/navigation", () => ({
   useRouter: () => router,
 }));
 
+vi.mock("@/components/queue/useMyQueuePositions", () => ({
+  useMyQueuePositions: () => [],
+  matchCardQueuePosition: () => null,
+}));
+
 import { BoardView } from "@/components/projects/board/BoardView";
 import { BOARD, CONTEXT, PROJECT, TASKS, boardOf, card } from "@/components/projects/board/fixtures";
 import { IDEMPOTENCY_HEADER } from "@/components/projects/useProjectAction";
