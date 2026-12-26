@@ -87,10 +87,9 @@ describe("menu access mapping", () => {
         app: "queue",
         kind: "page",
       });
-      expect(blockedAppForPath("/api/work-queue", withAdminOnly(role, []))).toEqual({
-        app: "queue",
-        kind: "api",
-      });
+      // Members and viewers can GET /api/work-queue (read-only, redacted) and
+      // /api/work-queue/my-position; mutation routes enforce admin in their handlers.
+      expect(blockedAppForPath("/api/work-queue", withAdminOnly(role, []))).toBeNull();
     }
     expect(withSkillsPermission(["graph"], false)).toEqual(["graph", "skills"]);
     expect(withSkillsPermission(["graph"], true)).toEqual(["graph"]);

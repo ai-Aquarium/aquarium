@@ -168,6 +168,7 @@ async def _app_tool_call(request: Request, mode: Optional[str], fn):
     C2: the app's owner, an admin or the owner; private apps of others are a
     404), so members manage their own apps within the quota policy (decision 9).
     """
+    from hermes_cli import work_queue as _wq
     from hermes_cli.app_runtime import AdmissionRefused, AppRuntime, HelperError
     from hermes_cli.datastore import get_store
     from hermes_cli.tools_registry import ToolConfigError, ToolRegistry
@@ -183,8 +184,10 @@ async def _app_tool_call(request: Request, mode: Optional[str], fn):
         raise HTTPException(status_code=404, detail="Tool not found")
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc))
-    except AdmissionRefused as exc:
+    except (AdmissionRefused, _wq.QueueCancelled) as exc:
         raise HTTPException(status_code=409, detail=str(exc))
+    except _wq.QueueFull as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
     except (ToolConfigError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except HelperError as exc:

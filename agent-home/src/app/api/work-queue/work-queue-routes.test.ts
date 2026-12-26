@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { GET } from "@/app/api/work-queue/route";
+import { GET as getMyPosition } from "@/app/api/work-queue/my-position/route";
 import { POST as postPriority } from "@/app/api/work-queue/[id]/priority/route";
 import { POST as postCancel } from "@/app/api/work-queue/[id]/cancel/route";
 import { PUT as putSettings } from "@/app/api/work-queue/settings/route";
@@ -9,6 +10,7 @@ import { HermesApiError } from "@/lib/api/client";
 const mockPrincipal = vi.fn();
 const mockClient = {
   workQueue: vi.fn(),
+  workQueueMyPosition: vi.fn(),
   setWorkQueuePriority: vi.fn(),
   cancelWorkQueueUnit: vi.fn(),
   updateWorkQueueSettings: vi.fn(),
@@ -24,12 +26,39 @@ describe("work-queue BFF routes", () => {
     vi.clearAllMocks();
   });
 
-  it("refuses non-admins (member/viewer) and unauthenticated callers", async () => {
+  it("refuses unauthenticated callers on GET and non-admins on mutations", async () => {
     mockPrincipal.mockResolvedValueOnce(null);
     expect((await GET()).status).toBe(401);
 
+    mockPrincipal.mockResolvedValueOnce(null);
+    expect(
+      (await getMyPosition(new Request("http://localhost/api/work-queue/my-position"))).status,
+    ).toBe(401);
+
     mockPrincipal.mockResolvedValueOnce({ id: "u-1", role: "member", email: "m@example.com" });
-    expect((await GET()).status).toBe(403);
+    mockClient.workQueue.mockResolvedValueOnce({ enabled: true, read_only: true, resources: [] });
+    expect((await GET()).status).toBe(200);
+
+    mockPrincipal.mockResolvedValueOnce({ id: "u-2", role: "viewer", email: "v@example.com" });
+    mockClient.workQueueMyPosition.mockResolvedValueOnce({ waiting: [] });
+    expect(
+      (
+        await getMyPosition(
+          new Request("http://localhost/api/work-queue/my-position?resource=app-build"),
+        )
+      ).status,
+    ).toBe(200);
+    expect(mockClient.workQueueMyPosition).toHaveBeenCalledWith("app-build");
+
+    mockPrincipal.mockResolvedValueOnce({ id: "u-1", role: "member", email: "m@example.com" });
+    expect(
+      (
+        await postCancel(
+          new Request("http://localhost/api/work-queue/w-1/cancel", { method: "POST" }),
+          { params: Promise.resolve({ id: "w-1" }) },
+        )
+      ).status,
+    ).toBe(403);
 
     mockPrincipal.mockResolvedValueOnce({ id: "u-2", role: "viewer", email: "v@example.com" });
     expect(

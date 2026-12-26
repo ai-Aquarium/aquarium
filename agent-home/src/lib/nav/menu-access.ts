@@ -142,7 +142,7 @@ export const APP_URLS: Record<string, AppUrls> = {
  * refused for members and viewers via `withAdminOnly` + `blockedAppForPath`).
  */
 export const ADMIN_ONLY_URLS: Record<string, AppUrls> = {
-  queue: { pages: [{ path: "/queue" }], apis: [{ path: "/api/work-queue" }] },
+  queue: { pages: [{ path: "/queue" }], apis: [] },
 };
 
 /** Path the middleware rewrites a hidden page to. */

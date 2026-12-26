@@ -362,6 +362,46 @@ def _check_capacity_headroom(issues: list[str]) -> None:
     _check_upload_storage(config)
 
 
+def _check_work_queue_health(issues: list[str], *, fix: bool = False) -> int:
+    """Flag stuck work-queue slots (dead PIDs, stale waiting items) per resource."""
+    from hermes_cli import work_queue
+
+    _section("Work queue")
+    try:
+        from hermes_cli.config import load_config
+
+        config = load_config()
+    except Exception:
+        config = {}
+    try:
+        report = work_queue.diagnose_stuck_slots(config=config)
+    except Exception as exc:
+        check_info(f"Work queue diagnostics unavailable ({exc})")
+        return 0
+
+    if report["healthy"]:
+        res_names = ", ".join(r["name"] for r in report["resources"])
+        check_ok("Work queue healthy across all resources", f"({res_names})")
+        return 0
+
+    fixed = 0
+    dead_total = sum(len(r["dead_running"]) for r in report["resources"])
+    for issue in report["issues"]:
+        check_warn(issue)
+        issues.append(issue)
+
+    if fix and dead_total > 0:
+        try:
+            work_queue.snapshot(config=config)
+            check_ok(f"Reaped {dead_total} dead work-queue slot(s)")
+            fixed += dead_total
+        except Exception as exc:
+            check_warn(f"Failed to reap dead work-queue slots: {exc}")
+    elif dead_total > 0:
+        check_info("→ Run 'hermes doctor --fix' to reap dead running slots")
+    return fixed
+
+
 def _check_upload_storage(config: dict) -> None:
     """Uploads are unlimited, so a filling upload disk is the owner's cue."""
     from hermes_cli.capacity import collect_upload_storage
@@ -1542,6 +1582,7 @@ def run_doctor(args):
     _check_app_datastore_binding(issues)
     _check_stale_published_goals(issues)
     _check_capacity_headroom(issues)
+    fixed_count += _check_work_queue_health(issues, fix=should_fix)
 
     if sys.platform != "win32":
         _section("Command Installation")

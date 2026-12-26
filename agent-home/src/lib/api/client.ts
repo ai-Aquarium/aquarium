@@ -767,9 +767,15 @@ export class HermesApiClient {
     return this.request("/api/capacity/upload-storage");
   }
 
-  /** Box-wide work queue snapshot (owner/admin only). */
+  /** Box-wide work queue snapshot (read-only redacted view for members/viewers). */
   async workQueue(): Promise<WorkQueueSnapshot> {
     return this.request("/api/work-queue");
+  }
+
+  /** Signed-in caller's waiting items and place in line per resource. */
+  async workQueueMyPosition(resource?: string): Promise<import("@/types").WorkQueueMyPositionResponse> {
+    const qs = resource ? `?resource=${encodeURIComponent(resource)}` : "";
+    return this.request(`/api/work-queue/my-position${qs}`);
   }
 
   /** Change a waiting unit's base priority (1..5; owner/admin only). */

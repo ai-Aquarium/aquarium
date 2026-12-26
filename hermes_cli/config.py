@@ -3497,6 +3497,11 @@ DEFAULT_CONFIG = {
             "viewer": 4,
         },
         "system_priority": 5,
+        "resources": {
+            "model": {"max_running": 4},
+            "app-build": {"max_running": 1},
+            "web-capture": {"max_running": 1},
+        },
     },
 
     # Config schema version - bump this when adding new required fields

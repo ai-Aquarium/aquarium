@@ -704,8 +704,17 @@ class AppRuntime:
 
     # -- build / start / stop / restart --------------------------------------
 
-    async def build(self, registry: Any, principal: Principal, name: str) -> dict:
+    async def build(
+        self,
+        registry: Any,
+        principal: Principal,
+        name: str,
+        *,
+        on_wait: Optional[Callable[[Any], None]] = None,
+    ) -> dict:
         """Build the ``dev`` HEAD into a release and (re)start the dev instance."""
+        from hermes_cli import work_queue as _wq
+
         mode = registry.mode
         if mode != "dev":
             raise PermissionError(
@@ -719,22 +728,60 @@ class AppRuntime:
         )
         store = self._store_for(registry)
         await store.initialize()
-        await store.set_tool_build(tool.id, "building")
-        await store.set_runtime(tool.id, runtime="local", runtime_state="building")
-        try:
-            migrations = await asyncio.to_thread(self.migrations, self.repo_for(tool), sha)
-            await self._db("migrate", slug, mode, migrations=migrations)
-            built = await self._call("build", slug=slug, mode=mode, sha=sha)
-            started = await self._call("restart", slug=slug, mode=mode, limits=await unit_limits(tool))
-            await self._call("route", slug=slug, mode=mode)
-        except HelperError as exc:
-            await store.set_tool_build(tool.id, "failed")
-            await store.set_runtime(tool.id, runtime="local", runtime_state="failed")
-            await store.record_deployment(
-                tool.id, mode=mode, target="dev", source_sha=sha,
-                actor_user_id=principal.user_id, ready_state="failed", error=str(exc),
+
+        wait_positions: List[Dict[str, Any]] = []
+
+        def _handle_wait(pos: _wq.QueuePosition) -> None:
+            wait_positions.append(
+                {
+                    "resource": pos.resource,
+                    "position": pos.position,
+                    "ahead": pos.ahead,
+                    "waiting": pos.waiting,
+                    "running": pos.running,
+                    "capacity": pos.capacity,
+                }
             )
-            raise
+            logger.info(
+                "app build %s: Waiting · #%d in App builds (%d/%d running)",
+                slug,
+                pos.position,
+                pos.running,
+                pos.capacity,
+            )
+            if on_wait is not None:
+                on_wait(pos)
+
+        spec = _wq.WorkSpec(
+            resource="app-build",
+            kind="build",
+            profile=os.environ.get("HERMES_PROFILE") or "default",
+            title=f"Build {slug}",
+            ref={"type": "build", "tool": slug, "mode": mode, "sha": sha[:12]},
+            user_id=getattr(principal, "user_id", None),
+            role=getattr(principal, "role", None),
+            watched=True,
+        )
+        slot = await _wq.acquire_async(spec, on_wait=_handle_wait)
+        try:
+            await store.set_tool_build(tool.id, "building")
+            await store.set_runtime(tool.id, runtime="local", runtime_state="building")
+            try:
+                migrations = await asyncio.to_thread(self.migrations, self.repo_for(tool), sha)
+                await self._db("migrate", slug, mode, migrations=migrations)
+                built = await self._call("build", slug=slug, mode=mode, sha=sha)
+                started = await self._call("restart", slug=slug, mode=mode, limits=await unit_limits(tool))
+                await self._call("route", slug=slug, mode=mode)
+            except HelperError as exc:
+                await store.set_tool_build(tool.id, "failed")
+                await store.set_runtime(tool.id, runtime="local", runtime_state="failed")
+                await store.record_deployment(
+                    tool.id, mode=mode, target="dev", source_sha=sha,
+                    actor_user_id=principal.user_id, ready_state="failed", error=str(exc),
+                )
+                raise
+        finally:
+            slot.release()
         await store.set_tool_build(tool.id, "ready", release_sha=sha)
         await store.set_runtime(
             tool.id, runtime="local", unit=f"aquarium-app@{slug}-{mode}",
@@ -752,11 +799,15 @@ class AppRuntime:
         project_delivery = await self._maybe_deliver_to_project(
             registry, principal, slug, mode
         )
-        return {"tool": slug, "mode": mode, "release_sha": sha, "deployment": deployment,
-                "path": app_path(slug, mode), "log": _cap(built.get("output", ""), 4000),
-                "source_publish": source_publish,
-                "review_notification_id": review_notification,
-                "project_delivery": project_delivery}
+        out = {"tool": slug, "mode": mode, "release_sha": sha, "deployment": deployment,
+               "path": app_path(slug, mode), "log": _cap(built.get("output", ""), 4000),
+               "source_publish": source_publish,
+               "review_notification_id": review_notification,
+               "project_delivery": project_delivery}
+        if wait_positions:
+            out["queue_waited"] = True
+            out["queue_wait_positions"] = wait_positions
+        return out
 
     async def _maybe_deliver_to_project(
         self, registry: Any, principal: Any, slug: str, mode: str
@@ -1212,13 +1263,23 @@ class AppRuntime:
     # -- promotion (called by tools_registry.promote_tool after C6) ----------
 
     def promote_local(
-        self, tool: Any, *, approval_ref: str, has_prod_db: bool, limits: Optional[Dict[str, int]] = None,
+        self,
+        tool: Any,
+        *,
+        approval_ref: str,
+        has_prod_db: bool,
+        limits: Optional[Dict[str, int]] = None,
+        principal: Any = None,
+        actor: Optional[str] = None,
+        on_wait: Optional[Callable[[Any], None]] = None,
     ) -> LocalPromotion:
         """FG-33 §3.7 steps 1-3: tag ``vN`` on ``main``, migrate prod, build, flip, restart.
 
         ``approval_ref`` must already be committed as an approved row, because
         the provisioner and the helper check it before any prod verb.
         """
+        from hermes_cli import work_queue as _wq
+
         slug = self.require_local(tool)
         repo = self.repo_for(tool)
         sha = _git(repo, "rev-parse", "--verify", "dev^{commit}")
@@ -1235,15 +1296,37 @@ class AppRuntime:
         numbers = [int(t[1:]) for t in tags if t[1:].isdigit()]
         tag = f"v{max(numbers, default=0) + 1}"
 
-        created = {}
-        if not has_prod_db:
-            created = self.helper.db("create", slug, "prod", approval_ref=approval_ref)
-        migrated = self.helper.db("migrate", slug, "prod", approval_ref=approval_ref,
-                                  migrations=self.migrations(repo, sha))
-        port, ref = self.allocate(slug, "prod")
-        self.helper.call("build", slug=slug, mode="prod", sha=sha, approval_ref=approval_ref)
-        self.helper.call("restart", slug=slug, mode="prod", limits=limits)
-        self.helper.call("route", slug=slug, mode="prod")
+        def _handle_wait(pos: _wq.QueuePosition) -> None:
+            logger.info(
+                "app promote %s: Waiting · #%d in App builds (%d/%d running)",
+                slug,
+                pos.position,
+                pos.running,
+                pos.capacity,
+            )
+            if on_wait is not None:
+                on_wait(pos)
+
+        spec = _wq.WorkSpec(
+            resource="app-build",
+            kind="build",
+            profile=os.environ.get("HERMES_PROFILE") or "default",
+            title=f"Promote {slug} ({tag})",
+            ref={"type": "build", "tool": slug, "mode": "prod", "tag": tag, "sha": sha[:12]},
+            user_id=getattr(principal, "user_id", None) or actor,
+            role=getattr(principal, "role", None),
+            watched=True,
+        )
+        with _wq.acquire(spec, on_wait=_handle_wait):
+            created = {}
+            if not has_prod_db:
+                created = self.helper.db("create", slug, "prod", approval_ref=approval_ref)
+            migrated = self.helper.db("migrate", slug, "prod", approval_ref=approval_ref,
+                                      migrations=self.migrations(repo, sha))
+            port, ref = self.allocate(slug, "prod")
+            self.helper.call("build", slug=slug, mode="prod", sha=sha, approval_ref=approval_ref)
+            self.helper.call("restart", slug=slug, mode="prod", limits=limits)
+            self.helper.call("route", slug=slug, mode="prod")
 
         _git(repo, "update-ref", "refs/heads/main", sha)
         _git(repo, "tag", tag, sha)

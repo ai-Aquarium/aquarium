@@ -35,8 +35,9 @@ from hermes_constants import get_default_hermes_root
 
 _log = logging.getLogger(__name__)
 
-VALID_KINDS = ("chat", "card", "cron", "triage", "system")
+VALID_KINDS = ("chat", "card", "cron", "triage", "system", "build", "capture")
 VALID_ROLES = ("owner", "admin", "member", "viewer")
+DEFAULT_RESOURCE = "model"
 
 MIN_PRIORITY = 1
 MAX_PRIORITY = 5
@@ -65,6 +66,11 @@ DEFAULT_WORK_QUEUE_CONFIG: Dict[str, Any] = {
     "aging_minutes": 5,
     "role_priority": dict(DEFAULT_ROLE_PRIORITY),
     "system_priority": 5,
+    "resources": {
+        "model": {"max_running": 4},
+        "app-build": {"max_running": 1},
+        "web-capture": {"max_running": 1},
+    },
 }
 
 _SCHEMA_SQL = """
@@ -72,6 +78,7 @@ CREATE TABLE IF NOT EXISTS work_units (
     id TEXT PRIMARY KEY,
     state TEXT NOT NULL,
     kind TEXT NOT NULL,
+    resource TEXT NOT NULL DEFAULT 'model',
     watched INTEGER NOT NULL DEFAULT 0,
     profile TEXT NOT NULL DEFAULT 'default',
     user_id TEXT,
@@ -94,12 +101,91 @@ CREATE INDEX IF NOT EXISTS idx_work_units_ended_at ON work_units(ended_at);
 """
 
 
+# ── Resource registry ────────────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class ResourceSpec:
+    """Definition of a named limited resource managed by the work queue."""
+
+    name: str
+    label_key: str
+    default_max_running: int
+    label: str = ""
+
+
+_RESOURCE_LOCK = threading.Lock()
+_RESOURCES: Dict[str, ResourceSpec] = {}
+
+
+def register_resource(
+    name: str,
+    *,
+    label_key: str,
+    default_max_running: int = 1,
+    label: str = "",
+) -> ResourceSpec:
+    """Register (or update) a named queue resource.
+
+    Future subsystems add a new queued resource by calling this function;
+    no UI code changes are required because ``GET /api/work-queue`` enumerates
+    the registry dynamically.
+    """
+    clean = str(name or "").strip().lower()
+    if not clean or any(ch not in "abcdefghijklmnopqrstuvwxyz0123456789-_" for ch in clean):
+        raise ValueError(f"invalid resource name {name!r}")
+    if not (isinstance(default_max_running, int) and not isinstance(default_max_running, bool)) or not (
+        MIN_CAPACITY <= default_max_running <= MAX_CAPACITY
+    ):
+        raise ValueError(
+            f"default_max_running must be an integer between {MIN_CAPACITY} and {MAX_CAPACITY}"
+        )
+    spec = ResourceSpec(
+        name=clean,
+        label_key=str(label_key or f"queue.resource.{clean}"),
+        default_max_running=int(default_max_running),
+        label=str(label or clean),
+    )
+    with _RESOURCE_LOCK:
+        _RESOURCES[clean] = spec
+    return spec
+
+
+def get_resource(name: str) -> Optional[ResourceSpec]:
+    """Return the registered ``ResourceSpec`` for ``name``, or ``None``."""
+    clean = str(name or "").strip().lower()
+    with _RESOURCE_LOCK:
+        return _RESOURCES.get(clean)
+
+
+def list_resources() -> List[ResourceSpec]:
+    """Return all registered resources in registration order."""
+    with _RESOURCE_LOCK:
+        return list(_RESOURCES.values())
+
+
+def _normalize_resource_name(name: Optional[str]) -> str:
+    clean = str(name).strip().lower() if name is not None and str(name).strip() else DEFAULT_RESOURCE
+    with _RESOURCE_LOCK:
+        if clean not in _RESOURCES:
+            raise ValueError(
+                f"unknown work queue resource {name!r}; registered: {', '.join(_RESOURCES)}"
+            )
+    return clean
+
+
+# Built-in resources
+register_resource("model", label_key="queue.resource.model", default_max_running=4, label="Model work")
+register_resource("app-build", label_key="queue.resource.appBuild", default_max_running=1, label="App builds")
+register_resource("web-capture", label_key="queue.resource.webCapture", default_max_running=1, label="Web capture")
+
+
 # ── Public types & exceptions ────────────────────────────────────────────────
 
 
 @dataclass
 class WorkSpec:
-    kind: str  # "chat" | "card" | "cron" | "triage" | "system"
+    kind: str  # "chat" | "card" | "cron" | "triage" | "system" | "build" | "capture"
     profile: str
     title: str
     ref: dict
@@ -107,15 +193,17 @@ class WorkSpec:
     role: Optional[str] = None  # owner | admin | member | viewer | None -> system
     watched: bool = False
     priority: Optional[int] = None  # None -> role default / system_priority
+    resource: str = DEFAULT_RESOURCE
 
 
 @dataclass
 class QueuePosition:
-    position: int  # 1-based place among waiting units
-    ahead: int  # waiting units ahead of this one
+    position: int  # 1-based place among waiting units for this resource
+    ahead: int  # waiting units ahead of this one for this resource
     waiting: int
     running: int
     capacity: int
+    resource: str = DEFAULT_RESOURCE
 
 
 class QueueCancelled(Exception):
@@ -141,8 +229,8 @@ class NotWaiting(Exception):
 
 # ── Contextvar & process-local coordination ──────────────────────────────────
 
-_CURRENT_SLOT: contextvars.ContextVar[Optional["WorkSlot"]] = contextvars.ContextVar(
-    "hermes_work_queue_slot", default=None
+_CURRENT_SLOTS: contextvars.ContextVar[Optional[Dict[str, "WorkSlot"]]] = contextvars.ContextVar(
+    "hermes_work_queue_slots", default=None
 )
 
 _WAKE_COND = threading.Condition()
@@ -198,14 +286,29 @@ def _normalize_queue_config(raw: Any) -> Dict[str, Any]:
                 roles[role] = _clamp_int(
                     raw_roles[role], MIN_PRIORITY, MAX_PRIORITY, DEFAULT_ROLE_PRIORITY[role]
                 )
+
+    raw_resources = src.get("resources") if isinstance(src.get("resources"), dict) else {}
+    resources: Dict[str, Dict[str, int]] = {}
+    for spec in list_resources():
+        entry = raw_resources.get(spec.name)
+        entry_max = entry.get("max_running") if isinstance(entry, dict) else None
+        if spec.name == DEFAULT_RESOURCE:
+            if _is_int(entry_max):
+                cap = _clamp_int(entry_max, MIN_CAPACITY, MAX_CAPACITY, spec.default_max_running)
+            elif _is_int(src.get("max_running")):
+                cap = _clamp_int(
+                    src.get("max_running"), MIN_CAPACITY, MAX_CAPACITY, spec.default_max_running
+                )
+            else:
+                cap = spec.default_max_running
+        else:
+            cap = _clamp_int(entry_max, MIN_CAPACITY, MAX_CAPACITY, spec.default_max_running)
+        resources[spec.name] = {"max_running": cap}
+
+    model_max = resources[DEFAULT_RESOURCE]["max_running"]
     return {
         "enabled": bool(src.get("enabled", DEFAULT_WORK_QUEUE_CONFIG["enabled"])),
-        "max_running": _clamp_int(
-            src.get("max_running"),
-            MIN_CAPACITY,
-            MAX_CAPACITY,
-            DEFAULT_WORK_QUEUE_CONFIG["max_running"],
-        ),
+        "max_running": model_max,
         "aging_minutes": _clamp_int(
             src.get("aging_minutes"),
             MIN_AGING_MINUTES,
@@ -219,6 +322,7 @@ def _normalize_queue_config(raw: Any) -> Dict[str, Any]:
             MAX_PRIORITY,
             DEFAULT_WORK_QUEUE_CONFIG["system_priority"],
         ),
+        "resources": resources,
     }
 
 
@@ -258,12 +362,32 @@ def _resolve_queue_config(config: Optional[dict] = None) -> Dict[str, Any]:
             return _normalize_queue_config(config["work_queue"])
         if any(
             k in config
-            for k in ("enabled", "max_running", "aging_minutes", "role_priority", "system_priority")
+            for k in (
+                "enabled",
+                "max_running",
+                "aging_minutes",
+                "role_priority",
+                "system_priority",
+                "resources",
+            )
         ):
             return _normalize_queue_config(config)
         return _normalize_queue_config({})
     raw = _read_box_root_config_raw()
     return _normalize_queue_config(raw.get("work_queue"))
+
+
+def resource_capacity(resource: str = DEFAULT_RESOURCE, config: Optional[dict] = None) -> int:
+    """Return configured ``max_running`` capacity for ``resource``."""
+    cfg = _resolve_queue_config(config)
+    clean = str(resource or DEFAULT_RESOURCE).strip().lower() or DEFAULT_RESOURCE
+    res_entry = cfg.get("resources", {}).get(clean)
+    if isinstance(res_entry, dict) and _is_int(res_entry.get("max_running")):
+        return int(res_entry["max_running"])
+    spec = get_resource(clean)
+    if spec is not None:
+        return int(spec.default_max_running)
+    return int(cfg["max_running"])
 
 
 def enabled(config: Optional[dict] = None) -> bool:
@@ -359,6 +483,19 @@ def _pid_alive(pid: Any, pid_start: Any = None) -> bool:
 # ── SQLite connection & transaction helpers ──────────────────────────────────
 
 
+def _migrate_schema(conn: sqlite3.Connection) -> None:
+    """Ensure pre-existing ``work_units`` tables have the ``resource`` column."""
+    cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(work_units)").fetchall()}
+    if "resource" not in cols:
+        conn.execute("ALTER TABLE work_units ADD COLUMN resource TEXT NOT NULL DEFAULT 'model'")
+        conn.execute(
+            "UPDATE work_units SET resource = 'model' WHERE resource IS NULL OR resource = ''"
+        )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_work_units_resource_state ON work_units(resource, state)"
+    )
+
+
 def _connect(db_path: Path) -> sqlite3.Connection:
     db_path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(db_path), timeout=30.0, isolation_level=None)
@@ -374,6 +511,7 @@ def _connect(db_path: Path) -> sqlite3.Connection:
         apply_wal_with_fallback(conn, db_label="work_queue.db")
         conn.execute("PRAGMA synchronous = NORMAL")
         conn.executescript(_SCHEMA_SQL)
+        _migrate_schema(conn)
         with _INITIALIZED_DBS_LOCK:
             _INITIALIZED_DBS.add(key)
     return conn
@@ -503,10 +641,20 @@ def _format_user(user_id: Optional[str]) -> Optional[Dict[str, Optional[str]]]:
     return {"id": str(user_id), "name": None}
 
 
+def _row_resource(row: sqlite3.Row) -> str:
+    try:
+        val = row["resource"]
+    except (IndexError, KeyError):
+        val = None
+    clean = str(val).strip().lower() if val else ""
+    return clean or DEFAULT_RESOURCE
+
+
 def _format_running(row: sqlite3.Row, now: float) -> Dict[str, Any]:
     started = float(row["started_at"]) if row["started_at"] is not None else now
     return {
         "id": str(row["id"]),
+        "resource": _row_resource(row),
         "kind": str(row["kind"]),
         "title": str(row["title"]),
         "profile": str(row["profile"]),
@@ -526,6 +674,7 @@ def _format_waiting(
     enqueued = float(row["enqueued_at"])
     return {
         "id": str(row["id"]),
+        "resource": _row_resource(row),
         "kind": str(row["kind"]),
         "title": str(row["title"]),
         "profile": str(row["profile"]),
@@ -546,6 +695,7 @@ def _format_waiting(
 def _format_cancelled(row: sqlite3.Row) -> Dict[str, Any]:
     return {
         "id": str(row["id"]),
+        "resource": _row_resource(row),
         "state": "cancelled",
         "kind": str(row["kind"]),
         "title": str(row["title"]),
@@ -624,10 +774,12 @@ class WorkSlot:
         self,
         unit_id: str,
         *,
+        resource: str = DEFAULT_RESOURCE,
         db_path: Optional[Path] = None,
         noop: bool = False,
     ) -> None:
         self.id: str = unit_id
+        self.resource: str = str(resource or DEFAULT_RESOURCE)
         self._db_path: Optional[Path] = db_path
         self._noop: bool = noop
         self._released: bool = False
@@ -637,20 +789,26 @@ class WorkSlot:
 
     def _bind_context(self) -> None:
         if not self._noop:
-            self._ctx_token = _CURRENT_SLOT.set(self)
+            existing = _CURRENT_SLOTS.get()
+            updated = dict(existing) if existing else {}
+            updated[self.resource] = self
+            self._ctx_token = _CURRENT_SLOTS.set(updated)
 
     def _unbind_context(self) -> None:
         if self._noop:
             return
-        if _CURRENT_SLOT.get() is self:
+        existing = _CURRENT_SLOTS.get()
+        if existing and existing.get(self.resource) is self:
             if self._ctx_token is not None:
                 try:
-                    _CURRENT_SLOT.reset(self._ctx_token)
+                    _CURRENT_SLOTS.reset(self._ctx_token)
                 except ValueError:
                     # Released from a different context/thread than acquire().
-                    _CURRENT_SLOT.set(None)
+                    updated = {k: v for k, v in existing.items() if k != self.resource}
+                    _CURRENT_SLOTS.set(updated or None)
             else:
-                _CURRENT_SLOT.set(None)
+                updated = {k: v for k, v in existing.items() if k != self.resource}
+                _CURRENT_SLOTS.set(updated or None)
         self._ctx_token = None
 
     def release(self) -> None:
@@ -761,22 +919,48 @@ class WorkSlot:
         self.release()
 
 
-def current_slot() -> Optional[WorkSlot]:
-    """Return the active ``WorkSlot`` in the current context, or ``None``."""
-    slot = _CURRENT_SLOT.get()
-    if slot is not None and slot._released:
+def current_slot(resource: Optional[str] = None) -> Optional[WorkSlot]:
+    """Return the active ``WorkSlot`` in the current context, or ``None``.
+
+    When ``resource`` is omitted, returns the active ``model`` slot if present,
+    otherwise the most recently bound active slot (preserving existing callers).
+    When ``resource`` is specified, returns the active slot for that resource only.
+    """
+    slots = _CURRENT_SLOTS.get()
+    if not slots:
         return None
-    return slot
+    if resource is not None:
+        slot = slots.get(str(resource).strip().lower() or DEFAULT_RESOURCE)
+        if slot is not None and not slot._released:
+            return slot
+        return None
+    model_slot = slots.get(DEFAULT_RESOURCE)
+    if model_slot is not None and not model_slot._released:
+        return model_slot
+    for slot in reversed(list(slots.values())):
+        if slot is not None and not slot._released:
+            return slot
+    return None
 
 
 @contextlib.contextmanager
 def slot_context(slot: Optional[WorkSlot]):
-    """Re-enter ``slot`` in another thread (``contextvars`` do not cross threads)."""
-    token = _CURRENT_SLOT.set(slot)
+    """Re-enter ``slot`` in another thread (``contextvars`` do not cross threads).
+
+    Passing ``None`` clears all active slots in this context so nested work
+    competes for a fresh slot.
+    """
+    if slot is None:
+        token = _CURRENT_SLOTS.set(None)
+    else:
+        existing = _CURRENT_SLOTS.get()
+        updated = dict(existing) if existing else {}
+        updated[slot.resource] = slot
+        token = _CURRENT_SLOTS.set(updated)
     try:
         yield slot
     finally:
-        _CURRENT_SLOT.reset(token)
+        _CURRENT_SLOTS.reset(token)
 
 
 # ── Core enqueue / admission logic ───────────────────────────────────────────
@@ -790,6 +974,7 @@ def _validate_priority(priority: Any) -> int:
 
 def _enqueue_or_admit(db_path: Path, spec: WorkSpec) -> Tuple[str, bool, Optional[QueuePosition]]:
     """Insert ``spec`` into ``work_units`` and admit immediately if eligible."""
+    resource = _normalize_resource_name(spec.resource)
     base_prio = (
         _validate_priority(spec.priority)
         if spec.priority is not None
@@ -804,26 +989,31 @@ def _enqueue_or_admit(db_path: Path, spec: WorkSpec) -> Tuple[str, bool, Optiona
         now = time.time()
         _cleanup_dead_locked(conn, now)
         cfg = _resolve_queue_config()
-        capacity = int(cfg["max_running"])
+        capacity = resource_capacity(resource, cfg)
         aging_minutes = int(cfg["aging_minutes"])
 
         running_count = int(
-            conn.execute("SELECT COUNT(*) FROM work_units WHERE state = 'running'").fetchone()[0]
+            conn.execute(
+                "SELECT COUNT(*) FROM work_units WHERE state = 'running' AND resource = ?",
+                (resource,),
+            ).fetchone()[0]
         )
         waiting_rows = conn.execute(
-            "SELECT * FROM work_units WHERE state = 'waiting'"
+            "SELECT * FROM work_units WHERE state = 'waiting' AND resource = ?",
+            (resource,),
         ).fetchall()
 
         if running_count < capacity and len(waiting_rows) == 0:
             conn.execute(
                 "INSERT INTO work_units "
-                "(id, state, kind, watched, profile, user_id, role, priority, priority_set_by, "
+                "(id, state, kind, resource, watched, profile, user_id, role, priority, priority_set_by, "
                 " title, ref, enqueued_at, started_at, ended_at, pid, pid_start, heartbeat_at, "
                 " resume_boost, cancelled_by) "
-                "VALUES (?, 'running', ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, NULL, ?, ?, ?, 0, NULL)",
+                "VALUES (?, 'running', ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, NULL, ?, ?, ?, 0, NULL)",
                 (
                     unit_id,
                     str(spec.kind),
+                    resource,
                     1 if spec.watched else 0,
                     str(spec.profile or "default"),
                     spec.user_id,
@@ -840,18 +1030,22 @@ def _enqueue_or_admit(db_path: Path, spec: WorkSpec) -> Tuple[str, bool, Optiona
             )
             return unit_id, True, None
 
-        if len(waiting_rows) >= MAX_WAITING:
+        total_waiting = int(
+            conn.execute("SELECT COUNT(*) FROM work_units WHERE state = 'waiting'").fetchone()[0]
+        )
+        if total_waiting >= MAX_WAITING:
             raise QueueFull("The box is very busy, try again in a few minutes")
 
         conn.execute(
             "INSERT INTO work_units "
-            "(id, state, kind, watched, profile, user_id, role, priority, priority_set_by, "
+            "(id, state, kind, resource, watched, profile, user_id, role, priority, priority_set_by, "
             " title, ref, enqueued_at, started_at, ended_at, pid, pid_start, heartbeat_at, "
             " resume_boost, cancelled_by) "
-            "VALUES (?, 'waiting', ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, NULL, NULL, ?, ?, ?, 0, NULL)",
+            "VALUES (?, 'waiting', ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, NULL, NULL, ?, ?, ?, 0, NULL)",
             (
                 unit_id,
                 str(spec.kind),
+                resource,
                 1 if spec.watched else 0,
                 str(spec.profile or "default"),
                 spec.user_id,
@@ -867,7 +1061,8 @@ def _enqueue_or_admit(db_path: Path, spec: WorkSpec) -> Tuple[str, bool, Optiona
         )
 
         all_waiting = conn.execute(
-            "SELECT * FROM work_units WHERE state = 'waiting'"
+            "SELECT * FROM work_units WHERE state = 'waiting' AND resource = ?",
+            (resource,),
         ).fetchall()
         ordered = _sort_waiting(all_waiting, now, aging_minutes)
         free_slots = max(0, capacity - running_count)
@@ -887,6 +1082,7 @@ def _enqueue_or_admit(db_path: Path, spec: WorkSpec) -> Tuple[str, bool, Optiona
             waiting=len(ordered),
             running=running_count,
             capacity=capacity,
+            resource=resource,
         )
         return unit_id, False, pos
 
@@ -900,7 +1096,6 @@ def _requeue_suspended(db_path: Path, unit_id: str) -> Tuple[bool, Optional[Queu
         now = time.time()
         _cleanup_dead_locked(conn, now)
         cfg = _resolve_queue_config()
-        capacity = int(cfg["max_running"])
         aging_minutes = int(cfg["aging_minutes"])
 
         row = conn.execute("SELECT * FROM work_units WHERE id = ?", (unit_id,)).fetchone()
@@ -911,6 +1106,9 @@ def _requeue_suspended(db_path: Path, unit_id: str) -> Tuple[bool, Optional[Queu
         if row["state"] == "running":
             return True, None
 
+        resource = _row_resource(row)
+        capacity = resource_capacity(resource, cfg)
+
         conn.execute(
             "UPDATE work_units SET state = 'waiting', resume_boost = 1, "
             "enqueued_at = ?, heartbeat_at = ? WHERE id = ?",
@@ -918,10 +1116,14 @@ def _requeue_suspended(db_path: Path, unit_id: str) -> Tuple[bool, Optional[Queu
         )
 
         running_count = int(
-            conn.execute("SELECT COUNT(*) FROM work_units WHERE state = 'running'").fetchone()[0]
+            conn.execute(
+                "SELECT COUNT(*) FROM work_units WHERE state = 'running' AND resource = ?",
+                (resource,),
+            ).fetchone()[0]
         )
         all_waiting = conn.execute(
-            "SELECT * FROM work_units WHERE state = 'waiting'"
+            "SELECT * FROM work_units WHERE state = 'waiting' AND resource = ?",
+            (resource,),
         ).fetchall()
         ordered = _sort_waiting(all_waiting, now, aging_minutes)
         free_slots = max(0, capacity - running_count)
@@ -941,6 +1143,7 @@ def _requeue_suspended(db_path: Path, unit_id: str) -> Tuple[bool, Optional[Queu
             waiting=len(ordered),
             running=running_count,
             capacity=capacity,
+            resource=resource,
         )
         return False, pos
 
@@ -970,15 +1173,20 @@ def _poll_admission(db_path: Path, unit_id: str) -> Tuple[bool, Optional[QueuePo
             (now, unit_id),
         )
 
+        resource = _row_resource(row)
         cfg = _resolve_queue_config()
-        capacity = int(cfg["max_running"])
+        capacity = resource_capacity(resource, cfg)
         aging_minutes = int(cfg["aging_minutes"])
 
         running_count = int(
-            conn.execute("SELECT COUNT(*) FROM work_units WHERE state = 'running'").fetchone()[0]
+            conn.execute(
+                "SELECT COUNT(*) FROM work_units WHERE state = 'running' AND resource = ?",
+                (resource,),
+            ).fetchone()[0]
         )
         all_waiting = conn.execute(
-            "SELECT * FROM work_units WHERE state = 'waiting'"
+            "SELECT * FROM work_units WHERE state = 'waiting' AND resource = ?",
+            (resource,),
         ).fetchall()
         ordered = _sort_waiting(all_waiting, now, aging_minutes)
         free_slots = max(0, capacity - running_count)
@@ -1003,6 +1211,7 @@ def _poll_admission(db_path: Path, unit_id: str) -> Tuple[bool, Optional[QueuePo
             waiting=len(ordered),
             running=running_count,
             capacity=capacity,
+            resource=resource,
         )
         return False, pos
 
@@ -1145,14 +1354,18 @@ def acquire(
 ) -> WorkSlot:
     """Block until ``spec`` is admitted to a box-wide slot, then return its ``WorkSlot``.
 
-    If the queue is disabled, or a slot is already active in this context,
-    returns a no-op ``WorkSlot`` immediately so nested work reuses the parent's slot.
+    If the queue is disabled, or a slot for the same resource is already active
+    in this context, returns a no-op ``WorkSlot`` immediately so nested work
+    reuses the parent's slot without deadlocking. Acquiring a *different*
+    resource (e.g. ``app-build`` or ``web-capture`` from inside a ``model``
+    turn) acquires a real slot for that resource.
     """
-    parent = current_slot()
+    resource = _normalize_resource_name(spec.resource)
+    parent = current_slot(resource)
     if parent is not None:
-        return WorkSlot(parent.id, noop=True)
+        return WorkSlot(parent.id, resource=resource, noop=True)
     if not enabled():
-        return WorkSlot("", noop=True)
+        return WorkSlot("", resource=resource, noop=True)
 
     if cancel_event is not None and cancel_event.is_set():
         raise QueueCancelled("Cancelled by caller", by_user=None)
@@ -1168,7 +1381,7 @@ def acquire(
             cancel_event=cancel_event,
         )
 
-    slot = WorkSlot(unit_id, db_path=db_path)
+    slot = WorkSlot(unit_id, resource=resource, db_path=db_path)
     _register_heartbeat(unit_id, db_path)
     slot._bind_context()
     return slot
@@ -1181,11 +1394,12 @@ async def acquire_async(
     cancel_event: Optional[threading.Event] = None,
 ) -> WorkSlot:
     """Async variant of :func:`acquire` for asyncio callers."""
-    parent = current_slot()
+    resource = _normalize_resource_name(spec.resource)
+    parent = current_slot(resource)
     if parent is not None:
-        return WorkSlot(parent.id, noop=True)
+        return WorkSlot(parent.id, resource=resource, noop=True)
     if not enabled():
-        return WorkSlot("", noop=True)
+        return WorkSlot("", resource=resource, noop=True)
 
     if cancel_event is not None and cancel_event.is_set():
         raise QueueCancelled("Cancelled by caller", by_user=None)
@@ -1201,7 +1415,7 @@ async def acquire_async(
             cancel_event=cancel_event,
         )
 
-    slot = WorkSlot(unit_id, db_path=db_path)
+    slot = WorkSlot(unit_id, resource=resource, db_path=db_path)
     _register_heartbeat(unit_id, db_path)
     slot._bind_context()
     return slot
@@ -1217,6 +1431,10 @@ def _settings_payload(cfg: Dict[str, Any]) -> Dict[str, Any]:
         "aging_minutes": int(cfg["aging_minutes"]),
         "role_priority": dict(cfg["role_priority"]),
         "system_priority": int(cfg["system_priority"]),
+        "resources": {
+            name: {"max_running": int(entry["max_running"])}
+            for name, entry in cfg.get("resources", {}).items()
+        },
     }
 
 
@@ -1226,11 +1444,13 @@ def snapshot(config: Optional[dict] = None) -> Dict[str, Any]:
     now = time.time()
     db_path = queue_db_path()
 
-    running_list: List[Dict[str, Any]] = []
-    waiting_list: List[Dict[str, Any]] = []
+    running_by_res: Dict[str, List[Dict[str, Any]]] = {}
+    waiting_by_res: Dict[str, List[Dict[str, Any]]] = {}
 
     if db_path.exists():
-        def _read(conn: sqlite3.Connection) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+        def _read(
+            conn: sqlite3.Connection,
+        ) -> Tuple[Dict[str, List[Dict[str, Any]]], Dict[str, List[Dict[str, Any]]]]:
             _cleanup_dead_locked(conn, now)
             run_rows = conn.execute(
                 "SELECT * FROM work_units WHERE state = 'running' ORDER BY started_at ASC, id ASC"
@@ -1238,27 +1458,86 @@ def snapshot(config: Optional[dict] = None) -> Dict[str, Any]:
             wait_rows = conn.execute(
                 "SELECT * FROM work_units WHERE state = 'waiting'"
             ).fetchall()
-            ordered = _sort_waiting(wait_rows, now, int(cfg["aging_minutes"]))
-            return (
-                [_format_running(r, now) for r in run_rows],
-                [
+
+            r_map: Dict[str, List[Dict[str, Any]]] = {}
+            for r in run_rows:
+                res = _row_resource(r)
+                r_map.setdefault(res, []).append(_format_running(r, now))
+
+            w_rows_by_res: Dict[str, List[sqlite3.Row]] = {}
+            for r in wait_rows:
+                res = _row_resource(r)
+                w_rows_by_res.setdefault(res, []).append(r)
+
+            w_map: Dict[str, List[Dict[str, Any]]] = {}
+            aging_minutes = int(cfg["aging_minutes"])
+            for res, rows in w_rows_by_res.items():
+                ordered = _sort_waiting(rows, now, aging_minutes)
+                w_map[res] = [
                     _format_waiting(r, idx + 1, eff, aged, now)
                     for idx, (r, eff, aged) in enumerate(ordered)
-                ],
-            )
+                ]
+            return r_map, w_map
 
-        running_list, waiting_list = _run_write(db_path, _read)
+        running_by_res, waiting_by_res = _run_write(db_path, _read)
 
-    longest_wait_s = max((u["waited_s"] for u in waiting_list), default=0)
+    registered = list_resources()
+    seen: set[str] = set()
+    resources_payload: List[Dict[str, Any]] = []
+    for spec in registered:
+        seen.add(spec.name)
+        r_list = running_by_res.get(spec.name, [])
+        w_list = waiting_by_res.get(spec.name, [])
+        resources_payload.append(
+            {
+                "name": spec.name,
+                "label_key": spec.label_key,
+                "label": spec.label,
+                "capacity": resource_capacity(spec.name, cfg),
+                "counts": {
+                    "running": len(r_list),
+                    "waiting": len(w_list),
+                    "longest_wait_s": max((u["waited_s"] for u in w_list), default=0),
+                },
+                "running": r_list,
+                "waiting": w_list,
+            }
+        )
+
+    # Include any unregistered resource that happens to have live rows in DB.
+    extra_names = sorted((set(running_by_res) | set(waiting_by_res)) - seen)
+    for extra in extra_names:
+        r_list = running_by_res.get(extra, [])
+        w_list = waiting_by_res.get(extra, [])
+        resources_payload.append(
+            {
+                "name": extra,
+                "label_key": f"queue.resource.{extra}",
+                "label": extra,
+                "capacity": resource_capacity(extra, cfg),
+                "counts": {
+                    "running": len(r_list),
+                    "waiting": len(w_list),
+                    "longest_wait_s": max((u["waited_s"] for u in w_list), default=0),
+                },
+                "running": r_list,
+                "waiting": w_list,
+            }
+        )
+
+    model_running = running_by_res.get(DEFAULT_RESOURCE, [])
+    model_waiting = waiting_by_res.get(DEFAULT_RESOURCE, [])
+    longest_wait_s = max((u["waited_s"] for u in model_waiting), default=0)
     return {
         **_settings_payload(cfg),
         "counts": {
-            "running": len(running_list),
-            "waiting": len(waiting_list),
+            "running": len(model_running),
+            "waiting": len(model_waiting),
             "longest_wait_s": longest_wait_s,
         },
-        "running": running_list,
-        "waiting": waiting_list,
+        "running": model_running,
+        "waiting": model_waiting,
+        "resources": resources_payload,
         "updated_at": _iso(now),
     }
 
@@ -1278,13 +1557,15 @@ def set_priority(unit_id: str, priority: int, by_user: str) -> Dict[str, Any]:
             raise KeyError(unit_id)
         if row["state"] != "waiting":
             raise NotWaiting(unit_id)
+        resource = _row_resource(row)
         conn.execute(
             "UPDATE work_units SET priority = ?, priority_set_by = ? WHERE id = ?",
             (prio, str(by_user), unit_id),
         )
         cfg = _resolve_queue_config()
         wait_rows = conn.execute(
-            "SELECT * FROM work_units WHERE state = 'waiting'"
+            "SELECT * FROM work_units WHERE state = 'waiting' AND resource = ?",
+            (resource,),
         ).fetchall()
         ordered = _sort_waiting(wait_rows, now, int(cfg["aging_minutes"]))
         for idx, (r, eff, aged) in enumerate(ordered):
@@ -1330,6 +1611,7 @@ def update_settings(
     aging_minutes: Optional[int] = None,
     role_priority: Optional[Dict[str, int]] = None,
     system_priority: Optional[int] = None,
+    resources: Optional[Dict[str, Dict[str, int]]] = None,
     by_user: str,
 ) -> Dict[str, Any]:
     """Update box-root ``config.yaml`` ``work_queue`` settings and return the settings dict."""
@@ -1350,6 +1632,23 @@ def update_settings(
             if k not in VALID_ROLES:
                 raise ValueError(f"unknown role {k!r}; expected one of {', '.join(VALID_ROLES)}")
             _validate_priority(v)
+    normalized_res_updates: Dict[str, int] = {}
+    if resources is not None:
+        if not isinstance(resources, dict):
+            raise ValueError("resources must be a mapping of resource name to settings")
+        for res_name, res_cfg in resources.items():
+            clean = _normalize_resource_name(res_name)
+            if not isinstance(res_cfg, dict) or "max_running" not in res_cfg:
+                raise ValueError(f"resources.{clean} must be a mapping with max_running")
+            extra_keys = set(res_cfg.keys()) - {"max_running"}
+            if extra_keys:
+                raise ValueError(f"unknown key(s) in resources.{clean}: {', '.join(sorted(extra_keys))}")
+            cap = res_cfg["max_running"]
+            if not _is_int(cap) or not (MIN_CAPACITY <= cap <= MAX_CAPACITY):
+                raise ValueError(
+                    f"resources.{clean}.max_running must be an integer between {MIN_CAPACITY} and {MAX_CAPACITY}"
+                )
+            normalized_res_updates[clean] = int(cap)
 
     from utils import atomic_yaml_write
 
@@ -1367,10 +1666,34 @@ def update_settings(
 
         current = _normalize_queue_config(raw.get("work_queue"))
         wq_section = dict(raw.get("work_queue")) if isinstance(raw.get("work_queue"), dict) else {}
+        res_section = (
+            dict(wq_section.get("resources"))
+            if isinstance(wq_section.get("resources"), dict)
+            else {}
+        )
 
         if max_running is not None:
             current["max_running"] = int(max_running)
+            current["resources"][DEFAULT_RESOURCE] = {"max_running": int(max_running)}
             wq_section["max_running"] = int(max_running)
+            if DEFAULT_RESOURCE in res_section:
+                res_section[DEFAULT_RESOURCE] = {
+                    **(res_section[DEFAULT_RESOURCE] if isinstance(res_section[DEFAULT_RESOURCE], dict) else {}),
+                    "max_running": int(max_running),
+                }
+        if normalized_res_updates:
+            for clean, cap in normalized_res_updates.items():
+                current["resources"][clean] = {"max_running": cap}
+                existing_entry = res_section.get(clean)
+                res_section[clean] = {
+                    **(existing_entry if isinstance(existing_entry, dict) else {}),
+                    "max_running": cap,
+                }
+                if clean == DEFAULT_RESOURCE:
+                    current["max_running"] = cap
+                    wq_section["max_running"] = cap
+        if res_section:
+            wq_section["resources"] = res_section
         if aging_minutes is not None:
             current["aging_minutes"] = int(aging_minutes)
             wq_section["aging_minutes"] = int(aging_minutes)
@@ -1392,3 +1715,206 @@ def update_settings(
     _log.info("work_queue settings updated by %s: %s", by_user, _settings_payload(current))
     _notify_waiters()
     return _settings_payload(current)
+
+
+def redact_snapshot_for_viewer(
+    data: Dict[str, Any], *, viewer_user_id: Optional[str]
+) -> Dict[str, Any]:
+    """Redact ``title`` and ``ref`` to ``None`` for items not owned by ``viewer_user_id``.
+
+    Mutates ``data`` in place and returns it. Owners and admins bypass this helper.
+    """
+    uid = str(viewer_user_id) if viewer_user_id else ""
+
+    def _redact_unit(unit: Dict[str, Any]) -> None:
+        u = unit.get("user")
+        owner_id = str(u.get("id") or "") if isinstance(u, dict) else ""
+        if not uid or owner_id != uid:
+            unit["title"] = None
+            unit["ref"] = None
+
+    seen: set[int] = set()
+    for group in (data.get("running") or [], data.get("waiting") or []):
+        for unit in group:
+            if id(unit) not in seen:
+                seen.add(id(unit))
+                _redact_unit(unit)
+    for res in data.get("resources") or []:
+        for group in (res.get("running") or [], res.get("waiting") or []):
+            for unit in group:
+                if id(unit) not in seen:
+                    seen.add(id(unit))
+                    _redact_unit(unit)
+    return data
+
+
+def my_positions_from_snapshot(
+    data: Dict[str, Any],
+    user_id: Optional[str],
+    *,
+    resource: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """Extract ``user_id``'s waiting items from an unredacted ``snapshot()`` dict."""
+    if not user_id:
+        return []
+    uid = str(user_id)
+    want_res = str(resource).strip().lower() if resource and str(resource).strip() else None
+    out: List[Dict[str, Any]] = []
+    for res in data.get("resources") or []:
+        res_name = str(res.get("name") or DEFAULT_RESOURCE)
+        if want_res is not None and res_name != want_res:
+            continue
+        counts = res.get("counts") or {}
+        for unit in res.get("waiting") or []:
+            u = unit.get("user")
+            if isinstance(u, dict) and str(u.get("id") or "") == uid:
+                pos = int(unit.get("position") or 1)
+                out.append(
+                    {
+                        "id": unit["id"],
+                        "resource": res_name,
+                        "resource_label_key": res.get("label_key") or f"queue.resource.{res_name}",
+                        "resource_label": res.get("label") or res_name,
+                        "kind": unit["kind"],
+                        "title": unit.get("title"),
+                        "ref": unit.get("ref"),
+                        "position": pos,
+                        "ahead": max(0, pos - 1),
+                        "waiting": int(counts.get("waiting", 0)),
+                        "running": int(counts.get("running", 0)),
+                        "capacity": int(res.get("capacity", 1)),
+                        "waited_s": int(unit.get("waited_s", 0)),
+                    }
+                )
+    return out
+
+
+def my_positions(
+    user_id: Optional[str],
+    *,
+    resource: Optional[str] = None,
+    config: Optional[dict] = None,
+) -> List[Dict[str, Any]]:
+    """Return ``user_id``'s currently waiting queue items across all (or one) resource."""
+    if not user_id:
+        return []
+    data = snapshot(config=config)
+    return my_positions_from_snapshot(data, user_id, resource=resource)
+
+
+DEFAULT_STUCK_WAIT_S = 600  # 10 minutes
+
+
+def diagnose_stuck_slots(
+    *,
+    max_wait_s: Optional[int] = None,
+    config: Optional[dict] = None,
+    now: Optional[float] = None,
+) -> Dict[str, Any]:
+    """Inspect ``work_queue.db`` without mutating it and flag stuck slots per resource.
+
+    Flags two classes of problem per resource:
+      - ``dead_running``: a ``running`` row whose owning PID is dead or whose
+        heartbeat is older than ``HEARTBEAT_TIMEOUT_S``.
+      - ``stuck_waiting``: a ``waiting`` row older than ``max_wait_s`` seconds
+        (default 600s, overridable via ``work_queue.stuck_wait_seconds`` in
+        ``config.yaml``).
+    """
+    cfg_raw = config if config is not None else _read_box_root_config_raw()
+    wq_raw = (cfg_raw.get("work_queue") or {}) if isinstance(cfg_raw, dict) else {}
+    if max_wait_s is None:
+        raw_thresh = wq_raw.get("stuck_wait_seconds")
+        max_wait_s = int(raw_thresh) if _is_int(raw_thresh) and raw_thresh > 0 else DEFAULT_STUCK_WAIT_S
+
+    db_path = queue_db_path()
+    ts = time.time() if now is None else float(now)
+
+    by_resource: Dict[str, Dict[str, Any]] = {}
+    for spec in list_resources():
+        by_resource[spec.name] = {
+            "name": spec.name,
+            "label": spec.label or spec.name,
+            "dead_running": [],
+            "stuck_waiting": [],
+        }
+
+    if db_path.exists():
+        conn = _connect(db_path)
+        try:
+            rows = conn.execute(
+                "SELECT id, resource, kind, title, pid, enqueued_at, started_at, heartbeat_at, state "
+                "FROM work_units WHERE state IN ('running', 'waiting')"
+            ).fetchall()
+        finally:
+            conn.close()
+
+        for row in rows:
+            res_name = str(row["resource"] or DEFAULT_RESOURCE)
+            bucket = by_resource.setdefault(
+                res_name,
+                {
+                    "name": res_name,
+                    "label": res_name,
+                    "dead_running": [],
+                    "stuck_waiting": [],
+                },
+            )
+            state = str(row["state"])
+            if state == "running":
+                pid = int(row["pid"]) if row["pid"] is not None else 0
+                hb = float(row["heartbeat_at"] or 0.0)
+                started = float(row["started_at"] or row["enqueued_at"] or ts)
+                reason: Optional[str] = None
+                if pid <= 0 or not _pid_alive(pid):
+                    reason = "dead_pid"
+                elif hb > 0 and (ts - hb) > HEARTBEAT_TIMEOUT_S:
+                    reason = "stale_heartbeat"
+                if reason is not None:
+                    bucket["dead_running"].append(
+                        {
+                            "id": row["id"],
+                            "pid": pid,
+                            "kind": row["kind"],
+                            "title": row["title"],
+                            "reason": reason,
+                            "running_s": max(0, int(ts - started)),
+                        }
+                    )
+            elif state == "waiting":
+                enqueued = float(row["enqueued_at"] or ts)
+                waited_s = max(0, int(ts - enqueued))
+                if waited_s >= max_wait_s:
+                    bucket["stuck_waiting"].append(
+                        {
+                            "id": row["id"],
+                            "kind": row["kind"],
+                            "title": row["title"],
+                            "waited_s": waited_s,
+                        }
+                    )
+
+    issues: List[str] = []
+    resources_out = list(by_resource.values())
+    for bucket in resources_out:
+        res_name = bucket["name"]
+        dead = bucket["dead_running"]
+        stuck = bucket["stuck_waiting"]
+        if dead:
+            pids = ", ".join(str(d["pid"]) for d in dead[:3])
+            issues.append(
+                f"work-queue[{res_name}]: {len(dead)} stuck running slot(s) "
+                f"(dead PID / stale heartbeat: {pids})"
+            )
+        if stuck:
+            oldest = max(int(s["waited_s"]) for s in stuck)
+            issues.append(
+                f"work-queue[{res_name}]: {len(stuck)} waiting item(s) older than "
+                f"{max_wait_s}s (oldest: {oldest}s)"
+            )
+
+    return {
+        "healthy": len(issues) == 0,
+        "max_wait_s": max_wait_s,
+        "resources": resources_out,
+        "issues": issues,
+    }

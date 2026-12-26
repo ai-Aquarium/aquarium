@@ -5739,9 +5739,14 @@ export interface WorkQueueSettings {
   aging_minutes: number;
   role_priority: Record<WorkQueueRole, number>;
   system_priority: number;
+  resources?: Record<string, { max_running: number }>;
 }
 
-export interface WorkQueueSnapshot extends WorkQueueSettings {
+export interface WorkQueueResourceSnapshot {
+  name: string;
+  label_key: string;
+  label: string;
+  capacity: number;
   counts: {
     running: number;
     waiting: number;
@@ -5749,6 +5754,40 @@ export interface WorkQueueSnapshot extends WorkQueueSettings {
   };
   running: WorkQueueRunningUnit[];
   waiting: WorkQueueWaitingUnit[];
+}
+
+export interface WorkQueueMyPosition {
+  id: string;
+  resource: string;
+  resource_label_key: string;
+  resource_label: string;
+  kind: string;
+  title: string | null;
+  ref: Record<string, unknown> | null;
+  position: number;
+  ahead: number;
+  waiting: number;
+  running: number;
+  capacity: number;
+  waited_s: number;
+}
+
+export interface WorkQueueMyPositionResponse {
+  waiting: WorkQueueMyPosition[];
+  updated_at: string;
+}
+
+export interface WorkQueueSnapshot extends Omit<WorkQueueSettings, "resources"> {
+  counts: {
+    running: number;
+    waiting: number;
+    longest_wait_s: number;
+  };
+  running: WorkQueueRunningUnit[];
+  waiting: WorkQueueWaitingUnit[];
+  resources?: WorkQueueResourceSnapshot[];
+  read_only?: boolean;
+  my_waiting?: WorkQueueMyPosition[];
   updated_at: string;
 }
 
@@ -5757,6 +5796,7 @@ export interface WorkQueueSettingsPatch {
   aging_minutes?: number;
   role_priority?: Partial<Record<WorkQueueRole, number>>;
   system_priority?: number;
+  resources?: Record<string, { max_running: number }>;
 }
 
 /** Chat SSE `queued` frame payload: the turn is waiting for a box-wide slot. */
