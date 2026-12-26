@@ -1032,3 +1032,62 @@ def test_migrate_schema_tolerates_concurrent_duplicate_column(box_home: Path):
     finally:
         conn.close()
 
+
+def test_concurrent_threads_acquire_on_fresh_db_without_wal_lock_error(
+    box_home: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """N threads acquiring simultaneously on a brand-new work_queue.db survive
+    WAL/schema initialization without sqlite3.OperationalError: database is locked,
+    and _init_db retries transient locked errors from concurrent processes."""
+    _write_box_config(box_home, {"enabled": True, "max_running": 4})
+
+    # Part 1: 12 threads hit a brand-new DB simultaneously via a Barrier.
+    n_threads = 12
+    barrier = threading.Barrier(n_threads)
+    errors: List[BaseException] = []
+    completed: List[int] = []
+    lock = threading.Lock()
+
+    def _worker(idx: int) -> None:
+        try:
+            barrier.wait(timeout=5.0)
+            with wq.acquire(_spec(title=f"fresh-{idx}", user_id=f"u-{idx}")):
+                time.sleep(0.01)
+            with lock:
+                completed.append(idx)
+        except BaseException as exc:  # noqa: BLE001
+            with lock:
+                errors.append(exc)
+
+    threads = [threading.Thread(target=_worker, args=(i,)) for i in range(n_threads)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=15.0)
+
+    assert not errors, f"Unexpected errors on fresh DB concurrent acquire: {errors!r}"
+    assert len(completed) == n_threads
+
+    # Part 2: simulate cross-process SQLITE_BUSY during PRAGMA journal_mode=WAL.
+    import hermes_state
+
+    fresh_db = box_home / "state" / "cross_proc_fresh.db"
+    real_apply_wal = hermes_state.apply_wal_with_fallback
+    calls = {"n": 0}
+
+    def _flaky_wal(conn, *, db_label="state.db"):
+        calls["n"] += 1
+        if calls["n"] <= 2:
+            raise sqlite3.OperationalError("database is locked")
+        return real_apply_wal(conn, db_label=db_label)
+
+    monkeypatch.setattr(hermes_state, "apply_wal_with_fallback", _flaky_wal)
+    conn = wq._connect(fresh_db)
+    try:
+        assert calls["n"] == 3
+        row = conn.execute("PRAGMA journal_mode").fetchone()
+        assert row is not None and str(row[0]).lower() in ("wal", "delete")
+    finally:
+        conn.close()
+
+

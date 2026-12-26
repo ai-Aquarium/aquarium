@@ -500,24 +500,47 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
     )
 
 
+def _init_db(conn: sqlite3.Connection) -> None:
+    """Initialize WAL mode and schema, retrying on transient SQLITE_BUSY/LOCKED.
+
+    SQLite does not always invoke the busy handler when two connections race on
+    the first ``PRAGMA journal_mode=WAL`` or schema DDL on a brand-new DB, so
+    we retry lock contention with jittered backoff for cross-process races.
+    """
+    from hermes_state import apply_wal_with_fallback
+
+    delay = 0.01
+    for attempt in range(10):
+        try:
+            apply_wal_with_fallback(conn, db_label="work_queue.db")
+            conn.execute("PRAGMA synchronous = NORMAL")
+            conn.executescript(_SCHEMA_SQL)
+            _migrate_schema(conn)
+            return
+        except sqlite3.OperationalError as exc:
+            msg = str(exc).lower()
+            if ("locked" in msg or "busy" in msg) and attempt < 9:
+                time.sleep(delay + random.uniform(0.0, delay))
+                delay = min(0.25, delay * 2.0)
+                continue
+            raise
+
+
 def _connect(db_path: Path) -> sqlite3.Connection:
     db_path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(db_path), timeout=30.0, isolation_level=None)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA busy_timeout = 30000")
+    try:
+        conn.execute("PRAGMA busy_timeout = 30000")
 
-    key = str(db_path.resolve())
-    with _INITIALIZED_DBS_LOCK:
-        need_init = key not in _INITIALIZED_DBS
-    if need_init:
-        from hermes_state import apply_wal_with_fallback
-
-        apply_wal_with_fallback(conn, db_label="work_queue.db")
-        conn.execute("PRAGMA synchronous = NORMAL")
-        conn.executescript(_SCHEMA_SQL)
-        _migrate_schema(conn)
+        key = str(db_path.resolve())
         with _INITIALIZED_DBS_LOCK:
-            _INITIALIZED_DBS.add(key)
+            if key not in _INITIALIZED_DBS:
+                _init_db(conn)
+                _INITIALIZED_DBS.add(key)
+    except Exception:
+        conn.close()
+        raise
     return conn
 
 
