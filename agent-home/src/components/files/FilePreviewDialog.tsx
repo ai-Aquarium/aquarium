@@ -23,6 +23,10 @@ export interface FilePreviewDialogProps {
   mime?: string | null;
   /** Optional isolated HTML viewer URL (e.g. `/view/<id>`) for `.html` files. */
   htmlViewerUrl?: string | null;
+  /** Disable inline Quick-Edit even for editable text URLs. */
+  editable?: boolean;
+  /** Optional callback after an inline edit is saved. */
+  onSaved?: (text: string) => void;
   onClose: () => void;
 }
 
@@ -38,6 +42,19 @@ function defaultDownloadUrl(url: string): string {
   return `${url}${url.includes("?") ? "&" : "?"}download=1`;
 }
 
+function resolveQuickEditUrl(url: string): string | null {
+  if (/^\/api\/files\/[^/?#]+\/content(?:[?#]|$)/.test(url)) {
+    return url.split(/[?#]/)[0];
+  }
+  if (url.startsWith("/api/browse/file?")) {
+    const sp = new URLSearchParams(url.slice("/api/browse/file?".length));
+    if (sp.get("place") === "workspace" && sp.get("path")) {
+      return url;
+    }
+  }
+  return null;
+}
+
 /**
  * Shared in-browser file viewer modal: shows Markdown (Rendered / Raw),
  * CSV/TSV (Table / Raw), JSON, plain text & code, images, PDFs, audio/video,
@@ -49,6 +66,8 @@ export function FilePreviewDialog({
   downloadUrl,
   mime,
   htmlViewerUrl,
+  editable,
+  onSaved,
   onClose,
 }: FilePreviewDialogProps) {
   const t = useT("fileViewer");
@@ -62,9 +81,62 @@ export function FilePreviewDialog({
 
   const [mode, setMode] = useState<"formatted" | "raw">("formatted");
   const [maximized, setMaximized] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [fetchState, setFetchState] = useState<FetchState>(() =>
     needsTextFetch ? { status: "loading" } : { status: "idle" },
   );
+
+  const editUrl = useMemo(() => {
+    if (editable === false) return null;
+    if (kind !== "markdown" && kind !== "text" && kind !== "json" && kind !== "csv") {
+      return null;
+    }
+    return resolveQuickEditUrl(url);
+  }, [editable, kind, url]);
+  const canEdit =
+    editUrl !== null && fetchState.status === "ready" && !fetchState.truncated;
+
+  const startEdit = () => {
+    if (fetchState.status !== "ready") return;
+    setDraft(fetchState.text);
+    setSaveError(null);
+    setEditing(true);
+  };
+
+  const cancelEdit = () => {
+    setEditing(false);
+    setSaveError(null);
+  };
+
+  const saveEdit = async () => {
+    if (!editUrl || saving) return;
+    setSaving(true);
+    setSaveError(null);
+    try {
+      const res = await fetch(editUrl, {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ text: draft }),
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => null);
+        const detail =
+          (typeof body?.detail === "string" && body.detail) || `HTTP ${res.status}`;
+        setSaveError(detail);
+        return;
+      }
+      setFetchState({ status: "ready", text: draft, truncated: false });
+      setEditing(false);
+      onSaved?.(draft);
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const resolvedDownload = downloadUrl ?? defaultDownloadUrl(url);
   const canOpenTab = useMemo(() => {
@@ -76,11 +148,18 @@ export function FilePreviewDialog({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") {
+        if (editing) {
+          setEditing(false);
+          setSaveError(null);
+        } else {
+          onClose();
+        }
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose]);
+  }, [editing, onClose]);
 
   useEffect(() => {
     if (!needsTextFetch) return;
@@ -149,7 +228,7 @@ export function FilePreviewDialog({
             {title}
           </h2>
           <div className="flex flex-wrap items-center gap-1.5 text-xs">
-            {hasModeToggle ? (
+            {hasModeToggle && !editing ? (
               <div
                 role="group"
                 aria-label={t("preview.viewMode")}
@@ -184,6 +263,41 @@ export function FilePreviewDialog({
                   {t("preview.raw")}
                 </button>
               </div>
+            ) : null}
+
+            {canEdit && !editing ? (
+              <button
+                type="button"
+                data-action="preview-edit"
+                data-appmcp-hint={`Edit ${title}`}
+                onClick={startEdit}
+                className="rounded-lg border border-[var(--color-border)] px-2.5 py-1 text-[var(--color-fg)] hover:bg-[var(--color-surface-2)]"
+              >
+                {t("preview.edit")}
+              </button>
+            ) : null}
+
+            {editing ? (
+              <>
+                <button
+                  type="button"
+                  data-action="preview-save"
+                  disabled={saving}
+                  onClick={() => void saveEdit()}
+                  className="rounded-lg bg-[var(--color-accent)] px-2.5 py-1 font-medium text-[var(--color-accent-fg)] disabled:opacity-50"
+                >
+                  {saving ? t("preview.saving") : t("preview.save")}
+                </button>
+                <button
+                  type="button"
+                  data-action="preview-cancel-edit"
+                  disabled={saving}
+                  onClick={cancelEdit}
+                  className="rounded-lg border border-[var(--color-border)] px-2.5 py-1 text-[var(--color-fg)] hover:bg-[var(--color-surface-2)] disabled:opacity-50"
+                >
+                  {t("preview.cancel")}
+                </button>
+              </>
             ) : null}
 
             {canOpenTab ? (
@@ -305,7 +419,33 @@ export function FilePreviewDialog({
                 </p>
               ) : null}
 
-              {kind === "markdown" && mode === "formatted" ? (
+              {editing ? (
+                <div className="flex flex-col gap-2">
+                  {saveError ? (
+                    <p
+                      role="alert"
+                      className="rounded-lg border border-[var(--color-danger)]/40 bg-[var(--color-danger)]/10 px-3 py-2 text-xs text-[var(--color-danger)]"
+                    >
+                      {t("preview.saveFailed", { detail: saveError })}
+                    </p>
+                  ) : null}
+                  <textarea
+                    data-testid="file-preview-editor"
+                    aria-label={t("preview.editorLabel")}
+                    value={draft}
+                    onChange={(e) => setDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+                        e.preventDefault();
+                        void saveEdit();
+                      }
+                    }}
+                    rows={22}
+                    spellCheck={false}
+                    className="min-h-[50vh] w-full resize-y rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-2)] p-3 font-mono text-xs leading-relaxed text-[var(--color-fg)] focus:border-[var(--color-accent)] focus:outline-none"
+                  />
+                </div>
+              ) : kind === "markdown" && mode === "formatted" ? (
                 <div data-testid="file-preview-markdown" className="text-sm leading-relaxed">
                   <RichText content={fetchState.text} />
                 </div>

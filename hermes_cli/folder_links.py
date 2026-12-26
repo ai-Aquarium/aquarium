@@ -50,8 +50,109 @@ DEFAULT_PASS_LIMIT = 200
 #: PDF/DOCX are extracted in memory; past this a file is counted as skipped.
 MAX_FILE_BYTES = 25 * 1024 * 1024
 TICK_SECONDS = 300.0
+DEFAULT_DEBOUNCE_SECONDS = 1.5
 #: Always skipped, whatever the link's own patterns say.
 ALWAYS_SKIP = (".*", "~$*", "Thumbs.db", "desktop.ini")
+
+_WAKE_EVENT: Optional[asyncio.Event] = None
+_WAKE_LOOP: Optional[asyncio.AbstractEventLoop] = None
+_BACKGROUND_NOTIFY_TASKS: set["asyncio.Task[Any]"] = set()
+
+
+def wake_sync_loop() -> bool:
+    """Wake :func:`sync_loop` immediately so due/requested links re-index without waiting for TICK_SECONDS."""
+    event = _WAKE_EVENT
+    loop = _WAKE_LOOP
+    if event is None or loop is None or loop.is_closed():
+        return False
+    try:
+        loop.call_soon_threadsafe(event.set)
+        return True
+    except RuntimeError:
+        return False
+
+
+def _path_matches_box_link(link_source_id: str, changed_path: str) -> bool:
+    """Return True if *changed_path* is inside (or equal to) *link_source_id*."""
+    try:
+        root = Path(link_source_id).resolve()
+        target = Path(changed_path).resolve()
+        return target == root or target.is_relative_to(root)
+    except (OSError, ValueError):
+        return False
+
+
+async def notify_path_changed(
+    owner_user_id: str,
+    *,
+    source_kind: Optional[str] = None,
+    source_id: Optional[str] = None,
+    path: Optional[str] = None,
+    rag: Any = None,
+) -> int:
+    """Mark matching active folder links for immediate incremental re-index and wake :func:`sync_loop`.
+
+    Returns the number of folder links queued for re-indexing.
+    """
+    if not owner_user_id and not path:
+        return 0
+    if rag is None:
+        rag, _principals = _default_stores()
+        await rag.initialize()
+    async with _conn(rag) as conn:
+        rows = await conn.fetch(
+            f"SELECT {_COLUMNS} FROM {LINKS_TABLE} WHERE unlinked_at IS NULL"
+        )
+        matched_ids: List[str] = []
+        for row in rows:
+            link = FolderLink.from_row(row)
+            if source_kind and link.source_kind != source_kind:
+                continue
+            if source_id and link.source_id == source_id and (
+                not owner_user_id or link.owner_user_id == owner_user_id
+            ):
+                matched_ids.append(link.id)
+                continue
+            if path and link.source_kind == "box" and _path_matches_box_link(link.source_id, path):
+                matched_ids.append(link.id)
+                continue
+        if matched_ids:
+            await conn.execute(
+                f"UPDATE {LINKS_TABLE} SET sync_requested_at = NOW() WHERE id = ANY($1::uuid[])",
+                matched_ids,
+            )
+    if matched_ids:
+        wake_sync_loop()
+    return len(matched_ids)
+
+
+def schedule_path_changed(
+    owner_user_id: str,
+    *,
+    source_kind: Optional[str] = None,
+    source_id: Optional[str] = None,
+    path: Optional[str] = None,
+) -> None:
+    """Best-effort fire-and-forget wrapper around :func:`notify_path_changed`."""
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+
+    async def _run() -> None:
+        try:
+            await notify_path_changed(
+                owner_user_id,
+                source_kind=source_kind,
+                source_id=source_id,
+                path=path,
+            )
+        except Exception:  # noqa: BLE001 - best-effort trigger must never disrupt writes
+            logger.debug("folder link change notification skipped", exc_info=True)
+
+    task = loop.create_task(_run())
+    _BACKGROUND_NOTIFY_TASKS.add(task)
+    task.add_done_callback(_BACKGROUND_NOTIFY_TASKS.discard)
 
 _SCHEMA_SQL = f"""
 CREATE TABLE IF NOT EXISTS {LINKS_TABLE} (
@@ -237,7 +338,9 @@ async def create_link(
             if "unique" in str(exc).lower() or "duplicate" in str(exc).lower():
                 raise FolderLinkError("That folder is already linked there.") from exc
             raise
-    return FolderLink.from_row(row)
+    link = FolderLink.from_row(row)
+    wake_sync_loop()
+    return link
 
 
 async def unlink(rag, principal, link_id: str) -> FolderLink:
@@ -258,6 +361,7 @@ async def request_sync(rag, principal, link_id: str) -> FolderLink:
             f"UPDATE {LINKS_TABLE} SET sync_requested_at = NOW() WHERE id = $1::uuid",
             link.id,
         )
+    wake_sync_loop()
     return link
 
 
@@ -929,18 +1033,57 @@ async def sync_due(rag, principals, *, limit: int = DEFAULT_PASS_LIMIT) -> List[
     return done
 
 
-async def sync_loop(stop: asyncio.Event, *, interval: float = TICK_SECONDS) -> None:
-    """Run :func:`sync_due` until ``stop`` is set (web-server lifespan)."""
-    while not stop.is_set():
-        try:
-            rag, principals = _default_stores()
-            await rag.initialize()
-            for link, result in await sync_due(rag, principals):
-                logger.info("folder link %s (%s): %s", link.id, link.label, result)
-        except Exception:  # noqa: BLE001
-            logger.debug("folder link pass skipped", exc_info=True)
-        with contextlib.suppress(asyncio.TimeoutError):
-            await asyncio.wait_for(stop.wait(), timeout=interval)
+async def sync_loop(
+    stop: asyncio.Event,
+    *,
+    interval: float = TICK_SECONDS,
+    debounce_seconds: float = DEFAULT_DEBOUNCE_SECONDS,
+) -> None:
+    """Run :func:`sync_due` until ``stop`` is set (web-server lifespan).
+
+    Wakes immediately when :func:`wake_sync_loop` is called (with a short
+    ``debounce_seconds`` coalesce window) instead of waiting the full
+    ``interval``.
+    """
+    global _WAKE_EVENT, _WAKE_LOOP
+    wake = asyncio.Event()
+    _WAKE_EVENT = wake
+    _WAKE_LOOP = asyncio.get_running_loop()
+    try:
+        while not stop.is_set():
+            try:
+                rag, principals = _default_stores()
+                await rag.initialize()
+                for link, result in await sync_due(rag, principals):
+                    logger.info("folder link %s (%s): %s", link.id, link.label, result)
+            except Exception:  # noqa: BLE001
+                logger.debug("folder link pass skipped", exc_info=True)
+            if stop.is_set():
+                break
+            stop_task = asyncio.create_task(stop.wait())
+            wake_task = asyncio.create_task(wake.wait())
+            try:
+                done, pending = await asyncio.wait(
+                    {stop_task, wake_task},
+                    timeout=interval,
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                for p in pending:
+                    p.cancel()
+                await asyncio.gather(*pending, return_exceptions=True)
+                if wake_task in done and not stop.is_set():
+                    wake.clear()
+                    if debounce_seconds > 0:
+                        with contextlib.suppress(asyncio.TimeoutError):
+                            await asyncio.wait_for(stop.wait(), timeout=debounce_seconds)
+            finally:
+                for t in (stop_task, wake_task):
+                    if not t.done():
+                        t.cancel()
+    finally:
+        if _WAKE_EVENT is wake:
+            _WAKE_EVENT = None
+            _WAKE_LOOP = None
 
 
 def _default_stores():

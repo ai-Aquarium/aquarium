@@ -297,3 +297,105 @@ async def get_file_link(
         "filename": asset.filename,
         "content_type": asset.content_type,
     }
+
+
+_MAX_QUICK_EDIT_BYTES = 2 * 1024 * 1024
+_EDITABLE_TEXT_SUFFIXES = frozenset(
+    {
+        ".md",
+        ".markdown",
+        ".mdx",
+        ".txt",
+        ".text",
+        ".json",
+        ".csv",
+        ".tsv",
+        ".yaml",
+        ".yml",
+        ".toml",
+        ".xml",
+        ".ini",
+        ".cfg",
+        ".conf",
+        ".env",
+        ".log",
+        ".rst",
+        ".org",
+    }
+)
+
+
+@router.put("/{asset_id}/content")
+async def update_file_content(request: Request, asset_id: str) -> dict[str, Any]:
+    """Quick-edit a text/Markdown file owned by the caller."""
+    principal = await _resolve_principal(request)
+    registry = _registry()
+    if not await _ensure_table(registry):
+        raise HTTPException(status_code=404, detail="No such file")
+    asset = await registry.get(principal, asset_id)
+    if asset is None or asset.owner_user_id != principal.user_id:
+        raise HTTPException(status_code=404, detail="No such file")
+
+    from pathlib import Path
+
+    suffix = Path(asset.filename).suffix.lower()
+    is_text_ct = (asset.content_type or "").lower().startswith("text/") or (
+        asset.content_type or ""
+    ).lower().split(";")[0].strip() in ("application/json", "application/xml")
+    if suffix not in _EDITABLE_TEXT_SUFFIXES and not is_text_ct:
+        raise HTTPException(
+            status_code=415, detail="Only plain text, Markdown, JSON, or CSV files can be edited inline."
+        )
+
+    try:
+        body = await request.json()
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="body must be a JSON object") from exc
+    if not isinstance(body, dict) or not isinstance(body.get("text"), str):
+        raise HTTPException(status_code=400, detail="`text` string is required")
+
+    data = body["text"].encode("utf-8")
+    if len(data) > _MAX_QUICK_EDIT_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail=f"File exceeds the {_MAX_QUICK_EDIT_BYTES}-byte inline edit limit.",
+        )
+
+    import hashlib
+
+    from hermes_cli.file_registry import storage_key
+    from hermes_cli.filestore import StorageNotConfigured, SupabaseStorage
+
+    digest = hashlib.sha256(data).hexdigest()
+    new_path = storage_key(
+        principal.user_id,
+        getattr(asset, "surface", "") or "agent_home",
+        digest,
+        asset.filename,
+    )
+    try:
+        storage = SupabaseStorage.from_env(bucket=asset.storage_bucket or None)
+        await storage.upload(
+            new_path,
+            data,
+            content_type=asset.content_type or "text/plain; charset=utf-8",
+            upsert=True,
+        )
+    except StorageNotConfigured as exc:
+        raise HTTPException(status_code=501, detail=str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("file registry: could not save %s (%s)", asset_id, exc)
+        raise HTTPException(
+            status_code=502, detail="The file store could not be reached."
+        ) from exc
+
+    updated = await registry.update_content(
+        principal,
+        asset_id,
+        byte_size=len(data),
+        sha256=digest,
+        storage_path=new_path,
+    )
+    if updated is None:
+        raise HTTPException(status_code=404, detail="No such file")
+    return updated.as_dict()

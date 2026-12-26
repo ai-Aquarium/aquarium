@@ -26,5 +26,11 @@
   "preview.failed": "無法載入預覽（{detail}）。",
   "preview.unsupported": "瀏覽器不支援此檔案類型的預覽，請下載後於本機開啟。",
   "preview.truncated": "僅顯示前 2 MB 內容，請下載以檢視完整檔案。",
-  "preview.rowsTruncated": "僅顯示前 500 列，請下載以檢視完整檔案。"
+  "preview.rowsTruncated": "僅顯示前 500 列，請下載以檢視完整檔案。",
+  "preview.edit": "編輯",
+  "preview.save": "儲存",
+  "preview.saving": "正在儲存…",
+  "preview.cancel": "取消",
+  "preview.saveFailed": "無法儲存變更（{detail}）。",
+  "preview.editorLabel": "編輯檔案內容"
 }
