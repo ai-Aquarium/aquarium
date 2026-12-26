@@ -797,12 +797,13 @@ def compare_clone_to_app(
 
 
 def _build_compare_subparser(clone_sub: argparse._SubParsersAction) -> None:
-    from hermes_cli.app_clone_cmd import cmd_app
+    from hermes_cli.app_clone_cmd import _add_as_user_arg, cmd_app
 
     p_cmp = clone_sub.add_parser(
         "compare",
         help="Compare original clone Evidence against a capture of /apps-dev/<slug>/ and run copy check",
     )
+    _add_as_user_arg(p_cmp)
     p_cmp.add_argument("slug", help="Target app slug (dev path /apps-dev/<slug>/)")
     p_cmp.add_argument("--clone-id", required=True, help="Clone ID from `hermes app clone start`")
     p_cmp.add_argument(

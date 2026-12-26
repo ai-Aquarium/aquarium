@@ -449,6 +449,24 @@ class AppCloneStore:
         finally:
             conn.close()
 
+    def set_notification_id(self, clone_id: str, notification_id: str) -> AppCloneRecord:
+        """Record ``notification_id`` without overwriting the clone's current ``status``."""
+        now = _utc_now_iso()
+        conn = self._connect()
+        try:
+            with write_txn(conn):
+                row = conn.execute("SELECT * FROM app_clones WHERE id = ?", (clone_id,)).fetchone()
+                if row is None:
+                    raise KeyError(f"Clone {clone_id!r} not found")
+                conn.execute(
+                    "UPDATE app_clones SET notification_id = ?, updated_at = ? WHERE id = ?",
+                    (notification_id, now, clone_id),
+                )
+            row = conn.execute("SELECT * FROM app_clones WHERE id = ?", (clone_id,)).fetchone()
+            return self._row_to_record(row)
+        finally:
+            conn.close()
+
     def requeue_failed(
         self,
         clone_id: str,

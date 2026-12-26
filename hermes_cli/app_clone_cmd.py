@@ -129,39 +129,74 @@ def acquire_capture_slot(
         yield slot.id or None
 
 
-def _raise_approval_notification(record: AppCloneRecord) -> Optional[str]:
-    """Best-effort Needs You item: ``Approve copying <site>``."""
+async def raise_clone_approval_notification(
+    record: AppCloneRecord,
+    *,
+    store: Any = None,
+    notif_store: Any = None,
+) -> Optional[str]:
+    """Best-effort durable notification for a pending clone approval request."""
     site = record.allowed_origins[0] if record.allowed_origins else record.source_urls[0]
-    host = urlparse(site).netloc or site
+    host = urlparse(site).hostname or urlparse(site).netloc or site
+    try:
+        if notif_store is None:
+            from hermes_cli.datastore import get_store
+            from hermes_cli.human_comms import NotificationStore
+
+            prod_store = store if store is not None else get_store("supabase-app", "prod")
+            notif_store = NotificationStore(prod_store)
+        await notif_store.initialize()
+        res = await notif_store.create(
+            kind="proactive_ask",
+            target_user_id=record.requester,
+            title=f"Approve copying {host}",
+            body=(
+                f"Clone request {record.id} for {host} is pending owner/admin approval "
+                f"via /api/app-clones/{record.id}/approve."
+            ),
+            dedupe_key=f"app-clone-approve:{record.id}",
+            context={
+                "clone_id": record.id,
+                "host": host,
+                "approve_endpoint": f"/api/app-clones/{record.id}/approve",
+                "decline_endpoint": f"/api/app-clones/{record.id}/decline",
+            },
+        )
+        notif = getattr(res, "notification", None)
+        notif_id = getattr(notif, "id", None) or getattr(res, "id", None)
+        return str(notif_id or "") or None
+    except Exception as exc:
+        logger.debug("Could not raise Needs You notification for %s: %s", record.id, exc)
+        return None
+
+
+async def expire_clone_approval_notification(
+    clone_id: str,
+    *,
+    store: Any = None,
+    notif_store: Any = None,
+) -> int:
+    """Best-effort expire the pending approval notification once a clone is decided."""
+    try:
+        if notif_store is None:
+            from hermes_cli.datastore import get_store
+            from hermes_cli.human_comms import NotificationStore
+
+            prod_store = store if store is not None else get_store("supabase-app", "prod")
+            notif_store = NotificationStore(prod_store)
+        await notif_store.initialize()
+        return int(await notif_store.expire_pending([f"app-clone-approve:{clone_id}"]))
+    except Exception as exc:
+        logger.debug("Could not expire clone approval notification for %s: %s", clone_id, exc)
+        return 0
+
+
+def _raise_approval_notification(record: AppCloneRecord) -> Optional[str]:
+    """Sync CLI wrapper around :func:`raise_clone_approval_notification`."""
     try:
         import asyncio
-        from hermes_cli.datastore import get_store
-        from hermes_cli.human_comms import NotificationStore
 
-        async def _create() -> Optional[str]:
-            prod_store = get_store("supabase-app", "prod")
-            notif_store = NotificationStore(prod_store)
-            await notif_store.initialize()
-            res = await notif_store.create(
-                kind="proactive_ask",
-                target_user_id=record.requester,
-                title=f"Approve copying {host}",
-                body=(
-                    f"Clone request {record.id} for {host} is pending owner/admin approval "
-                    f"via /api/app-clones/{record.id}/approve."
-                ),
-                dedupe_key=f"app-clone-approve:{record.id}",
-                visibility="private",
-                context={
-                    "clone_id": record.id,
-                    "host": host,
-                    "approve_endpoint": f"/api/app-clones/{record.id}/approve",
-                    "decline_endpoint": f"/api/app-clones/{record.id}/decline",
-                },
-            )
-            return str(getattr(res, "id", "") or "") or None
-
-        return asyncio.run(_create())
+        return asyncio.run(raise_clone_approval_notification(record))
     except Exception as exc:
         logger.debug("Could not raise Needs You notification for %s: %s", record.id, exc)
         return None
@@ -401,7 +436,7 @@ def cmd_clone_start(
     )
     notif_id = _raise_approval_notification(record)
     if notif_id:
-        record = clone_store.update_status(record.id, record.status, notification_id=notif_id)
+        record = clone_store.set_notification_id(record.id, notif_id)
 
     _emit(record.to_dict(), as_json=bool(getattr(args, "json", False)))
     return 0
@@ -902,6 +937,15 @@ def cmd_app(args: argparse.Namespace) -> int:
         raise SystemExit(2) from exc
 
 
+def _add_as_user_arg(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--as",
+        dest="as_user",
+        default=argparse.SUPPRESS,
+        help="Operate as this user_id (injected from principal ticket in agent shells)",
+    )
+
+
 def register_app_subparser(subparsers: argparse._SubParsersAction) -> argparse.ArgumentParser:
     """Wire ``hermes app`` (starting with ``hermes app clone``) into the root CLI."""
     app_parser = subparsers.add_parser(
@@ -921,6 +965,7 @@ def register_app_subparser(subparsers: argparse._SubParsersAction) -> argparse.A
         "clone",
         help="Clone an authorized web app into a clean-room behavioral spec",
     )
+    _add_as_user_arg(clone_parser)
     clone_sub = clone_parser.add_subparsers(dest="clone_verb")
 
     # start
@@ -928,6 +973,7 @@ def register_app_subparser(subparsers: argparse._SubParsersAction) -> argparse.A
         "start",
         help="Record source URLs + permission statement and request approval in agent-home",
     )
+    _add_as_user_arg(p_start)
     p_start.add_argument("--url", action="append", required=True, help="Source URL (repeatable)")
     p_start.add_argument(
         "--allow-origin",
@@ -962,6 +1008,7 @@ def register_app_subparser(subparsers: argparse._SubParsersAction) -> argparse.A
         "capture",
         help="Capture an approved clone's source URLs with REA into private Evidence storage",
     )
+    _add_as_user_arg(p_cap)
     p_cap.add_argument("clone_id", help="Clone ID from `hermes app clone start`")
     p_cap.add_argument("--scenario-file", default=None, help="Optional REA scenario JSON file")
     p_cap.add_argument("--json", action="store_true", help="Output JSON")
@@ -972,6 +1019,7 @@ def register_app_subparser(subparsers: argparse._SubParsersAction) -> argparse.A
         "analyze",
         help="Run offline REA static + data-model analysis on captured Evidence",
     )
+    _add_as_user_arg(p_an)
     p_an.add_argument("clone_id", help="Clone ID to analyze")
     p_an.add_argument(
         "--cdp-url",
@@ -986,17 +1034,20 @@ def register_app_subparser(subparsers: argparse._SubParsersAction) -> argparse.A
         "doctor",
         help="Verify REA runtime version/digest, Chromium, /bin/ps, and capture sandbox",
     )
+    _add_as_user_arg(p_doc)
     p_doc.add_argument("--json", action="store_true", help="Output JSON")
     p_doc.set_defaults(func=cmd_app, app_action="clone", clone_verb="doctor")
 
     # status
     p_st = clone_sub.add_parser("status", help="Show status and artifacts for a clone")
+    _add_as_user_arg(p_st)
     p_st.add_argument("clone_id", help="Clone ID")
     p_st.add_argument("--json", action="store_true", help="Output JSON")
     p_st.set_defaults(func=cmd_app, app_action="clone", clone_verb="status")
 
     # list
     p_ls = clone_sub.add_parser("list", help="List app clone records")
+    _add_as_user_arg(p_ls)
     p_ls.add_argument("--project", default=None, help="Filter by project slug")
     p_ls.add_argument("--status", default=None, help="Filter by status")
     p_ls.add_argument("--limit", type=int, default=50, help="Max records to return")

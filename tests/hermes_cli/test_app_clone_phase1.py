@@ -764,3 +764,165 @@ def test_rea_runs_on_its_pinned_node_not_the_box_node(tmp_path: Path, monkeypatc
     )
     paths = [a for a in argv if a.startswith("--setenv=PATH=")]
     assert paths == ["--setenv=PATH=/opt/aquarium/node/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"]
+
+
+def test_shared_clone_approval_notification_helper_imports_and_works(tmp_path: Path, monkeypatch):
+    """Both app_clone_api and app_clone_cmd share the working notification helper using real modules."""
+    import asyncio
+    from types import SimpleNamespace
+    import hermes_cli.datastore as datastore_mod
+    import hermes_cli.human_comms as human_comms_mod
+    from hermes_cli.app_clone_api import _raise_clone_approval
+    from hermes_cli.app_clone_cmd import _raise_approval_notification
+    from hermes_cli.app_clone_store import AppCloneStore
+
+    store = AppCloneStore(hermes_home=tmp_path)
+    record = store.create(
+        requester="alice",
+        source_urls=["https://pulseboard.example.com/app"],
+        allowed_origins=["https://pulseboard.example.com"],
+        permission_statement="I own this app",
+    )
+
+    calls = []
+
+    class _FakeNotificationStore:
+        def __init__(self, prod_store):
+            self.prod_store = prod_store
+
+        async def initialize(self):
+            return None
+
+        async def create(self, **kwargs):
+            calls.append(kwargs)
+            return human_comms_mod.CreateResult(
+                notification=SimpleNamespace(id=f"ntf_{len(calls)}"),
+                created=True,
+                auto_answered=False,
+                deliver_now=True,
+            )
+
+    monkeypatch.setattr(datastore_mod, "get_store", lambda name, env: ("fake_store", name, env))
+    monkeypatch.setattr(human_comms_mod, "NotificationStore", _FakeNotificationStore)
+
+    api_notif_id = asyncio.run(_raise_clone_approval(record))
+    cli_notif_id = _raise_approval_notification(record)
+
+    assert api_notif_id == "ntf_1"
+    assert cli_notif_id == "ntf_2"
+    assert len(calls) == 2
+    for call in calls:
+        assert call["kind"] == "proactive_ask"
+        assert call["target_user_id"] == "alice"
+        assert call["title"] == "Approve copying pulseboard.example.com"
+        assert call["dedupe_key"] == f"app-clone-approve:{record.id}"
+        assert "visibility" not in call
+        assert call["context"]["clone_id"] == record.id
+        assert call["context"]["host"] == "pulseboard.example.com"
+
+
+def test_cli_start_and_sibling_verbs_accept_as_flag(tmp_path: Path, monkeypatch):
+    """`hermes app clone start --as <user>` and sibling verbs parse --as and preserve ticket enforcement."""
+    from hermes_cli import principal_ticket
+    from hermes_cli.app_clone_cmd import cmd_clone_start, register_app_subparser
+    from hermes_cli.app_clone_store import AppCloneStore
+
+    monkeypatch.delenv(principal_ticket.ENV_VAR, raising=False)
+    monkeypatch.delenv("HERMES_TOOLS_CLI", raising=False)
+    monkeypatch.setattr("hermes_cli.app_clone_cmd._raise_approval_notification", lambda _rec: None)
+
+    parser = argparse.ArgumentParser(prog="hermes")
+    register_app_subparser(parser.add_subparsers(dest="command"))
+
+    # `start --as alice` records requester="alice" instead of $USER.
+    args = parser.parse_args([
+        "app", "clone", "start",
+        "--as", "alice",
+        "--url", "https://example.com",
+        "--permission-statement", "I own it",
+        "--json",
+    ])
+    assert args.as_user == "alice"
+    store = AppCloneStore(hermes_home=tmp_path)
+    assert cmd_clone_start(args, store=store) == 0
+    records = store.list()
+    assert len(records) == 1
+    assert records[0].requester == "alice"
+
+    # Parent-level `--as` is not clobbered by subparser defaults.
+    parent_args = parser.parse_args([
+        "app", "--as", "carol", "clone", "start",
+        "--url", "https://example.com",
+        "--permission-statement", "I own it",
+    ])
+    assert parent_args.as_user == "carol"
+
+    # Sibling verbs all accept `--as`.
+    verb_invocations = [
+        ["app", "clone", "capture", "clone_1234567890ab", "--as", "bob"],
+        ["app", "clone", "analyze", "clone_1234567890ab", "--as", "bob"],
+        ["app", "clone", "status", "clone_1234567890ab", "--as", "bob"],
+        ["app", "clone", "list", "--as", "bob"],
+        ["app", "clone", "doctor", "--as", "bob"],
+        ["app", "clone", "spec", "clone_1234567890ab", "--as", "bob"],
+        ["app", "clone", "compare", "my-app", "--clone-id", "clone_1234567890ab", "--clone-capture", "cap.json", "--as", "bob"],
+    ]
+    for argv in verb_invocations:
+        parsed = parser.parse_args(argv)
+        assert parsed.as_user == "bob", f"failed for {argv}"
+
+    # Agent-terminal path still enforces the principal ticket against mismatched --as.
+    monkeypatch.setenv("HERMES_TOOLS_CLI", "1")
+    monkeypatch.setenv(principal_ticket.ENV_VAR, "valid-ticket")
+    monkeypatch.setattr(principal_ticket, "verify", lambda _t: "real-user")
+    with pytest.raises(SystemExit, match="does not match the requester's principal ticket"):
+        cmd_clone_start(args, store=store)
+
+
+def test_set_notification_id_preserves_concurrent_approval(tmp_path: Path):
+    """Recording notification_id after awaiting notification creation must not overwrite an admin decision."""
+    from hermes_cli.app_clone_store import AppCloneStore
+
+    store = AppCloneStore(hermes_home=tmp_path)
+    record = store.create(
+        requester="alice",
+        source_urls=["https://example.com"],
+        allowed_origins=["https://example.com"],
+        permission_statement="I own this site",
+    )
+    approved = store.approve(record.id, confirmed_by="owner-1", role="owner")
+    assert approved.status == "approved"
+
+    after = store.set_notification_id(record.id, "ntf_late_1")
+    assert after.status == "approved"
+    assert after.confirmed_by == "owner-1"
+    assert after.notification_id == "ntf_late_1"
+
+
+def test_expire_clone_approval_notification_settles_pending_row(monkeypatch):
+    """Approving or declining a clone expires its app-clone-approve:<id> notification."""
+    import asyncio
+    import hermes_cli.datastore as datastore_mod
+    import hermes_cli.human_comms as human_comms_mod
+    from hermes_cli.app_clone_api import _expire_clone_approval
+
+    expired_batches = []
+
+    class _FakeNotificationStore:
+        def __init__(self, _store):
+            pass
+
+        async def initialize(self):
+            return None
+
+        async def expire_pending(self, dedupe_keys):
+            keys = list(dedupe_keys)
+            expired_batches.append(keys)
+            return len(keys)
+
+    monkeypatch.setattr(datastore_mod, "get_store", lambda name, env: ("fake_store", name, env))
+    monkeypatch.setattr(human_comms_mod, "NotificationStore", _FakeNotificationStore)
+
+    count = asyncio.run(_expire_clone_approval("clone_deadbeef1234"))
+    assert count == 1
+    assert expired_batches == [["app-clone-approve:clone_deadbeef1234"]]
