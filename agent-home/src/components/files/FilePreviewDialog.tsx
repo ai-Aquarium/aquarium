@@ -4,7 +4,9 @@ import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { RichText } from "@/components/chat/RichText";
+import { ActionButton } from "@/components/ui/ActionButton";
 import { useT } from "@/i18n";
+import { useAction } from "@/lib/use-action";
 import { essenceOf, inlineTypeForName, isInlineSafe } from "@/lib/http/file-headers";
 import {
   filePreviewKind,
@@ -83,7 +85,6 @@ export function FilePreviewDialog({
   const [maximized, setMaximized] = useState(false);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
-  const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [fetchState, setFetchState] = useState<FetchState>(() =>
     needsTextFetch ? { status: "loading" } : { status: "idle" },
@@ -111,9 +112,8 @@ export function FilePreviewDialog({
     setSaveError(null);
   };
 
-  const saveEdit = async () => {
-    if (!editUrl || saving) return;
-    setSaving(true);
+  const saveEditAction = useAction(async () => {
+    if (!editUrl) return;
     setSaveError(null);
     try {
       const res = await fetch(editUrl, {
@@ -133,10 +133,10 @@ export function FilePreviewDialog({
       onSaved?.(draft);
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setSaving(false);
     }
-  };
+  });
+  const saving = saveEditAction.pending;
+  const saveEdit = () => saveEditAction.run();
 
   const resolvedDownload = downloadUrl ?? defaultDownloadUrl(url);
   const canOpenTab = useMemo(() => {
@@ -279,18 +279,21 @@ export function FilePreviewDialog({
 
             {editing ? (
               <>
-                <button
+                <ActionButton
                   type="button"
                   data-action="preview-save"
-                  disabled={saving}
-                  onClick={() => void saveEdit()}
+                  data-appmcp-hint={`Save edits to ${title}`}
+                  busy={saving}
+                  busyLabel={t("preview.saving")}
+                  onAction={() => saveEdit()}
                   className="rounded-lg bg-[var(--color-accent)] px-2.5 py-1 font-medium text-[var(--color-accent-fg)] disabled:opacity-50"
                 >
-                  {saving ? t("preview.saving") : t("preview.save")}
-                </button>
+                  {t("preview.save")}
+                </ActionButton>
                 <button
                   type="button"
                   data-action="preview-cancel-edit"
+                  data-appmcp-hint={`Cancel editing ${title}`}
                   disabled={saving}
                   onClick={cancelEdit}
                   className="rounded-lg border border-[var(--color-border)] px-2.5 py-1 text-[var(--color-fg)] hover:bg-[var(--color-surface-2)] disabled:opacity-50"
@@ -431,6 +434,7 @@ export function FilePreviewDialog({
                   ) : null}
                   <textarea
                     data-testid="file-preview-editor"
+                    data-appmcp-hint={`Edit contents of ${title}`}
                     aria-label={t("preview.editorLabel")}
                     value={draft}
                     onChange={(e) => setDraft(e.target.value)}

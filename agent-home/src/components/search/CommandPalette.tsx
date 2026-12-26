@@ -61,6 +61,14 @@ export function CommandPalette() {
 
   const inputRef = useRef<HTMLInputElement | null>(null);
 
+  const closePalette = useCallback(() => {
+    setOpen(false);
+    setQuery("");
+    setActiveIndex(0);
+    setMemoryMatches(null);
+    setMemoryError(null);
+  }, []);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey;
@@ -69,7 +77,16 @@ export function CommandPalette() {
       // search handler (e.g. ChatPane InSessionSearch) already consumed the event.
       if (!e.shiftKey && e.defaultPrevented) return;
       e.preventDefault();
-      setOpen((prev) => !prev);
+      setOpen((prev) => {
+        if (prev) {
+          setQuery("");
+          setActiveIndex(0);
+          setMemoryMatches(null);
+          setMemoryError(null);
+          return false;
+        }
+        return true;
+      });
     };
     const onCustomOpen = () => setOpen(true);
     window.addEventListener("keydown", onKeyDown);
@@ -81,13 +98,7 @@ export function CommandPalette() {
   }, []);
 
   useEffect(() => {
-    if (!open) {
-      setQuery("");
-      setActiveIndex(0);
-      setMemoryMatches(null);
-      setMemoryError(null);
-      return;
-    }
+    if (!open) return;
     requestAnimationFrame(() => inputRef.current?.focus());
   }, [open]);
 
@@ -237,16 +248,12 @@ export function CommandPalette() {
     return [...remoteItems, ...nav];
   }, [query, remoteItems]);
 
-  useEffect(() => {
-    setActiveIndex(0);
-  }, [query, remoteItems.length]);
-
   const goTo = useCallback(
     (href: string) => {
-      setOpen(false);
+      closePalette();
       router.push(href);
     },
-    [router],
+    [closePalette, router],
   );
 
   const runMemoryLookup = useCallback(async () => {
@@ -300,7 +307,7 @@ export function CommandPalette() {
       aria-modal="true"
       aria-label="Workspace command palette"
       className="fixed inset-0 z-[70] flex items-start justify-center bg-black/50 px-3 pt-[12vh]"
-      onClick={() => setOpen(false)}
+      onClick={closePalette}
     >
       <div
         className="flex max-h-[75vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] shadow-2xl"
@@ -313,13 +320,14 @@ export function CommandPalette() {
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
+              setActiveIndex(0);
               setMemoryMatches(null);
               setMemoryError(null);
             }}
             onKeyDown={(e) => {
               if (e.key === "Escape") {
                 e.preventDefault();
-                setOpen(false);
+                closePalette();
               } else if (e.key === "ArrowDown") {
                 e.preventDefault();
                 setActiveIndex((i) => (items.length ? (i + 1) % items.length : 0));
@@ -344,6 +352,7 @@ export function CommandPalette() {
             <button
               type="button"
               data-action="palette-memory-lookup"
+              data-appmcp-hint="Search agent memory for current query"
               disabled={memoryLoading}
               onClick={() => void runMemoryLookup()}
               className="shrink-0 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-2)] px-2.5 py-1 text-xs font-medium text-[var(--color-fg)] hover:border-[var(--color-accent)] disabled:opacity-50"

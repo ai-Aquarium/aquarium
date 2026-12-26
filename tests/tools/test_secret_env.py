@@ -174,4 +174,4 @@ def test_runtime_secrets_mask_text_even_when_redaction_off(monkeypatch):
 def test_secret_kind_matches_contract():
     spec = cs.CREDENTIAL_KINDS["secret"]
     assert (spec.required, spec.optional, spec.secret_fields) == (
-        ("value",), ("username", "note"), ("value",))
+        ("value",), ("username", "note", "allowed_domains", "login_url"), ("value",))

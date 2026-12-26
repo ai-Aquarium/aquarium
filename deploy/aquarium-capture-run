@@ -33,6 +33,7 @@ import os
 import pwd
 import re
 import secrets
+import shlex
 import shutil
 import signal
 import socket
@@ -40,20 +41,24 @@ import stat
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import AbstractSet, Any, Dict, List, Mapping, Optional, Sequence, Tuple
 from urllib.parse import urlparse
 
 PINNED_REA_PREFIX = Path("/opt/aquarium/rea")
 PINNED_NODE_BIN_DIR = Path("/opt/aquarium/node/bin")
 SANDBOX_PATH = f"{PINNED_NODE_BIN_DIR}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 DEFAULT_CLONES_ROOT = Path("/home/hermes/.hermes/clones")
-RUNTIME_STAGING_BASE = Path("/run/aquarium-capture")
+SYSTEMD_UNIT_DIR = Path("/etc/systemd/system")
+RUNTIME_STAGING_BASE = Path("/var/lib/aquarium-capture")
 CAPTURE_SLICE_UNIT = "aquarium-capture.slice"
 CAPTURE_SLICE_CGROUP = "aquarium.slice/aquarium-capture.slice"
 
 _CLONE_ID_RE = re.compile(r"^clone_[a-f0-9]{16}$")
 _TABLE_NAME_RE = re.compile(r"^aq_cap_[a-z0-9_]{4,24}$")
 _UNIT_NAME_RE = re.compile(r"^aquarium-capture-[a-zA-Z0-9_.-]{4,80}$")
+_PROFILE_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+_ENV_ASSIGN_RE = re.compile(r"^\s*Environment\s*=\s*(.+)$")
+_ENV_FILE_RE = re.compile(r"^\s*EnvironmentFile\s*=\s*-?(.+)$")
 
 _FORBIDDEN_RUN_USERS = frozenset({"root", "hermes"})
 _PREFERRED_RUN_USERS = ("aquarium-capture", "hermes-tools", "nobody")
@@ -209,6 +214,313 @@ def build_host_resolver_rules(host_to_ips: Mapping[str, Sequence[str]]) -> str:
     return ", ".join(parts)
 
 
+def _is_trusted_root_file(
+    path: Path,
+    *,
+    trusted_uids: AbstractSet[int] = frozenset({0}),
+) -> bool:
+    """Return True iff *path* is a root-owned, non-group/world-writable regular file."""
+    try:
+        lst = os.lstat(str(path))
+        if stat.S_ISLNK(lst.st_mode) and lst.st_uid not in trusted_uids:
+            return False
+        st = os.stat(str(path))
+    except OSError:
+        return False
+    if not stat.S_ISREG(st.st_mode):
+        return False
+    if st.st_uid not in trusted_uids:
+        return False
+    if st.st_mode & 0o022:
+        return False
+    return True
+
+
+def _is_trusted_root_dir(
+    path: Path,
+    *,
+    trusted_uids: AbstractSet[int] = frozenset({0}),
+) -> bool:
+    """Return True iff *path* is a non-symlink, root-owned, non-group/world-writable dir."""
+    try:
+        lst = os.lstat(str(path))
+    except OSError:
+        return False
+    if not stat.S_ISDIR(lst.st_mode):
+        return False
+    if lst.st_uid not in trusted_uids:
+        return False
+    if lst.st_mode & 0o022:
+        return False
+    return True
+
+
+def _parse_env_file_hermes_home(
+    env_path: Path,
+    *,
+    trusted_uids: AbstractSet[int] = frozenset({0}),
+) -> Optional[Path]:
+    """Read ``HERMES_HOME`` from a root-owned systemd ``EnvironmentFile``."""
+    if not _is_trusted_root_file(env_path, trusted_uids=trusted_uids):
+        return None
+    try:
+        content = env_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    found: Optional[Path] = None
+    for raw_line in content.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            line = line[len("export ") :].strip()
+        if "=" not in line:
+            continue
+        key, val = line.split("=", 1)
+        if key.strip() != "HERMES_HOME":
+            continue
+        val = val.strip()
+        if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+            val = val[1:-1].strip()
+        if val and Path(val).is_absolute() and ".." not in Path(val).parts:
+            found = Path(os.path.normpath(val))
+    return found
+
+
+def _parse_unit_hermes_homes(
+    unit_path: Path,
+    *,
+    trusted_uids: AbstractSet[int] = frozenset({0}),
+) -> List[Path]:
+    """Extract ``HERMES_HOME`` values from a root-owned systemd unit or drop-in file."""
+    if not _is_trusted_root_file(unit_path, trusted_uids=trusted_uids):
+        return []
+    try:
+        content = unit_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return []
+    homes: List[Path] = []
+    for raw_line in content.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or line.startswith(";"):
+            continue
+        m_env = _ENV_ASSIGN_RE.match(line)
+        if m_env:
+            rhs = m_env.group(1).strip()
+            try:
+                tokens = shlex.split(rhs)
+            except ValueError:
+                tokens = [rhs]
+            for tok in tokens:
+                if tok.startswith("HERMES_HOME="):
+                    val = tok.split("=", 1)[1].strip()
+                    if val and Path(val).is_absolute() and ".." not in Path(val).parts:
+                        homes.append(Path(os.path.normpath(val)))
+            continue
+        m_file = _ENV_FILE_RE.match(line)
+        if m_file:
+            rhs = m_file.group(1).strip()
+            if len(rhs) >= 2 and rhs[0] == rhs[-1] and rhs[0] in ("'", '"'):
+                rhs = rhs[1:-1].strip()
+            if rhs and "%" not in rhs and Path(rhs).is_absolute():
+                env_home = _parse_env_file_hermes_home(Path(rhs), trusted_uids=trusted_uids)
+                if env_home is not None:
+                    homes.append(env_home)
+    return homes
+
+
+def discover_trusted_hermes_homes(
+    *,
+    systemd_dir: Path = SYSTEMD_UNIT_DIR,
+    trusted_uids: AbstractSet[int] = frozenset({0}),
+) -> List[Path]:
+    """Return trusted ``HERMES_HOME`` roots derived from root-owned systemd units + default."""
+    seen: List[Path] = []
+
+    def _add(p: Path) -> None:
+        if not p.is_absolute() or ".." in p.parts:
+            return
+        norm = Path(os.path.normpath(str(p)))
+        if norm not in seen:
+            seen.append(norm)
+
+    _add(DEFAULT_CLONES_ROOT.parent)
+
+    if systemd_dir.is_dir():
+        try:
+            entries = sorted(systemd_dir.iterdir())
+        except OSError:
+            entries = []
+        for entry in entries:
+            if entry.name.endswith(".service"):
+                for h in _parse_unit_hermes_homes(entry, trusted_uids=trusted_uids):
+                    _add(h)
+            elif entry.name.endswith(".service.d") and _is_trusted_root_dir(
+                entry, trusted_uids=trusted_uids
+            ):
+                try:
+                    dropins = sorted(entry.iterdir())
+                except OSError:
+                    dropins = []
+                for conf in dropins:
+                    if conf.name.endswith(".conf"):
+                        for h in _parse_unit_hermes_homes(conf, trusted_uids=trusted_uids):
+                            _add(h)
+    return seen
+
+
+def discover_unreadable_trusted_env_files(
+    *,
+    systemd_dir: Path = SYSTEMD_UNIT_DIR,
+    trusted_uids: AbstractSet[int] = frozenset({0}),
+) -> List[Path]:
+    """Return root-owned ``EnvironmentFile``s referenced by trusted units that the caller cannot read.
+
+    Used by non-root diagnostics (``hermes app clone doctor``) to distinguish an
+    unreadable root-only env file from a proven allowlist rejection.
+    """
+    unreadable: List[Path] = []
+    if not systemd_dir.is_dir():
+        return unreadable
+
+    unit_files: List[Path] = []
+    try:
+        entries = sorted(systemd_dir.iterdir())
+    except OSError:
+        entries = []
+    for entry in entries:
+        if entry.name.endswith(".service"):
+            unit_files.append(entry)
+        elif entry.name.endswith(".service.d") and _is_trusted_root_dir(
+            entry, trusted_uids=trusted_uids
+        ):
+            try:
+                dropins = sorted(entry.iterdir())
+            except OSError:
+                dropins = []
+            for conf in dropins:
+                if conf.name.endswith(".conf"):
+                    unit_files.append(conf)
+
+    for unit_path in unit_files:
+        if not _is_trusted_root_file(unit_path, trusted_uids=trusted_uids):
+            continue
+        try:
+            content = unit_path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        for raw_line in content.splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#") or line.startswith(";"):
+                continue
+            m_file = _ENV_FILE_RE.match(line)
+            if not m_file:
+                continue
+            rhs = m_file.group(1).strip()
+            if len(rhs) >= 2 and rhs[0] == rhs[-1] and rhs[0] in ("'", '"'):
+                rhs = rhs[1:-1].strip()
+            if not rhs or "%" in rhs or not Path(rhs).is_absolute():
+                continue
+            env_path = Path(rhs)
+            if not _is_trusted_root_file(env_path, trusted_uids=trusted_uids):
+                continue
+            try:
+                with open(env_path, "r", encoding="utf-8"):
+                    pass
+            except PermissionError:
+                if env_path not in unreadable:
+                    unreadable.append(env_path)
+            except OSError:
+                continue
+    return unreadable
+
+
+def resolve_allowed_clones_root(
+    requested: Optional[str] = None,
+    *,
+    systemd_dir: Path = SYSTEMD_UNIT_DIR,
+    trusted_uids: AbstractSet[int] = frozenset({0}),
+    extra_trusted_homes: Sequence[Path] = (),
+) -> Path:
+    """Validate a caller-requested ``clones_root`` against root-derived ``HERMES_HOME`` allowlist.
+
+    Accepts ``<HERMES_HOME>/clones`` and ``<HERMES_HOME>/profiles/<name>/clones`` for every
+    ``HERMES_HOME`` configured in root-owned systemd unit files (plus ``DEFAULT_CLONES_ROOT``).
+    Rejects arbitrary roots, path traversal, and symlinks on the home, profile, or clones path.
+    """
+    raw_str = str(DEFAULT_CLONES_ROOT) if requested is None or not str(requested).strip() else str(requested).strip()
+    req_path = Path(raw_str)
+    if not req_path.is_absolute():
+        raise ValueError(f"Refusing non-absolute clones_root: {raw_str!r}")
+    if ".." in req_path.parts:
+        raise ValueError(f"Refusing traversal in clones_root: {raw_str!r}")
+    if req_path.is_symlink():
+        raise ValueError(f"Refusing symlink clones_root: {raw_str!r}")
+
+    req_norm = Path(os.path.normpath(raw_str))
+    trusted_homes = discover_trusted_hermes_homes(
+        systemd_dir=systemd_dir,
+        trusted_uids=trusted_uids,
+    )
+    for extra in extra_trusted_homes:
+        ep = Path(extra)
+        if ep.is_absolute() and ".." not in ep.parts:
+            enorm = Path(os.path.normpath(str(ep)))
+            if enorm not in trusted_homes:
+                trusted_homes.append(enorm)
+
+    for home in trusted_homes:
+        if home.is_symlink():
+            try:
+                rel_sym = req_norm.relative_to(home)
+            except ValueError:
+                continue
+            parts_sym = rel_sym.parts
+            if parts_sym == ("clones",) or (
+                len(parts_sym) == 3
+                and parts_sym[0] == "profiles"
+                and bool(_PROFILE_NAME_RE.match(parts_sym[1]))
+                and parts_sym[2] == "clones"
+            ):
+                raise ValueError(f"Refusing symlinked HERMES_HOME for clones_root: {raw_str!r}")
+            continue
+        bases = [home]
+        try:
+            resolved_home = home.resolve()
+        except OSError:
+            resolved_home = home
+        if resolved_home != home:
+            bases.append(resolved_home)
+
+        for base in bases:
+            try:
+                rel = req_norm.relative_to(base)
+            except ValueError:
+                continue
+            parts = rel.parts
+            is_default_clones = parts == ("clones",)
+            is_profile_clones = (
+                len(parts) == 3
+                and parts[0] == "profiles"
+                and bool(_PROFILE_NAME_RE.match(parts[1]))
+                and parts[2] == "clones"
+            )
+            if not (is_default_clones or is_profile_clones):
+                continue
+            _reject_symlink_components(base, req_norm)
+            resolved_req = req_norm.resolve()
+            expected_resolved = base.resolve() / rel
+            if resolved_req != expected_resolved:
+                raise ValueError(f"Refusing symlinked clones_root: {raw_str!r}")
+            return resolved_req
+
+    raise ValueError(
+        f"Refusing untrusted clones_root: {raw_str!r} "
+        "(must be <HERMES_HOME>/clones or <HERMES_HOME>/profiles/<name>/clones "
+        "for a root-configured HERMES_HOME)"
+    )
+
+
 def validate_clone_paths(
     clone_id: str,
     scenario_path: str,
@@ -219,8 +531,13 @@ def validate_clone_paths(
     """Ensure clone_id is valid and paths live strictly inside ``clones_root/<clone_id>/``."""
     if not _CLONE_ID_RE.match(clone_id):
         raise ValueError(f"Invalid clone_id: {clone_id!r}")
+    if clones_root.is_symlink():
+        raise ValueError(f"Refusing symlink clones_root: {clones_root}")
     root = clones_root.resolve()
-    clone_dir = (root / clone_id).resolve()
+    raw_clone_dir = root / clone_id
+    if raw_clone_dir.is_symlink():
+        raise ValueError(f"Refusing symlink clone directory: {raw_clone_dir}")
+    clone_dir = raw_clone_dir.resolve()
     if clone_dir.parent != root:
         raise ValueError("clone_id escaped clones_root")
 
@@ -334,6 +651,13 @@ def _cmd_detach_nft(argv: Sequence[str]) -> int:
     return 0
 
 
+def staging_allows_exec(path: Path) -> bool:
+    try:
+        return not (os.statvfs(str(path)).f_flag & os.ST_NOEXEC)
+    except OSError:
+        return False
+
+
 def _write_chromium_dns_wrapper(
     work_dir: Path,
     real_chromium: str,
@@ -422,8 +746,16 @@ def _cmd_capture() -> int:
     allowed_origins = list(req.get("allowed_origins") or [])
     memory_max_mb = max(256, min(int(req.get("memory_max_mb") or 1536), 4096))
     timeout_seconds = max(10, min(int(req.get("timeout_seconds") or 300), 600))
-    # Never trust caller-supplied clones_root or rea_prefix
-    clones_root = DEFAULT_CLONES_ROOT
+    # Validate caller-requested clones_root against root-derived HERMES_HOME allowlist;
+    # never trust an arbitrary caller root or unpinned rea_prefix.
+    requested_clones_root = req.get("clones_root")
+    try:
+        clones_root = resolve_allowed_clones_root(
+            str(requested_clones_root) if requested_clones_root is not None else None
+        )
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
     rea_prefix = Path(str(req.get("rea_prefix") or PINNED_REA_PREFIX)).resolve()
     if rea_prefix != PINNED_REA_PREFIX.resolve():
         # Only allow the pinned REA prefix in production
@@ -441,9 +773,24 @@ def _cmd_capture() -> int:
     clone_dir, scen_path, ev_out_path = validate_clone_paths(
         clone_id, scenario_path, evidence_output, clones_root=clones_root
     )
+    _reject_symlink_components(clones_root, clones_root / clone_id)
     _reject_symlink_components(clone_dir, scen_path)
     _reject_symlink_components(clone_dir, ev_out_path)
     clone_owner_st = os.lstat(str(clone_dir))
+    sudo_uid_raw = os.environ.get("SUDO_UID", "").strip()
+    if sudo_uid_raw:
+        try:
+            expected_uid = int(sudo_uid_raw)
+        except ValueError:
+            print(f"Invalid SUDO_UID: {sudo_uid_raw!r}", file=sys.stderr)
+            return 2
+        if clone_owner_st.st_uid != expected_uid:
+            print(
+                f"Refusing capture: {clone_dir} is owned by uid {clone_owner_st.st_uid}, "
+                f"expected caller uid {expected_uid}",
+                file=sys.stderr,
+            )
+            return 2
 
     # Re-resolve and re-validate every allowed origin inside the root helper
     verified_ips, host_to_ips = resolve_and_validate_origins(allowed_origins)
@@ -481,11 +828,15 @@ def _cmd_capture() -> int:
     unit_name = f"aquarium-capture-{clone_id}-{run_nonce}"
     table_name = make_nft_table_name(unit_name)
 
-    # Stage inside a root-managed isolated runtime directory under /run/aquarium-capture/<unit>
+    # Stage inside a root-managed directory under /var/lib/aquarium-capture/<unit>
     # so we NEVER chown or write as root inside caller-owned 0700 clone storage, and so the
     # unprivileged capture user can traverse its own workdir without access to $HERMES_HOME/clones.
+    # Not /run: Ubuntu mounts it noexec, so the Chromium DNS wrapper could not be executed.
     RUNTIME_STAGING_BASE.mkdir(mode=0o711, parents=True, exist_ok=True)
     os.chmod(RUNTIME_STAGING_BASE, 0o711)
+    if not staging_allows_exec(RUNTIME_STAGING_BASE):
+        print(f"Refusing capture: {RUNTIME_STAGING_BASE} is on a noexec mount", file=sys.stderr)
+        return 2
     staging_dir = RUNTIME_STAGING_BASE / unit_name
     os.mkdir(staging_dir, 0o700)
     os.chown(staging_dir, pw.pw_uid, pw.pw_gid)

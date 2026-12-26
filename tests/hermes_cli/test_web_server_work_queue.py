@@ -87,7 +87,9 @@ def test_work_queue_routes_forbid_non_admins(client, monkeypatch: pytest.MonkeyP
     tc, _ = client
     _as_principal(monkeypatch, principal)
 
-    assert tc.get("/api/work-queue").status_code == 403
+    read_resp = tc.get("/api/work-queue")
+    assert read_resp.status_code == 200
+    assert read_resp.json()["read_only"] is True
     assert tc.post("/api/work-queue/wait-1/priority", json={"priority": 2}).status_code == 403
     assert tc.post("/api/work-queue/wait-1/cancel").status_code == 403
     assert tc.put("/api/work-queue/settings", json={"max_running": 6}).status_code == 403
@@ -205,6 +207,11 @@ def test_settings_route_validation_persistence_and_audit(client, monkeypatch: py
         "aging_minutes": 10,
         "role_priority": {"owner": 1, "admin": 2, "member": 2, "viewer": 4},
         "system_priority": 4,
+        "resources": {
+            "model": {"max_running": 6},
+            "app-build": {"max_running": 1},
+            "web-capture": {"max_running": 1},
+        },
     }
 
     raw = yaml.safe_load((tmp_path / "config.yaml").read_text(encoding="utf-8"))

@@ -4,6 +4,9 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 
+import { ActionButton } from "@/components/ui/ActionButton";
+import { useAction } from "@/lib/use-action";
+
 interface ProjectOption {
   slug: string;
   name: string;
@@ -44,7 +47,6 @@ export function SaveReplyDialog({ text, onClose }: SaveReplyDialogProps) {
   const [filename, setFilename] = useState(() => suggestFilename(initialTitle));
   const [cardTitle, setCardTitle] = useState(initialTitle);
   const [cardBody, setCardBody] = useState(text);
-  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [savedSlug, setSavedSlug] = useState<string | null>(null);
 
@@ -85,10 +87,8 @@ export function SaveReplyDialog({ text, onClose }: SaveReplyDialogProps) {
     return () => ctrl.abort();
   }, []);
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!slug || submitting) return;
-    setSubmitting(true);
+  const saveAction = useAction(async () => {
+    if (!slug) return;
     setError(null);
     try {
       if (tab === "file") {
@@ -127,10 +127,8 @@ export function SaveReplyDialog({ text, onClose }: SaveReplyDialogProps) {
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setSubmitting(false);
     }
-  };
+  });
 
   const dialog = (
     <div
@@ -150,6 +148,7 @@ export function SaveReplyDialog({ text, onClose }: SaveReplyDialogProps) {
           <button
             type="button"
             aria-label="Close"
+            data-appmcp-hint="Close save reply dialog"
             onClick={onClose}
             className="rounded-lg border border-[var(--color-border)] px-2 py-0.5 text-xs text-[var(--color-muted)] hover:bg-[var(--color-surface-2)]"
           >
@@ -174,6 +173,7 @@ export function SaveReplyDialog({ text, onClose }: SaveReplyDialogProps) {
               </Link>
               <button
                 type="button"
+                data-appmcp-hint="Dismiss save reply confirmation"
                 onClick={onClose}
                 className="rounded-lg border border-[var(--color-border)] px-3 py-1.5 text-[var(--color-fg)]"
               >
@@ -182,7 +182,13 @@ export function SaveReplyDialog({ text, onClose }: SaveReplyDialogProps) {
             </div>
           </div>
         ) : (
-          <form onSubmit={(e) => void handleSubmit(e)} className="space-y-3 text-xs">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void saveAction.run();
+            }}
+            className="space-y-3 text-xs"
+          >
             <div
               role="tablist"
               className="inline-flex overflow-hidden rounded-lg border border-[var(--color-border)]"
@@ -253,6 +259,7 @@ export function SaveReplyDialog({ text, onClose }: SaveReplyDialogProps) {
                 <input
                   id="save-reply-filename"
                   type="text"
+                  data-appmcp-hint="Filename for saved markdown file"
                   value={filename}
                   onChange={(e) => setFilename(e.target.value)}
                   className="w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-2)] px-2.5 py-1.5 font-mono text-[var(--color-fg)]"
@@ -267,6 +274,7 @@ export function SaveReplyDialog({ text, onClose }: SaveReplyDialogProps) {
                   <input
                     id="save-reply-card-title"
                     type="text"
+                    data-appmcp-hint="Title for new project card"
                     value={cardTitle}
                     onChange={(e) => setCardTitle(e.target.value)}
                     className="w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-2)] px-2.5 py-1.5 text-[var(--color-fg)]"
@@ -279,6 +287,7 @@ export function SaveReplyDialog({ text, onClose }: SaveReplyDialogProps) {
                   <textarea
                     id="save-reply-card-body"
                     rows={5}
+                    data-appmcp-hint="Details for new project card"
                     value={cardBody}
                     onChange={(e) => setCardBody(e.target.value)}
                     className="w-full resize-y rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-2)] p-2 font-mono text-[var(--color-fg)]"
@@ -296,22 +305,22 @@ export function SaveReplyDialog({ text, onClose }: SaveReplyDialogProps) {
             <div className="flex items-center justify-end gap-2 pt-1">
               <button
                 type="button"
+                data-appmcp-hint="Cancel saving reply to project"
                 onClick={onClose}
                 className="rounded-lg border border-[var(--color-border)] px-3 py-1.5 text-[var(--color-fg)]"
               >
                 Cancel
               </button>
-              <button
+              <ActionButton
                 type="submit"
-                disabled={submitting || !slug}
+                busy={saveAction.pending}
+                busyLabel="Saving…"
+                disabled={!slug}
+                data-appmcp-hint="Save reply to selected project"
                 className="rounded-lg bg-[var(--color-accent)] px-3 py-1.5 font-medium text-[var(--color-accent-fg)] disabled:opacity-50"
               >
-                {submitting
-                  ? "Saving…"
-                  : tab === "file"
-                    ? "Save file"
-                    : "Create card"}
-              </button>
+                {tab === "file" ? "Save file" : "Create card"}
+              </ActionButton>
             </div>
           </form>
         )}

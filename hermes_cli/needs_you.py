@@ -1191,6 +1191,7 @@ def clone_approval_entries(
             detail=getattr(r, "permission_statement", None) or None,
             context={
                 "clone_id": r.id,
+                "project_slug": getattr(r, "project", None) or None,
                 "site_host": site_host,
                 "requester_name": requester_name,
                 "requester_role": requester_role,
