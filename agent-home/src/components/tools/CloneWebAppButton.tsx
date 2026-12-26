@@ -1,10 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { useT } from "@/i18n/client";
 
 import { CloneWebAppForm } from "./CloneWebAppForm";
+
+const FOCUSABLE_SELECTOR =
+  'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 function CloneIcon() {
   return (
@@ -41,11 +44,53 @@ export function CloneWebAppButton({
 }) {
   const t = useT("tools");
   const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+
+  const closeDialog = () => {
+    setOpen(false);
+    triggerRef.current?.focus();
+  };
 
   useEffect(() => {
     if (!open) return;
+    const dialog = dialogRef.current;
+    if (dialog) {
+      const firstInput =
+        dialog.querySelector<HTMLElement>("textarea, input") ??
+        dialog.querySelector<HTMLElement>(FOCUSABLE_SELECTOR) ??
+        dialog;
+      firstInput.focus();
+    }
+
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setOpen(false);
+        triggerRef.current?.focus();
+        return;
+      }
+      if (e.key === "Tab" && dialog) {
+        const focusables = Array.from(
+          dialog.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
+        );
+        if (focusables.length === 0) {
+          e.preventDefault();
+          return;
+        }
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const active = document.activeElement as HTMLElement | null;
+        if (e.shiftKey) {
+          if (!active || active === first || !dialog.contains(active)) {
+            e.preventDefault();
+            last.focus();
+          }
+        } else if (!active || active === last || !dialog.contains(active)) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -56,6 +101,7 @@ export function CloneWebAppButton({
   return (
     <>
       <button
+        ref={triggerRef}
         type="button"
         data-action="clone-web-app"
         data-appmcp-hint="Open Clone a web app form"
@@ -69,19 +115,21 @@ export function CloneWebAppButton({
 
       {open ? (
         <div
+          ref={dialogRef}
           role="dialog"
           aria-modal="true"
           aria-label={t("clone.form.title")}
+          tabIndex={-1}
           className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 p-0 sm:items-center sm:p-4"
           onClick={(e) => {
-            if (e.target === e.currentTarget) setOpen(false);
+            if (e.target === e.currentTarget) closeDialog();
           }}
         >
           <div className="max-h-[92vh] w-full max-w-xl overflow-y-auto rounded-t-2xl sm:rounded-2xl">
             <CloneWebAppForm
               projectSlug={projectSlug}
               fetchImpl={fetchImpl}
-              onCancel={() => setOpen(false)}
+              onCancel={closeDialog}
             />
           </div>
         </div>

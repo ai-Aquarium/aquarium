@@ -37,16 +37,23 @@ describe("CloneWebAppButton & CloneWebAppForm", () => {
     expect(container.firstChild).toBeNull();
   });
 
-  it("opens the Clone a web app modal when enabled is true", () => {
+  it("opens the Clone a web app modal when enabled is true and manages keyboard focus", () => {
     render(<CloneWebAppButton enabled={true} />);
     const btn = screen.getByRole("button", { name: /Clone a web app/i });
     fireEvent.click(btn);
-    expect(screen.getByRole("dialog", { name: /Clone a web app/i })).toBeTruthy();
-    expect(screen.getByLabelText(/Source URL\(s\) \*/i)).toBeTruthy();
+    const dialog = screen.getByRole("dialog", { name: /Clone a web app/i });
+    expect(dialog).toBeTruthy();
+    const urlsInput = screen.getByLabelText(/Source URL\(s\) \*/i);
+    expect(document.activeElement).toBe(urlsInput);
     expect(screen.getByLabelText(/Which pages or flows to copy/i)).toBeTruthy();
     expect(
       screen.getByLabelText(/I own this app or have permission to copy it \*/i),
     ).toBeTruthy();
+
+    // Pressing Escape closes the modal and returns focus to the trigger button
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: /Clone a web app/i })).toBeNull();
+    expect(document.activeElement).toBe(btn);
   });
 
   it("requires valid URLs and permission checkbox, then submits POST /api/clones", async () => {
