@@ -2313,3 +2313,32 @@ def test_dashboard_failed_card_highlight_class_exists():
     assert "hermes-kanban-card--failed" in js
     assert "hermes-kanban-card--failed" in css
     assert "failedIds" in js
+
+
+def test_typed_links_in_dashboard_api(client):
+    api = "/api/plugins/kanban"
+    parent, child = (
+        client.post(f"{api}/tasks", json={"title": t, "assignee": "a"}).json()["task"]["id"]
+        for t in ("parent", "child")
+    )
+    ids = {"parent_id": parent, "child_id": child}
+    assert client.post(f"{api}/links", json={**ids, "relation_type": "x"}).status_code == 400
+    assert client.post(f"{api}/links", json={**ids, "relation_type": "blocks"}).status_code == 200
+
+    links = client.get(f"{api}/tasks/{child}").json()["links"]
+    assert links == {
+        "parents": [], "children": [], "typed": [{**ids, "relation_type": "blocks"}],
+    }
+    assert client.patch(f"{api}/tasks/{child}", json={"status": "todo"}).status_code == 200
+    assert client.patch(f"{api}/tasks/{child}", json={"status": "ready"}).status_code == 200
+
+    r = client.patch(f"{api}/tasks/{child}", json={"status": "done"})
+    assert r.status_code == 409
+    assert parent in r.json()["detail"]
+    assert client.patch(f"{api}/tasks/{parent}", json={"status": "done"}).status_code == 200
+    assert client.patch(f"{api}/tasks/{child}", json={"status": "done"}).status_code == 200
+
+    # Reopening a non-dependency parent leaves a ready child alone.
+    assert client.patch(f"{api}/tasks/{child}", json={"status": "ready"}).status_code == 200
+    assert client.patch(f"{api}/tasks/{parent}", json={"status": "todo"}).status_code == 200
+    assert client.get(f"{api}/tasks/{child}").json()["task"]["status"] == "ready"

@@ -406,6 +406,7 @@ def _handle_show(args: dict, **kw) -> str:
             runs = kb.list_runs(conn, tid)
             parents = kb.parent_ids(conn, tid)
             children = kb.child_ids(conn, tid)
+            links = kb.task_relations(conn, tid)
 
             def _task_dict(t):
                 return {
@@ -437,6 +438,7 @@ def _handle_show(args: dict, **kw) -> str:
                 "task": _task_dict(task),
                 "parents": parents,
                 "children": children,
+                "links": links,
                 "comments": [
                     {"author": c.author, "body": c.body,
                      "created_at": c.created_at}
@@ -674,6 +676,15 @@ def _handle_complete(args: dict, **kw) -> str:
                     f"Retry kanban_complete with the same summary/metadata "
                     f"and either drop these ids from created_cards, or pass "
                     f"created_cards=[] to skip the card-claim check entirely."
+                )
+            except kb.OpenBlockersError as blocked_err:
+                # kind="dependency" would bounce: a blocks link doesn't gate
+                # starting, so the dispatcher would respawn it straight away.
+                return tool_error(
+                    f"kanban_complete: {blocked_err}. Your task is still "
+                    f"in-flight (no state change). Retry once they are done "
+                    f"or archived; if you can't wait, call kanban_block with "
+                    f"the reason and without kind='dependency'."
                 )
             if not ok:
                 return tool_error(
@@ -1119,21 +1130,28 @@ def _handle_unblock(args: dict, **kw) -> str:
 
 
 def _handle_link(args: dict, **kw) -> str:
-    """Add a parent→child dependency edge after the fact."""
+    """Add a typed parent→child link after the fact."""
     parent_id = args.get("parent_id")
     child_id = args.get("child_id")
     if not parent_id or not child_id:
         return tool_error("both parent_id and child_id are required")
+    relation_type = args.get("relation_type") or "precedes"
     board = args.get("board")
     try:
         kb, conn = _connect(board=board)
         try:
-            kb.link_tasks(conn, parent_id=parent_id, child_id=child_id)
-            return _ok(parent_id=parent_id, child_id=child_id)
+            kb.link_tasks(
+                conn, parent_id=parent_id, child_id=child_id,
+                relation_type=relation_type,
+            )
+            return _ok(
+                parent_id=parent_id, child_id=child_id,
+                relation_type=relation_type,
+            )
         finally:
             conn.close()
     except ValueError as e:
-        # Covers cycle + self-parent rejections
+        # Covers cycle, self-parent and unknown relation_type rejections
         return tool_error(f"kanban_link: {e}")
     except Exception as e:
         logger.exception("kanban_link failed")
@@ -1636,15 +1654,25 @@ KANBAN_UNBLOCK_SCHEMA = {
 KANBAN_LINK_SCHEMA = {
     "name": "kanban_link",
     "description": (
-        "Add a parent→child dependency edge after both tasks already "
-        "exist. The child won't promote to 'ready' until all parents "
-        "are 'done'. Cycles and self-links are rejected."
+        "Add a parent→child link after both tasks already exist. By "
+        "default a dependency: the child won't promote to 'ready' until "
+        "all parents are 'done'. Dependency cycles and self-links are "
+        "rejected."
     ),
     "parameters": {
         "type": "object",
         "properties": {
             "parent_id": {"type": "string", "description": "Parent task id."},
             "child_id":  {"type": "string", "description": "Child task id."},
+            "relation_type": {
+                "type": "string",
+                "enum": ["precedes", "blocks", "relates"],
+                "description": (
+                    "precedes (default): child can't start until parent is "
+                    "done. blocks: child can start but can't complete until "
+                    "parent is done or archived. relates: informational only."
+                ),
+            },
             "board": _board_schema_prop(),
         },
         "required": ["parent_id", "child_id"],
