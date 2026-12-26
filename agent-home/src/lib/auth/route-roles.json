@@ -94,7 +94,7 @@
   "POST /api/clones/[id]/approve": "admin",
   "POST /api/clones/[id]/decline": "admin",
   "POST /api/clones/[id]/retry": "signed-in",
-  "PATCH /api/clones/[id]/origins": "admin",
+  "PATCH /api/clones/[id]/origins": "signed-in",
   "GET /api/comms/changes": "signed-in",
   "POST /api/comms/changes/[changeRef]/[op]": "signed-in",
   "GET /api/comms/directory": "signed-in",
