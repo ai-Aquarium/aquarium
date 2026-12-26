@@ -1252,3 +1252,18 @@ def test_approve_clone_queues_capture_when_enabled_and_sandbox_present(tmp_path:
             assert body3["status"] == "approved"
             assert body3["error"] and "aquarium-capture-run" in body3["error"]
             assert len(queued_calls) == 1
+
+
+def test_capture_staging_is_not_on_noexec_run(monkeypatch, tmp_path: Path):
+    """The Chromium DNS wrapper is executed from the staging dir, so it must avoid noexec /run."""
+    mod = _load_capture_run()
+    assert not str(mod.RUNTIME_STAGING_BASE).startswith("/run")
+
+    class _Vfs:
+        def __init__(self, flag):
+            self.f_flag = flag
+
+    monkeypatch.setattr(mod.os, "statvfs", lambda _p: _Vfs(os.ST_NOEXEC))
+    assert mod.staging_allows_exec(tmp_path) is False
+    monkeypatch.setattr(mod.os, "statvfs", lambda _p: _Vfs(0))
+    assert mod.staging_allows_exec(tmp_path) is True
