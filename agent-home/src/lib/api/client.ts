@@ -2277,6 +2277,14 @@ export class HermesApiClient {
     );
   }
 
+  /** Overwrite a registered text/Markdown file owned by the caller. */
+  async updateFileContent(id: string, text: string): Promise<FileAsset> {
+    return this.request(`/api/registry/files/${encodeURIComponent(id)}/content`, {
+      method: "PUT",
+      json: { text },
+    });
+  }
+
   /** Resolve a bucket storage path to the newest visible registry row. */
   async fileByPath(path: string): Promise<FileAsset> {
     return this.request(
@@ -4231,6 +4239,18 @@ export class HermesApiClient {
   async browseSave(place: string, path: string, source?: BrowseSource): Promise<BrowseSaveResult> {
     const json = source && source !== "auto" ? { place, path, source } : { place, path };
     return this.request("/api/browse/save", { method: "POST", json });
+  }
+
+  /** Quick-edit an existing text/Markdown file inside the caller's workspace. */
+  async browseWriteFile(
+    place: string,
+    path: string,
+    text: string,
+  ): Promise<{ ok: boolean; path: string; byte_size: number }> {
+    return this.request("/api/browse/file", {
+      method: "PUT",
+      json: { place, path, text },
+    });
   }
 
   /** The file's bytes as an unconsumed upstream response. */

@@ -661,3 +661,39 @@ class FileRegistry:
             if own:
                 await conn.close()
         return _row_to_asset(row) if row else None
+
+    async def update_content(
+        self,
+        principal: Principal,
+        asset_id: str,
+        *,
+        byte_size: int,
+        sha256: str,
+        storage_path: str,
+        connection: Optional["asyncpg.Connection"] = None,
+    ) -> Optional[FileAsset]:
+        """Update stored bytes metadata for an asset the caller owns."""
+        if not is_uuid(asset_id):
+            return None
+        own = connection is None
+        conn = connection or await self._connect()
+        try:
+            async with conn.transaction():
+                await bind_principal(conn, principal)
+                row = await conn.fetchrow(
+                    f"""UPDATE {FILE_ASSETS_TABLE}
+                           SET byte_size = $2,
+                               sha256 = $3,
+                               storage_path = $4
+                         WHERE id = $1::uuid AND owner_user_id = $5
+                     RETURNING *""",
+                    asset_id,
+                    int(byte_size),
+                    sha256,
+                    storage_path,
+                    principal.user_id,
+                )
+        finally:
+            if own:
+                await conn.close()
+        return _row_to_asset(row) if row else None
