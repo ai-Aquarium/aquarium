@@ -1505,3 +1505,18 @@ def test_doctor_inconclusive_on_unreadable_env_file(tmp_path: Path, monkeypatch)
         assert any(p["kind"] == "clones_root_not_allowed" for p in sym_report["problems"])
     finally:
         secret_env.chmod(0o600)
+
+
+def test_capture_staging_is_not_on_noexec_run(monkeypatch, tmp_path: Path):
+    """The Chromium DNS wrapper is executed from the staging dir, so it must avoid noexec /run."""
+    mod = _load_capture_run()
+    assert not str(mod.RUNTIME_STAGING_BASE).startswith("/run")
+
+    class _Vfs:
+        def __init__(self, flag):
+            self.f_flag = flag
+
+    monkeypatch.setattr(mod.os, "statvfs", lambda _p: _Vfs(os.ST_NOEXEC))
+    assert mod.staging_allows_exec(tmp_path) is False
+    monkeypatch.setattr(mod.os, "statvfs", lambda _p: _Vfs(0))
+    assert mod.staging_allows_exec(tmp_path) is True

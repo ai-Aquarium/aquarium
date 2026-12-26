@@ -49,7 +49,7 @@ PINNED_NODE_BIN_DIR = Path("/opt/aquarium/node/bin")
 SANDBOX_PATH = f"{PINNED_NODE_BIN_DIR}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 DEFAULT_CLONES_ROOT = Path("/home/hermes/.hermes/clones")
 SYSTEMD_UNIT_DIR = Path("/etc/systemd/system")
-RUNTIME_STAGING_BASE = Path("/run/aquarium-capture")
+RUNTIME_STAGING_BASE = Path("/var/lib/aquarium-capture")
 CAPTURE_SLICE_UNIT = "aquarium-capture.slice"
 CAPTURE_SLICE_CGROUP = "aquarium.slice/aquarium-capture.slice"
 
@@ -651,6 +651,13 @@ def _cmd_detach_nft(argv: Sequence[str]) -> int:
     return 0
 
 
+def staging_allows_exec(path: Path) -> bool:
+    try:
+        return not (os.statvfs(str(path)).f_flag & os.ST_NOEXEC)
+    except OSError:
+        return False
+
+
 def _write_chromium_dns_wrapper(
     work_dir: Path,
     real_chromium: str,
@@ -821,11 +828,15 @@ def _cmd_capture() -> int:
     unit_name = f"aquarium-capture-{clone_id}-{run_nonce}"
     table_name = make_nft_table_name(unit_name)
 
-    # Stage inside a root-managed isolated runtime directory under /run/aquarium-capture/<unit>
+    # Stage inside a root-managed directory under /var/lib/aquarium-capture/<unit>
     # so we NEVER chown or write as root inside caller-owned 0700 clone storage, and so the
     # unprivileged capture user can traverse its own workdir without access to $HERMES_HOME/clones.
+    # Not /run: Ubuntu mounts it noexec, so the Chromium DNS wrapper could not be executed.
     RUNTIME_STAGING_BASE.mkdir(mode=0o711, parents=True, exist_ok=True)
     os.chmod(RUNTIME_STAGING_BASE, 0o711)
+    if not staging_allows_exec(RUNTIME_STAGING_BASE):
+        print(f"Refusing capture: {RUNTIME_STAGING_BASE} is on a noexec mount", file=sys.stderr)
+        return 2
     staging_dir = RUNTIME_STAGING_BASE / unit_name
     os.mkdir(staging_dir, 0o700)
     os.chown(staging_dir, pw.pw_uid, pw.pw_gid)
