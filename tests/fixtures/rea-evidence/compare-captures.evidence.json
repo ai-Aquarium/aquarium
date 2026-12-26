@@ -1,0 +1,803 @@
+{
+  "evidence_id": "ev_079ca7af3385dcaa1580dfed1b30c1eb8ea805fef3a03c4e488db1d330af4c5c",
+  "evidence_format": 2,
+  "subject": {
+    "identity": {
+      "kind": "unknown",
+      "reason": "not-observed"
+    },
+    "name": null,
+    "local_path": null
+  },
+  "provider": {
+    "id": "rea-cdp-browser",
+    "name": "REA Chrome DevTools Protocol observation provider",
+    "version": "2"
+  },
+  "analysis_profile": null,
+  "predicate_type": "rea.web-capture-diff",
+  "operation": "compare_web_captures",
+  "parameters": {
+    "comparison_kind": "browser_scenario",
+    "before_browser": {
+      "mode": "launch",
+      "process_ownership": "provider-owned",
+      "cleanup": "terminated-owned-process",
+      "product": "Chromium",
+      "version": "156.0.8078.47"
+    },
+    "after_browser": {
+      "mode": "launch",
+      "process_ownership": "provider-owned",
+      "cleanup": "terminated-owned-process",
+      "product": "Chromium",
+      "version": "156.0.8078.47"
+    },
+    "before_start_origin": "http://127.0.0.1:14173",
+    "after_start_origin": "http://127.0.0.1:14174",
+    "normalization_sha256": "d46b26e896765267a01418e9959b03278224011bf429ce7123c833630b692376",
+    "comparison_input_sha256": "0a4183ab059893d06d101128cdb4c79677ec6e5fce719ddb000e54b3192cf21e"
+  },
+  "raw_result": null,
+  "normalized_result": {
+    "comparison_kind": "browser_scenario",
+    "overall_status": "changed",
+    "normalization": {
+      "built_in_rules": [
+        "ignore_step_elapsed_ms",
+        "ignore_event_sequence",
+        "ignore_event_step_index",
+        "compare_screenshot_content_digest",
+        "compare_normalized_text_content",
+        "compare_storage_entries_as_unordered_collection",
+        "ignore_capture_local_network_transaction_ids",
+        "ignore_network_request_timing",
+        "attribute_network_transactions_to_request_step",
+        "compare_network_transactions_as_unordered_collection",
+        "preserve_redirect_transaction_ancestry"
+      ],
+      "rules": [],
+      "sha256": "d46b26e896765267a01418e9959b03278224011bf429ce7123c833630b692376"
+    },
+    "alignment": {
+      "status": "partial",
+      "aligned_steps": 11,
+      "before_only": [],
+      "after_only": [],
+      "failures": [
+        {
+          "code": "capture_context_mismatch",
+          "step_id": null,
+          "reason": "Browser product/version or scenario origin scope differs between captures."
+        }
+      ]
+    },
+    "steps": [
+      {
+        "step_id": "scenario_start",
+        "before_step_index": 0,
+        "after_step_index": 0,
+        "before_action": "goto_start",
+        "after_action": "goto_start",
+        "status": "changed",
+        "artifact_diffs": [
+          {
+            "artifact": "action_state",
+            "status": "changed",
+            "before_state": "captured",
+            "after_state": "captured",
+            "before_sha256": "41d2e2bb635229ad09cd3ecc38529753c8b0d6ca11e14e510944d3667357f217",
+            "after_sha256": "aaad963c7eba20fbc8d67f101f0ebd87b2cfecbb0cc66dcc12bb37862ff3776c",
+            "reason": null
+          },
+          {
+            "artifact": "screenshot",
+            "status": "changed",
+            "before_state": "captured",
+            "after_state": "captured",
+            "before_sha256": "cff78f771eeb8e2edba0ac06176b896b439ddad9f36ac38d4ed78aba35ecf204",
+            "after_sha256": "55415124e883c8501dbb06589210eb5c31cae54c974ce2bb886b4af85490336f",
+            "reason": null
+          },
+          {
+            "artifact": "dom",
+            "status": "changed",
+            "before_state": "captured",
+            "after_state": "captured",
+            "before_sha256": "2cad9d23fd70d9837b0d5282722089b164c5ba8d910a5ded57db226b8586c1e1",
+            "after_sha256": "55125d068276b607f2574088e00c4f815e10423095563cd14d8c2f7f80ab408c",
+            "reason": null
+          },
+          {
+            "artifact": "accessibility",
+            "status": "changed",
+            "before_state": "captured",
+            "after_state": "captured",
+            "before_sha256": "84c3f5de9647687ef9a7cca24f743b55bf29fc9bf647c2c0d2a9007faf14274e",
+            "after_sha256": "aee649842698b6ce372f5081430c6cc9d97413156f135c0cd7985757404bf1b2",
+            "reason": null
+          },
+          {
+            "artifact": "url",
+            "status": "changed",
+            "before_state": "captured",
+            "after_state": "captured",
+            "before_sha256": "ba1f6c905fe62112e193a22704a673e8375213119d851fcb58acc057d32bbd3a",
+            "after_sha256": "0077910325ea825b1d43f8ec66260ebe1b2b6d6217a39333a36b6f17e07ca906",
+            "reason": null
+          },
+          {
+            "artifact": "events",
+            "status": "unknown",
+            "before_state": "missing",
+            "after_state": "missing",
+            "before_sha256": null,
+            "after_sha256": null,
+            "reason": "Artifact coverage is not comparable (missing before, missing after)."
+          }
+        ]
+      },
+      {
+        "step_id": "wait-list",
+        "before_step_index": 1,
+        "after_step_index": 1,
+        "before_action": "wait_for",
+        "after_action": "wait_for",
+        "status": "changed",
+        "artifact_diffs": [
+          {
+            "artifact": "action_state",
+            "status": "changed",
+            "before_state": "captured",
+            "after_state": "captured",
+            "before_sha256": "1a9be934ad2dc47fca254116f1017dac7e43dfd2c916ecac61c467166bfd0b8f",
+            "after_sha256": "c75bb5e6ad9949343d79f1e82c62e03660b422e46aa4ae4b1c93db8fc485e3e1",
+            "reason": null
+          },
+          {
+            "artifact": "screenshot",
+            "status": "changed",
+            "before_state": "captured",
+            "after_state": "captured",
+            "before_sha256": "cff78f771eeb8e2edba0ac06176b896b439ddad9f36ac38d4ed78aba35ecf204",
+            "after_sha256": "55415124e883c8501dbb06589210eb5c31cae54c974ce2bb886b4af85490336f",
+            "reason": null
+          },
+          {
+            "artifact": "dom",
+            "status": "changed",
+            "before_state": "captured",
+            "after_state": "captured",
+            "before_sha256": "2cad9d23fd70d9837b0d5282722089b164c5ba8d910a5ded57db226b8586c1e1",
+            "after_sha256": "55125d068276b607f2574088e00c4f815e10423095563cd14d8c2f7f80ab408c",
+            "reason": null
+          },
+          {
+            "artifact": "accessibility",
+            "status": "changed",
+            "before_state": "captured",
+            "after_state": "captured",
+            "before_sha256": "84c3f5de9647687ef9a7cca24f743b55bf29fc9bf647c2c0d2a9007faf14274e",
+            "after_sha256": "aee649842698b6ce372f5081430c6cc9d97413156f135c0cd7985757404bf1b2",
+            "reason": null
+          },
+          {
+            "artifact": "url",
+            "status": "changed",
+            "before_state": "captured",
+            "after_state": "captured",
+            "before_sha256": "ba1f6c905fe62112e193a22704a673e8375213119d851fcb58acc057d32bbd3a",
+            "after_sha256": "0077910325ea825b1d43f8ec66260ebe1b2b6d6217a39333a36b6f17e07ca906",
+            "reason": null
+          },
+          {
+            "artifact": "events",
+            "status": "unknown",
+            "before_state": "missing",
+            "after_state": "missing",
+            "before_sha256": null,
+            "after_sha256": null,
+            "reason": "Artifact coverage is not comparable (missing before, missing after)."
+          }
+        ]
+      },
+      {
+        "step_id": "fill-title",
+        "before_step_index": 2,
+        "after_step_index": 2,
+        "before_action": "fill",
+        "after_action": "fill",
+        "status": "changed",
+        "artifact_diffs": [
+          {
+            "artifact": "action_state",
+            "status": "changed",
+            "before_state": "captured",
+            "after_state": "captured",
+            "before_sha256": "6afbca369523d09b7f732a845721f96bc6e1aba0de6c6e3f049c96ead9956451",
+            "after_sha256": "7ef5b7c2bd14bde3727d3d9bf500305fa23333972be0f0c27cf0c3c3e595faba",
+            "reason": null
+          },
+          {
+            "artifact": "screenshot",
+            "status": "changed",
+            "before_state": "captured",
+            "after_state": "captured",
+            "before_sha256": "042e2330643cf606760e6f311dcd306a798cd853f494e3c65775d5bfab10a37b",
+            "after_sha256": "eb1bbb21e86f548812664e8483ae1a642fcf9af8fbfc5e33bfcdb1d5cde9d057",
+            "reason": null
+          },
+          {
+            "artifact": "dom",
+            "status": "changed",
+            "before_state": "captured",
+            "after_state": "captured",
+            "before_sha256": "2cad9d23fd70d9837b0d5282722089b164c5ba8d910a5ded57db226b8586c1e1",
+            "after_sha256": "55125d068276b607f2574088e00c4f815e10423095563cd14d8c2f7f80ab408c",
+            "reason": null
+          },
+          {
+            "artifact": "accessibility",
+            "status": "changed",
+            "before_state": "captured",
+            "after_state": "captured",
+            "before_sha256": "5618f1974e83b167825adee132608a1bda83dd973fa470d21ae8ea3ae146b0ad",
+            "after_sha256": "6b6b5837605df1863fd05def856bd64377fdabc0b785db38db79fea6edbd31e7",
+            "reason": null
+          },
+          {
+            "artifact": "url",
+            "status": "changed",
+            "before_state": "captured",
+            "after_state": "captured",
+            "before_sha256": "ba1f6c905fe62112e193a22704a673e8375213119d851fcb58acc057d32bbd3a",
+            "after_sha256": "0077910325ea825b1d43f8ec66260ebe1b2b6d6217a39333a36b6f17e07ca906",
+            "reason": null
+          },
+          {
+            "artifact": "events",
+            "status": "unknown",
+            "before_state": "missing",
+            "after_state": "missing",
+            "before_sha256": null,
+            "after_sha256": null,
+            "reason": "Artifact coverage is not comparable (missing before, missing after)."
+          }
+        ]
+      },
+      {
+        "step_id": "click-create",
+        "before_step_index": 3,
+        "after_step_index": 3,
+        "before_action": "click",
+        "after_action": "click",
+        "status": "changed",
+        "artifact_diffs": [
+          {
+            "artifact": "action_state",
+            "status": "changed",
+            "before_state": "captured",
+            "after_state": "captured",
+            "before_sha256": "697899076fcd08151df5f9d64f75852d64e60640b3ec12c30ffa54ae34176de3",
+            "after_sha256": "e59c6dc314604c1bdb71402c3639bf38e8dfbcf4e0791809f4f940fd65de2580",
+            "reason": null
+          },
+          {
+            "artifact": "screenshot",
+            "status": "changed",
+            "before_state": "captured",
+            "after_state": "captured",
+            "before_sha256": "557e1559d76ba09fbe61aa64b2bf22e98deefc395df9ca827cd8991149ec0fc2",
+            "after_sha256": "3f13ab752b23a5182c3e6a1311bd7d1ae17f46f743e9c9c5537a86420ffb0e78",
+            "reason": null
+          },
+          {
+            "artifact": "dom",
+            "status": "changed",
+            "before_state": "captured",
+            "after_state": "captured",
+            "before_sha256": "b699ecb88f76668784725c724d904a4463875677fd0ea3dce9cc2c9528a4b4f9",
+            "after_sha256": "dd0e8ffd938c97edc017d9e77a7c2554b76403eef7f5c05df1cfd2d1cc96b0e2",
+            "reason": null
+          },
+          {
+            "artifact": "accessibility",
+            "status": "changed",
+            "before_state": "captured",
+            "after_state": "captured",
+            "before_sha256": "89eddb3c6a2bf323eb9f78873dedd81d30c590096eba1a735cdfa4b6d2e74f3f",
+            "after_sha256": "83b1cb9543118bb5e29ae8ff8345a709dd6259f989b64489c16804d6492cfe17",
+            "reason": null
+          },
+          {
+            "artifact": "url",
+            "status": "changed",
+            "before_state": "captured",
+            "after_state": "captured",
+            "before_sha256": "ba1f6c905fe62112e193a22704a673e8375213119d851fcb58acc057d32bbd3a",
+            "after_sha256": "0077910325ea825b1d43f8ec66260ebe1b2b6d6217a39333a36b6f17e07ca906",
+            "reason": null
+          },
+          {
+            "artifact": "events",
+            "status": "unknown",
+            "before_state": "missing",
+            "after_state": "missing",
+            "before_sha256": null,
+            "after_sha256": null,
+            "reason": "Artifact coverage is not comparable (missing before, missing after)."
+          }
+        ]
+      },
+      {
+        "step_id": "wait-after-create",
+        "before_step_index": 4,
+        "after_step_index": 4,
+        "before_action": "wait_for_timeout",
+        "after_action": "wait_for_timeout",
+        "status": "changed",
+        "artifact_diffs": [
+          {
+            "artifact": "action_state",
+            "status": "changed",
+            "before_state": "captured",
+            "after_state": "captured",
+            "before_sha256": "fc75b83802e91b2a7c7444971136512b1f3fae9567c23c253fe500b171fe6266",
+            "after_sha256": "99334770cf649fc2d2c1fd009f2edc11cc8b959c6bc2f82ed25fbe19b782489e",
+            "reason": null
+          },
+          {
+            "artifact": "screenshot",
+            "status": "changed",
+            "before_state": "captured",
+            "after_state": "captured",
+            "before_sha256": "557e1559d76ba09fbe61aa64b2bf22e98deefc395df9ca827cd8991149ec0fc2",
+            "after_sha256": "af41fe2e790b8107311be5073e93da034f86ed265c4308d99904d69670a6c7e0",
+            "reason": null
+          },
+          {
+            "artifact": "dom",
+            "status": "changed",
+            "before_state": "captured",
+            "after_state": "captured",
+            "before_sha256": "d73956ad8f1281819788954600bcab2cdd94c12b3354b54a87bb8514970c8d94",
+            "after_sha256": "a3038fed7348280c9886a5103702e067f945b73276f9f94dd4a918935685cfdf",
+            "reason": null
+          },
+          {
+            "artifact": "accessibility",
+            "status": "changed",
+            "before_state": "captured",
+            "after_state": "captured",
+            "before_sha256": "89eddb3c6a2bf323eb9f78873dedd81d30c590096eba1a735cdfa4b6d2e74f3f",
+            "after_sha256": "83b1cb9543118bb5e29ae8ff8345a709dd6259f989b64489c16804d6492cfe17",
+            "reason": null
+          },
+          {
+            "artifact": "url",
+            "status": "changed",
+            "before_state": "captured",
+            "after_state": "captured",
+            "before_sha256": "ba1f6c905fe62112e193a22704a673e8375213119d851fcb58acc057d32bbd3a",
+            "after_sha256": "0077910325ea825b1d43f8ec66260ebe1b2b6d6217a39333a36b6f17e07ca906",
+            "reason": null
+          },
+          {
+            "artifact": "events",
+            "status": "unknown",
+            "before_state": "missing",
+            "after_state": "missing",
+            "before_sha256": null,
+            "after_sha256": null,
+            "reason": "Artifact coverage is not comparable (missing before, missing after)."
+          }
+        ]
+      },
+      {
+        "step_id": "open-issue",
+        "before_step_index": 5,
+        "after_step_index": 5,
+        "before_action": "click",
+        "after_action": "click",
+        "status": "changed",
+        "artifact_diffs": [
+          {
+            "artifact": "action_state",
+            "status": "unknown",
+            "before_state": "missing",
+            "after_state": "missing",
+            "before_sha256": null,
+            "after_sha256": null,
+            "reason": "Artifact coverage is not comparable (missing before, missing after)."
+          },
+          {
+            "artifact": "screenshot",
+            "status": "changed",
+            "before_state": "captured",
+            "after_state": "captured",
+            "before_sha256": "557e1559d76ba09fbe61aa64b2bf22e98deefc395df9ca827cd8991149ec0fc2",
+            "after_sha256": "af41fe2e790b8107311be5073e93da034f86ed265c4308d99904d69670a6c7e0",
+            "reason": null
+          },
+          {
+            "artifact": "dom",
+            "status": "changed",
+            "before_state": "captured",
+            "after_state": "captured",
+            "before_sha256": "d73956ad8f1281819788954600bcab2cdd94c12b3354b54a87bb8514970c8d94",
+            "after_sha256": "a3038fed7348280c9886a5103702e067f945b73276f9f94dd4a918935685cfdf",
+            "reason": null
+          },
+          {
+            "artifact": "accessibility",
+            "status": "changed",
+            "before_state": "captured",
+            "after_state": "captured",
+            "before_sha256": "89eddb3c6a2bf323eb9f78873dedd81d30c590096eba1a735cdfa4b6d2e74f3f",
+            "after_sha256": "83b1cb9543118bb5e29ae8ff8345a709dd6259f989b64489c16804d6492cfe17",
+            "reason": null
+          },
+          {
+            "artifact": "url",
+            "status": "changed",
+            "before_state": "captured",
+            "after_state": "captured",
+            "before_sha256": "ba1f6c905fe62112e193a22704a673e8375213119d851fcb58acc057d32bbd3a",
+            "after_sha256": "0077910325ea825b1d43f8ec66260ebe1b2b6d6217a39333a36b6f17e07ca906",
+            "reason": null
+          },
+          {
+            "artifact": "events",
+            "status": "unknown",
+            "before_state": "missing",
+            "after_state": "missing",
+            "before_sha256": null,
+            "after_sha256": null,
+            "reason": "Artifact coverage is not comparable (missing before, missing after)."
+          }
+        ]
+      },
+      {
+        "step_id": "wait-detail",
+        "before_step_index": 6,
+        "after_step_index": 6,
+        "before_action": "wait_for",
+        "after_action": "wait_for",
+        "status": "unknown",
+        "artifact_diffs": [
+          {
+            "artifact": "action_state",
+            "status": "unknown",
+            "before_state": "missing",
+            "after_state": "missing",
+            "before_sha256": null,
+            "after_sha256": null,
+            "reason": "Artifact coverage is not comparable (missing before, missing after)."
+          },
+          {
+            "artifact": "screenshot",
+            "status": "unknown",
+            "before_state": "missing",
+            "after_state": "missing",
+            "before_sha256": null,
+            "after_sha256": null,
+            "reason": "Artifact coverage is not comparable (missing before, missing after)."
+          },
+          {
+            "artifact": "dom",
+            "status": "unknown",
+            "before_state": "missing",
+            "after_state": "missing",
+            "before_sha256": null,
+            "after_sha256": null,
+            "reason": "Artifact coverage is not comparable (missing before, missing after)."
+          },
+          {
+            "artifact": "accessibility",
+            "status": "unknown",
+            "before_state": "missing",
+            "after_state": "missing",
+            "before_sha256": null,
+            "after_sha256": null,
+            "reason": "Artifact coverage is not comparable (missing before, missing after)."
+          },
+          {
+            "artifact": "url",
+            "status": "unknown",
+            "before_state": "missing",
+            "after_state": "missing",
+            "before_sha256": null,
+            "after_sha256": null,
+            "reason": "Artifact coverage is not comparable (missing before, missing after)."
+          },
+          {
+            "artifact": "events",
+            "status": "unknown",
+            "before_state": "missing",
+            "after_state": "missing",
+            "before_sha256": null,
+            "after_sha256": null,
+            "reason": "Artifact coverage is not comparable (missing before, missing after)."
+          }
+        ]
+      },
+      {
+        "step_id": "close-issue",
+        "before_step_index": 7,
+        "after_step_index": 7,
+        "before_action": "click",
+        "after_action": "click",
+        "status": "unknown",
+        "artifact_diffs": [
+          {
+            "artifact": "action_state",
+            "status": "unknown",
+            "before_state": "missing",
+            "after_state": "missing",
+            "before_sha256": null,
+            "after_sha256": null,
+            "reason": "Artifact coverage is not comparable (missing before, missing after)."
+          },
+          {
+            "artifact": "screenshot",
+            "status": "unknown",
+            "before_state": "missing",
+            "after_state": "missing",
+            "before_sha256": null,
+            "after_sha256": null,
+            "reason": "Artifact coverage is not comparable (missing before, missing after)."
+          },
+          {
+            "artifact": "dom",
+            "status": "unknown",
+            "before_state": "missing",
+            "after_state": "missing",
+            "before_sha256": null,
+            "after_sha256": null,
+            "reason": "Artifact coverage is not comparable (missing before, missing after)."
+          },
+          {
+            "artifact": "accessibility",
+            "status": "unknown",
+            "before_state": "missing",
+            "after_state": "missing",
+            "before_sha256": null,
+            "after_sha256": null,
+            "reason": "Artifact coverage is not comparable (missing before, missing after)."
+          },
+          {
+            "artifact": "url",
+            "status": "unknown",
+            "before_state": "missing",
+            "after_state": "missing",
+            "before_sha256": null,
+            "after_sha256": null,
+            "reason": "Artifact coverage is not comparable (missing before, missing after)."
+          },
+          {
+            "artifact": "events",
+            "status": "unknown",
+            "before_state": "missing",
+            "after_state": "missing",
+            "before_sha256": null,
+            "after_sha256": null,
+            "reason": "Artifact coverage is not comparable (missing before, missing after)."
+          }
+        ]
+      },
+      {
+        "step_id": "wait-after-close",
+        "before_step_index": 8,
+        "after_step_index": 8,
+        "before_action": "wait_for_timeout",
+        "after_action": "wait_for_timeout",
+        "status": "unknown",
+        "artifact_diffs": [
+          {
+            "artifact": "action_state",
+            "status": "unknown",
+            "before_state": "missing",
+            "after_state": "missing",
+            "before_sha256": null,
+            "after_sha256": null,
+            "reason": "Artifact coverage is not comparable (missing before, missing after)."
+          },
+          {
+            "artifact": "screenshot",
+            "status": "unknown",
+            "before_state": "missing",
+            "after_state": "missing",
+            "before_sha256": null,
+            "after_sha256": null,
+            "reason": "Artifact coverage is not comparable (missing before, missing after)."
+          },
+          {
+            "artifact": "dom",
+            "status": "unknown",
+            "before_state": "missing",
+            "after_state": "missing",
+            "before_sha256": null,
+            "after_sha256": null,
+            "reason": "Artifact coverage is not comparable (missing before, missing after)."
+          },
+          {
+            "artifact": "accessibility",
+            "status": "unknown",
+            "before_state": "missing",
+            "after_state": "missing",
+            "before_sha256": null,
+            "after_sha256": null,
+            "reason": "Artifact coverage is not comparable (missing before, missing after)."
+          },
+          {
+            "artifact": "url",
+            "status": "unknown",
+            "before_state": "missing",
+            "after_state": "missing",
+            "before_sha256": null,
+            "after_sha256": null,
+            "reason": "Artifact coverage is not comparable (missing before, missing after)."
+          },
+          {
+            "artifact": "events",
+            "status": "unknown",
+            "before_state": "missing",
+            "after_state": "missing",
+            "before_sha256": null,
+            "after_sha256": null,
+            "reason": "Artifact coverage is not comparable (missing before, missing after)."
+          }
+        ]
+      },
+      {
+        "step_id": "go-analytics",
+        "before_step_index": 9,
+        "after_step_index": 9,
+        "before_action": "click",
+        "after_action": "click",
+        "status": "unknown",
+        "artifact_diffs": [
+          {
+            "artifact": "action_state",
+            "status": "unknown",
+            "before_state": "missing",
+            "after_state": "missing",
+            "before_sha256": null,
+            "after_sha256": null,
+            "reason": "Artifact coverage is not comparable (missing before, missing after)."
+          },
+          {
+            "artifact": "screenshot",
+            "status": "unknown",
+            "before_state": "missing",
+            "after_state": "missing",
+            "before_sha256": null,
+            "after_sha256": null,
+            "reason": "Artifact coverage is not comparable (missing before, missing after)."
+          },
+          {
+            "artifact": "dom",
+            "status": "unknown",
+            "before_state": "missing",
+            "after_state": "missing",
+            "before_sha256": null,
+            "after_sha256": null,
+            "reason": "Artifact coverage is not comparable (missing before, missing after)."
+          },
+          {
+            "artifact": "accessibility",
+            "status": "unknown",
+            "before_state": "missing",
+            "after_state": "missing",
+            "before_sha256": null,
+            "after_sha256": null,
+            "reason": "Artifact coverage is not comparable (missing before, missing after)."
+          },
+          {
+            "artifact": "url",
+            "status": "unknown",
+            "before_state": "missing",
+            "after_state": "missing",
+            "before_sha256": null,
+            "after_sha256": null,
+            "reason": "Artifact coverage is not comparable (missing before, missing after)."
+          },
+          {
+            "artifact": "events",
+            "status": "unknown",
+            "before_state": "missing",
+            "after_state": "missing",
+            "before_sha256": null,
+            "after_sha256": null,
+            "reason": "Artifact coverage is not comparable (missing before, missing after)."
+          }
+        ]
+      },
+      {
+        "step_id": "wait-analytics",
+        "before_step_index": 10,
+        "after_step_index": 10,
+        "before_action": "wait_for",
+        "after_action": "wait_for",
+        "status": "unknown",
+        "artifact_diffs": [
+          {
+            "artifact": "action_state",
+            "status": "unknown",
+            "before_state": "missing",
+            "after_state": "missing",
+            "before_sha256": null,
+            "after_sha256": null,
+            "reason": "Artifact coverage is not comparable (missing before, missing after)."
+          },
+          {
+            "artifact": "screenshot",
+            "status": "unknown",
+            "before_state": "missing",
+            "after_state": "missing",
+            "before_sha256": null,
+            "after_sha256": null,
+            "reason": "Artifact coverage is not comparable (missing before, missing after)."
+          },
+          {
+            "artifact": "dom",
+            "status": "unknown",
+            "before_state": "missing",
+            "after_state": "missing",
+            "before_sha256": null,
+            "after_sha256": null,
+            "reason": "Artifact coverage is not comparable (missing before, missing after)."
+          },
+          {
+            "artifact": "accessibility",
+            "status": "unknown",
+            "before_state": "missing",
+            "after_state": "missing",
+            "before_sha256": null,
+            "after_sha256": null,
+            "reason": "Artifact coverage is not comparable (missing before, missing after)."
+          },
+          {
+            "artifact": "url",
+            "status": "unknown",
+            "before_state": "missing",
+            "after_state": "missing",
+            "before_sha256": null,
+            "after_sha256": null,
+            "reason": "Artifact coverage is not comparable (missing before, missing after)."
+          },
+          {
+            "artifact": "events",
+            "status": "unknown",
+            "before_state": "missing",
+            "after_state": "missing",
+            "before_sha256": null,
+            "after_sha256": null,
+            "reason": "Artifact coverage is not comparable (missing before, missing after)."
+          }
+        ]
+      }
+    ],
+    "artifact_diffs": {
+      "total": 66
+    },
+    "limitations": [
+      "Steps align only by exact, unique step_id; missing, duplicate, or action-mismatched steps are reported and prevent an unchanged claim.",
+      "Only declared literal normalization rules are applied, in canonical rule_id order, to already-redacted durable capture fields.",
+      "Elapsed time, event sequence/index values, request observation times and durations, and capture-local transaction IDs are excluded as volatile; network transactions are compared as an unordered collection in the step that sent their request; cookies, local storage and session storage entries are compared as unordered collections after literal normalization; screenshot bytes are compared by content digest.",
+      "A changed status proves an observed normalized difference. Missing or truncated evidence, incompatible capture context, or alignment failure prevents an unchanged claim."
+    ]
+  },
+  "confidence": "derived",
+  "authority": "analyst-inference",
+  "environment": null,
+  "limitations": [
+    "Steps align only by exact, unique step_id; missing, duplicate, or action-mismatched steps are reported and prevent an unchanged claim.",
+    "Only declared literal normalization rules are applied, in canonical rule_id order, to already-redacted durable capture fields.",
+    "Elapsed time, event sequence/index values, request observation times and durations, and capture-local transaction IDs are excluded as volatile; network transactions are compared as an unordered collection in the step that sent their request; cookies, local storage and session storage entries are compared as unordered collections after literal normalization; screenshot bytes are compared by content digest.",
+    "A changed status proves an observed normalized difference. Missing or truncated evidence, incompatible capture context, or alignment failure prevents an unchanged claim."
+  ],
+  "relationship_coverage": null,
+  "locations": [],
+  "evidence_links": []
+}
