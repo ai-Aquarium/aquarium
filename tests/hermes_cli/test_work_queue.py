@@ -72,7 +72,6 @@ def test_default_config_and_priority_helpers(box_home: Path) -> None:
         "role_priority": {"owner": 1, "admin": 2, "member": 3, "viewer": 4},
         "system_priority": 5,
         "resources": {
-            "model": {"max_running": 4},
             "app-build": {"max_running": 1},
             "web-capture": {"max_running": 1},
         },
@@ -977,9 +976,22 @@ def test_diagnose_stuck_slots_per_resource(box_home: Path) -> None:
     assert after_by_name["app-build"]["dead_running"] == []
 
 
-def test_legacy_max_running_honored_when_resources_model_is_default(box_home: Path):
-    """Editing only work_queue.max_running after config edit generates default resources.model
-    still updates model capacity."""
+def test_legacy_and_explicit_model_max_running_precedence(box_home: Path):
+    """Editing work_queue.max_running on a default config (which omits resources.model)
+    updates model capacity, while an explicit resources.model.max_running always wins."""
+    _write_box_config(
+        box_home,
+        {
+            "enabled": True,
+            "max_running": 8,
+            "resources": {
+                "app-build": {"max_running": 1},
+                "web-capture": {"max_running": 1},
+            },
+        },
+    )
+    assert wq.resource_capacity("model") == 8
+
     _write_box_config(
         box_home,
         {
@@ -992,7 +1004,7 @@ def test_legacy_max_running_honored_when_resources_model_is_default(box_home: Pa
             },
         },
     )
-    assert wq.resource_capacity("model") == 8
+    assert wq.resource_capacity("model") == 4
 
 
 def test_migrate_schema_tolerates_concurrent_duplicate_column(box_home: Path):

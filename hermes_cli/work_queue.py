@@ -293,16 +293,12 @@ def _normalize_queue_config(raw: Any) -> Dict[str, Any]:
         entry = raw_resources.get(spec.name)
         entry_max = entry.get("max_running") if isinstance(entry, dict) else None
         if spec.name == DEFAULT_RESOURCE:
-            legacy_max = src.get("max_running")
-            if _is_int(entry_max) and _is_int(legacy_max):
-                if entry_max == spec.default_max_running and legacy_max != spec.default_max_running:
-                    cap = _clamp_int(legacy_max, MIN_CAPACITY, MAX_CAPACITY, spec.default_max_running)
-                else:
-                    cap = _clamp_int(entry_max, MIN_CAPACITY, MAX_CAPACITY, spec.default_max_running)
-            elif _is_int(entry_max):
+            if _is_int(entry_max):
                 cap = _clamp_int(entry_max, MIN_CAPACITY, MAX_CAPACITY, spec.default_max_running)
-            elif _is_int(legacy_max):
-                cap = _clamp_int(legacy_max, MIN_CAPACITY, MAX_CAPACITY, spec.default_max_running)
+            elif _is_int(src.get("max_running")):
+                cap = _clamp_int(
+                    src.get("max_running"), MIN_CAPACITY, MAX_CAPACITY, spec.default_max_running
+                )
             else:
                 cap = spec.default_max_running
         else:
