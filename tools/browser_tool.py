@@ -3100,7 +3100,8 @@ def browser_navigate(
 def browser_snapshot(
     full: bool = False,
     task_id: Optional[str] = None,
-    user_task: Optional[str] = None
+    user_task: Optional[str] = None,
+    _record_state: bool = True,
 ) -> str:
     """
     Get a text-based snapshot of the current page's accessibility tree.
@@ -3169,7 +3170,8 @@ def browser_snapshot(
             snapshot_text = _truncate_snapshot(snapshot_text)
 
         redacted_snapshot = _redact_browser_output(snapshot_text)
-        _record_snapshot_state(effective_task_id, redacted_snapshot)
+        if _record_state:
+            _record_snapshot_state(effective_task_id, redacted_snapshot)
         response = {
             "success": True,
             "snapshot": redacted_snapshot,
@@ -3446,7 +3448,9 @@ def _take_batch_snapshot(
 ) -> Dict[str, Any]:
     """Capture the trailing snapshot for ``browser_batch`` with AX diff & outcome."""
     if mode == "full":
-        raw_json = browser_snapshot(full=True, task_id=task_id, user_task=user_task)
+        raw_json = browser_snapshot(
+            full=True, task_id=task_id, user_task=user_task, _record_state=False
+        )
         try:
             parsed = json.loads(raw_json)
         except Exception:
@@ -3455,7 +3459,7 @@ def _take_batch_snapshot(
             return parsed
         snap_text = parsed.get("snapshot", "")
         _, outcome, added_lines = _annotate_snapshot_diff(
-            effective_task_id, snap_text, current_url=current_url, update_cache=False
+            effective_task_id, snap_text, current_url=current_url, update_cache=True
         )
         parsed["outcome"] = outcome
         parsed["added_lines"] = added_lines
@@ -3594,7 +3598,20 @@ def browser_batch(
     last_action: Optional[str] = None
     last_url: Optional[str] = None
 
+    from tools.interrupt import is_interrupted
+
     for idx, step in enumerate(steps):
+        if is_interrupted():
+            step_results.append({
+                "index": idx,
+                "action": str(step.get("action", "")).strip().lower() if isinstance(step, dict) else "",
+                "success": False,
+                "error": "Interrupted by user",
+            })
+            overall_success = False
+            stopped_at = idx
+            break
+
         if not isinstance(step, dict):
             parsed: Dict[str, Any] = {"success": False, "error": f"Step {idx} must be an object"}
             action = ""
@@ -3642,33 +3659,56 @@ def browser_batch(
                 if blocked is not None:
                     parsed = json.loads(blocked)
                 elif _is_camofox_mode():
-                    parsed = {"success": True, "waited": "idle"}
+                    parsed = {
+                        "success": False,
+                        "error": "wait_idle is not supported in Camofox mode",
+                    }
                 else:
                     raw_ms = step.get("timeout_ms", 5000)
                     try:
                         timeout_ms = max(500, min(15000, int(raw_ms)))
                     except (TypeError, ValueError):
                         timeout_ms = 5000
-                    wait_res = _run_browser_command(
-                        effective_tid,
-                        "wait",
-                        ["--load", "networkidle"],
-                        timeout=max(2, int((timeout_ms + 999) // 1000) + 1),
-                    )
-                    if wait_res.get("success"):
-                        parsed = {"success": True, "waited": "networkidle"}
-                    else:
-                        parsed = {
-                            "success": False,
-                            "error": wait_res.get("error", "Timed out waiting for network idle"),
-                        }
-                    _copy_fallback_warning(parsed, wait_res)
+                    # Fast path: use CDPSupervisor's OOPIF/Worker-safe network-idle
+                    # tracker when attached and Network domain is active.
+                    used_supervisor_idle = False
+                    try:
+                        from tools.browser_supervisor import SUPERVISOR_REGISTRY  # type: ignore[import-not-found]
+                        _sup = SUPERVISOR_REGISTRY.get(effective_tid)
+                        if _sup is not None and getattr(_sup, "_network_enabled", False):
+                            used_supervisor_idle = True
+                            if _sup.wait_for_network_idle(timeout=timeout_ms / 1000.0):
+                                parsed = {"success": True, "waited": "networkidle"}
+                            else:
+                                parsed = {
+                                    "success": False,
+                                    "error": "Timed out waiting for network idle",
+                                }
+                    except Exception:
+                        used_supervisor_idle = False
+                    if not used_supervisor_idle:
+                        wait_res = _run_browser_command(
+                            effective_tid,
+                            "wait",
+                            ["--load", "networkidle"],
+                            timeout=max(2, int((timeout_ms + 999) // 1000) + 1),
+                        )
+                        if wait_res.get("success"):
+                            parsed = {"success": True, "waited": "networkidle"}
+                        else:
+                            parsed = {
+                                "success": False,
+                                "error": wait_res.get("error", "Timed out waiting for network idle"),
+                            }
+                        _copy_fallback_warning(parsed, wait_res)
             elif action == "snapshot":
+                is_final_step = idx == len(steps) - 1
                 parsed = json.loads(
                     browser_snapshot(
                         full=bool(step.get("full", False)),
                         task_id=task_id,
                         user_task=user_task,
+                        _record_state=not (is_final_step and snap_mode != "none"),
                     )
                 )
             else:
@@ -3696,25 +3736,38 @@ def browser_batch(
     if stopped_at is not None:
         response["stopped_at"] = stopped_at
 
-    if snap_mode != "none" and any_succeeded and last_action != "snapshot":
+    if snap_mode != "none" and any_succeeded and not is_interrupted():
         effective_tid = _last_session_key(task_id or "default")
-        snap_payload = _take_batch_snapshot(
-            effective_tid,
-            mode=snap_mode,
-            task_id=task_id,
-            user_task=user_task,
-            current_url=last_url,
-        )
-        if snap_payload.get("success"):
-            for key in ("snapshot", "element_count", "outcome", "added_lines", "fallback_warning", "dialogs", "frames"):
-                if key in snap_payload:
-                    response[key] = snap_payload[key]
+        if last_action == "snapshot" and step_results and step_results[-1].get("success"):
+            last_entry = step_results[-1]
+            snap_text = last_entry.get("snapshot", "")
+            annotated, outcome, added_lines = _annotate_snapshot_diff(
+                effective_tid, snap_text, current_url=last_url, update_cache=True
+            )
+            response["snapshot"] = annotated if snap_mode == "diff" else snap_text
+            response["outcome"] = outcome
+            response["added_lines"] = added_lines
+            for key in ("element_count", "fallback_warning", "dialogs", "frames"):
+                if key in last_entry:
+                    response[key] = last_entry[key]
         else:
-            if snap_payload.get("blocked"):
-                response["success"] = False
-                response["error"] = snap_payload.get("error")
+            snap_payload = _take_batch_snapshot(
+                effective_tid,
+                mode=snap_mode,
+                task_id=task_id,
+                user_task=user_task,
+                current_url=last_url,
+            )
+            if snap_payload.get("success"):
+                for key in ("snapshot", "element_count", "outcome", "added_lines", "fallback_warning", "dialogs", "frames"):
+                    if key in snap_payload:
+                        response[key] = snap_payload[key]
             else:
-                response["snapshot_error"] = snap_payload.get("error", "Failed to capture final snapshot")
+                if snap_payload.get("blocked"):
+                    response["success"] = False
+                    response["error"] = snap_payload.get("error")
+                else:
+                    response["snapshot_error"] = snap_payload.get("error", "Failed to capture final snapshot")
 
     return json.dumps(response, ensure_ascii=False)
 

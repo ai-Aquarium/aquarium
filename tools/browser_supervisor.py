@@ -324,6 +324,9 @@ class CDPSupervisor:
         self._frames: Dict[str, FrameInfo] = {}
         self._console_events: List[ConsoleEvent] = []
         self._active = False
+        self._network_enabled = False
+        self._inflight_requests: Dict[str, Optional[str]] = {}
+        self._last_network_activity: float = 0.0
 
         # Supervisor loop machinery — populated in start().
         self._loop: Optional[asyncio.AbstractEventLoop] = None
@@ -751,6 +754,13 @@ class CDPSupervisor:
         self._page_session_id = attach["result"]["sessionId"]
         await self._cdp("Page.enable", session_id=self._page_session_id)
         await self._cdp("Runtime.enable", session_id=self._page_session_id)
+        try:
+            await self._cdp("Network.enable", session_id=self._page_session_id, timeout=3.0)
+            with self._state_lock:
+                self._network_enabled = True
+                self._last_network_activity = time.monotonic()
+        except Exception as exc:
+            logger.debug("CDPSupervisor: Network.enable skipped (%s)", exc)
         await self._cdp(
             "Target.setAutoAttach",
             {"autoAttach": True, "waitForDebuggerOnStart": False, "flatten": True},
@@ -897,6 +907,10 @@ class CDPSupervisor:
             self._on_console(params, level_from="api")
         elif method == "Runtime.exceptionThrown":
             self._on_console(params, level_from="exception")
+        elif method == "Network.requestWillBeSent":
+            self._on_network_request(params)
+        elif method in {"Network.loadingFinished", "Network.loadingFailed"}:
+            self._on_network_done(params)
 
     async def _on_dialog_opening(
         self, params: Dict[str, Any], session_id: Optional[str]
@@ -1253,6 +1267,14 @@ class CDPSupervisor:
         if not frame_id:
             return
         reason = str(params.get("reason") or "remove").lower()
+        # Drop stale in-flight requests owned by a swapped/detached frame so
+        # OOPIF migrations never stall wait_for_network_idle().
+        with self._state_lock:
+            stale = [rid for rid, fid in self._inflight_requests.items() if fid == frame_id]
+            for rid in stale:
+                self._inflight_requests.pop(rid, None)
+            if stale:
+                self._last_network_activity = time.monotonic()
         if reason == "swap":
             return
         with self._state_lock:
@@ -1345,6 +1367,49 @@ class CDPSupervisor:
                     )
 
     # ── Console / exception ring buffer ─────────────────────────────────────
+
+    def _on_network_request(self, params: Dict[str, Any]) -> None:
+        """Track in-flight document/XHR requests, ignoring Web Worker fetches."""
+        if not params.get("loaderId"):
+            return
+        req_id = params.get("requestId")
+        if not req_id:
+            return
+        with self._state_lock:
+            self._inflight_requests[str(req_id)] = params.get("frameId")
+            self._last_network_activity = time.monotonic()
+
+    def _on_network_done(self, params: Dict[str, Any]) -> None:
+        req_id = params.get("requestId")
+        if not req_id:
+            return
+        with self._state_lock:
+            self._inflight_requests.pop(str(req_id), None)
+            self._last_network_activity = time.monotonic()
+
+    def wait_for_network_idle(self, timeout: float = 10.0, idle_ms: int = 500) -> bool:
+        """Wait until no tracked requests are in-flight for *idle_ms* ms.
+
+        Ignores Web Worker requests (``loaderId == ""``) and clears requests
+        belonging to swapped/detached OOPIF frames. Returns ``True`` when idle,
+        ``False`` on timeout or user interrupt.
+        """
+        from tools.interrupt import is_interrupted
+
+        idle_s = max(0.05, idle_ms / 1000.0)
+        deadline = time.monotonic() + max(0.1, float(timeout))
+        while True:
+            if is_interrupted():
+                return False
+            now = time.monotonic()
+            with self._state_lock:
+                inflight = len(self._inflight_requests)
+                last_act = self._last_network_activity
+            if inflight == 0 and (now - last_act) >= idle_s:
+                return True
+            if now >= deadline:
+                return False
+            time.sleep(min(0.05, max(0.01, deadline - now)))
 
     def _on_console(self, params: Dict[str, Any], *, level_from: str) -> None:
         if level_from == "exception":

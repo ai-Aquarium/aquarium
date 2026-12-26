@@ -276,6 +276,39 @@ async def _cdp_call(
             # Ignore events / out-of-order responses
 
 
+DIALOG_FREEZE_PROBE_S = 2.0
+_DIALOG_FROZEN_METHODS = frozenset({
+    "Runtime.evaluate",
+    "Runtime.callFunctionOn",
+    "Page.navigate",
+    "Page.reload",
+    "Page.captureScreenshot",
+    "Page.getLayoutMetrics",
+})
+_DIALOG_FROZEN_PREFIXES = ("DOM.", "Accessibility.", "Input.")
+
+
+def _is_dialog_frozen_method(method: str) -> bool:
+    return method in _DIALOG_FROZEN_METHODS or method.startswith(_DIALOG_FROZEN_PREFIXES)
+
+
+def _pending_dialog_for_task(task_id: Optional[str]) -> Optional[Dict[str, Any]]:
+    """Return the first open JS dialog from CDPSupervisor for *task_id*, redacted."""
+    if not task_id:
+        return None
+    try:
+        from tools.browser_supervisor import SUPERVISOR_REGISTRY  # type: ignore[import-not-found]
+        supervisor = SUPERVISOR_REGISTRY.get(task_id)
+        if supervisor is None:
+            return None
+        snap = supervisor.snapshot()
+        if not snap.pending_dialogs:
+            return None
+        return _redact_cdp_output(snap.pending_dialogs[0].to_dict())
+    except Exception:
+        return None
+
+
 # ---------------------------------------------------------------------------
 # Public tool function
 # ---------------------------------------------------------------------------
@@ -486,17 +519,49 @@ def browser_cdp(
         safe_timeout = 30.0
     safe_timeout = max(1.0, min(safe_timeout, 300.0))
 
+    pending_dialog = _pending_dialog_for_task(task_id) if _is_dialog_frozen_method(method) else None
+    call_timeout = min(safe_timeout, DIALOG_FREEZE_PROBE_S) if pending_dialog else safe_timeout
+
     try:
         result = _run_async(
-            _cdp_call(endpoint, method, call_params, target_id, safe_timeout)
+            _cdp_call(endpoint, method, call_params, target_id, call_timeout)
         )
-    except asyncio.TimeoutError as exc:
-        return tool_error(
-            f"CDP call timed out after {safe_timeout}s: {exc}",
-            method=method,
+    except (asyncio.TimeoutError, TimeoutError) as exc:
+        active_dialog = pending_dialog or (
+            _pending_dialog_for_task(task_id) if _is_dialog_frozen_method(method) else None
         )
-    except TimeoutError as exc:
-        return tool_error(str(exc), method=method)
+        if active_dialog is not None:
+            dtype = active_dialog.get("type") or "dialog"
+            dmsg = str(active_dialog.get("message") or "")[:200]
+            did = active_dialog.get("id") or ""
+            return tool_error(
+                f"Page is frozen by an open JavaScript {dtype} ({dmsg!r}). "
+                f"Handle it first with browser_dialog(action='accept'|'dismiss', dialog_id={did!r}).",
+                method=method,
+                pending_dialog=active_dialog,
+            )
+        # Headless Linux hidden-tab fallback for Page.captureScreenshot:
+        # activate the target tab and retry once before failing.
+        if method == "Page.captureScreenshot" and target_id:
+            try:
+                _run_async(
+                    _cdp_call(endpoint, "Target.activateTarget", {"targetId": target_id}, None, 5.0)
+                )
+                result = _run_async(
+                    _cdp_call(endpoint, method, call_params, target_id, safe_timeout)
+                )
+            except Exception as retry_exc:
+                return tool_error(
+                    f"CDP call timed out after {call_timeout}s (hidden-tab retry also failed: {retry_exc})",
+                    method=method,
+                )
+        else:
+            msg = (
+                f"CDP call timed out after {call_timeout}s: {exc}"
+                if isinstance(exc, asyncio.TimeoutError)
+                else str(exc)
+            )
+            return tool_error(msg, method=method)
     except RuntimeError as exc:
         return tool_error(str(exc), method=method)
     except WebSocketException as exc:
