@@ -291,9 +291,10 @@ def _change_draft_job(
             data.get("reading"), text=text, outputs=outputs, requirements=requirements
         )
         with projects_db.connect_closing() as conn:
-            base_pb = projects_db.get_playbook(conn, project_id, base_rev)
-            if base_pb:
-                _carry_forward_gate_metadata(steps, base_pb.get("steps"))
+            if base_rev is not None:
+                base_pb = projects_db.get_playbook(conn, project_id, base_rev)
+                if base_pb:
+                    _carry_forward_gate_metadata(steps, base_pb.get("steps"))
             rev = projects_db.save_playbook_rev(
                 conn,
                 project_id=project_id,
