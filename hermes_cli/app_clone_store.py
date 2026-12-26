@@ -671,6 +671,36 @@ class AppCloneStore:
         finally:
             conn.close()
 
+    def set_project(
+        self,
+        clone_id: str,
+        project: str,
+        *,
+        only_if_unset: bool = False,
+    ) -> AppCloneRecord:
+        """Link a clone record to a project slug."""
+        slug = (project or "").strip()
+        if not slug:
+            raise ValueError("project must be non-empty")
+        now = _utc_now_iso()
+        conn = self._connect()
+        try:
+            with write_txn(conn):
+                row = conn.execute("SELECT id, project FROM app_clones WHERE id = ?", (clone_id,)).fetchone()
+                if row is None:
+                    raise KeyError(f"Clone {clone_id!r} not found")
+                if only_if_unset and row["project"] and str(row["project"]).strip():
+                    full_row = conn.execute("SELECT * FROM app_clones WHERE id = ?", (clone_id,)).fetchone()
+                    return self._row_to_record(full_row)
+                conn.execute(
+                    "UPDATE app_clones SET project = ?, updated_at = ? WHERE id = ?",
+                    (slug, now, clone_id),
+                )
+            row = conn.execute("SELECT * FROM app_clones WHERE id = ?", (clone_id,)).fetchone()
+            return self._row_to_record(row)
+        finally:
+            conn.close()
+
     def set_target_app(
         self,
         clone_id: str,

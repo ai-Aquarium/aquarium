@@ -125,8 +125,8 @@ describe("CloneApprovalCard (Needs You)", () => {
     expect(screen.getByTestId("clone-owner-admin-only")).toBeTruthy();
   });
 
-  it("approves via POST /api/clones/[id]/approve for owner/admin", async () => {
-    const fetchMock = okJson({ ok: true });
+  it("approves via POST /api/clones/[id]/approve for owner/admin and shows Open project link", async () => {
+    const fetchMock = okJson({ ok: true, project: "clone-pulseboard-example-com" });
     const onResolved = vi.fn();
     render(
       <CloneApprovalCard
@@ -140,10 +140,23 @@ describe("CloneApprovalCard (Needs You)", () => {
     await waitFor(() => {
       expect(screen.getByText(/Approved — capture queued/i)).toBeTruthy();
     });
+    const projectLink = screen.getByRole("link", { name: /^Open project$/i });
+    expect(projectLink.getAttribute("href")).toBe("/projects/clone-pulseboard-example-com");
     const [url, init] = (fetchMock as unknown as ReturnType<typeof vi.fn>).mock.calls[0];
     expect(url).toBe("/api/clones/clone_112233445566/approve");
     expect(init.method).toBe("POST");
     expect(onResolved).toHaveBeenCalledWith("approved");
+  });
+
+  it("shows Open project link when clone approval already has a linked project", () => {
+    render(
+      <CloneApprovalCard
+        data={{ ...APPROVAL, project: "existing-clone-proj" }}
+        canApprove={true}
+      />,
+    );
+    const projectLink = screen.getByRole("link", { name: /^Open project$/i });
+    expect(projectLink.getAttribute("href")).toBe("/projects/existing-clone-proj");
   });
 
   it("declines via POST /api/clones/[id]/decline for owner/admin", async () => {
