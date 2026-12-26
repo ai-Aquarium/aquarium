@@ -3303,7 +3303,12 @@ def _generate_totp(
 
 
 def _host_matches_allowed_domains(url: str, allowed_domains: List[str]) -> bool:
-    """Return True if *url*'s hostname matches any entry in *allowed_domains*."""
+    """Return True if *url* matches any trusted domain/origin in *allowed_domains*.
+
+    Requires ``https://`` by default so HTTPS login bindings never permit
+    plaintext HTTP fills. Plaintext ``http://`` is permitted only when the
+    trusted binding explicitly specifies ``http://...`` or targets loopback.
+    """
     from urllib.parse import urlparse
 
     if not url or not allowed_domains:
@@ -3313,8 +3318,21 @@ def _host_matches_allowed_domains(url: str, allowed_domains: List[str]) -> bool:
         return False
     host = parsed.hostname.lower().rstrip(".")
     for raw_dom in allowed_domains:
-        dom = str(raw_dom or "").strip().lower().lstrip("*.").rstrip(".")
+        text = str(raw_dom or "").strip().lower()
+        if not text:
+            continue
+        if "://" in text:
+            dom_parsed = urlparse(text)
+            required_scheme = dom_parsed.scheme
+            dom = (dom_parsed.hostname or "").rstrip(".")
+        else:
+            required_scheme = "http" if host in {"localhost", "127.0.0.1"} else "https"
+            dom = text.lstrip("*.").rstrip(".")
         if not dom:
+            continue
+        if parsed.scheme != required_scheme and not (
+            required_scheme == "http" and parsed.scheme == "https"
+        ):
             continue
         if host == dom or host.endswith("." + dom):
             return True
@@ -3322,7 +3340,7 @@ def _host_matches_allowed_domains(url: str, allowed_domains: List[str]) -> bool:
 
 
 def _extract_domains_from_value(raw: Any) -> List[str]:
-    """Normalize a string/list of hostnames or URLs into clean domain suffixes."""
+    """Normalize a string/list of hostnames or URLs, preserving explicit schemes."""
     from urllib.parse import urlparse
 
     items = [raw] if isinstance(raw, str) else (list(raw) if isinstance(raw, (list, tuple, set)) else [])
@@ -3332,44 +3350,50 @@ def _extract_domains_from_value(raw: Any) -> List[str]:
         if not text:
             continue
         if "://" in text:
-            host = (urlparse(text).hostname or "").strip().lower().rstrip(".")
+            p = urlparse(text)
+            host = (p.hostname or "").strip().lower().rstrip(".")
+            if p.scheme in {"http", "https"} and host and ("." in host or host == "localhost"):
+                domains.append(f"{p.scheme}://{host}")
         else:
             host = text.lower().lstrip("*.").rstrip(".")
-        if host and "." in host and "/" not in host:
-            domains.append(host)
+            if host and "." in host and "/" not in host:
+                domains.append(host)
     return domains
 
 
-def _trusted_domains_for_secret(secret_name: str) -> List[str]:
-    """Resolve trusted allowed domains for *secret_name* from CredentialStore or config.yaml.
+def _resolve_browser_secret(secret_name: str) -> tuple[str, List[str]]:
+    """Atomically read a secret value and its trusted domains from one snapshot.
 
-    Caller/model-supplied ``allowed_domains`` can only narrow this trusted set,
-    never grant or widen access to an arbitrary domain.
+    Reads the caller's own ``CredentialStore`` entry once so credential
+    rotation cannot pair a new secret value with an older allowlist.
     """
+    from model_tools import _run_async
+    from tools.secret_list_tool import SecretEnvError, _field_of, _principal, own_secrets
+
     stripped = str(secret_name or "").strip()
-    base_name = stripped
-    for suffix in (".value", ".password", ".username"):
-        if stripped.endswith(suffix):
-            base_name = stripped[: -len(suffix)]
+    if not stripped:
+        raise SecretEnvError("secret_name must be a non-empty secret reference")
+    for suffix in ("value", "password", "username"):
+        if stripped.endswith("." + suffix):
+            base_name, field = stripped[: -len(suffix) - 1], suffix
             break
+    else:
+        base_name, field = stripped, ""
 
+    entries = {e.name: e for e in _run_async(own_secrets(_principal()))}
+    entry = entries.get(base_name)
+    if entry is None:
+        raise SecretEnvError(
+            f"no secret named {base_name!r}; call list_secrets to see yours, "
+            "or request_secret to ask the person for it"
+        )
+
+    raw_secret = _field_of(entry, stripped, field)
     trusted: List[str] = []
-    # 1. CredentialStore entry metadata (allowed_domains / domain / login_url)
-    try:
-        from model_tools import _run_async
-        from tools.secret_list_tool import _principal, own_secrets
+    payload = entry.payload or {}
+    for key in ("allowed_domains", "domain", "login_url"):
+        trusted.extend(_extract_domains_from_value(payload.get(key)))
 
-        entries = _run_async(own_secrets(_principal()))
-        for entry in entries:
-            if entry.name == base_name:
-                payload = entry.payload or {}
-                for key in ("allowed_domains", "domain", "login_url"):
-                    trusted.extend(_extract_domains_from_value(payload.get(key)))
-                break
-    except Exception:
-        pass
-
-    # 2. User/admin config.yaml: browser.secret_allowed_domains.<secret_name>
     try:
         from hermes_cli.config import load_config
 
@@ -3383,7 +3407,7 @@ def _trusted_domains_for_secret(secret_name: str) -> List[str]:
     except Exception:
         pass
 
-    return list(dict.fromkeys(trusted))
+    return raw_secret, list(dict.fromkeys(trusted))
 
 
 def _current_page_url_for_secret_guard(effective_task_id: str) -> Optional[str]:
@@ -3532,9 +3556,13 @@ def browser_type(
         }, ensure_ascii=False)
 
     if secret_name:
-        from tools.secret_list_tool import SecretEnvError, resolve_secret_env
+        from tools.secret_list_tool import SecretEnvError
 
-        trusted_domains = _trusted_domains_for_secret(secret_name)
+        try:
+            raw_secret, trusted_domains = _resolve_browser_secret(secret_name)
+        except SecretEnvError as exc:
+            return json.dumps({"success": False, "error": str(exc)}, ensure_ascii=False)
+
         if not trusted_domains:
             return json.dumps({
                 "success": False,
@@ -3563,10 +3591,6 @@ def browser_type(
                 ),
             }, ensure_ascii=False)
 
-        try:
-            raw_secret = resolve_secret_env({"_BROWSER_SECRET": secret_name})["_BROWSER_SECRET"]
-        except SecretEnvError as exc:
-            return json.dumps({"success": False, "error": str(exc)}, ensure_ascii=False)
         secrets_to_mask.append(raw_secret)
         if totp:
             try:

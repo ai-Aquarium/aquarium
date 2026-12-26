@@ -2266,15 +2266,14 @@ def _run_single_child(
             except Exception as e:
                 logger.debug("Progress callback completion failed: %s", e)
 
-        if status != "completed":
-            try:
-                from tools.browser_tool import read_browser_checkpoint
+        try:
+            from tools.browser_tool import read_browser_checkpoint
 
-                _ckpt = read_browser_checkpoint(child_task_id)
-                if _ckpt is not None:
-                    entry["partial_checkpoint"] = _ckpt
-            except Exception:
-                pass
+            _ckpt = read_browser_checkpoint(child_task_id)
+            if _ckpt is not None:
+                entry["partial_checkpoint"] = _ckpt
+        except Exception:
+            pass
 
         return entry
 

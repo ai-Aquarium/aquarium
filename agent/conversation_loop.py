@@ -800,6 +800,12 @@ def run_conversation(
                 agent.session_id or "-",
             )
 
+        from agent.context_compressor import prune_tool_images_batch
+
+        _pruned_msgs = prune_tool_images_batch(messages)
+        if _pruned_msgs is not messages:
+            messages[:] = _pruned_msgs
+
         api_messages = []
         for idx, msg in enumerate(messages):
             api_msg = msg.copy()
@@ -901,10 +907,6 @@ def run_conversation(
         # inject cache_control breakpoints (system + last 3 messages)
         # to reduce input token costs by ~75% on multi-turn
         # conversations.
-        from agent.context_compressor import prune_tool_images_batch
-
-        api_messages = prune_tool_images_batch(api_messages)
-
         if agent._use_prompt_caching:
             api_messages = apply_anthropic_cache_control(
                 api_messages,

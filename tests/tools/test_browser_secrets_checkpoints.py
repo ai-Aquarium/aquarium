@@ -55,6 +55,9 @@ def test_rfc6238_totp_matches_known_test_vector():
 def test_host_matches_allowed_domains():
     assert _host_matches_allowed_domains("https://login.example.com/auth", ["example.com"]) is True
     assert _host_matches_allowed_domains("https://example.com/", ["example.com"]) is True
+    assert _host_matches_allowed_domains("http://example.com/login", ["example.com"]) is False
+    assert _host_matches_allowed_domains("http://example.com/login", ["https://example.com"]) is False
+    assert _host_matches_allowed_domains("http://localhost:3000/login", ["localhost"]) is True
     assert _host_matches_allowed_domains("https://evil-example.com/", ["example.com"]) is False
     assert _host_matches_allowed_domains("javascript:alert(1)", ["example.com"]) is False
 
