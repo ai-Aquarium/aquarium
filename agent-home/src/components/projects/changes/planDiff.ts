@@ -32,6 +32,8 @@ function sameContent(a: PlaybookStep, b: PlaybookStep): boolean {
     a.title.trim() === b.title.trim() &&
     (a.body ?? "").trim() === (b.body ?? "").trim() &&
     Boolean(a.checkpoint) === Boolean(b.checkpoint) &&
+    (a.gate_name ?? "").trim() === (b.gate_name ?? "").trim() &&
+    (a.gate_criteria ?? "").trim() === (b.gate_criteria ?? "").trim() &&
     (a.mode ?? "card") === (b.mode ?? "card") &&
     deps(a) === deps(b)
   );

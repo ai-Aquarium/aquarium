@@ -2984,6 +2984,10 @@ export interface ProjectRunBrief {
   awaiting_continue?: boolean;
   /** The checkpoint card's title while `awaiting_continue`. */
   checkpoint_title?: string | null;
+  /** Optional phase gate name from the checkpoint step while `awaiting_continue`. */
+  gate_name?: string | null;
+  /** Optional phase gate verification criteria while `awaiting_continue`. */
+  gate_criteria?: string | null;
   /**
    * §8.2: present only when it diverges from `score_user` by ≥2 —
    * presence IS the learning signal.
@@ -3061,6 +3065,10 @@ export interface ProjectRunHumanWait {
 export interface ProjectRunCheckpointWait {
   checkpoint_task_id: string | null;
   checkpoint_title: string | null;
+  /** Optional phase gate label on the checkpoint step (e.g. "Design Sign-off"). */
+  gate_name?: string | null;
+  /** Optional verification criteria / checklist on the checkpoint step. */
+  gate_criteria?: string | null;
   /** The checkpoint card's most recent comment (or run summary if it left
    * no comment) — the worker's findings/questions, verbatim. */
   comment: string | null;
@@ -3170,6 +3178,10 @@ export interface PlaybookStep {
   needs?: string[];
   mode?: "card" | "inline";
   checkpoint?: boolean;
+  /** Optional short label for a checkpoint phase gate (e.g. "Design Sign-off"). */
+  gate_name?: string | null;
+  /** Optional checklist/criteria text to verify before continuing past a checkpoint. */
+  gate_criteria?: string | null;
   /** Toolsets this step's worker should load (narrowed ∩ host-enabled
    * plus the core floor). Absent = the worker gets the assignee
    * profile's full tool surface. */

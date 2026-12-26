@@ -348,6 +348,38 @@ describe("detail panels", () => {
     expect(html).toContain(">Edit<");
   });
 
+  it("PlanPanel renders named phase gate metadata and keeps legacy checkpoints clean", () => {
+    const playbook: ProjectPlaybookResponse = {
+      active: {
+        project_id: "prj_1",
+        rev: 4,
+        body: "Design, review, ship.",
+        steps: [
+          {
+            key: "design",
+            title: "Produce mockups",
+            checkpoint: true,
+            gate_name: "Design Sign-off",
+            gate_criteria: "Verify mobile and desktop states",
+          },
+          { key: "legacy", title: "Final check", checkpoint: true },
+        ],
+        active: 1,
+        created_by: "leo",
+        created_at: NOW - 86_400,
+        activated_at: NOW - 43_200,
+        note: "added named gate",
+      },
+      revisions: [],
+    };
+    const html = renderToStaticMarkup(
+      <PlanPanel {...PLAN_PROPS} playbook={playbook} />,
+    );
+    expect(html).toContain("checkpoint · Design Sign-off");
+    expect(html).toContain("Criteria: Verify mobile and desktop states");
+    expect(html).toContain(">checkpoint<");
+  });
+
   it("PlanPanel shows a retro's proposed revision awaiting a decision", () => {
     const playbook: ProjectPlaybookResponse = {
       active: null,

@@ -162,6 +162,24 @@ describe("liveState", () => {
     expect(s.nextForYou).toContain("Review the drafts");
   });
 
+  it("prefers gate_name over checkpoint_title when a named phase gate holds the run", () => {
+    const s = liveState(PROJECT({ runs: [BRIEF({ awaiting_continue: true, checkpoint_title: "Produce mockups", gate_name: "Design Sign-off" })] }), BOARD(), {
+      run: RUN({
+        awaiting_continue: true,
+        checkpoint_wait: {
+          checkpoint_task_id: "c",
+          checkpoint_title: "Produce mockups",
+          gate_name: "Design Sign-off",
+          gate_criteria: "Check tokens",
+          comment: null,
+          held_task_ids: [],
+        },
+      }),
+    });
+    expect(s.kind).toBe("needs_you");
+    expect(s.nextForYou).toContain("Design Sign-off");
+  });
+
   it("is Needs you when a checkpoint holds a running row with nothing running", () => {
     const s = liveState(PROJECT(), BOARD(), { run: RUN({ awaiting_continue: true }) });
     expect(s.kind).toBe("needs_you");

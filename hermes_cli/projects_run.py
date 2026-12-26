@@ -582,12 +582,28 @@ def checkpoint_wait_info(
             and status_of.get(key) not in ("done", "archived", "failed", "cancelled")
         }
     )
+    step_of = {s["key"]: s for s in steps}
     checkpoint_key = causing[0] if causing else None
+    checkpoint_step = step_of.get(checkpoint_key) if checkpoint_key else None
+    raw_gate_name = (checkpoint_step or {}).get("gate_name")
+    gate_name = (
+        raw_gate_name.strip()
+        if isinstance(raw_gate_name, str) and raw_gate_name.strip()
+        else None
+    )
+    raw_gate_criteria = (checkpoint_step or {}).get("gate_criteria")
+    gate_criteria = (
+        raw_gate_criteria.strip()
+        if isinstance(raw_gate_criteria, str) and raw_gate_criteria.strip()
+        else None
+    )
     return {
         "checkpoint_step_key": checkpoint_key,
         "checkpoint_step_keys": causing,
         "checkpoint_task_id": task_of.get(checkpoint_key),
         "checkpoint_title": title_of.get(checkpoint_key),
+        "gate_name": gate_name,
+        "gate_criteria": gate_criteria,
         "held_step_keys": held_keys,
         "held_task_ids": [task_of[k] for k in held_keys if task_of.get(k)],
     }
@@ -1335,6 +1351,7 @@ def raise_approval(
     kind: str = "checkpoint",
     dedupe_suffix: Optional[str] = None,
     url: Optional[str] = None,
+    title: Optional[str] = None,
 ) -> None:
     """Checkpoint / budget-stop approval through the shipped FG-10 surface,
     with a best-effort push notification alongside it.
@@ -1363,14 +1380,14 @@ def raise_approval(
     run_no = run.get("run_no")
     link = url or f"/projects/{project.slug}/runs/{run_no}"
     dedupe_key = run_approval_key(project.slug, run_no, kind, dedupe_suffix)
-    title = f"Project '{project.name}' run {run_no} needs you ({kind})"
+    approval_title = title or f"Project '{project.name}' run {run_no} needs you ({kind})"
 
     async def _raise() -> None:
         store = await _open_approval_store()
         result = await store.create(
             kind="approval",
             target_user_id=target,
-            title=title,
+            title=approval_title,
             body=reason,
             reversible=False,
             dedupe_key=dedupe_key,
@@ -1379,7 +1396,7 @@ def raise_approval(
         # human already has one notification for it; pushing again would
         # just be noise for something they haven't acted on yet.
         if getattr(result, "created", True):
-            await _push_approval(title=title, body=reason, url=link, tag=dedupe_key)
+            await _push_approval(title=approval_title, body=reason, url=link, tag=dedupe_key)
 
     try:
         asyncio.run(_raise())
@@ -3057,14 +3074,40 @@ def notify_if_awaiting_checkpoint(
     if info is None:
         return False
     comment = _latest_card_note(bconn, info.get("checkpoint_task_id"))
-    reason = f"Checkpoint step \"{info.get('checkpoint_title')}\" is done and waiting on your review before its next step(s) proceed."
+    gate_name = info.get("gate_name")
+    gate_criteria = info.get("gate_criteria")
+    checkpoint_title = info.get("checkpoint_title")
+    if gate_name:
+        if checkpoint_title and checkpoint_title != gate_name:
+            reason = (
+                f'Phase gate "{gate_name}" ("{checkpoint_title}") is done and '
+                "waiting on your review before its next step(s) proceed."
+            )
+        else:
+            reason = (
+                f'Phase gate "{gate_name}" is done and '
+                "waiting on your review before its next step(s) proceed."
+            )
+    else:
+        reason = (
+            f'Checkpoint step "{checkpoint_title}" is done and '
+            "waiting on your review before its next step(s) proceed."
+        )
+    if gate_criteria:
+        reason = f"{reason}\n\nGate criteria:\n{gate_criteria}"
     if comment:
         reason = f"{reason}\n\n{comment}"
+    approval_title = (
+        f"Project '{project.name}' run {run.get('run_no')} needs you ({gate_name})"
+        if gate_name
+        else None
+    )
     try:
         raise_approval(
             project, run, reason, kind="checkpoint",
             dedupe_suffix=info.get("checkpoint_step_key"),
             url=f"/projects/{project.slug}/runs/{run.get('run_no')}",
+            title=approval_title,
         )
     except Exception:  # noqa: BLE001 — a failed-open notify must not break refill
         log.warning(

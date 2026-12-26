@@ -244,6 +244,34 @@ describe("RunView on a supervised checkpoint hold", () => {
     ).toBe(true);
   });
 
+  it("displays named phase gate metadata (gate_name and gate_criteria) when present", () => {
+    const { getByText } = render(
+      <RunView
+        slug="monday-digest"
+        run={RUN({
+          status: "running",
+          awaiting_continue: true,
+          cards: [
+            { task_id: "t_design", step_key: "design", status: "done", title: "Produce mockups", attempts: 1, failed_attempts: 0, last_error: null, last_outcome: null },
+            { task_id: "t_ship", step_key: "ship", status: "triage", title: "Implement UI", attempts: 0, failed_attempts: 0, last_error: null, last_outcome: null },
+          ],
+          checkpoint_wait: {
+            checkpoint_task_id: "t_design",
+            checkpoint_title: "Produce mockups",
+            gate_name: "Design Sign-off",
+            gate_criteria: "- Contrast >= 4.5:1\n- Mobile layout verified",
+            comment: "Ready for review.",
+            held_task_ids: ["t_ship"],
+          },
+        })}
+      />,
+    );
+    expect(getByText(/Phase gate "Design Sign-off" \("Produce mockups"\)/i)).toBeTruthy();
+    expect(getByText("Gate criteria")).toBeTruthy();
+    expect(getByText(/Contrast >= 4\.5:1/i)).toBeTruthy();
+    expect(getByText(/Ready for review\./i)).toBeTruthy();
+  });
+
   it("keeps Continue away from a running run without a hold", () => {
     const { queryByRole } = render(
       <RunView slug="monday-digest" run={RUN({ status: "running" })} />,

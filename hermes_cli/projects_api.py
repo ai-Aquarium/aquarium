@@ -633,6 +633,8 @@ def _mark_checkpoint_holds(conn, project, runs_brief: list[dict]) -> None:
             info = projects_run.checkpoint_wait_info(conn, project, run, cards)
             row["awaiting_continue"] = info is not None
             row["checkpoint_title"] = info.get("checkpoint_title") if info else None
+            row["gate_name"] = info.get("gate_name") if info else None
+            row["gate_criteria"] = info.get("gate_criteria") if info else None
 
 
 # ---------------------------------------------------------------------------
@@ -4981,6 +4983,18 @@ def _normalise_draft_steps(
             if isinstance(raw_model_override, str) and raw_model_override.strip()
             else None
         )
+        raw_gate_name = step.get("gate_name")
+        gate_name = (
+            raw_gate_name.strip()
+            if isinstance(raw_gate_name, str) and raw_gate_name.strip()
+            else None
+        )
+        raw_gate_criteria = step.get("gate_criteria")
+        gate_criteria = (
+            raw_gate_criteria.strip()
+            if isinstance(raw_gate_criteria, str) and raw_gate_criteria.strip()
+            else None
+        )
         entry = {
             "key": key,
             "title": title,
@@ -4999,6 +5013,10 @@ def _normalise_draft_steps(
             entry["model_tier"] = model_tier
         if model_override:
             entry["model_override"] = model_override
+        if gate_name:
+            entry["gate_name"] = gate_name
+        if gate_criteria:
+            entry["gate_criteria"] = gate_criteria
         if step.get("in_app") is True:
             in_app.add(key)
         steps.append(entry)
@@ -6361,6 +6379,8 @@ def _checkpoint_wait_payload(conn, bconn, project, run: dict, cards: list[dict])
     return {
         "checkpoint_task_id": task_id,
         "checkpoint_title": info.get("checkpoint_title"),
+        "gate_name": info.get("gate_name"),
+        "gate_criteria": info.get("gate_criteria"),
         "comment": comment,
         "held_task_ids": info.get("held_task_ids") or [],
     }

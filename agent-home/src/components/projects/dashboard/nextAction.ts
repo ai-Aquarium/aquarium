@@ -374,14 +374,21 @@ export function needsYouItems({
 
   // (a) runs
   for (const run of runs.filter(heldAtCheckpoint)) {
+    const gateLabel = run.gate_name || run.checkpoint_title;
+    const baseDetail = gateLabel
+      ? `Review “${gateLabel}”, then continue. Nothing has failed.`
+      : "The agent paused for your review before going on.";
+    const detail = run.gate_criteria
+      ? `${baseDetail} Criteria: ${run.gate_criteria}`
+      : baseDetail;
     items.push({
       key: `run:waiting:${run.run_no}`,
       group: "run",
       tone: "warning",
-      title: `Run ${run.run_no} is waiting for you at a checkpoint`,
-      detail: run.checkpoint_title
-        ? `Review “${run.checkpoint_title}”, then continue. Nothing has failed.`
-        : "The agent paused for your review before going on.",
+      title: run.gate_name
+        ? `Run ${run.run_no} is waiting for you at phase gate “${run.gate_name}”`
+        : `Run ${run.run_no} is waiting for you at a checkpoint`,
+      detail,
       action: {
         label: `Continue run ${run.run_no}`,
         pendingLabel: "Continuing…",
