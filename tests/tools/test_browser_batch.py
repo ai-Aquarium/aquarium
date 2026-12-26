@@ -266,3 +266,107 @@ def test_snapshot_diff_state_isolated_per_subagent_and_cleared_on_cleanup():
 
     cleanup_all_browsers()
     assert bt._last_snapshot_state == {}
+
+
+def test_browser_batch_aborts_on_interrupt_including_camofox(monkeypatch):
+    monkeypatch.setenv("CAMOFOX_URL", "http://127.0.0.1:9377")
+    calls = []
+
+    def fake_camofox_click(ref, task_id=None):
+        calls.append(ref)
+        return json.dumps({"success": True, "clicked": ref})
+
+    interrupt_states = iter([False, True])
+    with (
+        patch("tools.browser_camofox.camofox_click", side_effect=fake_camofox_click),
+        patch("tools.interrupt.is_interrupted", side_effect=lambda: next(interrupt_states, True)),
+    ):
+        res = json.loads(
+            browser_batch(
+                steps=[
+                    {"action": "click", "ref": "@e1"},
+                    {"action": "click", "ref": "@submit"},
+                ],
+                return_snapshot="diff",
+                task_id="camofox-cancel",
+            )
+        )
+
+    assert res["success"] is False
+    assert res["stopped_at"] == 1
+    assert calls == ["@e1"]
+    assert "Interrupted" in res["results"][1]["error"]
+
+
+def test_browser_batch_full_mode_preserves_diff_baseline():
+    before = '- heading "Form"\n- button "Submit" [ref=e1]'
+    after = '- heading "Form"\n- button "Submit" [ref=e1]\n- alert "Saved!" [ref=e2]'
+    bt._record_snapshot_state("full-diff-test", before)
+
+    def fake_run(task_id, command, args=None, **kwargs):
+        if command == "snapshot":
+            return {"success": True, "data": {"snapshot": after, "refs": {"e1": {}, "e2": {}}}}
+        return {"success": True, "data": {}}
+
+    with (
+        patch("tools.browser_tool._run_browser_command", side_effect=fake_run),
+        patch("tools.browser_tool._is_local_backend", return_value=True),
+    ):
+        res = json.loads(
+            browser_batch(
+                steps=[{"action": "click", "ref": "@e1"}],
+                return_snapshot="full",
+                task_id="full-diff-test",
+            )
+        )
+
+    assert res["success"] is True
+    assert res["outcome"] == "page changed"
+    assert res["added_lines"] == 1
+    assert '- alert "Saved!" [ref=e2]' in res["snapshot"]
+
+
+def test_browser_batch_camofox_wait_idle_reports_unsupported(monkeypatch):
+    monkeypatch.setenv("CAMOFOX_URL", "http://127.0.0.1:9377")
+    res = json.loads(
+        browser_batch(
+            steps=[{"action": "wait_idle", "timeout_ms": 1000}],
+            return_snapshot="none",
+            task_id="camofox-wait",
+        )
+    )
+    assert res["success"] is False
+    assert res["stopped_at"] == 0
+    assert "not supported" in res["results"][0]["error"].lower()
+
+
+def test_browser_batch_trailing_snapshot_step_preserves_diff_and_outcome():
+    before = '- heading "Home"\n- button "Open" [ref=e1]'
+    after = '- heading "Home"\n- button "Open" [ref=e1]\n- dialog "Details" [ref=e2]'
+    bt._record_snapshot_state("trail-snap", before)
+
+    def fake_run(task_id, command, args=None, **kwargs):
+        if command == "snapshot":
+            return {"success": True, "data": {"snapshot": after, "refs": {"e1": {}, "e2": {}}}}
+        return {"success": True, "data": {}}
+
+    with (
+        patch("tools.browser_tool._run_browser_command", side_effect=fake_run),
+        patch("tools.browser_tool._is_local_backend", return_value=True),
+    ):
+        res = json.loads(
+            browser_batch(
+                steps=[
+                    {"action": "click", "ref": "@e1"},
+                    {"action": "snapshot"},
+                ],
+                return_snapshot="diff",
+                task_id="trail-snap",
+            )
+        )
+
+    assert res["success"] is True
+    assert res["outcome"] == "page changed"
+    assert res["added_lines"] == 1
+    assert '* - dialog "Details" [ref=e2]' in res["snapshot"]
+

@@ -334,6 +334,30 @@ def _looks_like_error_output(content: Any) -> bool:
     )
 
 
+import re
+
+_BROWSER_TASK_RE = re.compile(
+    r"https?://|\b(?:browser_batch|browser_navigate|browser_snapshot|browser_click|"
+    r"webpage|web\s*page|website|fill\s+(?:the\s+|out\s+)?form|log\s*in\s+to|scrape)\b",
+    re.IGNORECASE,
+)
+
+
+def _is_browser_focused_task(
+    goal: str,
+    context: Optional[str],
+    parent_tool_names: Optional[Any],
+) -> bool:
+    """Return True when a leaf sub-agent task targets browser automation."""
+    if not parent_tool_names:
+        return False
+    names = set(parent_tool_names)
+    if not (names & {"browser_batch", "browser_navigate"}):
+        return False
+    haystack = f"{goal or ''}\n{context or ''}"
+    return bool(_BROWSER_TASK_RE.search(haystack))
+
+
 def _normalize_role(r: Optional[str]) -> str:
     """Normalise a caller-provided role to 'leaf' or 'orchestrator'.
 
@@ -2493,6 +2517,16 @@ def delegate_task(
             # Per-task role beats top-level; normalise again so unknown
             # per-task values warn and degrade to leaf uniformly.
             effective_role = _normalize_role(t.get("role") or top_role)
+            browser_model = str(cfg.get("browser_model") or "").strip() or None
+            child_model = creds["model"]
+            if (
+                browser_model
+                and effective_role == "leaf"
+                and _is_browser_focused_task(
+                    t.get("goal", ""), t.get("context"), _parent_tool_names
+                )
+            ):
+                child_model = browser_model
             child = _build_child_agent(
                 task_index=i,
                 goal=t["goal"],
@@ -2500,7 +2534,7 @@ def delegate_task(
                 # Subagents always inherit the parent's toolsets; the model
                 # cannot choose or narrow them (no model-facing toolsets arg).
                 toolsets=None,
-                model=creds["model"],
+                model=child_model,
                 max_iterations=effective_max_iter,
                 task_count=n_tasks,
                 parent_agent=parent_agent,
