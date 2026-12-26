@@ -3160,6 +3160,8 @@ export interface ProjectRun {
   stalled?: boolean;
   /** Server-derived 0–100 from the cards' board state (done = 1, running = ½). */
   completion_percent?: number;
+  /** Typical step times over the runs before this one; absent on older servers. */
+  step_hints?: ProjectStepHints;
   /**
    * Server-derived: a supervised run whose checkpoint step(s) are done while
    * their successors still wait in triage — held on the human's Continue.
@@ -3417,7 +3419,15 @@ export interface PickerLinkResponse {
 }
 
 /** The whole record in one read (`GET /{slug}`). */
+/** Per step key: the median of its past completions. Steps with fewer than 2 are omitted. */
+export type ProjectStepHints = Record<
+  string,
+  { median_duration_seconds: number; samples: number }
+>;
+
 export interface ProjectDetail extends Project {
+  /** Typical step times over past runs; absent on older servers. */
+  step_hints?: ProjectStepHints;
   /** The caller may change the record and make a playbook active. */
   can_write?: boolean;
   /** Linked apps visible to the caller (C2-scoped), with derived paths & state. */

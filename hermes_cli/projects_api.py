@@ -2250,6 +2250,21 @@ async def app_link_delete(request: Request) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
+#: Older kinds written beside a ``task_updated`` for the same edit.
+_EDIT_COMPANIONS = frozenset({"edited", "assigned", "reprioritized"})
+
+
+def _without_edit_companions(events: list) -> list:
+    """Drop the generic events a ``task_updated`` diff already covers."""
+    diffed = {
+        ev.created_at for ev in events if ev.kind == kanban_db.TASK_UPDATED_EVENT
+    }
+    return [
+        ev for ev in events
+        if ev.kind not in _EDIT_COMPANIONS or ev.created_at not in diffed
+    ]
+
+
 def _detail_sync(project, principal, *, include_address: bool) -> dict:
     with projects_db.connect_closing() as conn:
         pid = project.id
@@ -2295,7 +2310,7 @@ def _detail_sync(project, principal, *, include_address: bool) -> dict:
         ]
         events: list[dict] = []
         for tid in recent_task_ids:
-            for ev in kanban_db.list_events(bconn, tid)[-5:]:
+            for ev in _without_edit_companions(kanban_db.list_events(bconn, tid))[-5:]:
                 events.append(_event_dict(ev))
         project_cards = [
             (row[0], row[1])
@@ -2327,6 +2342,8 @@ def _detail_sync(project, principal, *, include_address: bool) -> dict:
         paused_fields = projects_schedule.schedule_paused_fields(cron_job)
         clarify = projects_db.clarify_summary(conn, project.id)
         all_runs = projects_db.list_project_runs(conn, project.id, limit=100_000)
+        with _board_conn(project) as bconn:
+            step_hints = projects_run.step_historical_hints(conn, bconn, project)
 
     detail = _project_payload(project, extra={"ref": project_ref})
     detail.update(
@@ -2347,6 +2364,7 @@ def _detail_sync(project, principal, *, include_address: bool) -> dict:
             "recent_events": events,
             "clarify": clarify,
             "usage": _project_usage(all_runs, project_cards),
+            "step_hints": step_hints,
         }
     )
     return detail
@@ -4477,7 +4495,8 @@ async def update_card(request: Request, task_id: str) -> dict[str, Any]:
             if has_assignee:
                 try:
                     kanban_db.assign_task(
-                        bconn, task_id, assignee, expected_lock_version=pending_ver
+                        bconn, task_id, assignee,
+                        expected_lock_version=pending_ver, actor=actor,
                     )
                 except RuntimeError as exc:
                     raise ValueError(str(exc))
@@ -6522,6 +6541,9 @@ def _run_payload(
     payload["ref"] = short_refs.run_ref(project_ref, run.get("run_no"))
     payload["cards"] = cards
     payload["completion_percent"] = _run_completion_percent(run, cards)
+    payload["step_hints"] = projects_run.step_historical_hints(
+        conn, bconn, project, before_run_no=run.get("run_no")
+    )
     blocked = _run_blocked_tasks(bconn, cards)
     payload["blocked_tasks"] = blocked
     waiting = (

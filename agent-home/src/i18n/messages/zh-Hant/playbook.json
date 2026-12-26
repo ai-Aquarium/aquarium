@@ -111,5 +111,7 @@
     "saved": "已儲存為 v{rev}（待審）。檢查後再設為使用中。",
     "locked": "這是工作草稿：請在專案對話中提出修改。"
   },
-  "stepN": "步驟 {n}"
+  "stepN": "步驟 {n}",
+  "typicalDuration": "通常約 {duration}",
+  "typicalDurationTitle": "過往 {samples} 次完成的時間中位數，並非此次執行的預計時間"
 }
