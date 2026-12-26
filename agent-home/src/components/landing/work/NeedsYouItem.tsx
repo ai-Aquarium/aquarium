@@ -248,6 +248,7 @@ export function NeedsYouItem({
                 permission_confirmed_at: entry.context.permission_confirmed_at ?? null,
                 allowed_origins: entry.context.allowed_origins ?? [],
                 retention_days: entry.context.retention_days ?? 7,
+                project: entry.context.project_slug ?? null,
               }}
               canApprove={entry.context.viewer_can_approve === true && !entry.foreign}
               onResolved={() => onActed?.(entry)}

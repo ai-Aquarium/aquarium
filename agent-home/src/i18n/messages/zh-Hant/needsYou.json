@@ -268,6 +268,7 @@
     "decline": "拒絕",
     "declining": "拒絕中…",
     "approvedStatus": "已批准 — 已排入擷取佇列",
+    "openProject": "開啟專案",
     "declinedStatus": "已拒絕",
     "ownerAdminOnly": "僅限擁有者或管理員可批准或拒絕網頁應用程式擷取。",
     "actionFailed": "無法完成此操作。"
