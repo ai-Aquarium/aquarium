@@ -1,3 +1,12 @@
+export * from "./clone";
+
+import type {
+  CloneReviewData,
+  CloneSourceRef,
+  ProjectCloneSource,
+  QueuePositionRef,
+} from "./clone";
+
 /**
  * Shared TypeScript types for the `agent-home` seam (FG-20 Wave A2).
  *
@@ -345,6 +354,12 @@ export interface Tool {
   lifecycle_state?: "active" | "idle" | "stopped" | "archived" | "purged" | null;
   /** ISO timestamp of the first human browser open of the dev preview. */
   preview_opened_at?: string | null;
+  /** Clone provenance when this app was rebuilt from an existing web app. */
+  clone_source?: CloneSourceRef | null;
+  /** Active shared work-queue wait position (e.g. App builds / Web capture). */
+  queue_position?: QueuePositionRef | null;
+  /** Optional Phase 2 clone review payload (Original vs Clone, parity, copy-check). */
+  clone_review?: CloneReviewData | null;
 }
 
 /** The C2-scoped tool registry from `/api/tools` for a datastore mode. */
@@ -3337,6 +3352,12 @@ export interface ProjectLinkedApp {
   state: "preview" | "live" | "asleep" | "archived";
   can_promote: boolean;
   preview_opened_at?: string | null;
+  /** Clone provenance when this linked app was cloned from a source site. */
+  clone_source?: CloneSourceRef | null;
+  /** Active shared work-queue wait position. */
+  queue_position?: QueuePositionRef | null;
+  /** Optional clone review payload for Outputs / review flows. */
+  clone_review?: CloneReviewData | null;
 }
 
 /** One linkable project returned by `GET /api/projects/app-link/options`. */
@@ -3413,6 +3434,8 @@ export interface ProjectDetail extends Project {
   clarify?: ClarifySummary | null;
   /** Everything the project has used so far; absent on older servers. */
   usage?: ProjectUsage;
+  /** REA clone provenance & spec summary when this project clones a web app. */
+  clone_source?: ProjectCloneSource | null;
 }
 
 /** Model tokens the project's cards recorded, summed across every run. */

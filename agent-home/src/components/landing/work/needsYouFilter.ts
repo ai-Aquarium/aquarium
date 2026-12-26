@@ -43,6 +43,7 @@ const APPROVAL_SOURCES = new Set<string>([
   "source_claim",
   "upload_approval",
   "app_review",
+  "clone_approval",
 ]);
 const MESSAGE_SOURCES = new Set<string>(["todo", "notification"]);
 const DATA_SOURCES = new Set<string>(["data_draft", "data_schema", "data_health"]);

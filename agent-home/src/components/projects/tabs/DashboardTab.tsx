@@ -3,6 +3,7 @@
 import { ActivityCard } from "@/components/projects/dashboard/ActivityCard";
 import { LinkedAppsCard } from "@/components/projects/dashboard/LinkedAppsCard";
 import { NeedsYouCard } from "@/components/projects/dashboard/NeedsYouCard";
+import { ProjectSourceCard } from "@/components/projects/dashboard/ProjectSourceCard";
 import { RequirementsCard } from "@/components/projects/dashboard/RequirementsCard";
 import { WhereItStands } from "@/components/projects/dashboard/WhereItStands";
 import { activityEntries } from "@/components/projects/dashboard/activity";
@@ -41,6 +42,9 @@ export function DashboardTab({
           onNavigate={onNavigate}
           onChangeRequest={onChangeRequest}
         />
+        {project.clone_source ? (
+          <ProjectSourceCard source={project.clone_source} />
+        ) : null}
         <LinkedAppsCard project={project} callerUserId={callerUserId} canLead={canLead} />
         <LatestOutputsShelf project={project} onShowAll={() => onNavigate("outputs")} />
       </div>

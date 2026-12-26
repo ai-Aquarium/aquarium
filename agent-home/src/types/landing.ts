@@ -31,6 +31,8 @@ export type NeedsYouSource =
   | "schedule_resume"
   /** A preview-only app is ready for human review and promotion. */
   | "app_review"
+  /** Owner/admin approval before capturing a web app for cloning. */
+  | "clone_approval"
   /** A pending notification that maps to no source above (e.g. a proactive ask). */
   | "notification";
 
@@ -103,6 +105,16 @@ export interface NeedsYouEntry {
     preview_path?: string | null;
     live_path?: string | null;
     app_state?: "preview" | "live" | "asleep" | "archived" | null;
+    /** `clone_approval`: owner/admin approval before web capture begins. */
+    clone_id?: string | null;
+    site_host?: string | null;
+    requester_name?: string | null;
+    requester_role?: string | null;
+    target_hosting?: "internal" | "external" | null;
+    permission_confirmed_at?: string | null;
+    allowed_origins?: string[] | null;
+    retention_days?: number | null;
+    viewer_can_approve?: boolean | null;
   };
   created_at: number;
   href: string;

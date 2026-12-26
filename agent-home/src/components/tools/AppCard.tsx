@@ -4,10 +4,19 @@ import { useRef, useState, type ReactNode } from "react";
 
 import { useProjectAction } from "@/components/projects/useProjectAction";
 import { useT } from "@/i18n/client";
-import type { ProjectLinkedApp, Tool } from "@/types";
+import { cloneSourceOfTool } from "@/lib/clone/provenance";
+import type {
+  CloneReviewData,
+  CloneSourceRef,
+  ProjectLinkedApp,
+  QueuePositionRef,
+  Tool,
+} from "@/types";
 
 import { AppKindIcon, AppKindPill, type ResolvedAppKind } from "./AppKindBadge";
+import { CloneReviewPanel } from "./CloneReviewPanel";
 import { MakeItLiveDialog, type LiveVisibility } from "./MakeItLiveDialog";
+import { QueuePositionChip } from "./QueuePositionChip";
 
 export type AppCardState =
   | "preview"
@@ -35,6 +44,9 @@ export interface AppCardItem {
   icon_source?: string | null;
   icon_asset_id?: string | null;
   visibility?: string | null;
+  clone_source?: CloneSourceRef | null;
+  queue_position?: QueuePositionRef | null;
+  clone_review?: CloneReviewData | null;
 }
 
 export interface PromoteResult {
@@ -76,6 +88,9 @@ export function itemFromTool(tool: Tool, canPromote = true): AppCardItem {
     icon_source: tool.icon_source,
     icon_asset_id: tool.icon_asset_id,
     visibility: tool.visibility,
+    clone_source: cloneSourceOfTool(tool),
+    queue_position: tool.queue_position ?? null,
+    clone_review: tool.clone_review ?? null,
   };
 }
 
@@ -95,6 +110,9 @@ export function itemFromLinkedApp(app: ProjectLinkedApp): AppCardItem {
     preview_only: appKind === "internal" && !app.live_path && app.state !== "live" && app.state !== "archived",
     preview_opened_at: app.preview_opened_at,
     can_promote: appKind === "internal" ? app.can_promote : false,
+    clone_source: app.clone_source ?? null,
+    queue_position: app.queue_position ?? null,
+    clone_review: app.clone_review ?? null,
   };
 }
 
@@ -416,6 +434,19 @@ export function AppCard({
             ) : null}
           </div>
           <p className="mt-0.5 break-all text-xs text-[var(--color-muted)]">{pathLine}</p>
+          {item.clone_source?.site ? (
+            <p
+              data-testid="app-cloned-from"
+              className="mt-1 truncate text-xs text-[var(--color-muted)]"
+            >
+              {t("clone.clonedFrom", { site: item.clone_source.site })}
+            </p>
+          ) : null}
+          {item.queue_position ? (
+            <div className="mt-1.5">
+              <QueuePositionChip queue={item.queue_position} />
+            </div>
+          ) : null}
         </div>
       </div>
 
@@ -459,6 +490,10 @@ export function AppCard({
           </span>
           <span>{errorText || t("appCard.failedFallback")}</span>
         </div>
+      ) : null}
+
+      {item.clone_review && variant === "full" ? (
+        <CloneReviewPanel review={item.clone_review} />
       ) : null}
 
       <div className="flex flex-wrap items-center gap-2">

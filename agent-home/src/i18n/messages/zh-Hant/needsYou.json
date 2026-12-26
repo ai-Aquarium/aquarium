@@ -58,7 +58,8 @@
     "source_claim": "來源申領",
     "upload_approval": "上載批准",
     "schedule_resume": "已暫停排程",
-    "app_review": "應用程式審閱"
+    "app_review": "應用程式審閱",
+    "clone_approval": "複製核准"
   },
   "suggestedOrigin": {
     "analysis": "系統洞察",
@@ -76,6 +77,7 @@
     "Open": "開啟",
     "Review": "審閱",
     "Approve": "批准",
+    "Decline": "拒絕",
     "Deny": "拒絕",
     "Allow": "允許",
     "Allow once": "允許一次",
@@ -247,5 +249,27 @@
       "keep_paused": "關閉這則提醒，讓排程維持暫停。",
       "open_run": "開啟剛完成的執行紀錄。"
     }
+  },
+  "cloneApproval": {
+    "badge": "複製核准 · 擁有者 / 管理員",
+    "title": "核准複製 {site}",
+    "requesterLine": "申請人：{requester} · 目標：{target}",
+    "permissionConfirmed": "已確認權限：「我擁有此應用程式或已取得複製權限」（{when}）",
+    "allowedOriginsLabel": "允許的來源（鎖定來源 · 封鎖私人 IP）",
+    "whatRecordedLabel": "將會記錄的內容",
+    "recordDom": "允許頁面的 DOM 結構、無障礙樹與乾淨截圖",
+    "recordApi": "API 請求/回應結構與資料模型（標頭、Cookie 與權杖會自動遮罩）",
+    "recordRetention": "原始擷取資料僅私密存放於此主機，並於 {days} 天後自動到期刪除",
+    "recordAudit": "會記錄申請人、核准者與時間戳記以供稽核",
+    "targetInternal": "內部應用程式",
+    "targetExternal": "外部應用程式",
+    "approve": "批准",
+    "approving": "批准中…",
+    "decline": "拒絕",
+    "declining": "拒絕中…",
+    "approvedStatus": "已批准 — 已排入擷取佇列",
+    "declinedStatus": "已拒絕",
+    "ownerAdminOnly": "僅限擁有者或管理員可批准或拒絕網頁應用程式擷取。",
+    "actionFailed": "無法完成此操作。"
   }
 }
