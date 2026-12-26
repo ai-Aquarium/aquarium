@@ -4,10 +4,12 @@ import { useState } from "react";
 
 import { ActionButton } from "@/components/projects/ActionButton";
 import { ActionError } from "@/components/projects/ActionError";
+import { ConflictBanner, isLockConflict } from "@/components/projects/ConflictBanner";
 import { unblockPath } from "@/components/projects/CardActions";
 import { useProjectAction } from "@/components/projects/useProjectAction";
 import { cardMoves, cardPatch } from "@/components/projects/cardMoves";
 import { BusyRegion } from "@/components/ui/BusyRegion";
+import { useRefresh } from "@/components/ui/useRefresh";
 import type { ProjectCardDetail } from "@/types";
 
 /**
@@ -46,10 +48,16 @@ export function CardEditor({
   const [editing, setEditing] = useState(false);
   const [fields, setFields] = useState(before);
   const action = useProjectAction<ProjectCardDetail>();
+  const { refresh, refreshing } = useRefresh();
   const busy = action.busy;
   const [moving, setMoving] = useState(false);
   const [rerunning, setRerunning] = useState(false);
   const [invalid, setInvalid] = useState<string | null>(null);
+
+  const withLockVersion = (body: Record<string, unknown>) =>
+    typeof card.lock_version === "number"
+      ? { ...body, lock_version: card.lock_version }
+      : body;
 
   const patch = (
     body: Record<string, unknown>,
@@ -57,8 +65,15 @@ export function CardEditor({
   ) =>
     action.run(
       `/api/projects/${encodeURIComponent(slug)}/cards/${encodeURIComponent(card.id)}`,
-      { method: "PATCH", body, onSuccess: onSaved },
+      { method: "PATCH", body: withLockVersion(body), onSuccess: onSaved },
     );
+
+  const handleReload = () => {
+    action.clearError();
+    setInvalid(null);
+    setEditing(false);
+    refresh();
+  };
 
   const save = async () => {
     if (!fields.title.trim()) {
@@ -257,7 +272,15 @@ export function CardEditor({
           {invalid}
         </p>
       ) : null}
-      <ActionError action={action} className="flex flex-wrap items-center gap-2 text-xs text-[var(--color-danger)]" />
+      {isLockConflict(action) && action.error ? (
+        <ConflictBanner
+          message={action.error}
+          busy={busy || refreshing}
+          onReload={handleReload}
+        />
+      ) : (
+        <ActionError action={action} className="flex flex-wrap items-center gap-2 text-xs text-[var(--color-danger)]" />
+      )}
     </div>
   );
 }

@@ -4,6 +4,7 @@ import { useState } from "react";
 
 import { ActionButton } from "@/components/projects/ActionButton";
 import { ActionError } from "@/components/projects/ActionError";
+import { ConflictBanner, isLockConflict } from "@/components/projects/ConflictBanner";
 import { CategoryPicker } from "@/components/projects/categories/CategoryPicker";
 import { useProjectCategories } from "@/components/projects/categories/useProjectCategories";
 import { useProjectAction } from "@/components/projects/useProjectAction";
@@ -78,7 +79,10 @@ export function EditBriefSheet({
   // The caller refreshes on close and holds its busy state meanwhile.
   const patchRequest = (body: Record<string, unknown>) => ({
     method: "PATCH" as const,
-    body,
+    body:
+      typeof project.lock_version === "number"
+        ? { ...body, lock_version: project.lock_version }
+        : body,
     skipRefresh: true,
     onSuccess: () => onClose(),
   });
@@ -198,8 +202,24 @@ export function EditBriefSheet({
               </span>
             ) : null}
 
-            <ActionError action={saveAction} className="flex flex-wrap items-center gap-2 text-sm text-[var(--color-danger)]" />
-            <ActionError action={toggleAction} className="flex flex-wrap items-center gap-2 text-sm text-[var(--color-danger)]" />
+            {isLockConflict(saveAction) && saveAction.error ? (
+              <ConflictBanner
+                message={saveAction.error}
+                busy={busy}
+                onReload={onClose}
+              />
+            ) : (
+              <ActionError action={saveAction} className="flex flex-wrap items-center gap-2 text-sm text-[var(--color-danger)]" />
+            )}
+            {isLockConflict(toggleAction) && toggleAction.error ? (
+              <ConflictBanner
+                message={toggleAction.error}
+                busy={busy}
+                onReload={onClose}
+              />
+            ) : (
+              <ActionError action={toggleAction} className="flex flex-wrap items-center gap-2 text-sm text-[var(--color-danger)]" />
+            )}
 
             <div className="flex items-center gap-2">
               {toggle ? (

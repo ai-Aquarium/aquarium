@@ -2592,6 +2592,28 @@ async def get_project_detail(request: Request) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
+def _parse_expected_lock_version(body: dict) -> Optional[int]:
+    """Parse optional ``expected_lock_version`` / ``lock_version`` from a JSON body."""
+    has_expected = "expected_lock_version" in body and body["expected_lock_version"] is not None
+    has_lock = "lock_version" in body and body["lock_version"] is not None
+    if not has_expected and not has_lock:
+        return None
+    raw_expected = body["expected_lock_version"] if has_expected else None
+    raw_lock = body["lock_version"] if has_lock else None
+    for raw in (v for v in (raw_expected, raw_lock) if v is not None):
+        if isinstance(raw, bool) or not isinstance(raw, int) or raw < 0:
+            raise HTTPException(
+                status_code=422,
+                detail="lock_version must be a non-negative integer",
+            )
+    if raw_expected is not None and raw_lock is not None and raw_expected != raw_lock:
+        raise HTTPException(
+            status_code=422,
+            detail="expected_lock_version and lock_version do not match",
+        )
+    return raw_expected if raw_expected is not None else raw_lock
+
+
 @router.patch("/{slug}")
 async def patch_project(request: Request) -> dict[str, Any]:
     project, _role, _profiles, principal = await _require_write(request)
@@ -2602,6 +2624,8 @@ async def patch_project(request: Request) -> dict[str, Any]:
     if not isinstance(body, dict):
         raise HTTPException(status_code=400, detail="expected a JSON object")
 
+    expected_lock_version = _parse_expected_lock_version(body)
+
     base_fields = ("name", "goal", "description", "icon", "color", "board_slug")
     extra_fields = (
         "cadence", "due_at", "review_every", "target_audience", "score_rubric",
@@ -2611,15 +2635,26 @@ async def patch_project(request: Request) -> dict[str, Any]:
 
     def _patch_sync() -> dict:
         with projects_db.connect_closing() as conn:
+            pending_ver = expected_lock_version
             # First, so an unknown category refuses before any other write.
             if "category_id" in body:
-                projects_db.set_project_category(conn, project.id, body["category_id"])
+                projects_db.set_project_category(
+                    conn, project.id, body["category_id"],
+                    expected_lock_version=pending_ver,
+                )
+                pending_ver = None
             base = {k: body[k] for k in base_fields if k in body}
             if base:
-                projects_db.update_project(conn, project.id, **base)
+                projects_db.update_project(
+                    conn, project.id, expected_lock_version=pending_ver, **base
+                )
+                pending_ver = None
             extra = {k: body[k] for k in extra_fields if k in body}
             if extra:
-                projects_db.update_project_fields(conn, project.id, extra)
+                projects_db.update_project_fields(
+                    conn, project.id, extra, expected_lock_version=pending_ver
+                )
+                pending_ver = None
             if (
                 "cadence" in body
                 and project.cadence == "repeatable"
@@ -2639,8 +2674,10 @@ async def patch_project(request: Request) -> dict[str, Any]:
                 )
             if "status" in body:
                 projects_db.set_project_status(
-                    conn, project.id, str(body["status"])
+                    conn, project.id, str(body["status"]),
+                    expected_lock_version=pending_ver,
                 )
+                pending_ver = None
             edited = sorted(
                 k for k in (*base_fields, *extra_fields, "category_id", "status")
                 if k in body
@@ -2651,10 +2688,14 @@ async def patch_project(request: Request) -> dict[str, Any]:
                     actor=principal.user_id, detail={"fields": edited},
                 )
             fresh = projects_db.get_project(conn, project.id)
+            if pending_ver is not None and fresh is not None and fresh.lock_version != pending_ver:
+                raise projects_db.ConflictError()
             return _project_payload(fresh)
 
     try:
         payload = await asyncio.to_thread(_patch_sync)
+    except projects_db.ConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
     if payload.get("status") == "done" and project.status != "done":
@@ -4380,6 +4421,8 @@ async def update_card(request: Request, task_id: str) -> dict[str, Any]:
     if not isinstance(body, dict):
         raise HTTPException(status_code=400, detail="expected a JSON object")
 
+    expected_lock_version = _parse_expected_lock_version(body)
+
     title = body.get("title")
     if title is not None:
         title = str(title).strip()
@@ -4417,32 +4460,41 @@ async def update_card(request: Request, task_id: str) -> dict[str, Any]:
             task = kanban_db.get_task(bconn, task_id)
             if task is None or getattr(task, "project_id", None) != project.id:
                 raise KeyError(task_id)
+            pending_ver = expected_lock_version
             if title is not None or card_body is not None:
-                sets, vals = [], []
+                kwargs: dict[str, Any] = {
+                    "expected_lock_version": pending_ver,
+                    "actor": actor,
+                }
                 if title is not None:
-                    sets.append("title = ?")
-                    vals.append(title)
+                    kwargs["title"] = title
                 if card_body is not None:
-                    sets.append("body = ?")
-                    vals.append(card_body)
-                vals.append(task_id)
-                with kanban_db.write_txn(bconn):
-                    bconn.execute(
-                        f"UPDATE tasks SET {', '.join(sets)} WHERE id = ?", vals
-                    )
-                    kanban_db._append_event(bconn, task_id, "edited", {"actor": actor})
+                    kwargs["body"] = card_body
+                kanban_db.update_task(bconn, task_id, **kwargs)
+                pending_ver = None
             if has_assignee:
                 try:
-                    kanban_db.assign_task(bconn, task_id, assignee)
+                    kanban_db.assign_task(
+                        bconn, task_id, assignee, expected_lock_version=pending_ver
+                    )
                 except RuntimeError as exc:
                     raise ValueError(str(exc))
+                pending_ver = None
                 projects_run.mark_card_assignment_manual(
                     bconn, task_id, prior_assignee=task.assignee, assignee=assignee
                 )
             if status is not None:
+                if pending_ver is not None and task.lock_version != pending_ver:
+                    raise kanban_db.ConflictError()
                 ok, reason = _move_card_sync(bconn, task, status, actor)
                 if not ok:
                     raise ValueError(reason)
+                with kanban_db.write_txn(bconn):
+                    bconn.execute(
+                        "UPDATE tasks SET lock_version = lock_version + 1 WHERE id = ?",
+                        (task_id,),
+                    )
+                pending_ver = None
             updated = kanban_db.get_task(bconn, task_id)
             payload = kanban_view.task_dict(updated)
             payload["ref"] = _card_refs(project, [updated]).get(updated.id)
@@ -4452,6 +4504,8 @@ async def update_card(request: Request, task_id: str) -> dict[str, Any]:
         return await asyncio.to_thread(_sync)
     except KeyError:
         raise HTTPException(status_code=404, detail="card not found")
+    except kanban_db.ConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
 
@@ -7483,6 +7537,7 @@ async def patch_tools_route(request: Request) -> dict[str, Any]:
     project, _role, profiles, principal = await _require_write(request)
     _refuse_if_archived(project, "changing its tools")
     body = await request.json()
+    expected_lock_version = _parse_expected_lock_version(body) if isinstance(body, dict) else None
 
     def _patch_sync() -> dict:
         updates: dict = {}
@@ -7531,7 +7586,9 @@ async def patch_tools_route(request: Request) -> dict[str, Any]:
                 status_code=422, detail="provide toolsets and/or skills"
             )
         with projects_db.connect_closing() as conn:
-            projects_db.update_project_fields(conn, project.id, updates)
+            projects_db.update_project_fields(
+                conn, project.id, updates, expected_lock_version=expected_lock_version
+            )
             projects_db.record_project_activity(
                 conn, project.id, "tools_edited",
                 actor=principal.user_id, detail={"fields": sorted(updates)},
@@ -7557,9 +7614,13 @@ async def patch_tools_route(request: Request) -> dict[str, Any]:
             "effective_skills": eff_sk,
             "dropped_skills": dropped_sk,
             "skills_truncated": truncated,
+            "lock_version": fresh.lock_version,
         }
 
-    return await asyncio.to_thread(_patch_sync)
+    try:
+        return await asyncio.to_thread(_patch_sync)
+    except projects_db.ConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
 
 
 @router.patch("/{slug}/autonomy")
@@ -7569,6 +7630,7 @@ async def patch_autonomy_route(request: Request) -> dict[str, Any]:
     project, _role, _profiles, principal = await _require_write(request)
     _refuse_if_archived(project, "changing its autonomy")
     body = await request.json()
+    expected_lock_version = _parse_expected_lock_version(body) if isinstance(body, dict) else None
     autonomy = body.get("autonomy")
     if autonomy not in projects_db.VALID_AUTONOMY_LEVELS:
         raise HTTPException(
@@ -7582,16 +7644,20 @@ async def patch_autonomy_route(request: Request) -> dict[str, Any]:
     def _patch_sync() -> dict:
         with projects_db.connect_closing() as conn:
             projects_db.update_project_fields(
-                conn, project.id, {"autonomy": autonomy}
+                conn, project.id, {"autonomy": autonomy},
+                expected_lock_version=expected_lock_version,
             )
             projects_db.record_project_activity(
                 conn, project.id, "autonomy_changed",
                 actor=principal.user_id, detail={"autonomy": autonomy},
             )
             fresh = projects_db.get_project(conn, project.slug)
-        return {"slug": fresh.slug, "autonomy": fresh.autonomy}
+        return {"slug": fresh.slug, "autonomy": fresh.autonomy, "lock_version": fresh.lock_version}
 
-    return await asyncio.to_thread(_patch_sync)
+    try:
+        return await asyncio.to_thread(_patch_sync)
+    except projects_db.ConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
 
 
 # ---------------------------------------------------------------------------

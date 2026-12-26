@@ -3263,6 +3263,8 @@ export class HermesApiClient {
       body?: string;
       assignee?: string | null;
       status?: string;
+      lock_version?: number;
+      expected_lock_version?: number;
     },
   ): Promise<ProjectCardDetail> {
     return this.request(
