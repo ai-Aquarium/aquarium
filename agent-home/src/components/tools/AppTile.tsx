@@ -3,6 +3,7 @@
 import { useState } from "react";
 
 import { useT } from "@/i18n/client";
+import { cloneSourceOfTool } from "@/lib/clone/provenance";
 import type { Tool } from "@/types";
 
 import { AppIcon } from "./AppIcon";
@@ -48,6 +49,7 @@ export function AppTile({
   const url = openUrl(tool);
   const ready = isReady(tool, health);
   const status = t(`health.${health}`);
+  const cloneSource = cloneSourceOfTool(tool);
   const label =
     kind === "external"
       ? t("tile.openExternal", { name, provider: t(`provider.${provider}`), status })
@@ -63,6 +65,14 @@ export function AppTile({
           </span>
         ) : null}
       </span>
+      {cloneSource?.site ? (
+        <span
+          data-testid="tile-cloned-from"
+          className="line-clamp-1 w-full truncate text-center text-[10px] leading-tight text-[var(--color-muted)]"
+        >
+          {t("clone.clonedFrom", { site: cloneSource.site })}
+        </span>
+      ) : null}
     </>
   );
   const tileClass =

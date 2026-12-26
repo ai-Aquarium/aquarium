@@ -16,6 +16,7 @@ import type { NeedsYouAction, NeedsYouEntry } from "@/types/landing";
 
 import { AlertIcon, BellIcon, CheckIcon } from "@/components/ui/icons";
 import { OwnerBadge, TeamBadge } from "@/components/access/ViewingChip";
+import { CloneApprovalCard } from "./CloneApprovalCard";
 import { SEVERITY_TONE } from "./tone";
 import { sourceRoutingHref, WhyThisProfile } from "@/components/sources/WhyThisProfile";
 
@@ -160,6 +161,8 @@ export function NeedsYouItem({
           .join(" · ");
 
   const isAppReview = entry.source === "app_review" && Boolean(entry.context.tool_name);
+  const isCloneApproval =
+    entry.source === "clone_approval" && Boolean(entry.context.clone_id);
   const appReviewSlug = entry.context.tool_name ?? "";
   const appReviewDisplayName =
     entry.context.display_name?.trim() ||
@@ -233,7 +236,24 @@ export function NeedsYouItem({
           align="end"
           recentRoutingHref={sourceRoutingHref}
         />
-        {isAppReview ? (
+        {isCloneApproval ? (
+          <div className="w-full pt-1" data-testid="needs-you-clone-approval">
+            <CloneApprovalCard
+              data={{
+                clone_id: entry.context.clone_id ?? "",
+                site_host: entry.context.site_host ?? entry.title,
+                requester_name: entry.context.requester_name ?? "Member",
+                requester_role: entry.context.requester_role ?? null,
+                target_hosting: entry.context.target_hosting ?? "internal",
+                permission_confirmed_at: entry.context.permission_confirmed_at ?? null,
+                allowed_origins: entry.context.allowed_origins ?? [],
+                retention_days: entry.context.retention_days ?? 7,
+              }}
+              canApprove={entry.context.viewer_can_approve === true && !entry.foreign}
+              onResolved={() => onActed?.(entry)}
+            />
+          </div>
+        ) : isAppReview ? (
           <div className="w-full pt-1" data-testid="needs-you-app-review">
             <AppCard
               item={{

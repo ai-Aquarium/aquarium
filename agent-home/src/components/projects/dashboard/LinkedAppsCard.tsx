@@ -4,6 +4,7 @@ import { useState } from "react";
 
 import { useProjectAction } from "@/components/projects/useProjectAction";
 import { AppKindIcon, AppKindPill, ExternalGlyph, HouseGlyph, type ResolvedAppKind } from "@/components/tools/AppKindBadge";
+import { QueuePositionChip } from "@/components/tools/QueuePositionChip";
 import { useT } from "@/i18n/client";
 import type { ProjectDetail, ProjectLinkedApp } from "@/types";
 
@@ -280,6 +281,19 @@ export function LinkedAppsCard({
                     </div>
                     {subtitle ? (
                       <p className="mt-0.5 truncate text-xs text-[var(--color-muted)]">{subtitle}</p>
+                    ) : null}
+                    {app.clone_source?.site ? (
+                      <p
+                        data-testid="linked-app-cloned-from"
+                        className="mt-0.5 truncate text-xs text-[var(--color-muted)]"
+                      >
+                        {t("clone.clonedFrom", { site: app.clone_source.site })}
+                      </p>
+                    ) : null}
+                    {app.queue_position ? (
+                      <div className="mt-1">
+                        <QueuePositionChip queue={app.queue_position} />
+                      </div>
                     ) : null}
                   </div>
                 </div>

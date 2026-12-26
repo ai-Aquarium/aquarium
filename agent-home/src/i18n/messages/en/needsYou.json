@@ -58,7 +58,8 @@
     "source_claim": "Source claim",
     "upload_approval": "Upload approval",
     "schedule_resume": "Paused schedule",
-    "app_review": "App review"
+    "app_review": "App review",
+    "clone_approval": "Clone approval"
   },
   "suggestedOrigin": {
     "analysis": "System insight",
@@ -76,6 +77,7 @@
     "Open": "Open",
     "Review": "Review",
     "Approve": "Approve",
+    "Decline": "Decline",
     "Deny": "Deny",
     "Allow": "Allow",
     "Allow once": "Allow once",
@@ -247,5 +249,27 @@
       "keep_paused": "Dismisses this reminder and leaves the schedule paused.",
       "open_run": "Opens the finished run so you can inspect its outputs."
     }
+  },
+  "cloneApproval": {
+    "badge": "CLONE APPROVAL · OWNER / ADMIN",
+    "title": "Approve copying {site}",
+    "requesterLine": "Requested by {requester} · Target: {target}",
+    "permissionConfirmed": "Permission confirmed: \"I own this app or have permission to copy it\" ({when})",
+    "allowedOriginsLabel": "ALLOWED ORIGINS (ORIGIN-LOCKED · PRIVATE IPS BLOCKED)",
+    "whatRecordedLabel": "WHAT WILL BE RECORDED",
+    "recordDom": "DOM structure, accessibility tree, and clean screenshots of allowed pages",
+    "recordApi": "API request/response shapes and data model (headers, cookies & tokens redacted)",
+    "recordRetention": "Raw capture stays private on this box and expires in {days} days",
+    "recordAudit": "Requester, approver, and timestamp logged for audit",
+    "targetInternal": "Internal app",
+    "targetExternal": "External app",
+    "approve": "Approve",
+    "approving": "Approving…",
+    "decline": "Decline",
+    "declining": "Declining…",
+    "approvedStatus": "Approved — capture queued",
+    "declinedStatus": "Declined",
+    "ownerAdminOnly": "Only an owner or admin can approve or decline web-app captures.",
+    "actionFailed": "Couldn't complete that action."
   }
 }
