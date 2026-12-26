@@ -483,11 +483,13 @@ def cmd_clone_capture(
         )
 
     # Validate every target URL against origin lock + SSRF + DNS rebinding.
+    pre_source_urls = list(record.source_urls)
+    pre_allowed_origins = list(record.allowed_origins)
     verified_targets: List[Dict[str, Any]] = []
-    for url in record.source_urls:
+    for url in pre_source_urls:
         origin, ips = validate_target_url(
             url,
-            allowed_origins=record.allowed_origins,
+            allowed_origins=pre_allowed_origins,
             allow_loopback=allow_loopback,
         )
         verified_targets.append({"url": url, "origin": origin, "ips": ips})
@@ -513,18 +515,24 @@ def cmd_clone_capture(
         requester=actor,
         title=f"Capture {record.allowed_origins[0]} ({record.id})",
     ) as unit_id:
-        # Re-check approval after waiting in the queue so duplicate queued captures cannot overwrite evidence.
-        latest = clone_store.get(record.id)
-        if latest is None or latest.status != "approved":
-            raise ApprovalRequiredError(
-                f"Clone {record.id!r} is no longer in 'approved' state "
-                f"(status={latest.status if latest else 'missing'!r})."
-            )
-        record = clone_store.update_status(
-            record.id, "capturing", queue_unit_id=unit_id, clear_error=True
-        )
+        # Atomically claim the approved clone for capture so a concurrent origin edit
+        # (which resets status to pending_approval) cannot race past the approval gate.
+        try:
+            record = clone_store.claim_approved_for_capture(record.id, queue_unit_id=unit_id)
+        except (KeyError, ValueError) as exc:
+            raise ApprovalRequiredError(str(exc)) from exc
         work_dir: Optional[Path] = None
         try:
+            if (
+                list(record.allowed_origins) != pre_allowed_origins
+                or list(record.source_urls) != pre_source_urls
+            ):
+                for url in record.source_urls:
+                    validate_target_url(
+                        url,
+                        allowed_origins=record.allowed_origins,
+                        allow_loopback=allow_loopback,
+                    )
             chromium = find_chromium_executable(cfg)
             scenario: Dict[str, Any] = {
                 "browser": {

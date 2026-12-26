@@ -49,7 +49,7 @@ PINNED_NODE_BIN_DIR = Path("/opt/aquarium/node/bin")
 SANDBOX_PATH = f"{PINNED_NODE_BIN_DIR}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 DEFAULT_CLONES_ROOT = Path("/home/hermes/.hermes/clones")
 SYSTEMD_UNIT_DIR = Path("/etc/systemd/system")
-RUNTIME_STAGING_BASE = Path("/run/aquarium-capture")
+RUNTIME_STAGING_BASE = Path("/var/lib/aquarium-capture")
 CAPTURE_SLICE_UNIT = "aquarium-capture.slice"
 CAPTURE_SLICE_CGROUP = "aquarium.slice/aquarium-capture.slice"
 
@@ -369,6 +369,72 @@ def discover_trusted_hermes_homes(
     return seen
 
 
+def discover_unreadable_trusted_env_files(
+    *,
+    systemd_dir: Path = SYSTEMD_UNIT_DIR,
+    trusted_uids: AbstractSet[int] = frozenset({0}),
+) -> List[Path]:
+    """Return root-owned ``EnvironmentFile``s referenced by trusted units that the caller cannot read.
+
+    Used by non-root diagnostics (``hermes app clone doctor``) to distinguish an
+    unreadable root-only env file from a proven allowlist rejection.
+    """
+    unreadable: List[Path] = []
+    if not systemd_dir.is_dir():
+        return unreadable
+
+    unit_files: List[Path] = []
+    try:
+        entries = sorted(systemd_dir.iterdir())
+    except OSError:
+        entries = []
+    for entry in entries:
+        if entry.name.endswith(".service"):
+            unit_files.append(entry)
+        elif entry.name.endswith(".service.d") and _is_trusted_root_dir(
+            entry, trusted_uids=trusted_uids
+        ):
+            try:
+                dropins = sorted(entry.iterdir())
+            except OSError:
+                dropins = []
+            for conf in dropins:
+                if conf.name.endswith(".conf"):
+                    unit_files.append(conf)
+
+    for unit_path in unit_files:
+        if not _is_trusted_root_file(unit_path, trusted_uids=trusted_uids):
+            continue
+        try:
+            content = unit_path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        for raw_line in content.splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#") or line.startswith(";"):
+                continue
+            m_file = _ENV_FILE_RE.match(line)
+            if not m_file:
+                continue
+            rhs = m_file.group(1).strip()
+            if len(rhs) >= 2 and rhs[0] == rhs[-1] and rhs[0] in ("'", '"'):
+                rhs = rhs[1:-1].strip()
+            if not rhs or "%" in rhs or not Path(rhs).is_absolute():
+                continue
+            env_path = Path(rhs)
+            if not _is_trusted_root_file(env_path, trusted_uids=trusted_uids):
+                continue
+            try:
+                with open(env_path, "r", encoding="utf-8"):
+                    pass
+            except PermissionError:
+                if env_path not in unreadable:
+                    unreadable.append(env_path)
+            except OSError:
+                continue
+    return unreadable
+
+
 def resolve_allowed_clones_root(
     requested: Optional[str] = None,
     *,
@@ -405,6 +471,18 @@ def resolve_allowed_clones_root(
 
     for home in trusted_homes:
         if home.is_symlink():
+            try:
+                rel_sym = req_norm.relative_to(home)
+            except ValueError:
+                continue
+            parts_sym = rel_sym.parts
+            if parts_sym == ("clones",) or (
+                len(parts_sym) == 3
+                and parts_sym[0] == "profiles"
+                and bool(_PROFILE_NAME_RE.match(parts_sym[1]))
+                and parts_sym[2] == "clones"
+            ):
+                raise ValueError(f"Refusing symlinked HERMES_HOME for clones_root: {raw_str!r}")
             continue
         bases = [home]
         try:
@@ -571,6 +649,13 @@ def _cmd_detach_nft(argv: Sequence[str]) -> int:
         return 2
     subprocess.run([_nft_bin(), "delete", "table", "inet", argv[0]], check=False, stderr=subprocess.DEVNULL)
     return 0
+
+
+def staging_allows_exec(path: Path) -> bool:
+    try:
+        return not (os.statvfs(str(path)).f_flag & os.ST_NOEXEC)
+    except OSError:
+        return False
 
 
 def _write_chromium_dns_wrapper(
@@ -743,11 +828,15 @@ def _cmd_capture() -> int:
     unit_name = f"aquarium-capture-{clone_id}-{run_nonce}"
     table_name = make_nft_table_name(unit_name)
 
-    # Stage inside a root-managed isolated runtime directory under /run/aquarium-capture/<unit>
+    # Stage inside a root-managed directory under /var/lib/aquarium-capture/<unit>
     # so we NEVER chown or write as root inside caller-owned 0700 clone storage, and so the
     # unprivileged capture user can traverse its own workdir without access to $HERMES_HOME/clones.
+    # Not /run: Ubuntu mounts it noexec, so the Chromium DNS wrapper could not be executed.
     RUNTIME_STAGING_BASE.mkdir(mode=0o711, parents=True, exist_ok=True)
     os.chmod(RUNTIME_STAGING_BASE, 0o711)
+    if not staging_allows_exec(RUNTIME_STAGING_BASE):
+        print(f"Refusing capture: {RUNTIME_STAGING_BASE} is on a noexec mount", file=sys.stderr)
+        return 2
     staging_dir = RUNTIME_STAGING_BASE / unit_name
     os.mkdir(staging_dir, 0o700)
     os.chown(staging_dir, pw.pw_uid, pw.pw_gid)

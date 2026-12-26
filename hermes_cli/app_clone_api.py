@@ -179,7 +179,13 @@ def _capture_sandbox_available() -> bool:
     return os.access(_CAPTURE_SANDBOX_BIN, os.X_OK) and _CAPTURE_SLICE_UNIT.is_file()
 
 
-def _enqueue_capture_retry(clone_id: str, *, as_user: Optional[str] = None) -> None:
+def _enqueue_capture_retry(
+    clone_id: str,
+    *,
+    as_user: Optional[str] = None,
+    expected_confirmed_at: Optional[str] = None,
+    expected_updated_at: Optional[str] = None,
+) -> None:
     """Spawn a daemon thread to run ``cmd_clone_capture`` through the shared ``web-capture`` queue."""
     ctx = contextvars.copy_context()
 
@@ -194,8 +200,20 @@ def _enqueue_capture_retry(clone_id: str, *, as_user: Optional[str] = None) -> N
                 json=False,
             )
             cmd_clone_capture(args)
-        except Exception as exc:
-            logger.warning("Background capture failed for %s: %s", clone_id, exc)
+        except (Exception, SystemExit) as exc:
+            if isinstance(exc, SystemExit) and (exc.code is None or exc.code == 0):
+                return
+            err_msg = str(exc) or type(exc).__name__
+            logger.warning("Background capture failed for %s: %s", clone_id, err_msg)
+            try:
+                _get_store().mark_failed_if_approved(
+                    clone_id,
+                    error=err_msg,
+                    expected_confirmed_at=expected_confirmed_at,
+                    expected_updated_at=expected_updated_at,
+                )
+            except Exception as store_exc:
+                logger.warning("Failed to record capture startup failure for %s: %s", clone_id, store_exc)
 
     t = threading.Thread(
         target=ctx.run,
@@ -341,7 +359,12 @@ async def approve_clone(request: Request, clone_id: str) -> Dict[str, Any]:
             ),
         )
     else:
-        _enqueue_capture_retry(record.id, as_user=record.requester)
+        _enqueue_capture_retry(
+            record.id,
+            as_user=record.requester,
+            expected_confirmed_at=record.confirmed_at,
+            expected_updated_at=record.updated_at,
+        )
 
     queue_map = _queue_info_for_clones()
     return _serialize_clone(record, queue_map=queue_map, ev_store=_get_evidence_store())
@@ -394,7 +417,12 @@ async def retry_clone(request: Request, clone_id: str) -> Dict[str, Any]:
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
 
-    _enqueue_capture_retry(updated.id, as_user=user_id)
+    _enqueue_capture_retry(
+        updated.id,
+        as_user=user_id,
+        expected_confirmed_at=updated.confirmed_at,
+        expected_updated_at=updated.updated_at,
+    )
     queue_map = _queue_info_for_clones()
     return _serialize_clone(updated, queue_map=queue_map, ev_store=_get_evidence_store())
 
