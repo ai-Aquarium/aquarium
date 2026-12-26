@@ -94,33 +94,22 @@ def acquire_capture_slot(
     *,
     requester: str,
     title: str,
+    role: Optional[str] = None,
 ) -> Iterator[Optional[str]]:
-    """Acquire a shared box queue slot on the ``web-capture`` resource.
+    """Acquire a shared box queue slot on the ``web-capture`` resource."""
+    from hermes_cli import work_queue
 
-    Wired to ``hermes_cli.work_queue`` once the Phase 0 multi-resource queue
-    branch lands (``WorkSpec(resource="web-capture", ...)``). Until then, yields
-    ``None`` cleanly when the installed ``work_queue`` does not yet support
-    named resources.
-    """
-    try:
-        from hermes_cli import work_queue
-
-        spec_fields = getattr(work_queue.WorkSpec, "__dataclass_fields__", {})
-        if "resource" in spec_fields and hasattr(work_queue, "acquire"):
-            spec = work_queue.WorkSpec(
-                kind="system",
-                resource="web-capture",
-                profile="default",
-                title=title,
-                ref={"clone_id": clone_id},
-                user_id=requester,
-            )
-            with work_queue.acquire(spec) as handle:
-                yield getattr(handle, "unit_id", None)
-                return
-    except Exception as exc:
-        logger.debug("web-capture queue slot unavailable (falling back): %s", exc)
-    yield None
+    spec = work_queue.WorkSpec(
+        kind="capture",
+        resource="web-capture",
+        profile=os.environ.get("HERMES_PROFILE") or "default",
+        title=title,
+        ref={"clone_id": clone_id},
+        user_id=requester,
+        role=role,
+    )
+    with work_queue.acquire(spec) as slot:
+        yield slot.id or None
 
 
 def _raise_approval_notification(record: AppCloneRecord) -> Optional[str]:

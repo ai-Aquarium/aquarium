@@ -17,6 +17,7 @@ import pytest
 
 from hermes_cli.app_clone_cmd import (
     CLONE_VERBS,
+    acquire_capture_slot,
     cmd_clone_capture,
     cmd_clone_start,
     register_app_subparser,
@@ -279,3 +280,16 @@ def test_hermes_tools_cli_allowlists_app_clone_and_requires_ticket() -> None:
     # Missing ticket must be refused for `hermes app`
     with pytest.raises(mod.Refused):
         mod.as_requester(["app", "clone", "start"], ["app", "clone", "start"], "", b"secret-key")
+
+
+def test_acquire_capture_slot_uses_web_capture_queue_resource(tmp_path: Path, monkeypatch) -> None:
+    from hermes_cli import work_queue
+
+    monkeypatch.setattr(work_queue, "get_default_hermes_root", lambda: tmp_path)
+    monkeypatch.setattr(work_queue, "enabled", lambda: True)
+
+    with acquire_capture_slot("clone_0123456789abcdef", requester="user-alice", title="Capture demo") as unit_id:
+        assert unit_id
+        snap = work_queue.snapshot()
+        web_cap = next(r for r in snap["resources"] if r["name"] == "web-capture")
+        assert any(u["id"] == unit_id and u["kind"] == "capture" for u in web_cap["running"])
