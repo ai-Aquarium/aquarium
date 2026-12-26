@@ -1079,6 +1079,9 @@ def test_capture_run_clones_root_allowlist_and_refusals(tmp_path: Path):
 
 def test_doctor_flags_unaccepted_clones_root(tmp_path: Path, monkeypatch):
     """hermes app clone doctor flags when the active profile's clones root is rejected by aquarium-capture-run."""
+    import hermes_cli.app_clone_doctor as doctor_mod
+
+    monkeypatch.setattr(doctor_mod, "_USERNS_RESTRICT_SYSCTL", tmp_path / "no-such-sysctl")
     deploy_rea = tmp_path / "deploy_rea"
     deploy_rea.mkdir()
     (deploy_rea / "package.json").write_text(
@@ -1421,6 +1424,9 @@ def test_doctor_inconclusive_on_unreadable_env_file(tmp_path: Path, monkeypatch)
     if os.geteuid() == 0:
         pytest.skip("PermissionError test requires non-root user")
 
+    import hermes_cli.app_clone_doctor as doctor_mod
+
+    monkeypatch.setattr(doctor_mod, "_USERNS_RESTRICT_SYSCTL", tmp_path / "no-such-sysctl")
     deploy_rea = tmp_path / "deploy_rea"
     deploy_rea.mkdir()
     (deploy_rea / "package.json").write_text(
