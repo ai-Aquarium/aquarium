@@ -897,3 +897,32 @@ def test_set_notification_id_preserves_concurrent_approval(tmp_path: Path):
     assert after.status == "approved"
     assert after.confirmed_by == "owner-1"
     assert after.notification_id == "ntf_late_1"
+
+
+def test_expire_clone_approval_notification_settles_pending_row(monkeypatch):
+    """Approving or declining a clone expires its app-clone-approve:<id> notification."""
+    import asyncio
+    import hermes_cli.datastore as datastore_mod
+    import hermes_cli.human_comms as human_comms_mod
+    from hermes_cli.app_clone_api import _expire_clone_approval
+
+    expired_batches = []
+
+    class _FakeNotificationStore:
+        def __init__(self, _store):
+            pass
+
+        async def initialize(self):
+            return None
+
+        async def expire_pending(self, dedupe_keys):
+            keys = list(dedupe_keys)
+            expired_batches.append(keys)
+            return len(keys)
+
+    monkeypatch.setattr(datastore_mod, "get_store", lambda name, env: ("fake_store", name, env))
+    monkeypatch.setattr(human_comms_mod, "NotificationStore", _FakeNotificationStore)
+
+    count = asyncio.run(_expire_clone_approval("clone_deadbeef1234"))
+    assert count == 1
+    assert expired_batches == [["app-clone-approve:clone_deadbeef1234"]]

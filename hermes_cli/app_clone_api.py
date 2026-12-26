@@ -160,6 +160,13 @@ async def _raise_clone_approval(record: AppCloneRecord) -> Optional[str]:
     return await raise_clone_approval_notification(record)
 
 
+async def _expire_clone_approval(clone_id: str) -> int:
+    """Expire the pending clone approval notification once decided (best-effort)."""
+    from hermes_cli.app_clone_cmd import expire_clone_approval_notification
+
+    return await expire_clone_approval_notification(clone_id)
+
+
 def _enqueue_capture_retry(clone_id: str, *, as_user: Optional[str] = None) -> None:
     """Spawn a daemon thread to re-run ``cmd_clone_capture`` through the shared ``web-capture`` queue."""
     def _runner() -> None:
@@ -261,6 +268,8 @@ async def start_clone(request: Request, body: StartCloneRequest) -> Dict[str, An
     notif_id = await _raise_clone_approval(record)
     if notif_id:
         record = store.set_notification_id(record.id, notif_id)
+        if record.status != "pending_approval":
+            await _expire_clone_approval(record.id)
     queue_map = _queue_info_for_clones()
     return _serialize_clone(record, queue_map=queue_map, ev_store=_get_evidence_store())
 
@@ -290,6 +299,7 @@ async def approve_clone(request: Request, clone_id: str) -> Dict[str, Any]:
         raise HTTPException(status_code=403, detail=str(exc))
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
+    await _expire_clone_approval(record.id)
     queue_map = _queue_info_for_clones()
     return _serialize_clone(record, queue_map=queue_map, ev_store=_get_evidence_store())
 
@@ -312,6 +322,7 @@ async def decline_clone(
         raise HTTPException(status_code=403, detail=str(exc))
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
+    await _expire_clone_approval(record.id)
     queue_map = _queue_info_for_clones()
     return _serialize_clone(record, queue_map=queue_map, ev_store=_get_evidence_store())
 
@@ -386,5 +397,7 @@ async def update_clone_origins(
     notif_id = await _raise_clone_approval(updated)
     if notif_id:
         updated = store.set_notification_id(updated.id, notif_id)
+        if updated.status != "pending_approval":
+            await _expire_clone_approval(updated.id)
     queue_map = _queue_info_for_clones()
     return _serialize_clone(updated, queue_map=queue_map, ev_store=_get_evidence_store())

@@ -170,6 +170,27 @@ async def raise_clone_approval_notification(
         return None
 
 
+async def expire_clone_approval_notification(
+    clone_id: str,
+    *,
+    store: Any = None,
+    notif_store: Any = None,
+) -> int:
+    """Best-effort expire the pending approval notification once a clone is decided."""
+    try:
+        if notif_store is None:
+            from hermes_cli.datastore import get_store
+            from hermes_cli.human_comms import NotificationStore
+
+            prod_store = store if store is not None else get_store("supabase-app", "prod")
+            notif_store = NotificationStore(prod_store)
+        await notif_store.initialize()
+        return int(await notif_store.expire_pending([f"app-clone-approve:{clone_id}"]))
+    except Exception as exc:
+        logger.debug("Could not expire clone approval notification for %s: %s", clone_id, exc)
+        return 0
+
+
 def _raise_approval_notification(record: AppCloneRecord) -> Optional[str]:
     """Sync CLI wrapper around :func:`raise_clone_approval_notification`."""
     try:
