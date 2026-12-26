@@ -95,13 +95,15 @@ export function matchAppQueuePositions(
     const ref = p.ref;
     if (!ref || typeof ref !== "object") return false;
     const refName =
-      typeof ref.app_name === "string"
-        ? ref.app_name
-        : typeof ref.name === "string"
-          ? ref.name
-          : typeof ref.slug === "string"
-            ? ref.slug
-            : null;
+      typeof ref.tool === "string"
+        ? ref.tool
+        : typeof ref.app_name === "string"
+          ? ref.app_name
+          : typeof ref.name === "string"
+            ? ref.name
+            : typeof ref.slug === "string"
+              ? ref.slug
+              : null;
     return refName !== null && refName.trim().toLowerCase() === target;
   });
 }

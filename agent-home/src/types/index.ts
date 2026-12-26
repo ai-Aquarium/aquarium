@@ -5725,7 +5725,7 @@ export type WorkQueueRef =
   | { type: "cron"; job_id: string }
   | { type: "triage"; batch_id: string }
   | { type: "system"; name: string }
-  | { type: "build"; app_name?: string; mode?: string }
+  | { type: "build"; tool?: string; app_name?: string; mode?: string }
   | { type: "capture"; url?: string; origin?: string }
   | Record<string, unknown>;
 

@@ -147,8 +147,14 @@ export function unitHref(ref: WorkQueueRef | null | undefined, profile: string):
     if (profile && profile !== "default") params.set("profile", profile);
     return `/projects?${params.toString()}`;
   }
-  if (r.type === "build" && typeof r.app_name === "string" && r.app_name) {
-    return `/tools?app=${encodeURIComponent(r.app_name)}`;
+  if (r.type === "build") {
+    const app =
+      typeof r.tool === "string" && r.tool
+        ? r.tool
+        : typeof r.app_name === "string" && r.app_name
+          ? r.app_name
+          : null;
+    if (app) return `/tools?app=${encodeURIComponent(app)}`;
   }
   return null;
 }
