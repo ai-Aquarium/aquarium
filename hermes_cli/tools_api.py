@@ -1216,7 +1216,11 @@ async def promote_tool_route(request: Request, name: str, body: ToolPromoteReque
                 await prod.initialize()
                 await admit(prod, who, "promote", tool=name)
         result = await promote_tool(
-            get_store("supabase-app", "prod"), name, actor=who.user_id, approved=True,
+            get_store("supabase-app", "prod"),
+            name,
+            actor=who.user_id,
+            approved=True,
+            principal=who,
         )
         return {
             "ok": True,

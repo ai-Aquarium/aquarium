@@ -1296,3 +1296,230 @@ def test_app_runtime_build_waits_on_app_build_slot_instead_of_refusing(
     assert any(v == "build" for v, _ in helper_calls)
 
 
+def test_app_runtime_build_and_promote_wait_for_external_build_lock(
+    isolated_queue: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """If an external holder still owns build.lock after the app-build slot is acquired,
+    build() and promote_local() wait and retry while holding the queue slot instead of failing."""
+    from hermes_cli import app_runtime as ar
+
+    repo_dir = tmp_path / "demo-app"
+    repo_dir.mkdir()
+    monkeypatch.setattr(ar, "BUILD_LOCK_POLL_S", 0.01)
+
+    build_attempts = {"count": 0}
+
+    def _helper_call(verb: str, **spec):
+        if verb == "build":
+            build_attempts["count"] += 1
+            if build_attempts["count"] <= 2:
+                raise ar.HelperError(
+                    "aquarium-app-helper build failed: another build or live-edit session is running (one slot box-wide)"
+                )
+            # While waiting/retrying, our app-build slot must still be active in the queue.
+            snap = wq.snapshot()
+            by_name = {r["name"]: r for r in snap["resources"]}
+            assert by_name["app-build"]["counts"]["running"] == 1
+        return {"port": 18080, "output": "ok"}
+
+    fake_helper = SimpleNamespace(
+        call=_helper_call,
+        db=lambda verb, slug, mode, **kw: {"applied": [], "database": f"lapp_{slug}_{mode}"},
+    )
+    fake_tool = SimpleNamespace(
+        id="tool-1",
+        slug="demo-app",
+        name="demo-app",
+        hosting="local",
+        owner_user_id="member-1",
+        repo_path=str(repo_dir),
+    )
+    fake_store = SimpleNamespace(
+        initialize=AsyncMock(),
+        set_tool_build=AsyncMock(),
+        set_runtime=AsyncMock(),
+        record_deployment=AsyncMock(return_value={"id": "dep-1"}),
+    )
+    fake_registry = SimpleNamespace(
+        mode="dev",
+        get_for_principal=AsyncMock(return_value=fake_tool),
+        store=SimpleNamespace(),
+    )
+
+    runtime = ar.AppRuntime(helper=fake_helper, tools_root=tmp_path)
+    monkeypatch.setattr(ar, "_git", lambda _repo, *args: "abcdef1234567890" if args[0] == "rev-parse" else "")
+    monkeypatch.setattr(ar, "admit", AsyncMock())
+    monkeypatch.setattr(ar, "unit_limits", AsyncMock(return_value={}))
+    monkeypatch.setattr(ar.AppRuntime, "_store_for", staticmethod(lambda _reg: fake_store))
+    monkeypatch.setattr(runtime, "repo_for", lambda _tool: repo_dir)
+    monkeypatch.setattr(runtime, "migrations", lambda _repo, _sha: [])
+    monkeypatch.setattr(runtime, "publish_source", AsyncMock(return_value=None))
+    monkeypatch.setattr(runtime, "_record", AsyncMock())
+    monkeypatch.setattr(runtime, "_maybe_raise_review_notification", AsyncMock(return_value=None))
+    monkeypatch.setattr(runtime, "_maybe_deliver_to_project", AsyncMock(return_value=None))
+
+    principal = SimpleNamespace(user_id="member-1", role="member", is_owner=False, display_name="Alice")
+    result = asyncio.run(runtime.build(fake_registry, principal, "demo-app"))
+    assert build_attempts["count"] == 3
+    assert result["release_sha"] == "abcdef1234567890"
+
+    # Now verify promote_local() also retries on build.lock contention while holding app-build.
+    build_attempts["count"] = 0
+    monkeypatch.setattr(runtime, "allocate", lambda slug, mode: (18081, "la-demo-app-prod"))
+    monkeypatch.setattr(ar.subprocess, "run", lambda *a, **kw: SimpleNamespace(returncode=1, stdout="", stderr=""))
+    plan = runtime.promote_local(
+        fake_tool,
+        approval_ref="apr_test",
+        has_prod_db=True,
+        principal=principal,
+    )
+    assert build_attempts["count"] == 3
+    assert plan.release_sha == "abcdef1234567890"
+
+
+def test_promote_local_computes_tag_inside_slot_and_honors_cancel(
+    isolated_queue: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Queued promotions pick their vN tag inside the app-build slot (no duplicate tags),
+    and setting cancel_event aborts a waiting promotion before deploying."""
+    from hermes_cli import app_runtime as ar
+
+    repo_dir = tmp_path / "tag-app"
+    repo_dir.mkdir()
+    created_tags: list[str] = []
+
+    def _fake_git(_repo, *args):
+        if args[0] == "rev-parse":
+            return "1111111111111111"
+        if args[0] == "tag" and "--list" in args:
+            return "\n".join(created_tags)
+        if args[0] == "tag":
+            assert args[1] not in created_tags, f"duplicate tag {args[1]}"
+            created_tags.append(args[1])
+            return ""
+        return ""
+
+    fake_helper = SimpleNamespace(
+        call=lambda verb, **spec: {"port": 18082, "output": "ok"},
+        db=lambda verb, slug, mode, **kw: {"applied": [], "database": f"lapp_{slug}_{mode}"},
+    )
+    fake_tool = SimpleNamespace(
+        id="tool-tag",
+        slug="tag-app",
+        name="tag-app",
+        hosting="local",
+        owner_user_id="owner-1",
+        repo_path=str(repo_dir),
+    )
+    runtime = ar.AppRuntime(helper=fake_helper, tools_root=tmp_path)
+    monkeypatch.setattr(ar, "_git", _fake_git)
+    monkeypatch.setattr(runtime, "repo_for", lambda _tool: repo_dir)
+    monkeypatch.setattr(runtime, "migrations", lambda _repo, _sha: [])
+    monkeypatch.setattr(runtime, "allocate", lambda slug, mode: (18082, "la-tag-app-prod"))
+    monkeypatch.setattr(ar.subprocess, "run", lambda *a, **kw: SimpleNamespace(returncode=1, stdout="", stderr=""))
+
+    principal = SimpleNamespace(user_id="owner-1", role="owner", is_owner=True, display_name="Yan")
+
+    # Hold the app-build slot so the waiting promotion queues first.
+    holder = wq.acquire(
+        wq.WorkSpec(
+            resource="app-build",
+            kind="build",
+            profile="default",
+            title="Promote tag-app (first)",
+            ref={"type": "build", "tool": "tag-app"},
+            user_id="owner-1",
+            role="owner",
+            watched=True,
+        )
+    )
+    waited = threading.Event()
+    result_box: dict = {}
+
+    def _run_second():
+        result_box["plan"] = runtime.promote_local(
+            fake_tool,
+            approval_ref="apr_2",
+            has_prod_db=True,
+            principal=principal,
+            on_wait=lambda _pos: waited.set(),
+        )
+
+    t = threading.Thread(target=_run_second)
+    t.start()
+    try:
+        assert waited.wait(timeout=5.0)
+        # First promotion tags v1 before releasing the slot.
+        created_tags.append("v1")
+    finally:
+        holder.release()
+    t.join(timeout=5.0)
+    assert result_box["plan"].tag == "v2"
+    assert created_tags == ["v1", "v2"]
+
+    # Now verify cancel_event aborts a queued promotion without deploying.
+    deployed = {"called": False}
+    runtime.helper = SimpleNamespace(
+        call=lambda verb, **spec: deployed.__setitem__("called", True) or {},
+        db=lambda verb, slug, mode, **kw: {"applied": []},
+    )
+    holder2 = wq.acquire(
+        wq.WorkSpec(
+            resource="app-build",
+            kind="build",
+            profile="default",
+            title="Blocker",
+            ref={"type": "build"},
+            user_id="owner-1",
+            role="owner",
+            watched=True,
+        )
+    )
+    cancel_ev = threading.Event()
+    waited2 = threading.Event()
+    err_box: dict = {}
+
+    def _run_cancelled():
+        try:
+            runtime.promote_local(
+                fake_tool,
+                approval_ref="apr_cancel",
+                has_prod_db=True,
+                principal=principal,
+                on_wait=lambda _pos: waited2.set(),
+                cancel_event=cancel_ev,
+            )
+        except BaseException as exc:  # noqa: BLE001
+            err_box["exc"] = exc
+
+    t2 = threading.Thread(target=_run_cancelled)
+    t2.start()
+    try:
+        assert waited2.wait(timeout=5.0)
+        cancel_ev.set()
+        t2.join(timeout=5.0)
+    finally:
+        holder2.release()
+    assert isinstance(err_box.get("exc"), wq.QueueCancelled)
+    assert deployed["called"] is False
+
+
+def test_work_queue_caller_allows_profile_only_member_readonly(monkeypatch: pytest.MonkeyPatch):
+    """A signed-in member enrolled only in a non-serving profile (409 from _comms_resolve_principal)
+    still gets a redacted read-only queue view keyed by their session subject."""
+    from fastapi import HTTPException
+    from hermes_cli import web_server as ws
+
+    monkeypatch.setattr(ws, "_comms_session_subject", lambda _req: "profile-only-member")
+
+    async def _raise_409(_req):
+        raise HTTPException(status_code=409, detail="not enrolled in serving profile")
+
+    monkeypatch.setattr(ws, "_comms_resolve_principal", _raise_409)
+    uid, is_admin = asyncio.run(ws._work_queue_caller(SimpleNamespace()))
+    assert uid == "profile-only-member"
+    assert is_admin is False
+
+
+
+
