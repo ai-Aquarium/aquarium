@@ -7,6 +7,7 @@ import { BusyRegion } from "@/components/ui/BusyRegion";
 import { useRefresh } from "@/components/ui/useRefresh";
 import { ActionButton } from "@/components/projects/ActionButton";
 import { ActionError } from "@/components/projects/ActionError";
+import { StepHint } from "@/components/projects/StepHint";
 import { useProjectAction } from "@/components/projects/useProjectAction";
 import {
   AssignmentDetails,
@@ -27,6 +28,7 @@ import type {
   ProfileCapabilityCard,
   ProjectPlaybookDraftState,
   ProjectPlaybookResponse,
+  ProjectStepHints,
   StepAssignment,
 } from "@/types";
 import { useT } from "@/i18n";
@@ -295,6 +297,7 @@ export function PlanPanel({
   latestRunNo = null,
   canPropose = true,
   callerUserId = null,
+  stepHints,
   onAsk,
 }: {
   slug: string;
@@ -311,6 +314,8 @@ export function PlanPanel({
   canPropose?: boolean;
   /** The signed-in user: a member may discard their own proposals. */
   callerUserId?: string | null;
+  /** Typical step times over past runs, by step key. */
+  stepHints?: ProjectStepHints;
   /** "Ask about this": quote a paragraph, step or card into the project chat. */
   onAsk?: (quote: string) => void;
 }) {
@@ -732,6 +737,7 @@ export function PlanPanel({
               state={selectedState ?? "active"}
               hostProfile={hostProfile}
               cardByName={cardByName}
+              stepHints={stepHints}
             />
           ) : null}
 
@@ -961,9 +967,11 @@ function RevisionBody({
   state,
   hostProfile = null,
   cardByName,
+  stepHints,
   onAsk,
 }: {
   onAsk?: (quote: string) => void;
+  stepHints?: ProjectStepHints;
   rev: PlaybookRev;
   state: RevisionState;
   hostProfile?: string | null;
@@ -1019,6 +1027,7 @@ function RevisionBody({
                     </span>
                   ) : null;
                 })()}
+                <StepHint hints={stepHints} stepKey={step.key} className="ml-2" />
                 <AssignmentDetails
                   assignment={step}
                   assignee={step.assignee}

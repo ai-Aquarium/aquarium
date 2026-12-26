@@ -68,6 +68,16 @@ const SENTENCE: Record<string, { verb: (title: string) => string; tone: Activity
   },
 };
 
+/** Older kinds the server writes beside a `task_updated` for the same edit. */
+const EDIT_COMPANIONS = new Set(["edited", "assigned", "reprioritized"]);
+
+function editSentence(title: string, payload: Record<string, unknown> | null): string {
+  const fields = Object.keys((payload?.changes as object | undefined) ?? {});
+  if (fields.length === 1 && fields[0] === "assignee") return `${title} was reassigned`;
+  const names = fields.map((field) => field.replace(/_/g, " ")).join(", ");
+  return names ? `${title} was edited (${names})` : `${title} was edited`;
+}
+
 function actorOf(payload: Record<string, unknown> | null): string | null {
   if (!payload) return null;
   for (const key of ["author", "actor", "by"]) {
@@ -95,9 +105,18 @@ export function activityEntries(
 ): ActivityEntry[] {
   const titles = new Map(boardTasks(board).map((task) => [task.id, task.title]));
   const out: ActivityEntry[] = [];
+  const edits = new Set(
+    project.recent_events
+      .filter((ev) => ev.kind === "task_updated")
+      .map((ev) => `${ev.task_id}:${ev.created_at}`),
+  );
   for (const ev of project.recent_events) {
     if (SKIP.has(ev.kind)) continue;
-    const rule = SENTENCE[ev.kind];
+    if (EDIT_COMPANIONS.has(ev.kind) && edits.has(`${ev.task_id}:${ev.created_at}`)) continue;
+    const rule: (typeof SENTENCE)[string] | undefined =
+      ev.kind === "task_updated"
+        ? { verb: (t) => editSentence(t, ev.payload), tone: "change" }
+        : SENTENCE[ev.kind];
     const title = titles.get(ev.task_id);
     const named = title ? `“${title}”` : "a card";
     const text = rule

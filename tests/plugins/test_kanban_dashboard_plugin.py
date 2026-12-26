@@ -460,6 +460,13 @@ def test_patch_priority_and_edit(client):
     data = r.json()["task"]
     assert data["priority"] == 5
     assert data["title"] == "renamed"
+    client.patch(f"/api/plugins/kanban/tasks/{t['id']}", json={"priority": 5})
+    events = client.get(f"/api/plugins/kanban/tasks/{t['id']}").json()["events"]
+    changes = [e["payload"]["changes"] for e in events if e["kind"] == "task_updated"]
+    assert changes == [
+        {"priority": {"old": 0, "new": 5}},
+        {"title": {"old": "x", "new": "renamed"}},
+    ]
 
 
 def test_patch_invalid_status(client):

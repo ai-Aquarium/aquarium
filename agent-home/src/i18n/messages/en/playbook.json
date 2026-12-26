@@ -108,5 +108,7 @@
     "saved": "Saved as v{rev}, proposed. Review it and make it active when it looks right.",
     "locked": "This is a working draft: change it by asking in the project chat."
   },
-  "stepN": "Step {n}"
+  "stepN": "Step {n}",
+  "typicalDuration": "typical ~{duration}",
+  "typicalDurationTitle": "Median time over {samples} earlier completions; not an estimate for this run"
 }

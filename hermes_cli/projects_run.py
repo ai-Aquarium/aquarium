@@ -31,6 +31,8 @@ import json
 import logging
 import os
 import re
+import sqlite3
+import statistics
 import time
 import uuid
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
@@ -2259,6 +2261,59 @@ def run_cards_brief(pconn, bconn, run: dict) -> List[dict]:
             }
         )
     return cards
+
+
+#: Past runs sampled for ``step_historical_hints``: recent behaviour, and a
+#: bound on what each project/run detail read costs.
+STEP_HINT_RUNS = 20
+STEP_HINT_MIN_SAMPLES = 2
+
+
+def step_historical_hints(
+    pconn, bconn, project, *, before_run_no: Optional[int] = None,
+) -> Dict[str, dict]:
+    """``{step_key: {median_duration_seconds, samples}}`` from ended runs.
+
+    Informational only, never an ETA. ``before_run_no`` keeps a run's page to
+    the runs that preceded it. Cost is left out: the ledger records it per
+    run trace, so a per-step figure would need a trace read per card.
+    Zero-length attempts are skipped, since closing a card by hand records
+    one. Fail-open: an unreadable store means no hints, never a failed page.
+    """
+    try:
+        cards = pconn.execute(
+            "SELECT rc.task_id, rc.step_key FROM project_run_cards rc JOIN ("
+            " SELECT id FROM project_runs WHERE project_id = ?"
+            " AND ended_at IS NOT NULL AND (? IS NULL OR run_no < ?)"
+            " ORDER BY run_no DESC LIMIT ?"
+            ") r ON r.id = rc.run_id WHERE COALESCE(rc.step_key, '') != ''",
+            (project.id, before_run_no, before_run_no, STEP_HINT_RUNS),
+        ).fetchall()
+        step_by_task = {row["task_id"]: row["step_key"] for row in cards}
+        durations: Dict[str, List[int]] = {}
+        task_ids = list(step_by_task)
+        for i in range(0, len(task_ids), 500):
+            chunk = task_ids[i : i + 500]
+            for row in bconn.execute(
+                "SELECT task_id, ended_at - started_at AS seconds FROM task_runs"
+                " WHERE outcome = 'completed' AND ended_at > started_at"
+                f" AND task_id IN ({','.join('?' for _ in chunk)})",
+                chunk,
+            ).fetchall():
+                durations.setdefault(step_by_task[row["task_id"]], []).append(
+                    int(row["seconds"])
+                )
+    except sqlite3.Error:
+        log.warning("projects: step history unreadable for %s", project.id, exc_info=True)
+        return {}
+    return {
+        key: {
+            "median_duration_seconds": int(statistics.median(values)),
+            "samples": len(values),
+        }
+        for key, values in durations.items()
+        if len(values) >= STEP_HINT_MIN_SAMPLES
+    }
 
 
 def run_cards_all_settled(cards: List[dict]) -> bool:

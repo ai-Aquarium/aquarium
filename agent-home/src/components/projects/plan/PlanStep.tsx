@@ -354,6 +354,7 @@ export function PlanStep({
               playbook={playbook}
               profiles={project.profiles.map((row) => row.profile)}
               hostProfile={project.host_profile}
+              stepHints={project.step_hints}
               canActivate={canLead}
               canPropose={canLead || role === "member"}
               callerUserId={callerUserId}

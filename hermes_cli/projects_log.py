@@ -46,6 +46,7 @@ _KANBAN_ACTIONS = {
     "replan_activated": ("playbook", "agent"),
     "replan_held": ("playbook", "agent"),
     "replan_failed": ("playbook", "agent"),
+    kanban_db.TASK_UPDATED_EVENT: ("runs", "agent"),
 }
 
 _ACTIVITY_KINDS = {
@@ -310,13 +311,21 @@ def _card_rows(bconn: sqlite3.Connection, project, principal) -> list[dict]:
         if not isinstance(payload, dict):
             payload = {}
         kind, actor = _KANBAN_ACTIONS[e["kind"]]
+        who = payload.get("by") if actor == "person" else None
         detail = {"card": _cap(e["title"])}
+        if e["kind"] == kanban_db.TASK_UPDATED_EVENT:
+            # Field names only: the values stay on the card's own event.
+            detail["fields"] = sorted(payload.get("changes") or {})
+            editor = str(payload.get("actor") or "")
+            if editor.startswith("user:"):
+                actor, who = "person", editor[len("user:"):]
+            else:
+                who = editor or None
         for k in ("rev", "run_no", "key"):
             if payload.get(k) is not None:
                 detail[k] = payload[k]
         rows.append(_row(
-            f"ev:{e['id']}", actor,
-            payload.get("by") if actor == "person" else None,
+            f"ev:{e['id']}", actor, who,
             kind, e["kind"], e["created_at"], detail, _card_link(e["task_id"]),
         ))
     return rows

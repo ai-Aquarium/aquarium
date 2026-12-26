@@ -675,10 +675,11 @@ def update_task(task_id: str, payload: UpdateTaskBody, board: Optional[str] = Qu
         # --- priority -----------------------------------------------------
         if payload.priority is not None:
             with kanban_db.write_txn(conn):
-                conn.execute(
-                    "UPDATE tasks SET priority = ? WHERE id = ?",
-                    (int(payload.priority), task_id),
-                )
+                with kanban_db.record_task_edits(conn, task_id):
+                    conn.execute(
+                        "UPDATE tasks SET priority = ? WHERE id = ?",
+                        (int(payload.priority), task_id),
+                    )
                 conn.execute(
                     "INSERT INTO task_events (task_id, kind, payload, created_at) "
                     "VALUES (?, 'reprioritized', ?, ?)",
@@ -699,9 +700,10 @@ def update_task(task_id: str, payload: UpdateTaskBody, board: Optional[str] = Qu
                     sets.append("body = ?")
                     vals.append(payload.body)
                 vals.append(task_id)
-                conn.execute(
-                    f"UPDATE tasks SET {', '.join(sets)} WHERE id = ?", vals,
-                )
+                with kanban_db.record_task_edits(conn, task_id):
+                    conn.execute(
+                        f"UPDATE tasks SET {', '.join(sets)} WHERE id = ?", vals,
+                    )
                 conn.execute(
                     "INSERT INTO task_events (task_id, kind, payload, created_at) "
                     "VALUES (?, 'edited', NULL, ?)",
@@ -1014,10 +1016,11 @@ def bulk_update(payload: BulkTaskBody, board: Optional[str] = Query(None)):
                         entry.update(ok=False, error=str(e))
                 if payload.priority is not None:
                     with kanban_db.write_txn(conn):
-                        conn.execute(
-                            "UPDATE tasks SET priority = ? WHERE id = ?",
-                            (int(payload.priority), tid),
-                        )
+                        with kanban_db.record_task_edits(conn, tid):
+                            conn.execute(
+                                "UPDATE tasks SET priority = ? WHERE id = ?",
+                                (int(payload.priority), tid),
+                            )
                         conn.execute(
                             "INSERT INTO task_events (task_id, kind, payload, created_at) "
                             "VALUES (?, 'reprioritized', ?, ?)",

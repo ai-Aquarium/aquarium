@@ -405,7 +405,8 @@
       "replan_proposed": "proposed playbook v{rev} after “{card}” got stuck",
       "replan_activated": "re-planned automatically: playbook v{rev} is active",
       "replan_held": "held re-plan v{rev} for your review",
-      "replan_failed": "could not re-plan after “{card}” got stuck"
+      "replan_failed": "could not re-plan after “{card}” got stuck",
+      "task_updated": "edited “{card}” ({fields})"
     }
   },
   "chatCard": {

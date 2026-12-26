@@ -497,3 +497,16 @@ def test_retro_and_delivery_by_an_agent_stay_with_the_agent(env):
         r["action"] in ("run_retro", "output_delivered")
         for r in _all(env, slug, actor="people")
     )
+
+
+def test_card_edits_name_the_fields_and_the_editor_not_the_values(env):
+    client, _, _ = env
+    project = _create(env)
+    with kanban_db.connect_closing() as bconn:
+        tid = kanban_db.create_task(bconn, title="Draft digest", project_id=project["id"])
+    r = client.patch(f"{_PREFIX}/{project['slug']}/cards/{tid}", json={"body": "private wording"})
+    assert r.status_code == 200, r.text
+    row = next(r for r in _all(env, project["slug"]) if r["action"] == "task_updated")
+    assert (row["actor"], row["who"]) == ("person", "leo")
+    assert row["detail"] == {"card": "Draft digest", "fields": ["body"]}
+    assert row["link"] == {"type": "card", "id": tid}

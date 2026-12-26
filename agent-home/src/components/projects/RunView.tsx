@@ -9,6 +9,7 @@ import { isUserStoppedRun } from "@/components/projects/dashboard/derive";
 import { ActionButton } from "@/components/projects/ActionButton";
 import { ActionError } from "@/components/projects/ActionError";
 import { ANSWER_MAX_LEN, unblockPath } from "@/components/projects/CardActions";
+import { StepHint } from "@/components/projects/StepHint";
 import { useProjectAction } from "@/components/projects/useProjectAction";
 
 import {
@@ -879,12 +880,19 @@ export function RunView({
                           <span className="block truncate">
                             {card.title ?? card.task_id}
                           </span>
-                          <span className="block truncate text-xs text-[var(--color-muted)]">
-                            {card.step_key ? `${card.step_key} · ` : ""}
-                            {cs.label}
-                            {failed > 0
-                              ? ` · attempt ${card.attempts ?? failed + 1}, ${failed} crashed`
-                              : ""}
+                          <span className="flex items-baseline gap-2 text-xs text-[var(--color-muted)]">
+                            <span className="min-w-0 truncate">
+                              {card.step_key ? `${card.step_key} · ` : ""}
+                              {cs.label}
+                              {failed > 0
+                                ? ` · attempt ${card.attempts ?? failed + 1}, ${failed} crashed`
+                                : ""}
+                            </span>
+                            <StepHint
+                              hints={run.step_hints}
+                              stepKey={card.step_key}
+                              className="ml-auto"
+                            />
                           </span>
                         </span>
                         {card.status === "running" && live ? (
