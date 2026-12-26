@@ -1,0 +1,584 @@
+#!/usr/bin/python3 -I
+"""aquarium-capture-run: root-owned sandboxed REA capture runner.
+
+Invoked via sudoers ONLY as:
+    sudo -n /usr/local/sbin/aquarium-capture-run capture < request.json
+
+Internal root-only hooks (called by systemd ExecStartPre=+ / ExecStopPost=+):
+    /usr/local/sbin/aquarium-capture-run attach-nft <table_name> <unit_name> <csv_ips> [--dns-stub]
+    /usr/local/sbin/aquarium-capture-run detach-nft <table_name>
+
+Security invariants:
+* NEVER accepts arbitrary commands or caller-supplied IPs as ground truth.
+* Builds the REA argv itself from the pinned ``/opt/aquarium/rea`` prefix.
+* Re-resolves and re-validates every allowed origin hostname (double DNS lookup,
+  public IPs only, rejects private/loopback/link-local/CGNAT/metadata/rebinding).
+* Runs the transient unit in ``aquarium-capture.slice`` as an unprivileged user
+  (``aquarium-capture`` or ``hermes-tools`` — NEVER ``root`` or ``hermes``).
+* Per-unit nftables table (``inet aq_cap_<id>``) matching ONLY that unit's
+  cgroupv2 path (level 3) — concurrent captures never clobber each other.
+* Loopback is LOCKED DOWN: drops all 127.0.0.0/8 and ::1 traffic except
+  optional systemd-resolved stub 127.0.0.53:53 (or none when DNS is pinned via
+  Chromium --host-resolver-rules). Local Postgres/web/agent-home/dev servers
+  are unreachable from inside the capture unit.
+
+Python 3 stdlib only.
+"""
+
+from __future__ import annotations
+
+import ipaddress
+import json
+import os
+import pwd
+import re
+import secrets
+import shutil
+import signal
+import socket
+import stat
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from urllib.parse import urlparse
+
+PINNED_REA_PREFIX = Path("/opt/aquarium/rea")
+DEFAULT_CLONES_ROOT = Path("/home/hermes/.hermes/clones")
+RUNTIME_STAGING_BASE = Path("/run/aquarium-capture")
+CAPTURE_SLICE_UNIT = "aquarium-capture.slice"
+CAPTURE_SLICE_CGROUP = "aquarium.slice/aquarium-capture.slice"
+
+_CLONE_ID_RE = re.compile(r"^clone_[a-f0-9]{16}$")
+_TABLE_NAME_RE = re.compile(r"^aq_cap_[a-z0-9_]{4,24}$")
+_UNIT_NAME_RE = re.compile(r"^aquarium-capture-[a-zA-Z0-9_.-]{4,80}$")
+
+_FORBIDDEN_RUN_USERS = frozenset({"root", "hermes"})
+_PREFERRED_RUN_USERS = ("aquarium-capture", "hermes-tools", "nobody")
+
+_CGNAT = ipaddress.ip_network("100.64.0.0/10")
+_METADATA_V4 = ipaddress.ip_network("169.254.0.0/16")
+_RFC1918_172 = ipaddress.ip_network("172.16.0.0/12")
+
+
+def _is_public_ip(raw: str) -> bool:
+    try:
+        ip = ipaddress.ip_address(raw.strip())
+    except ValueError:
+        return False
+    if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_unspecified or ip.is_reserved:
+        return False
+    if isinstance(ip, ipaddress.IPv4Address):
+        if ip in _CGNAT or ip in _METADATA_V4 or ip in _RFC1918_172:
+            return False
+    return True
+
+
+def _validate_ips(ips: Sequence[str]) -> Tuple[List[str], List[str]]:
+    v4: List[str] = []
+    v6: List[str] = []
+    for raw in ips:
+        if not _is_public_ip(raw):
+            raise ValueError(f"Refusing non-public egress IP {raw!r} in capture firewall")
+        ip = ipaddress.ip_address(raw.strip())
+        if isinstance(ip, ipaddress.IPv4Address):
+            v4.append(str(ip))
+        else:
+            v6.append(str(ip))
+    if not v4 and not v6:
+        raise ValueError("At least one verified public IP is required")
+    return sorted(set(v4)), sorted(set(v6))
+
+
+def resolve_and_validate_origins(
+    allowed_origins: Sequence[str],
+    *,
+    resolver: Optional[Any] = None,
+) -> Tuple[List[str], Dict[str, List[str]]]:
+    """Re-resolve every origin hostname twice and require all resolved IPs to be public."""
+    if not allowed_origins:
+        raise ValueError("allowed_origins must not be empty")
+
+    def _lookup(host: str, port: int) -> List[str]:
+        if resolver is not None:
+            return sorted(set(resolver(host, port)))
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        return sorted({str(info[4][0]) for info in infos})
+
+    host_to_ips: Dict[str, List[str]] = {}
+    all_ips: List[str] = []
+    for raw_origin in allowed_origins:
+        parsed = urlparse(str(raw_origin).strip())
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            raise ValueError(f"Invalid origin: {raw_origin!r}")
+        if parsed.username or parsed.password:
+            raise ValueError(f"Embedded credentials forbidden in origin: {raw_origin!r}")
+        host = parsed.hostname.lower()
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+
+        first = _lookup(host, port)
+        second = _lookup(host, port)
+        if not first or first != second:
+            raise ValueError(f"DNS resolution unstable or empty for {host!r} (rebinding check)")
+        for ip in first:
+            if not _is_public_ip(ip):
+                raise ValueError(f"Origin {host!r} resolved to non-public IP {ip!r}")
+        host_to_ips[host] = first
+        all_ips.extend(first)
+    return sorted(set(all_ips)), host_to_ips
+
+
+def make_nft_table_name(unit_name: str) -> str:
+    """Derive a per-unit nftables table name (max 31 chars, unique per run)."""
+    cleaned = re.sub(r"[^a-z0-9]+", "_", unit_name.lower()).strip("_")
+    suffix = cleaned[-24:] if len(cleaned) > 24 else cleaned
+    return f"aq_cap_{suffix}"
+
+
+def build_nftables_ruleset(
+    allowed_ips: Sequence[str],
+    *,
+    table_name: str,
+    unit_name: str,
+    slice_path: str = CAPTURE_SLICE_CGROUP,
+    allow_dns_stub: bool = False,
+    cdp_ports: Sequence[int] = (),
+) -> str:
+    """Return a per-unit nftables ruleset that locks down egress and loopback.
+
+    Loopback is CLOSED by default (no access to 127.0.0.1/::1 local services).
+    Only the optional systemd-resolved stub (127.0.0.53:53) or explicit CDP
+    ports may be opened; all other loopback and non-approved egress is dropped.
+    """
+    if not _TABLE_NAME_RE.match(table_name):
+        raise ValueError(f"Invalid nftables table name: {table_name!r}")
+    if not _UNIT_NAME_RE.match(unit_name):
+        raise ValueError(f"Invalid systemd unit name: {unit_name!r}")
+
+    v4, v6 = _validate_ips(allowed_ips)
+    unit_cgroup = f"{slice_path}/{unit_name}.service"
+
+    lines = [
+        f"table inet {table_name} {{",
+        "  chain output {",
+        "    type filter hook output priority 0; policy accept;",
+        f'    socket cgroupv2 level 3 "{unit_cgroup}" jump capture_egress',
+        "  }",
+        "  chain capture_egress {",
+        "    ct state established,related accept",
+    ]
+    if allow_dns_stub:
+        lines.append("    ip daddr 127.0.0.53 udp dport 53 accept")
+        lines.append("    ip daddr 127.0.0.53 tcp dport 53 accept")
+    if cdp_ports:
+        ports_fmt = ", ".join(str(int(p)) for p in sorted(set(cdp_ports)))
+        lines.append(f"    ip daddr 127.0.0.1 tcp dport {{ {ports_fmt} }} accept")
+    if v4:
+        lines.append(f"    ip daddr {{ {', '.join(v4)} }} tcp dport {{ 80, 443 }} accept")
+    if v6:
+        lines.append(f"    ip6 daddr {{ {', '.join(v6)} }} tcp dport {{ 80, 443 }} accept")
+    lines.extend([
+        "    drop",
+        "  }",
+        "}",
+    ])
+    return "\n".join(lines) + "\n"
+
+
+def select_unprivileged_user(requested: Optional[str] = None) -> str:
+    """Choose an unprivileged user for the capture unit — NEVER root or hermes."""
+    if requested:
+        if requested in _FORBIDDEN_RUN_USERS:
+            raise ValueError(f"Refusing privileged run user {requested!r} for capture sandbox")
+        pwd.getpwnam(requested)
+        return requested
+    for candidate in _PREFERRED_RUN_USERS:
+        try:
+            pwd.getpwnam(candidate)
+            return candidate
+        except KeyError:
+            continue
+    raise RuntimeError("No unprivileged user available (expected aquarium-capture or hermes-tools)")
+
+
+def build_host_resolver_rules(host_to_ips: Mapping[str, Sequence[str]]) -> str:
+    """Build Chromium --host-resolver-rules pinning each approved host to its verified IP."""
+    parts = [f"MAP {host} {ips[0]}" for host, ips in sorted(host_to_ips.items()) if ips]
+    return ", ".join(parts)
+
+
+def validate_clone_paths(
+    clone_id: str,
+    scenario_path: str,
+    evidence_output: str,
+    *,
+    clones_root: Path = DEFAULT_CLONES_ROOT,
+) -> Tuple[Path, Path, Path]:
+    """Ensure clone_id is valid and paths live strictly inside ``clones_root/<clone_id>/``."""
+    if not _CLONE_ID_RE.match(clone_id):
+        raise ValueError(f"Invalid clone_id: {clone_id!r}")
+    root = clones_root.resolve()
+    clone_dir = (root / clone_id).resolve()
+    if clone_dir.parent != root:
+        raise ValueError("clone_id escaped clones_root")
+
+    scen = Path(scenario_path).resolve()
+    ev_out = Path(evidence_output).resolve()
+    for label, p in (("scenario_path", scen), ("evidence_output", ev_out)):
+        try:
+            p.relative_to(clone_dir)
+        except ValueError as exc:
+            raise ValueError(f"{label} must reside inside {clone_dir}") from exc
+    if not scen.is_file():
+        raise ValueError(f"scenario_path does not exist: {scen}")
+    return clone_dir, scen, ev_out
+
+
+def build_systemd_run_argv(
+    rea_command: Sequence[str],
+    *,
+    unit_name: str,
+    table_name: str,
+    allowed_ips: Sequence[str],
+    run_user: str,
+    memory_max_mb: int = 1536,
+    timeout_seconds: int = 300,
+    workdir: Optional[str] = None,
+    allow_dns_stub: bool = False,
+    self_path: str = "/usr/local/sbin/aquarium-capture-run",
+    env: Optional[Mapping[str, str]] = None,
+) -> List[str]:
+    """Build ``systemd-run`` argv with root ExecStartPre/ExecStopPost per-unit nftables."""
+    if run_user in _FORBIDDEN_RUN_USERS:
+        raise ValueError(f"Refusing privileged run user {run_user!r}")
+    if not _UNIT_NAME_RE.match(unit_name):
+        raise ValueError(f"Invalid unit name: {unit_name!r}")
+    if not _TABLE_NAME_RE.match(table_name):
+        raise ValueError(f"Invalid table name: {table_name!r}")
+
+    ips_csv = ",".join(sorted(set(allowed_ips)))
+    pre_cmd = f"+{self_path} attach-nft {table_name} {unit_name} {ips_csv}"
+    if allow_dns_stub:
+        pre_cmd += " --dns-stub"
+    post_cmd = f"+{self_path} detach-nft {table_name}"
+
+    argv = [
+        "systemd-run",
+        "--wait",
+        "--collect",
+        "--quiet",
+        f"--unit={unit_name}",
+        f"--slice={CAPTURE_SLICE_UNIT}",
+        f"--uid={run_user}",
+        f"--property=MemoryMax={int(memory_max_mb)}M",
+        "--property=MemorySwapMax=0",
+        "--property=KillSignal=SIGTERM",
+        "--property=TimeoutStopSec=15",
+        f"--property=RuntimeMaxSec={int(timeout_seconds)}",
+        "--property=PrivateTmp=yes",
+        "--property=NoNewPrivileges=yes",
+        f"--property=ExecStartPre={pre_cmd}",
+        f"--property=ExecStopPost={post_cmd}",
+        "--setenv=NO_UPDATE_NOTIFIER=1",
+        "--setenv=CI=true",
+        "--setenv=npm_config_update_notifier=false",
+    ]
+    if workdir:
+        argv.append(f"--working-directory={workdir}")
+    for k, v in sorted((env or {}).items()):
+        argv.append(f"--setenv={k}={v}")
+    argv.append("--")
+    argv.extend(rea_command)
+    return argv
+
+
+def _nft_bin() -> str:
+    return shutil.which("nft") or "/usr/sbin/nft"
+
+
+def _cmd_attach_nft(argv: Sequence[str]) -> int:
+    if os.geteuid() != 0:
+        print("attach-nft requires root", file=sys.stderr)
+        return 1
+    if len(argv) < 3:
+        print("usage: aquarium-capture-run attach-nft <table> <unit> <csv_ips> [--dns-stub]", file=sys.stderr)
+        return 2
+    table_name, unit_name, ips_csv = argv[0], argv[1], argv[2]
+    allow_dns_stub = "--dns-stub" in argv[3:]
+    ips = [x for x in ips_csv.split(",") if x.strip()]
+    ruleset = build_nftables_ruleset(
+        ips,
+        table_name=table_name,
+        unit_name=unit_name,
+        allow_dns_stub=allow_dns_stub,
+    )
+    nft = _nft_bin()
+    subprocess.run([nft, "delete", "table", "inet", table_name], check=False, stderr=subprocess.DEVNULL)
+    subprocess.run([nft, "-f", "-"], input=ruleset, text=True, check=True)
+    return 0
+
+
+def _cmd_detach_nft(argv: Sequence[str]) -> int:
+    if os.geteuid() != 0:
+        print("detach-nft requires root", file=sys.stderr)
+        return 1
+    if len(argv) != 1 or not _TABLE_NAME_RE.match(argv[0]):
+        print("usage: aquarium-capture-run detach-nft <table>", file=sys.stderr)
+        return 2
+    subprocess.run([_nft_bin(), "delete", "table", "inet", argv[0]], check=False, stderr=subprocess.DEVNULL)
+    return 0
+
+
+def _write_chromium_dns_wrapper(
+    work_dir: Path,
+    real_chromium: str,
+    host_to_ips: Mapping[str, Sequence[str]],
+) -> Path:
+    """Create a read+exec wrapper passing --host-resolver-rules so DNS can stay blocked."""
+    rules = build_host_resolver_rules(host_to_ips)
+    wrapper = work_dir / "chromium-pinned.sh"
+    script = (
+        "#!/bin/sh\n"
+        f'exec "{real_chromium}" --host-resolver-rules="{rules}" "$@"\n'
+    )
+    wrapper.write_text(script, encoding="utf-8")
+    wrapper.chmod(0o755)
+    return wrapper
+
+
+def _reject_symlink_components(base: Path, target: Path) -> None:
+    """Reject any symlink on *base* or any path component from *base* down to *target*."""
+    if base.is_symlink():
+        raise ValueError(f"Refusing symlink directory: {base}")
+    rel = target.relative_to(base)
+    cur = base
+    for part in rel.parts:
+        cur = cur / part
+        if cur.is_symlink():
+            raise ValueError(f"Refusing symlink component: {cur}")
+
+
+def _read_regular_text_nofollow(path: Path, max_bytes: int = 1024 * 1024) -> str:
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(str(path), flags)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise ValueError(f"Refusing non-regular file: {path}")
+        if st.st_size > max_bytes:
+            raise ValueError(f"File exceeds {max_bytes} bytes: {path}")
+        chunks: List[bytes] = []
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            chunks.append(chunk)
+        return b"".join(chunks).decode("utf-8")
+    finally:
+        os.close(fd)
+
+
+def _write_regular_bytes_nofollow(path: Path, data: bytes, *, owner_uid: int, owner_gid: int) -> None:
+    """Write bytes to *path* without following symlinks and assign caller ownership."""
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(str(path), flags, 0o600)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise ValueError(f"Refusing non-regular output target: {path}")
+        view = memoryview(data)
+        written = 0
+        while written < len(view):
+            n = os.write(fd, view[written:])
+            if n <= 0:
+                raise OSError("short write while copying capture evidence")
+            written += n
+        os.fchmod(fd, 0o600)
+        os.fchown(fd, owner_uid, owner_gid)
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _cmd_capture() -> int:
+    if os.geteuid() != 0:
+        print("aquarium-capture-run capture must run as root (use sudo -n)", file=sys.stderr)
+        return 1
+    raw = sys.stdin.read(256 * 1024)
+    try:
+        req = json.loads(raw)
+    except Exception as exc:
+        print(f"Invalid JSON request on stdin: {exc}", file=sys.stderr)
+        return 2
+
+    clone_id = str(req.get("clone_id") or "")
+    scenario_path = str(req.get("scenario_path") or "")
+    evidence_output = str(req.get("evidence_output") or "")
+    allowed_origins = list(req.get("allowed_origins") or [])
+    memory_max_mb = max(256, min(int(req.get("memory_max_mb") or 1536), 4096))
+    timeout_seconds = max(10, min(int(req.get("timeout_seconds") or 300), 600))
+    # Never trust caller-supplied clones_root or rea_prefix
+    clones_root = DEFAULT_CLONES_ROOT
+    rea_prefix = Path(str(req.get("rea_prefix") or PINNED_REA_PREFIX)).resolve()
+    if rea_prefix != PINNED_REA_PREFIX.resolve():
+        # Only allow the pinned REA prefix in production
+        print(f"Refusing unpinned rea_prefix: {rea_prefix}", file=sys.stderr)
+        return 2
+
+    rea_bin = rea_prefix / "node_modules" / ".bin" / "rea"
+    if not rea_bin.is_file():
+        print(f"Pinned REA binary missing: {rea_bin}", file=sys.stderr)
+        return 2
+
+    clone_dir, scen_path, ev_out_path = validate_clone_paths(
+        clone_id, scenario_path, evidence_output, clones_root=clones_root
+    )
+    _reject_symlink_components(clone_dir, scen_path)
+    _reject_symlink_components(clone_dir, ev_out_path)
+    clone_owner_st = os.lstat(str(clone_dir))
+
+    # Re-resolve and re-validate every allowed origin inside the root helper
+    verified_ips, host_to_ips = resolve_and_validate_origins(allowed_origins)
+
+    # Validate scenario URLs against allowed_origins (read with O_NOFOLLOW)
+    scenario = json.loads(_read_regular_text_nofollow(scen_path))
+    allowed_set = {
+        f"{urlparse(o).scheme}://{urlparse(o).hostname.lower()}"
+        + (f":{urlparse(o).port}" if urlparse(o).port else "")
+        for o in allowed_origins
+    }
+
+    def _check_url(u: str) -> None:
+        p = urlparse(u)
+        if p.scheme not in ("http", "https") or not p.hostname:
+            raise ValueError(f"Invalid URL in scenario: {u!r}")
+        orig = f"{p.scheme}://{p.hostname.lower()}" + (f":{p.port}" if p.port else "")
+        if orig not in allowed_set:
+            raise ValueError(f"Scenario URL {u!r} outside allowed_origins")
+
+    start_u = (scenario.get("start_url") or {}).get("url")
+    if not isinstance(start_u, str):
+        raise ValueError("Scenario missing start_url.url")
+    _check_url(start_u)
+    for act in scenario.get("actions") or []:
+        if isinstance(act, Mapping):
+            dest = (act.get("destination") or {}).get("url")
+            if isinstance(dest, str):
+                _check_url(dest)
+
+    run_user = select_unprivileged_user()
+    pw = pwd.getpwnam(run_user)
+
+    run_nonce = secrets.token_hex(4)
+    unit_name = f"aquarium-capture-{clone_id}-{run_nonce}"
+    table_name = make_nft_table_name(unit_name)
+
+    # Stage inside a root-managed isolated runtime directory under /run/aquarium-capture/<unit>
+    # so we NEVER chown or write as root inside caller-owned 0700 clone storage, and so the
+    # unprivileged capture user can traverse its own workdir without access to $HERMES_HOME/clones.
+    RUNTIME_STAGING_BASE.mkdir(mode=0o711, parents=True, exist_ok=True)
+    os.chmod(RUNTIME_STAGING_BASE, 0o711)
+    staging_dir = RUNTIME_STAGING_BASE / unit_name
+    os.mkdir(staging_dir, 0o700)
+    os.chown(staging_dir, pw.pw_uid, pw.pw_gid)
+
+    staged_scen_path = staging_dir / "scenario.json"
+    staged_ev_out_path = staging_dir / "evidence.json"
+
+    try:
+        # Pin DNS inside Chromium via --host-resolver-rules so DNS can remain blocked in nftables
+        browser = scenario.get("browser")
+        if isinstance(browser, dict) and browser.get("executable_path"):
+            wrapper = _write_chromium_dns_wrapper(staging_dir, str(browser["executable_path"]), host_to_ips)
+            os.chown(wrapper, pw.pw_uid, pw.pw_gid)
+            browser["executable_path"] = str(wrapper)
+
+        staged_scen_path.write_text(json.dumps(scenario, indent=2), encoding="utf-8")
+        os.chmod(staged_scen_path, 0o600)
+        os.chown(staged_scen_path, pw.pw_uid, pw.pw_gid)
+
+        rea_cmd = [
+            str(rea_bin),
+            "capture-browser-scenario",
+            str(staged_scen_path),
+            "--detail",
+            "summary",
+            "--evidence_output",
+            str(staged_ev_out_path),
+            "--json",
+        ]
+        run_argv = build_systemd_run_argv(
+            rea_cmd,
+            unit_name=unit_name,
+            table_name=table_name,
+            allowed_ips=verified_ips,
+            run_user=run_user,
+            memory_max_mb=memory_max_mb,
+            timeout_seconds=timeout_seconds,
+            workdir=str(staging_dir),
+            allow_dns_stub=False,
+            self_path=os.path.realpath(__file__),
+        )
+
+        proc = subprocess.Popen(run_argv)
+        systemctl_bin = shutil.which("systemctl") or "/usr/bin/systemctl"
+        unit_service = f"{unit_name}.service"
+
+        def _forward_term(signum, _frame):
+            # Stop the transient systemd unit itself (not just the systemd-run client)
+            # so Chromium/target pages exit before firewall teardown.
+            subprocess.run(
+                [systemctl_bin, "stop", "--no-block", unit_service],
+                check=False,
+                stderr=subprocess.DEVNULL,
+            )
+
+        signal.signal(signal.SIGTERM, _forward_term)
+        signal.signal(signal.SIGINT, _forward_term)
+        rc = proc.wait()
+
+        # Copy captured evidence out of isolated staging back to caller's ev_out_path safely
+        if staged_ev_out_path.is_file() and not staged_ev_out_path.is_symlink():
+            _reject_symlink_components(clone_dir, ev_out_path)
+            ev_bytes = _read_regular_text_nofollow(staged_ev_out_path, max_bytes=64 * 1024 * 1024).encode("utf-8")
+            _write_regular_bytes_nofollow(
+                ev_out_path,
+                ev_bytes,
+                owner_uid=clone_owner_st.st_uid,
+                owner_gid=clone_owner_st.st_gid,
+            )
+        return rc
+    finally:
+        # Ensure the transient unit (and all processes in its cgroup) have fully exited
+        # BEFORE removing its per-unit nftables egress firewall table.
+        subprocess.run(
+            [shutil.which("systemctl") or "/usr/bin/systemctl", "stop", f"{unit_name}.service"],
+            check=False,
+            stderr=subprocess.DEVNULL,
+        )
+        subprocess.run(
+            [_nft_bin(), "delete", "table", "inet", table_name],
+            check=False,
+            stderr=subprocess.DEVNULL,
+        )
+        shutil.rmtree(staging_dir, ignore_errors=True)
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
+    if not args:
+        print("usage: aquarium-capture-run <capture|attach-nft|detach-nft>", file=sys.stderr)
+        return 2
+    verb = args[0]
+    if verb == "capture":
+        return _cmd_capture()
+    if verb == "attach-nft":
+        return _cmd_attach_nft(args[1:])
+    if verb == "detach-nft":
+        return _cmd_detach_nft(args[1:])
+    print(f"Unknown verb: {verb!r}", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

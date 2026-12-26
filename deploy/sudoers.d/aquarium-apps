@@ -31,6 +31,11 @@ hermes ALL=(root) NOPASSWD: /usr/local/sbin/aquarium-app-egress get
 hermes ALL=(root) NOPASSWD: /usr/local/sbin/aquarium-app-egress policy
 hermes ALL=(root) NOPASSWD: /usr/local/sbin/aquarium-app-egress status
 #
+# aquarium-capture-run (REA Phase 1): sandboxed web capture in aquarium-capture.slice.
+# Fixed verb; JSON request (clone_id, scenario_path, evidence_output, allowed_origins)
+# arrives on stdin. Helper re-resolves IPs, runs pinned REA as an unprivileged user.
+hermes ALL=(root) NOPASSWD: /usr/local/sbin/aquarium-capture-run capture
+#
 # Database provisioner (FG-33 P8-1 1.3), in the root-owned /usr/local/sbin/aquarium
 # (installed from deploy/aquarium.py). Exact form, no wildcards (sudo-rs refuses
 # them, and an exact argv is narrower):

@@ -3325,8 +3325,8 @@ export interface ProjectLinkedApp {
   hosting?: ToolHosting | null;
   /** User-facing kind returned by backend so UI never infers it. */
   app_kind?: "internal" | "external" | null;
-  /** Link kind: whole-app (`tool`), item-level (`tool_item`), or project-scoped external (`external_app`). */
-  link_kind?: "tool" | "tool_item" | "external_app";
+  /** Link kind: whole-app (`tool`), item-level (`tool_item`), project-scoped external (`external_app`), or clone provenance (`clone_source`). */
+  link_kind?: "tool" | "tool_item" | "external_app" | "clone_source";
   /** For `tool_item` links: the dashboard item's id and display name. */
   item_id?: string | null;
   item_name?: string | null;

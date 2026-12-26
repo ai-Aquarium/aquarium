@@ -1256,7 +1256,12 @@ class AppRuntime:
         if sees_all:
             for (slug, mode) in sorted(k for k in live if k not in seen and None not in k):
                 problems.append({"kind": "orphan_instance", "tool": slug, "mode": mode})
-        return {"ok": not problems, "problems": problems}
+        from hermes_cli.app_clone_doctor import check_rea_runtime
+
+        rea_clone = check_rea_runtime(self.config)
+        if rea_clone.get("enabled") and not rea_clone.get("ok"):
+            problems.extend(rea_clone.get("problems") or [])
+        return {"ok": not problems, "problems": problems, "rea_clone": rea_clone}
 
     # -- remove (one explicit confirmation; irreversible) ---------------------
 

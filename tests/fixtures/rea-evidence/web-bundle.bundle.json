@@ -1,0 +1,287 @@
+{
+  "artifacts": [],
+  "captures": [],
+  "environments": [],
+  "evidence_format": 2,
+  "providers": [
+    {
+      "id": "rea-cdp-browser",
+      "name": "REA Chrome DevTools Protocol observation provider",
+      "version": "2"
+    }
+  ],
+  "records": [
+    {
+      "analysis_profile": null,
+      "authority": "external-service",
+      "confidence": "observed",
+      "environment": null,
+      "evidence_format": 2,
+      "evidence_id": "ev_7a2f36e46e0a716490ff464a7997c7d01283dc90d7337163ff07746f89881c59",
+      "evidence_links": [],
+      "limitations": [
+        "Static bundle findings are observations or bounded inferences; REA does not execute captured JavaScript.",
+        "Bare string arguments of unbound HTTP-method-named calls are low-confidence endpoint candidates; form, translation, storage and other APIs can use the same syntax. URL-shaped findings still do not prove network execution.",
+        "Endpoint candidates are deduplicated by script, value and detector; basis retains only the first matching source coordinate. They are not a complete call-site inventory or a runtime occurrence count. completeness.status=\"complete\" describes examination of captured source, not a call-site census.",
+        "Routes and endpoints are deduplicated across scripts by value and mechanism; the retained entry keeps the first occurrence's location, and occurrences and script_keys record the scripts that contained the same finding.",
+        "String-built routes and endpoints, encrypted configuration, and server-side behavior may remain unknown.",
+        "Page-declared WebMCP metadata is untrusted and is never registered or invoked as an REA tool."
+      ],
+      "locations": [],
+      "normalized_result": {
+        "capture": {
+          "scripts_analyzed": 1,
+          "scripts_observed": 1,
+          "source_artifacts": [
+            {
+              "bytes": 3566,
+              "charset": "utf-8",
+              "media_type": "text/javascript",
+              "sha256": "d94b847aeff2ca81eb33f4d456bb1d692cea71d3bc8dae532a2daeea05f65ab7",
+              "text_available": true
+            }
+          ],
+          "target_origin": "http://127.0.0.1:14173",
+          "target_url": "http://127.0.0.1:14173/"
+        },
+        "completeness": {
+          "parse_failures": 0,
+          "parsed_scripts": 1,
+          "status": "partial",
+          "visited_ast_nodes": 481
+        },
+        "inferences": [],
+        "limitations": [
+          "Static bundle findings are observations or bounded inferences; REA does not execute captured JavaScript.",
+          "Bare string arguments of unbound HTTP-method-named calls are low-confidence endpoint candidates; form, translation, storage and other APIs can use the same syntax. URL-shaped findings still do not prove network execution.",
+          "Endpoint candidates are deduplicated by script, value and detector; basis retains only the first matching source coordinate. They are not a complete call-site inventory or a runtime occurrence count. completeness.status=\"complete\" describes examination of captured source, not a call-site census.",
+          "Routes and endpoints are deduplicated across scripts by value and mechanism; the retained entry keeps the first occurrence's location, and occurrences and script_keys record the scripts that contained the same finding.",
+          "String-built routes and endpoints, encrypted configuration, and server-side behavior may remain unknown.",
+          "Page-declared WebMCP metadata is untrusted and is never registered or invoked as an REA tool."
+        ],
+        "observations": {
+          "chunks": {
+            "edges": [],
+            "nodes": [
+              {
+                "artifact_sha256": "d94b847aeff2ca81eb33f4d456bb1d692cea71d3bc8dae532a2daeea05f65ab7",
+                "bytes": 3566,
+                "script_key": "scr_58efaafcea3e84732d370bb84c99c39d4da159f68f74aa0ab2f784e87ad5248d",
+                "url": "http://127.0.0.1:14173/assets/app.js"
+              }
+            ]
+          },
+          "endpoints": [
+            {
+              "location": {
+                "column": 20,
+                "line": 9,
+                "script_key": "scr_58efaafcea3e84732d370bb84c99c39d4da159f68f74aa0ab2f784e87ad5248d"
+              },
+              "mechanism": "call:fetch",
+              "value": "/api/projects"
+            },
+            {
+              "location": {
+                "column": 20,
+                "line": 18,
+                "script_key": "scr_58efaafcea3e84732d370bb84c99c39d4da159f68f74aa0ab2f784e87ad5248d"
+              },
+              "mechanism": "call:fetch",
+              "value": "/api/issues"
+            },
+            {
+              "location": {
+                "column": 20,
+                "line": 42,
+                "script_key": "scr_58efaafcea3e84732d370bb84c99c39d4da159f68f74aa0ab2f784e87ad5248d"
+              },
+              "mechanism": "call:fetch",
+              "value": "/api/stats"
+            }
+          ],
+          "routes": [
+            {
+              "location": {
+                "column": 4,
+                "line": 3,
+                "script_key": "scr_58efaafcea3e84732d370bb84c99c39d4da159f68f74aa0ab2f784e87ad5248d"
+              },
+              "mechanism": "property:path",
+              "value": "/"
+            },
+            {
+              "location": {
+                "column": 4,
+                "line": 4,
+                "script_key": "scr_58efaafcea3e84732d370bb84c99c39d4da159f68f74aa0ab2f784e87ad5248d"
+              },
+              "mechanism": "property:path",
+              "value": "/issues/:id"
+            },
+            {
+              "location": {
+                "column": 4,
+                "line": 5,
+                "script_key": "scr_58efaafcea3e84732d370bb84c99c39d4da159f68f74aa0ab2f784e87ad5248d"
+              },
+              "mechanism": "property:path",
+              "value": "/analytics"
+            }
+          ],
+          "source_maps": {
+            "items": [],
+            "processed": 0,
+            "requested": 0,
+            "status": "not_requested"
+          },
+          "webmcp_declarations": []
+        },
+        "route_inventory": {
+          "capacity": null,
+          "coverage": {
+            "application_routes": "unknown",
+            "candidate_enumeration": "partial",
+            "scope": "provided-code-sources",
+            "source_parsing": "complete"
+          },
+          "inventory_id": "jsri:2b3912b05defe3970d1a5f13bb2a8151fd782c3f27903102324287d90cf9148e",
+          "limitations": [
+            "Routes are static candidates from the provided code sources. Reachability, permissions, server-only routes and the complete application route set are unverified.",
+            "Pattern IDs are exact path identities within this inventory. Occurrence and source IDs retain source/content identity and precise syntax ranges; metadata-only discoveries have no AST range.",
+            "System classification is a path-name heuristic. Asset URL prefixes can differ from routing bases; inferred prefixes retain the original unprefixed path.",
+            "Unbound path strings require a top-level segment supported by structural routes or navigation candidates. Unknown or missing source facts do not establish route absence."
+          ],
+          "occurrences": [],
+          "routes": [],
+          "source_manifest_sha256": "af0048488c4111faf2430678e7889a33f1ed43362684a3dc9d3d71d00203923b",
+          "sources": [
+            {
+              "base_path": null,
+              "container_sha256": null,
+              "id": "jss:77232dfca5d4038dbebe8caf1cf9cc86",
+              "key": "scr_58efaafcea3e84732d370bb84c99c39d4da159f68f74aa0ab2f784e87ad5248d",
+              "path": null,
+              "reason": null,
+              "reported_route_capacity": null,
+              "sha256": "d94b847aeff2ca81eb33f4d456bb1d692cea71d3bc8dae532a2daeea05f65ab7",
+              "status": "complete",
+              "url": "http://127.0.0.1:14173/assets/app.js"
+            }
+          ],
+          "statistics": {
+            "occurrences": 0,
+            "route_patterns": 0,
+            "sources_retained": 1,
+            "sources_seen": 1,
+            "unanchored_literals_excluded": 0
+          },
+          "unknowns": [
+            {
+              "id": "jsg:d7f50fdf0b28a43a6a151555e04ab98f",
+              "kind": "interpretation",
+              "reason": "The recognized navigation destination is not a supported literal.",
+              "source_id": "jss:77232dfca5d4038dbebe8caf1cf9cc86",
+              "source_range": {
+                "end": {
+                  "column": 76,
+                  "line": 98
+                },
+                "start": {
+                  "column": 54,
+                  "line": 98
+                }
+              }
+            }
+          ]
+        },
+        "unknowns": [
+          {
+            "affected_script_keys": [
+              "scr_58efaafcea3e84732d370bb84c99c39d4da159f68f74aa0ab2f784e87ad5248d"
+            ],
+            "call_sites": [
+              {
+                "location": {
+                  "column": 20,
+                  "line": 14,
+                  "script_key": "scr_58efaafcea3e84732d370bb84c99c39d4da159f68f74aa0ab2f784e87ad5248d"
+                },
+                "mechanism": "call:fetch"
+              },
+              {
+                "location": {
+                  "column": 20,
+                  "line": 26,
+                  "script_key": "scr_58efaafcea3e84732d370bb84c99c39d4da159f68f74aa0ab2f784e87ad5248d"
+                },
+                "mechanism": "call:fetch"
+              },
+              {
+                "location": {
+                  "column": 20,
+                  "line": 30,
+                  "script_key": "scr_58efaafcea3e84732d370bb84c99c39d4da159f68f74aa0ab2f784e87ad5248d"
+                },
+                "mechanism": "call:fetch"
+              },
+              {
+                "location": {
+                  "column": 20,
+                  "line": 38,
+                  "script_key": "scr_58efaafcea3e84732d370bb84c99c39d4da159f68f74aa0ab2f784e87ad5248d"
+                },
+                "mechanism": "call:fetch"
+              }
+            ],
+            "dimension": "endpoints",
+            "reason": "A browser request's endpoint could not be resolved from its URL argument."
+          },
+          {
+            "affected_script_keys": [
+              "scr_58efaafcea3e84732d370bb84c99c39d4da159f68f74aa0ab2f784e87ad5248d"
+            ],
+            "dimension": "javascript_ast",
+            "reason": "Local returned-reference projections were conservatively widened; effects include additional source-local candidates."
+          }
+        ]
+      },
+      "operation": "analyze_web_bundle",
+      "parameters": {
+        "allowed_origins": [
+          "http://127.0.0.1:14173"
+        ],
+        "cdp_endpoint": "http://127.0.0.1:19222",
+        "fetch_source_maps": false,
+        "include_accessibility_text": false,
+        "include_console_text": false,
+        "include_json_body_shapes": false,
+        "include_script_sources": true,
+        "include_storage_fingerprints": false,
+        "include_storage_keys": false,
+        "include_websocket_shapes": false,
+        "observation_ms": 500,
+        "target_id": "DD925562C58948E7269B6A9EC993A885"
+      },
+      "predicate_type": "rea.web-bundle-analysis",
+      "provider": {
+        "id": "rea-cdp-browser",
+        "name": "REA Chrome DevTools Protocol observation provider",
+        "version": "2"
+      },
+      "raw_result": null,
+      "relationship_coverage": null,
+      "subject": {
+        "identity": {
+          "kind": "url",
+          "origin": "http://127.0.0.1:14173",
+          "url": "http://127.0.0.1:14173/"
+        },
+        "local_path": null,
+        "name": null
+      }
+    }
+  ],
+  "scenarios": [],
+  "unknowns": []
+}

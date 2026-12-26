@@ -1,0 +1,1830 @@
+{
+  "artifacts": [],
+  "captures": [],
+  "environments": [
+    {
+      "architecture": "unknown",
+      "id": "Chromium@156.0.8078.47",
+      "isolation": "process",
+      "platform": "unknown"
+    }
+  ],
+  "evidence_format": 2,
+  "providers": [
+    {
+      "id": "rea-playwright-browser-scenario",
+      "name": "REA Playwright browser scenario capture provider",
+      "version": "1"
+    }
+  ],
+  "records": [
+    {
+      "analysis_profile": null,
+      "authority": "controlled-replay",
+      "confidence": "observed",
+      "environment": {
+        "architecture": "unknown",
+        "id": "Chromium@156.0.8078.47",
+        "isolation": "process",
+        "platform": "unknown"
+      },
+      "evidence_format": 2,
+      "evidence_id": "ev_6bd50c47ff08bf20e78c64432f06e46505c06b5e102228a735d52f0e7acfffb4",
+      "evidence_links": [],
+      "limitations": [
+        "Event sequence records provider receipt order; simultaneous browser causality is not inferred.",
+        "Network content is retained only when selected; Playwright response-body bytes are API results and are not guaranteed to match wire bytes.",
+        "Request bytes are limited to what Playwright exposes; not_exposed does not establish body absence or multipart file coverage.",
+        "Network content reads settle within 5 seconds each and the observer does not request bodies from unfinished responses.",
+        "Captured response-body bytes are the result of Playwright's Response.body() API. Playwright may satisfy that API with a credentialed follow-up load of the request URL when CDP has no body, so transaction and event links do not verify that retained bytes came from the original network transaction.",
+        "Playwright scenario events do not expose request initiator stacks; receipt order does not prove causality.",
+        "Storage values are hashed only after declared-secret redaction.",
+        "Some selected network content was unavailable; per-transaction content states retain the reason.",
+        "Browser host platform and architecture were not observed."
+      ],
+      "locations": [],
+      "normalized_result": {
+        "browser": {
+          "cleanup": "terminated-owned-process",
+          "mode": "launch",
+          "process_ownership": "provider-owned",
+          "product": "Chromium",
+          "version": "156.0.8078.47"
+        },
+        "completeness": {
+          "equality_eligible": false,
+          "missing_sections": [
+            "accessibility",
+            "action",
+            "dom",
+            "events",
+            "screenshot",
+            "url"
+          ],
+          "status": "incomplete",
+          "truncated_sections": []
+        },
+        "duration_ms": 1041,
+        "events": {
+          "dropped": 0,
+          "items": [
+            {
+              "failure": null,
+              "header_names": [
+                "accept-language",
+                "sec-ch-ua",
+                "sec-ch-ua-mobile",
+                "sec-ch-ua-platform",
+                "upgrade-insecure-requests",
+                "user-agent"
+              ],
+              "kind": "request",
+              "method": "GET",
+              "observed_at": "2026-12-26T16:00:59.461Z",
+              "redirected_from_transaction_id": null,
+              "redirected_from_transaction_state": "root",
+              "resource_type": "document",
+              "sequence": 1,
+              "status": null,
+              "step_index": 0,
+              "transaction_id": "request-1",
+              "url": {
+                "origin": "http://127.0.0.1:14173",
+                "query_parameter_names": [],
+                "redacted": false,
+                "url": "http://127.0.0.1:14173/"
+              }
+            },
+            {
+              "body": {
+                "state": "not_exposed"
+              },
+              "headers": {
+                "state": "not_requested"
+              },
+              "kind": "network-content",
+              "phase": "request",
+              "sequence": 2,
+              "source_event_sequence": 1,
+              "step_index": 0,
+              "transaction_id": "request-1"
+            },
+            {
+              "failure": null,
+              "header_names": [
+                "connection",
+                "content-type",
+                "date",
+                "keep-alive",
+                "transfer-encoding"
+              ],
+              "kind": "response",
+              "method": "GET",
+              "redirected_from_transaction_id": null,
+              "redirected_from_transaction_state": "root",
+              "resource_type": "document",
+              "sequence": 3,
+              "status": 200,
+              "step_index": 0,
+              "transaction_id": "request-1",
+              "url": {
+                "origin": "http://127.0.0.1:14173",
+                "query_parameter_names": [],
+                "redacted": false,
+                "url": "http://127.0.0.1:14173/"
+              }
+            },
+            {
+              "failure": null,
+              "header_names": [
+                "accept-language",
+                "referer",
+                "sec-ch-ua",
+                "sec-ch-ua-mobile",
+                "sec-ch-ua-platform",
+                "user-agent"
+              ],
+              "kind": "request",
+              "method": "GET",
+              "observed_at": "2026-12-26T16:00:59.475Z",
+              "redirected_from_transaction_id": null,
+              "redirected_from_transaction_state": "root",
+              "resource_type": "script",
+              "sequence": 4,
+              "status": null,
+              "step_index": 0,
+              "transaction_id": "request-2",
+              "url": {
+                "origin": "http://127.0.0.1:14173",
+                "query_parameter_names": [],
+                "redacted": false,
+                "url": "http://127.0.0.1:14173/assets/app.js"
+              }
+            },
+            {
+              "body": {
+                "state": "not_exposed"
+              },
+              "headers": {
+                "state": "not_requested"
+              },
+              "kind": "network-content",
+              "phase": "request",
+              "sequence": 5,
+              "source_event_sequence": 4,
+              "step_index": 0,
+              "transaction_id": "request-2"
+            },
+            {
+              "elapsed_ms": 3.926,
+              "failure": null,
+              "header_names": [
+                "accept-language",
+                "sec-ch-ua",
+                "sec-ch-ua-mobile",
+                "sec-ch-ua-platform",
+                "upgrade-insecure-requests",
+                "user-agent"
+              ],
+              "kind": "request-finished",
+              "method": "GET",
+              "redirected_from_transaction_id": null,
+              "redirected_from_transaction_state": "root",
+              "resource_type": "document",
+              "sequence": 6,
+              "started_at": "2026-12-26T16:00:59.460Z",
+              "status": null,
+              "step_index": 0,
+              "transaction_id": "request-1",
+              "url": {
+                "origin": "http://127.0.0.1:14173",
+                "query_parameter_names": [],
+                "redacted": false,
+                "url": "http://127.0.0.1:14173/"
+              }
+            },
+            {
+              "failure": null,
+              "header_names": [
+                "connection",
+                "content-type",
+                "date",
+                "keep-alive",
+                "transfer-encoding"
+              ],
+              "kind": "response",
+              "method": "GET",
+              "redirected_from_transaction_id": null,
+              "redirected_from_transaction_state": "root",
+              "resource_type": "script",
+              "sequence": 7,
+              "status": 200,
+              "step_index": 0,
+              "transaction_id": "request-2",
+              "url": {
+                "origin": "http://127.0.0.1:14173",
+                "query_parameter_names": [],
+                "redacted": false,
+                "url": "http://127.0.0.1:14173/assets/app.js"
+              }
+            },
+            {
+              "elapsed_ms": 6.705,
+              "failure": null,
+              "header_names": [
+                "accept-language",
+                "referer",
+                "sec-ch-ua",
+                "sec-ch-ua-mobile",
+                "sec-ch-ua-platform",
+                "user-agent"
+              ],
+              "kind": "request-finished",
+              "method": "GET",
+              "redirected_from_transaction_id": null,
+              "redirected_from_transaction_state": "root",
+              "resource_type": "script",
+              "sequence": 8,
+              "started_at": "2026-12-26T16:00:59.473Z",
+              "status": null,
+              "step_index": 0,
+              "transaction_id": "request-2",
+              "url": {
+                "origin": "http://127.0.0.1:14173",
+                "query_parameter_names": [],
+                "redacted": false,
+                "url": "http://127.0.0.1:14173/assets/app.js"
+              }
+            },
+            {
+              "failure": null,
+              "header_names": [
+                "accept-language",
+                "referer",
+                "sec-ch-ua",
+                "sec-ch-ua-mobile",
+                "sec-ch-ua-platform",
+                "user-agent"
+              ],
+              "kind": "request",
+              "method": "GET",
+              "observed_at": "2026-12-26T16:00:59.480Z",
+              "redirected_from_transaction_id": null,
+              "redirected_from_transaction_state": "root",
+              "resource_type": "fetch",
+              "sequence": 9,
+              "status": null,
+              "step_index": 0,
+              "transaction_id": "request-3",
+              "url": {
+                "origin": "http://127.0.0.1:14173",
+                "query_parameter_names": [],
+                "redacted": false,
+                "url": "http://127.0.0.1:14173/api/projects"
+              }
+            },
+            {
+              "body": {
+                "state": "not_exposed"
+              },
+              "headers": {
+                "state": "not_requested"
+              },
+              "kind": "network-content",
+              "phase": "request",
+              "sequence": 10,
+              "source_event_sequence": 9,
+              "step_index": 0,
+              "transaction_id": "request-3"
+            },
+            {
+              "failure": null,
+              "header_names": [
+                "accept-language",
+                "referer",
+                "sec-ch-ua",
+                "sec-ch-ua-mobile",
+                "sec-ch-ua-platform",
+                "user-agent"
+              ],
+              "kind": "request",
+              "method": "GET",
+              "observed_at": "2026-12-26T16:00:59.481Z",
+              "redirected_from_transaction_id": null,
+              "redirected_from_transaction_state": "root",
+              "resource_type": "fetch",
+              "sequence": 11,
+              "status": null,
+              "step_index": 0,
+              "transaction_id": "request-4",
+              "url": {
+                "origin": "http://127.0.0.1:14173",
+                "query_parameter_names": [],
+                "redacted": false,
+                "url": "http://127.0.0.1:14173/api/issues"
+              }
+            },
+            {
+              "body": {
+                "state": "not_exposed"
+              },
+              "headers": {
+                "state": "not_requested"
+              },
+              "kind": "network-content",
+              "phase": "request",
+              "sequence": 12,
+              "source_event_sequence": 11,
+              "step_index": 0,
+              "transaction_id": "request-4"
+            },
+            {
+              "failure": null,
+              "header_names": [
+                "connection",
+                "content-type",
+                "date",
+                "keep-alive",
+                "transfer-encoding"
+              ],
+              "kind": "response",
+              "method": "GET",
+              "redirected_from_transaction_id": null,
+              "redirected_from_transaction_state": "root",
+              "resource_type": "fetch",
+              "sequence": 13,
+              "status": 200,
+              "step_index": 0,
+              "transaction_id": "request-3",
+              "url": {
+                "origin": "http://127.0.0.1:14173",
+                "query_parameter_names": [],
+                "redacted": false,
+                "url": "http://127.0.0.1:14173/api/projects"
+              }
+            },
+            {
+              "failure": null,
+              "header_names": [
+                "connection",
+                "content-type",
+                "date",
+                "keep-alive",
+                "transfer-encoding"
+              ],
+              "kind": "response",
+              "method": "GET",
+              "redirected_from_transaction_id": null,
+              "redirected_from_transaction_state": "root",
+              "resource_type": "fetch",
+              "sequence": 14,
+              "status": 200,
+              "step_index": 0,
+              "transaction_id": "request-4",
+              "url": {
+                "origin": "http://127.0.0.1:14173",
+                "query_parameter_names": [],
+                "redacted": false,
+                "url": "http://127.0.0.1:14173/api/issues"
+              }
+            },
+            {
+              "elapsed_ms": 1.898,
+              "failure": null,
+              "header_names": [
+                "accept-language",
+                "referer",
+                "sec-ch-ua",
+                "sec-ch-ua-mobile",
+                "sec-ch-ua-platform",
+                "user-agent"
+              ],
+              "kind": "request-finished",
+              "method": "GET",
+              "redirected_from_transaction_id": null,
+              "redirected_from_transaction_state": "root",
+              "resource_type": "fetch",
+              "sequence": 15,
+              "started_at": "2026-12-26T16:00:59.477Z",
+              "status": null,
+              "step_index": 0,
+              "transaction_id": "request-3",
+              "url": {
+                "origin": "http://127.0.0.1:14173",
+                "query_parameter_names": [],
+                "redacted": false,
+                "url": "http://127.0.0.1:14173/api/projects"
+              }
+            },
+            {
+              "elapsed_ms": 1.81,
+              "failure": null,
+              "header_names": [
+                "accept-language",
+                "referer",
+                "sec-ch-ua",
+                "sec-ch-ua-mobile",
+                "sec-ch-ua-platform",
+                "user-agent"
+              ],
+              "kind": "request-finished",
+              "method": "GET",
+              "redirected_from_transaction_id": null,
+              "redirected_from_transaction_state": "root",
+              "resource_type": "fetch",
+              "sequence": 16,
+              "started_at": "2026-12-26T16:00:59.478Z",
+              "status": null,
+              "step_index": 0,
+              "transaction_id": "request-4",
+              "url": {
+                "origin": "http://127.0.0.1:14173",
+                "query_parameter_names": [],
+                "redacted": false,
+                "url": "http://127.0.0.1:14173/api/issues"
+              }
+            },
+            {
+              "body": {
+                "bytes": 352,
+                "content": "PCFkb2N0eXBlIGh0bWw+CjxodG1sIGxhbmc9ImVuIj4KPGhlYWQ+CiAgPG1ldGEgY2hhcnNldD0idXRmLTgiIC8+CiAgPHRpdGxlPlB1bHNlQm9hcmQ8L3RpdGxlPgogIDxzdHlsZT4KICAgIGJvZHkgeyBmb250LWZhbWlseTogc3lzdGVtLXVpLCBzYW5zLXNlcmlmOyBtYXJnaW46IDI0cHg7IGJhY2tncm91bmQ6ICNmZmZmZmY7IGNvbG9yOiAjMTExOyB9CiAgICBuYXYgYSB7IG1hcmdpbi1yaWdodDogMTJweDsgfQogIDwvc3R5bGU+CjwvaGVhZD4KPGJvZHk+CiAgPGRpdiBpZD0icm9vdCI+TG9hZGluZy4uLjwvZGl2PgogIDxzY3JpcHQgc3JjPSIvYXNzZXRzL2FwcC5qcyI+PC9zY3JpcHQ+CjwvYm9keT4KPC9odG1sPg==",
+                "encoding": "base64",
+                "media_type": "text/html; charset=utf-8",
+                "media_type_source": "content-type-header",
+                "redacted": false,
+                "representation": "playwright-response-body-bytes",
+                "sha256": "69bc72ad40bf91e0c5f79d813b61b1031344b957f40d0474e6f4705f772e3fbc",
+                "state": "captured"
+              },
+              "headers": {
+                "state": "not_requested"
+              },
+              "kind": "network-content",
+              "phase": "response",
+              "sequence": 17,
+              "source_event_sequence": 3,
+              "step_index": 0,
+              "transaction_id": "request-1"
+            },
+            {
+              "body": {
+                "bytes": 3566,
+                "content": "CmNvbnN0IFJPVVRFUyA9IFsKICB7IHBhdGg6ICIvIiwgbmFtZTogIklzc3VlcyIgfSwKICB7IHBhdGg6ICIvaXNzdWVzLzppZCIsIG5hbWU6ICJJc3N1ZURldGFpbCIgfSwKICB7IHBhdGg6ICIvYW5hbHl0aWNzIiwgbmFtZTogIkFuYWx5dGljcyIgfSwKXTsKCmFzeW5jIGZ1bmN0aW9uIGZldGNoUHJvamVjdHMoKSB7CiAgY29uc3QgcmVzID0gYXdhaXQgZmV0Y2goIi9hcGkvcHJvamVjdHMiKTsKICByZXR1cm4gcmVzLmpzb24oKTsKfQphc3luYyBmdW5jdGlvbiBmZXRjaElzc3VlcyhzdGF0dXMpIHsKICBjb25zdCBxcyA9IHN0YXR1cyA/ICI/c3RhdHVzPSIgKyBlbmNvZGVVUklDb21wb25lbnQoc3RhdHVzKSA6ICIiOwogIGNvbnN0IHJlcyA9IGF3YWl0IGZldGNoKCIvYXBpL2lzc3VlcyIgKyBxcyk7CiAgcmV0dXJuIHJlcy5qc29uKCk7Cn0KYXN5bmMgZnVuY3Rpb24gY3JlYXRlSXNzdWUocGF5bG9hZCkgewogIGNvbnN0IHJlcyA9IGF3YWl0IGZldGNoKCIvYXBpL2lzc3VlcyIsIHsKICAgIG1ldGhvZDogIlBPU1QiLAogICAgaGVhZGVyczogeyAiQ29udGVudC1UeXBlIjogImFwcGxpY2F0aW9uL2pzb24iIH0sCiAgICBib2R5OiBKU09OLnN0cmluZ2lmeShwYXlsb2FkKSwKICB9KTsKICByZXR1cm4gcmVzLmpzb24oKTsKfQphc3luYyBmdW5jdGlvbiBmZXRjaElzc3VlKGlkKSB7CiAgY29uc3QgcmVzID0gYXdhaXQgZmV0Y2goIi9hcGkvaXNzdWVzLyIgKyBpZCk7CiAgcmV0dXJuIHJlcy5qc29uKCk7Cn0KYXN5bmMgZnVuY3Rpb24gdXBkYXRlSXNzdWUoaWQsIHBhdGNoKSB7CiAgY29uc3QgcmVzID0gYXdhaXQgZmV0Y2goIi9hcGkvaXNzdWVzLyIgKyBpZCwgewogICAgbWV0aG9kOiAiUEFUQ0giLAogICAgaGVhZGVyczogeyAiQ29udGVudC1UeXBlIjogImFwcGxpY2F0aW9uL2pzb24iIH0sCiAgICBib2R5OiBKU09OLnN0cmluZ2lmeShwYXRjaCksCiAgfSk7CiAgcmV0dXJuIHJlcy5qc29uKCk7Cn0KYXN5bmMgZnVuY3Rpb24gZGVsZXRlSXNzdWUoaWQpIHsKICBjb25zdCByZXMgPSBhd2FpdCBmZXRjaCgiL2FwaS9pc3N1ZXMvIiArIGlkLCB7IG1ldGhvZDogIkRFTEVURSIgfSk7CiAgcmV0dXJuIHJlcy5qc29uKCk7Cn0KYXN5bmMgZnVuY3Rpb24gZmV0Y2hTdGF0cygpIHsKICBjb25zdCByZXMgPSBhd2FpdCBmZXRjaCgiL2FwaS9zdGF0cyIpOwogIHJldHVybiByZXMuanNvbigpOwp9CgpmdW5jdGlvbiBuYXZpZ2F0ZShwYXRoKSB7CiAgaGlzdG9yeS5wdXNoU3RhdGUoe30sICIiLCBwYXRoKTsKICByZW5kZXIoKTsKfQoKYXN5bmMgZnVuY3Rpb24gcmVuZGVyKCkgewogIGNvbnN0IHJvb3QgPSBkb2N1bWVudC5nZXRFbGVtZW50QnlJZCgicm9vdCIpOwogIGNvbnN0IHBhdGggPSBsb2NhdGlvbi5wYXRobmFtZTsKICBpZiAocGF0aCA9PT0gIi9hbmFseXRpY3MiKSB7CiAgICBjb25zdCBzdGF0cyA9IGF3YWl0IGZldGNoU3RhdHMoKTsKICAgIHJvb3QuaW5uZXJIVE1MID0gYAogICAgICA8bmF2PjxhIGhyZWY9Ii8iIGlkPSJuYXYtaXNzdWVzIj5Jc3N1ZXM8L2E+IDxhIGhyZWY9Ii9hbmFseXRpY3MiIGlkPSJuYXYtYW5hbHl0aWNzIj5BbmFseXRpY3M8L2E+PC9uYXY+CiAgICAgIDxtYWluPjxoMT5BbmFseXRpY3M8L2gxPjxwIGRhdGEtdGVzdGlkPSJ0b3RhbCI+VG90YWw6ICR7c3RhdHMudG90YWx9PC9wPjxwPk9wZW46ICR7c3RhdHMub3Blbn08L3A+PC9tYWluPgogICAgYDsKICB9IGVsc2UgaWYgKHBhdGguc3RhcnRzV2l0aCgiL2lzc3Vlcy8iKSkgewogICAgY29uc3QgaWQgPSBwYXRoLnNwbGl0KCIvIilbMl07CiAgICBjb25zdCBpc3N1ZSA9IGF3YWl0IGZldGNoSXNzdWUoaWQpOwogICAgcm9vdC5pbm5lckhUTUwgPSBgCiAgICAgIDxuYXY+PGEgaHJlZj0iLyIgaWQ9Im5hdi1pc3N1ZXMiPklzc3VlczwvYT4gPGEgaHJlZj0iL2FuYWx5dGljcyIgaWQ9Im5hdi1hbmFseXRpY3MiPkFuYWx5dGljczwvYT48L25hdj4KICAgICAgPG1haW4+CiAgICAgICAgPGgxPiR7aXNzdWUudGl0bGV9PC9oMT4KICAgICAgICA8cD5TdGF0dXM6IDxzcGFuIGlkPSJpc3N1ZS1zdGF0dXMiPiR7aXNzdWUuc3RhdHVzfTwvc3Bhbj48L3A+CiAgICAgICAgPGJ1dHRvbiBpZD0iY2xvc2UtYnRuIj5NYXJrIENsb3NlZDwvYnV0dG9uPgogICAgICA8L21haW4+CiAgICBgOwogICAgZG9jdW1lbnQuZ2V0RWxlbWVudEJ5SWQoImNsb3NlLWJ0biIpLm9uY2xpY2sgPSBhc3luYyAoKSA9PiB7CiAgICAgIGF3YWl0IHVwZGF0ZUlzc3VlKGlkLCB7IHN0YXR1czogImNsb3NlZCIgfSk7CiAgICAgIHJlbmRlcigpOwogICAgfTsKICB9IGVsc2UgewogICAgY29uc3QgW3Byb2pzLCBsaXN0XSA9IGF3YWl0IFByb21pc2UuYWxsKFtmZXRjaFByb2plY3RzKCksIGZldGNoSXNzdWVzKCIiKV0pOwogICAgcm9vdC5pbm5lckhUTUwgPSBgCiAgICAgIDxuYXY+PGEgaHJlZj0iLyIgaWQ9Im5hdi1pc3N1ZXMiPklzc3VlczwvYT4gPGEgaHJlZj0iL2FuYWx5dGljcyIgaWQ9Im5hdi1hbmFseXRpY3MiPkFuYWx5dGljczwvYT48L25hdj4KICAgICAgPG1haW4+CiAgICAgICAgPGgxPlB1bHNlQm9hcmQgSXNzdWVzPC9oMT4KICAgICAgICA8cD5Qcm9qZWN0czogJHtwcm9qcy5sZW5ndGh9PC9wPgogICAgICAgIDxmb3JtIGlkPSJuZXctaXNzdWUtZm9ybSI+CiAgICAgICAgICA8aW5wdXQgaWQ9Imlzc3VlLXRpdGxlIiBuYW1lPSJ0aXRsZSIgcGxhY2Vob2xkZXI9Iklzc3VlIHRpdGxlIiAvPgogICAgICAgICAgPGJ1dHRvbiB0eXBlPSJzdWJtaXQiIGlkPSJjcmVhdGUtYnRuIj5DcmVhdGUgSXNzdWU8L2J1dHRvbj4KICAgICAgICA8L2Zvcm0+CiAgICAgICAgPHVsIGlkPSJpc3N1ZS1saXN0Ij4ke2xpc3QubWFwKGkgPT4gYDxsaT48YSBjbGFzcz0iaXNzdWUtbGluayIgaHJlZj0iL2lzc3Vlcy8ke2kuaWR9Ij4ke2kudGl0bGV9PC9hPiBbJHtpLnN0YXR1c31dPC9saT5gKS5qb2luKCIiKX08L3VsPgogICAgICA8L21haW4+CiAgICBgOwogICAgZG9jdW1lbnQuZ2V0RWxlbWVudEJ5SWQoIm5ldy1pc3N1ZS1mb3JtIikub25zdWJtaXQgPSBhc3luYyAoZSkgPT4gewogICAgICBlLnByZXZlbnREZWZhdWx0KCk7CiAgICAgIGNvbnN0IHRpdGxlID0gZG9jdW1lbnQuZ2V0RWxlbWVudEJ5SWQoImlzc3VlLXRpdGxlIikudmFsdWUudHJpbSgpOwogICAgICBpZiAoIXRpdGxlKSByZXR1cm47CiAgICAgIGF3YWl0IGNyZWF0ZUlzc3VlKHsgcHJvamVjdF9pZDogMSwgdGl0bGUsIHN0YXR1czogIm9wZW4iLCBwcmlvcml0eTogIm1lZGl1bSIgfSk7CiAgICAgIHJlbmRlcigpOwogICAgfTsKICB9CiAgZG9jdW1lbnQucXVlcnlTZWxlY3RvckFsbCgiYSIpLmZvckVhY2goYSA9PiB7CiAgICBhLm9uY2xpY2sgPSAoZSkgPT4geyBlLnByZXZlbnREZWZhdWx0KCk7IG5hdmlnYXRlKGEuZ2V0QXR0cmlidXRlKCJocmVmIikpOyB9OwogIH0pOwp9Cgp3aW5kb3cuYWRkRXZlbnRMaXN0ZW5lcigicG9wc3RhdGUiLCByZW5kZXIpOwp3aW5kb3cuYWRkRXZlbnRMaXN0ZW5lcigiRE9NQ29udGVudExvYWRlZCIsIHJlbmRlcik7CndpbmRvdy5fX1JPVVRFU19fID0gUk9VVEVTOwp3aW5kb3cuX19ERUxFVEVfSVNTVUVfXyA9IGRlbGV0ZUlzc3VlOwo=",
+                "encoding": "base64",
+                "media_type": "application/javascript",
+                "media_type_source": "content-type-header",
+                "redacted": false,
+                "representation": "playwright-response-body-bytes",
+                "sha256": "d94b847aeff2ca81eb33f4d456bb1d692cea71d3bc8dae532a2daeea05f65ab7",
+                "state": "captured"
+              },
+              "headers": {
+                "state": "not_requested"
+              },
+              "kind": "network-content",
+              "phase": "response",
+              "sequence": 18,
+              "source_event_sequence": 7,
+              "step_index": 0,
+              "transaction_id": "request-2"
+            },
+            {
+              "body": {
+                "bytes": 87,
+                "content": "W3siaWQiOjEsIm5hbWUiOiJDb3JlIFBsYXRmb3JtIiwia2V5IjoiQ09SRSJ9LHsiaWQiOjIsIm5hbWUiOiJNb2JpbGUgQXBwIiwia2V5IjoiTU9CIn1d",
+                "encoding": "base64",
+                "media_type": "application/json",
+                "media_type_source": "content-type-header",
+                "redacted": false,
+                "representation": "playwright-response-body-bytes",
+                "sha256": "32303fdcdb74b275451282ea31ed8dc9eb5613dac992683b42cb9db0d20bae82",
+                "state": "captured"
+              },
+              "headers": {
+                "state": "not_requested"
+              },
+              "kind": "network-content",
+              "phase": "response",
+              "sequence": 19,
+              "source_event_sequence": 13,
+              "step_index": 0,
+              "transaction_id": "request-3"
+            },
+            {
+              "body": {
+                "bytes": 268,
+                "content": "W3siaWQiOjEsInByb2plY3RfaWQiOjEsInRpdGxlIjoiRml4IGxvZ2luIHJlZGlyZWN0Iiwic3RhdHVzIjoib3BlbiIsInByaW9yaXR5IjoiaGlnaCJ9LHsiaWQiOjIsInByb2plY3RfaWQiOjEsInRpdGxlIjoiQWRkIENTViBleHBvcnQiLCJzdGF0dXMiOiJpbl9wcm9ncmVzcyIsInByaW9yaXR5IjoibWVkaXVtIn0seyJpZCI6MywicHJvamVjdF9pZCI6MiwidGl0bGUiOiJEYXJrIG1vZGUgY29udHJhc3QiLCJzdGF0dXMiOiJjbG9zZWQiLCJwcmlvcml0eSI6ImxvdyJ9XQ==",
+                "encoding": "base64",
+                "media_type": "application/json",
+                "media_type_source": "content-type-header",
+                "redacted": false,
+                "representation": "playwright-response-body-bytes",
+                "sha256": "647b987b6be5fdc7bbfe49f6581c92e8ccbf12225c5dfcc43bdb2a57a066cc30",
+                "state": "captured"
+              },
+              "headers": {
+                "state": "not_requested"
+              },
+              "kind": "network-content",
+              "phase": "response",
+              "sequence": 20,
+              "source_event_sequence": 14,
+              "step_index": 0,
+              "transaction_id": "request-4"
+            },
+            {
+              "failure": null,
+              "header_names": [
+                "accept-language",
+                "content-type",
+                "referer",
+                "sec-ch-ua",
+                "sec-ch-ua-mobile",
+                "sec-ch-ua-platform",
+                "user-agent"
+              ],
+              "kind": "request",
+              "method": "POST",
+              "observed_at": "2026-12-26T16:00:59.656Z",
+              "redirected_from_transaction_id": null,
+              "redirected_from_transaction_state": "root",
+              "resource_type": "fetch",
+              "sequence": 21,
+              "status": null,
+              "step_index": 3,
+              "transaction_id": "request-5",
+              "url": {
+                "origin": "http://127.0.0.1:14173",
+                "query_parameter_names": [],
+                "redacted": false,
+                "url": "http://127.0.0.1:14173/api/issues"
+              }
+            },
+            {
+              "failure": null,
+              "header_names": [
+                "connection",
+                "content-type",
+                "date",
+                "keep-alive",
+                "transfer-encoding"
+              ],
+              "kind": "response",
+              "method": "POST",
+              "redirected_from_transaction_id": null,
+              "redirected_from_transaction_state": "root",
+              "resource_type": "fetch",
+              "sequence": 22,
+              "status": 201,
+              "step_index": 3,
+              "transaction_id": "request-5",
+              "url": {
+                "origin": "http://127.0.0.1:14173",
+                "query_parameter_names": [],
+                "redacted": false,
+                "url": "http://127.0.0.1:14173/api/issues"
+              }
+            },
+            {
+              "body": {
+                "bytes": 76,
+                "content": "eyJwcm9qZWN0X2lkIjoxLCJ0aXRsZSI6IkFkZCBkYXJrIG1vZGUiLCJzdGF0dXMiOiJvcGVuIiwicHJpb3JpdHkiOiJtZWRpdW0ifQ==",
+                "encoding": "base64",
+                "media_type": "application/json",
+                "media_type_source": "content-type-header",
+                "redacted": false,
+                "representation": "browser-exposed-request-bytes",
+                "sha256": "0abb638f0afd2c8f8c7d955f2c489cf14d84a93156aee2270d7307648e9c2a42",
+                "state": "captured"
+              },
+              "headers": {
+                "state": "not_requested"
+              },
+              "kind": "network-content",
+              "phase": "request",
+              "sequence": 23,
+              "source_event_sequence": 21,
+              "step_index": 3,
+              "transaction_id": "request-5"
+            },
+            {
+              "elapsed_ms": 1.555,
+              "failure": null,
+              "header_names": [
+                "accept-language",
+                "content-type",
+                "referer",
+                "sec-ch-ua",
+                "sec-ch-ua-mobile",
+                "sec-ch-ua-platform",
+                "user-agent"
+              ],
+              "kind": "request-finished",
+              "method": "POST",
+              "redirected_from_transaction_id": null,
+              "redirected_from_transaction_state": "root",
+              "resource_type": "fetch",
+              "sequence": 24,
+              "started_at": "2026-12-26T16:00:59.655Z",
+              "status": null,
+              "step_index": 3,
+              "transaction_id": "request-5",
+              "url": {
+                "origin": "http://127.0.0.1:14173",
+                "query_parameter_names": [],
+                "redacted": false,
+                "url": "http://127.0.0.1:14173/api/issues"
+              }
+            },
+            {
+              "failure": null,
+              "header_names": [
+                "accept-language",
+                "referer",
+                "sec-ch-ua",
+                "sec-ch-ua-mobile",
+                "sec-ch-ua-platform",
+                "user-agent"
+              ],
+              "kind": "request",
+              "method": "GET",
+              "observed_at": "2026-12-26T16:00:59.667Z",
+              "redirected_from_transaction_id": null,
+              "redirected_from_transaction_state": "root",
+              "resource_type": "fetch",
+              "sequence": 25,
+              "status": null,
+              "step_index": 3,
+              "transaction_id": "request-6",
+              "url": {
+                "origin": "http://127.0.0.1:14173",
+                "query_parameter_names": [],
+                "redacted": false,
+                "url": "http://127.0.0.1:14173/api/projects"
+              }
+            },
+            {
+              "body": {
+                "state": "not_exposed"
+              },
+              "headers": {
+                "state": "not_requested"
+              },
+              "kind": "network-content",
+              "phase": "request",
+              "sequence": 26,
+              "source_event_sequence": 25,
+              "step_index": 3,
+              "transaction_id": "request-6"
+            },
+            {
+              "failure": null,
+              "header_names": [
+                "accept-language",
+                "referer",
+                "sec-ch-ua",
+                "sec-ch-ua-mobile",
+                "sec-ch-ua-platform",
+                "user-agent"
+              ],
+              "kind": "request",
+              "method": "GET",
+              "observed_at": "2026-12-26T16:00:59.667Z",
+              "redirected_from_transaction_id": null,
+              "redirected_from_transaction_state": "root",
+              "resource_type": "fetch",
+              "sequence": 27,
+              "status": null,
+              "step_index": 3,
+              "transaction_id": "request-7",
+              "url": {
+                "origin": "http://127.0.0.1:14173",
+                "query_parameter_names": [],
+                "redacted": false,
+                "url": "http://127.0.0.1:14173/api/issues"
+              }
+            },
+            {
+              "body": {
+                "state": "not_exposed"
+              },
+              "headers": {
+                "state": "not_requested"
+              },
+              "kind": "network-content",
+              "phase": "request",
+              "sequence": 28,
+              "source_event_sequence": 27,
+              "step_index": 3,
+              "transaction_id": "request-7"
+            },
+            {
+              "failure": null,
+              "header_names": [
+                "connection",
+                "content-type",
+                "date",
+                "keep-alive",
+                "transfer-encoding"
+              ],
+              "kind": "response",
+              "method": "GET",
+              "redirected_from_transaction_id": null,
+              "redirected_from_transaction_state": "root",
+              "resource_type": "fetch",
+              "sequence": 29,
+              "status": 200,
+              "step_index": 3,
+              "transaction_id": "request-6",
+              "url": {
+                "origin": "http://127.0.0.1:14173",
+                "query_parameter_names": [],
+                "redacted": false,
+                "url": "http://127.0.0.1:14173/api/projects"
+              }
+            },
+            {
+              "elapsed_ms": 1.062,
+              "failure": null,
+              "header_names": [
+                "accept-language",
+                "referer",
+                "sec-ch-ua",
+                "sec-ch-ua-mobile",
+                "sec-ch-ua-platform",
+                "user-agent"
+              ],
+              "kind": "request-finished",
+              "method": "GET",
+              "redirected_from_transaction_id": null,
+              "redirected_from_transaction_state": "root",
+              "resource_type": "fetch",
+              "sequence": 30,
+              "started_at": "2026-12-26T16:00:59.665Z",
+              "status": null,
+              "step_index": 3,
+              "transaction_id": "request-6",
+              "url": {
+                "origin": "http://127.0.0.1:14173",
+                "query_parameter_names": [],
+                "redacted": false,
+                "url": "http://127.0.0.1:14173/api/projects"
+              }
+            },
+            {
+              "failure": null,
+              "header_names": [
+                "connection",
+                "content-type",
+                "date",
+                "keep-alive",
+                "transfer-encoding"
+              ],
+              "kind": "response",
+              "method": "GET",
+              "redirected_from_transaction_id": null,
+              "redirected_from_transaction_state": "root",
+              "resource_type": "fetch",
+              "sequence": 31,
+              "status": 200,
+              "step_index": 3,
+              "transaction_id": "request-7",
+              "url": {
+                "origin": "http://127.0.0.1:14173",
+                "query_parameter_names": [],
+                "redacted": false,
+                "url": "http://127.0.0.1:14173/api/issues"
+              }
+            },
+            {
+              "elapsed_ms": 1.232,
+              "failure": null,
+              "header_names": [
+                "accept-language",
+                "referer",
+                "sec-ch-ua",
+                "sec-ch-ua-mobile",
+                "sec-ch-ua-platform",
+                "user-agent"
+              ],
+              "kind": "request-finished",
+              "method": "GET",
+              "redirected_from_transaction_id": null,
+              "redirected_from_transaction_state": "root",
+              "resource_type": "fetch",
+              "sequence": 32,
+              "started_at": "2026-12-26T16:00:59.665Z",
+              "status": null,
+              "step_index": 3,
+              "transaction_id": "request-7",
+              "url": {
+                "origin": "http://127.0.0.1:14173",
+                "query_parameter_names": [],
+                "redacted": false,
+                "url": "http://127.0.0.1:14173/api/issues"
+              }
+            },
+            {
+              "body": {
+                "bytes": 83,
+                "content": "eyJpZCI6NCwicHJvamVjdF9pZCI6MSwidGl0bGUiOiJBZGQgZGFyayBtb2RlIiwic3RhdHVzIjoib3BlbiIsInByaW9yaXR5IjoibWVkaXVtIn0=",
+                "encoding": "base64",
+                "media_type": "application/json",
+                "media_type_source": "content-type-header",
+                "redacted": false,
+                "representation": "playwright-response-body-bytes",
+                "sha256": "1f94e791672eea754c95420dba58369bd5587daab73a50848832da90216664b3",
+                "state": "captured"
+              },
+              "headers": {
+                "state": "not_requested"
+              },
+              "kind": "network-content",
+              "phase": "response",
+              "sequence": 33,
+              "source_event_sequence": 22,
+              "step_index": 3,
+              "transaction_id": "request-5"
+            },
+            {
+              "body": {
+                "bytes": 87,
+                "content": "W3siaWQiOjEsIm5hbWUiOiJDb3JlIFBsYXRmb3JtIiwia2V5IjoiQ09SRSJ9LHsiaWQiOjIsIm5hbWUiOiJNb2JpbGUgQXBwIiwia2V5IjoiTU9CIn1d",
+                "encoding": "base64",
+                "media_type": "application/json",
+                "media_type_source": "content-type-header",
+                "redacted": false,
+                "representation": "playwright-response-body-bytes",
+                "sha256": "32303fdcdb74b275451282ea31ed8dc9eb5613dac992683b42cb9db0d20bae82",
+                "state": "captured"
+              },
+              "headers": {
+                "state": "not_requested"
+              },
+              "kind": "network-content",
+              "phase": "response",
+              "sequence": 34,
+              "source_event_sequence": 29,
+              "step_index": 3,
+              "transaction_id": "request-6"
+            },
+            {
+              "body": {
+                "bytes": 352,
+                "content": "W3siaWQiOjEsInByb2plY3RfaWQiOjEsInRpdGxlIjoiRml4IGxvZ2luIHJlZGlyZWN0Iiwic3RhdHVzIjoib3BlbiIsInByaW9yaXR5IjoiaGlnaCJ9LHsiaWQiOjIsInByb2plY3RfaWQiOjEsInRpdGxlIjoiQWRkIENTViBleHBvcnQiLCJzdGF0dXMiOiJpbl9wcm9ncmVzcyIsInByaW9yaXR5IjoibWVkaXVtIn0seyJpZCI6MywicHJvamVjdF9pZCI6MiwidGl0bGUiOiJEYXJrIG1vZGUgY29udHJhc3QiLCJzdGF0dXMiOiJjbG9zZWQiLCJwcmlvcml0eSI6ImxvdyJ9LHsiaWQiOjQsInByb2plY3RfaWQiOjEsInRpdGxlIjoiQWRkIGRhcmsgbW9kZSIsInN0YXR1cyI6Im9wZW4iLCJwcmlvcml0eSI6Im1lZGl1bSJ9XQ==",
+                "encoding": "base64",
+                "media_type": "application/json",
+                "media_type_source": "content-type-header",
+                "redacted": false,
+                "representation": "playwright-response-body-bytes",
+                "sha256": "da6c35b6f54cb43f365c94ee39c0af9ed7e062fe910e8c8cc98ca89d505c8190",
+                "state": "captured"
+              },
+              "headers": {
+                "state": "not_requested"
+              },
+              "kind": "network-content",
+              "phase": "response",
+              "sequence": 35,
+              "source_event_sequence": 31,
+              "step_index": 3,
+              "transaction_id": "request-7"
+            }
+          ],
+          "omissions": {
+            "by_kind": [],
+            "network_transaction_range": null,
+            "network_transactions": []
+          },
+          "retained": 35
+        },
+        "limitations": [
+          "Event sequence records provider receipt order; simultaneous browser causality is not inferred.",
+          "Network content is retained only when selected; Playwright response-body bytes are API results and are not guaranteed to match wire bytes.",
+          "Request bytes are limited to what Playwright exposes; not_exposed does not establish body absence or multipart file coverage.",
+          "Network content reads settle within 5 seconds each and the observer does not request bodies from unfinished responses.",
+          "Captured response-body bytes are the result of Playwright's Response.body() API. Playwright may satisfy that API with a credentialed follow-up load of the request URL when CDP has no body, so transaction and event links do not verify that retained bytes came from the original network transaction.",
+          "Playwright scenario events do not expose request initiator stacks; receipt order does not prove causality.",
+          "Storage values are hashed only after declared-secret redaction.",
+          "Some selected network content was unavailable; per-transaction content states retain the reason."
+        ],
+        "scenario": {
+          "action_count": 10,
+          "event_families": [
+            "network"
+          ],
+          "limits": {
+            "max_event_allocation_bytes": 4194304,
+            "max_events": 10000,
+            "max_network_body_allocation_bytes": 1048576,
+            "max_network_body_bytes": 524288,
+            "max_network_header_allocation_bytes": 1048576,
+            "max_network_metadata_allocation_bytes": 1048576,
+            "max_network_transactions": 1024,
+            "max_total_event_allocation_bytes": 16777216
+          },
+          "network_content": {
+            "header_values": false,
+            "request_body": true,
+            "response_body": true
+          },
+          "secret_references": [],
+          "start_origin": "http://127.0.0.1:14173"
+        },
+        "steps": [
+          {
+            "action": "goto_start",
+            "after_url": {
+              "origin": "http://127.0.0.1:14173",
+              "query_parameter_names": [],
+              "redacted": false,
+              "url": "http://127.0.0.1:14173/"
+            },
+            "artifacts": {
+              "accessibility": {
+                "state": "captured",
+                "value": {
+                  "bytes": 595,
+                  "sha256": "14fb986a68da810773fee1add94cd7faf5369a3d97ff66d7f870e14dad591a88",
+                  "text": "- document:\n  - navigation:\n    - link \"Issues\":\n      - /url: /\n    - link \"Analytics\":\n      - /url: /analytics\n  - main:\n    - heading \"PulseBoard Issues\" [level=1]\n    - paragraph: \"Projects: 2\"\n    - textbox \"Issue title\"\n    - button \"Create Issue\"\n    - list:\n      - listitem:\n        - link \"Fix login redirect\":\n          - /url: /issues/1\n        - text: \"[open]\"\n      - listitem:\n        - link \"Add CSV export\":\n          - /url: /issues/2\n        - text: \"[in_progress]\"\n      - listitem:\n        - link \"Dark mode contrast\":\n          - /url: /issues/3\n        - text: \"[closed]\""
+                }
+              },
+              "dom": {
+                "state": "captured",
+                "value": {
+                  "bytes": 1016,
+                  "sha256": "ffa42ffa9dd6f081fb57fd1533364620cae26f32298361f2da4856809635208f",
+                  "text": "<!DOCTYPE html><html lang=\"en\"><head>\n  <meta charset=\"utf-8\">\n  <title>PulseBoard</title>\n  <style>\n    body { font-family: system-ui, sans-serif; margin: 24px; background: #ffffff; color: #111; }\n    nav a { margin-right: 12px; }\n  </style>\n</head>\n<body>\n  <div id=\"root\">\n      <nav><a href=\"/\" id=\"nav-issues\">Issues</a> <a href=\"/analytics\" id=\"nav-analytics\">Analytics</a></nav>\n      <main>\n        <h1>PulseBoard Issues</h1>\n        <p>Projects: 2</p>\n        <form id=\"new-issue-form\">\n          <input id=\"issue-title\" name=\"title\" placeholder=\"Issue title\" style=\"\">\n          <button type=\"submit\" id=\"create-btn\">Create Issue</button>\n        </form>\n        <ul id=\"issue-list\"><li><a class=\"issue-link\" href=\"/issues/1\">Fix login redirect</a> [open]</li><li><a class=\"issue-link\" href=\"/issues/2\">Add CSV export</a> [in_progress]</li><li><a class=\"issue-link\" href=\"/issues/3\">Dark mode contrast</a> [closed]</li></ul>\n      </main>\n    </div>\n  <script src=\"/assets/app.js\"></script>\n\n</body></html>"
+                }
+              },
+              "history": {
+                "state": "not_requested"
+              },
+              "screenshot": {
+                "state": "captured",
+                "value": {
+                  "bytes": 27692,
+                  "data_base64": "<trimmed-png-base64>",
+                  "media_type": "image/png",
+                  "sha256": "7a34f8f07ef04c8cb4505f98fd6ee18d28b3c9330f57ed5f7c854f37196787ea"
+                }
+              },
+              "storage": {
+                "state": "not_requested"
+              },
+              "url": {
+                "state": "captured",
+                "value": {
+                  "origin": "http://127.0.0.1:14173",
+                  "query_parameter_names": [],
+                  "redacted": false,
+                  "url": "http://127.0.0.1:14173/"
+                }
+              }
+            },
+            "before_url": {
+              "origin": null,
+              "query_parameter_names": [],
+              "redacted": false,
+              "url": "about:blank"
+            },
+            "completeness": {
+              "equality_eligible": true,
+              "missing_sections": [],
+              "status": "complete",
+              "truncated_sections": []
+            },
+            "elapsed_ms": 420,
+            "error": null,
+            "event_sequence_end": 20,
+            "event_sequence_start": 1,
+            "status": "completed",
+            "step_id": "scenario_start",
+            "step_index": 0
+          },
+          {
+            "action": "wait_for",
+            "after_url": {
+              "origin": "http://127.0.0.1:14173",
+              "query_parameter_names": [],
+              "redacted": false,
+              "url": "http://127.0.0.1:14173/"
+            },
+            "artifacts": {
+              "accessibility": {
+                "state": "captured",
+                "value": {
+                  "bytes": 595,
+                  "sha256": "14fb986a68da810773fee1add94cd7faf5369a3d97ff66d7f870e14dad591a88",
+                  "text": "- document:\n  - navigation:\n    - link \"Issues\":\n      - /url: /\n    - link \"Analytics\":\n      - /url: /analytics\n  - main:\n    - heading \"PulseBoard Issues\" [level=1]\n    - paragraph: \"Projects: 2\"\n    - textbox \"Issue title\"\n    - button \"Create Issue\"\n    - list:\n      - listitem:\n        - link \"Fix login redirect\":\n          - /url: /issues/1\n        - text: \"[open]\"\n      - listitem:\n        - link \"Add CSV export\":\n          - /url: /issues/2\n        - text: \"[in_progress]\"\n      - listitem:\n        - link \"Dark mode contrast\":\n          - /url: /issues/3\n        - text: \"[closed]\""
+                }
+              },
+              "dom": {
+                "state": "captured",
+                "value": {
+                  "bytes": 1016,
+                  "sha256": "ffa42ffa9dd6f081fb57fd1533364620cae26f32298361f2da4856809635208f",
+                  "text": "<!DOCTYPE html><html lang=\"en\"><head>\n  <meta charset=\"utf-8\">\n  <title>PulseBoard</title>\n  <style>\n    body { font-family: system-ui, sans-serif; margin: 24px; background: #ffffff; color: #111; }\n    nav a { margin-right: 12px; }\n  </style>\n</head>\n<body>\n  <div id=\"root\">\n      <nav><a href=\"/\" id=\"nav-issues\">Issues</a> <a href=\"/analytics\" id=\"nav-analytics\">Analytics</a></nav>\n      <main>\n        <h1>PulseBoard Issues</h1>\n        <p>Projects: 2</p>\n        <form id=\"new-issue-form\">\n          <input id=\"issue-title\" name=\"title\" placeholder=\"Issue title\" style=\"\">\n          <button type=\"submit\" id=\"create-btn\">Create Issue</button>\n        </form>\n        <ul id=\"issue-list\"><li><a class=\"issue-link\" href=\"/issues/1\">Fix login redirect</a> [open]</li><li><a class=\"issue-link\" href=\"/issues/2\">Add CSV export</a> [in_progress]</li><li><a class=\"issue-link\" href=\"/issues/3\">Dark mode contrast</a> [closed]</li></ul>\n      </main>\n    </div>\n  <script src=\"/assets/app.js\"></script>\n\n</body></html>"
+                }
+              },
+              "history": {
+                "state": "not_requested"
+              },
+              "screenshot": {
+                "state": "captured",
+                "value": {
+                  "bytes": 27692,
+                  "data_base64": "<trimmed-png-base64>",
+                  "media_type": "image/png",
+                  "sha256": "7a34f8f07ef04c8cb4505f98fd6ee18d28b3c9330f57ed5f7c854f37196787ea"
+                }
+              },
+              "storage": {
+                "state": "not_requested"
+              },
+              "url": {
+                "state": "captured",
+                "value": {
+                  "origin": "http://127.0.0.1:14173",
+                  "query_parameter_names": [],
+                  "redacted": false,
+                  "url": "http://127.0.0.1:14173/"
+                }
+              }
+            },
+            "before_url": {
+              "origin": "http://127.0.0.1:14173",
+              "query_parameter_names": [],
+              "redacted": false,
+              "url": "http://127.0.0.1:14173/"
+            },
+            "completeness": {
+              "equality_eligible": true,
+              "missing_sections": [],
+              "status": "complete",
+              "truncated_sections": []
+            },
+            "elapsed_ms": 44,
+            "error": null,
+            "event_sequence_end": 20,
+            "event_sequence_start": 21,
+            "status": "completed",
+            "step_id": "wait-list",
+            "step_index": 1
+          },
+          {
+            "action": "fill",
+            "after_url": {
+              "origin": "http://127.0.0.1:14173",
+              "query_parameter_names": [],
+              "redacted": false,
+              "url": "http://127.0.0.1:14173/"
+            },
+            "artifacts": {
+              "accessibility": {
+                "state": "captured",
+                "value": {
+                  "bytes": 610,
+                  "sha256": "f97c721ec08304d481972d5424c5c32c63a2ed376f503d9d2f21435c92e59c3b",
+                  "text": "- document:\n  - navigation:\n    - link \"Issues\":\n      - /url: /\n    - link \"Analytics\":\n      - /url: /analytics\n  - main:\n    - heading \"PulseBoard Issues\" [level=1]\n    - paragraph: \"Projects: 2\"\n    - textbox \"Issue title\": Add dark mode\n    - button \"Create Issue\"\n    - list:\n      - listitem:\n        - link \"Fix login redirect\":\n          - /url: /issues/1\n        - text: \"[open]\"\n      - listitem:\n        - link \"Add CSV export\":\n          - /url: /issues/2\n        - text: \"[in_progress]\"\n      - listitem:\n        - link \"Dark mode contrast\":\n          - /url: /issues/3\n        - text: \"[closed]\""
+                }
+              },
+              "dom": {
+                "state": "captured",
+                "value": {
+                  "bytes": 1016,
+                  "sha256": "ffa42ffa9dd6f081fb57fd1533364620cae26f32298361f2da4856809635208f",
+                  "text": "<!DOCTYPE html><html lang=\"en\"><head>\n  <meta charset=\"utf-8\">\n  <title>PulseBoard</title>\n  <style>\n    body { font-family: system-ui, sans-serif; margin: 24px; background: #ffffff; color: #111; }\n    nav a { margin-right: 12px; }\n  </style>\n</head>\n<body>\n  <div id=\"root\">\n      <nav><a href=\"/\" id=\"nav-issues\">Issues</a> <a href=\"/analytics\" id=\"nav-analytics\">Analytics</a></nav>\n      <main>\n        <h1>PulseBoard Issues</h1>\n        <p>Projects: 2</p>\n        <form id=\"new-issue-form\">\n          <input id=\"issue-title\" name=\"title\" placeholder=\"Issue title\" style=\"\">\n          <button type=\"submit\" id=\"create-btn\">Create Issue</button>\n        </form>\n        <ul id=\"issue-list\"><li><a class=\"issue-link\" href=\"/issues/1\">Fix login redirect</a> [open]</li><li><a class=\"issue-link\" href=\"/issues/2\">Add CSV export</a> [in_progress]</li><li><a class=\"issue-link\" href=\"/issues/3\">Dark mode contrast</a> [closed]</li></ul>\n      </main>\n    </div>\n  <script src=\"/assets/app.js\"></script>\n\n</body></html>"
+                }
+              },
+              "history": {
+                "state": "not_requested"
+              },
+              "screenshot": {
+                "state": "captured",
+                "value": {
+                  "bytes": 28228,
+                  "data_base64": "<trimmed-png-base64>",
+                  "media_type": "image/png",
+                  "sha256": "46b2a7f049be899092404196d72cac3f6ba63cd956c43d19ac8b235774dc8751"
+                }
+              },
+              "storage": {
+                "state": "not_requested"
+              },
+              "url": {
+                "state": "captured",
+                "value": {
+                  "origin": "http://127.0.0.1:14173",
+                  "query_parameter_names": [],
+                  "redacted": false,
+                  "url": "http://127.0.0.1:14173/"
+                }
+              }
+            },
+            "before_url": {
+              "origin": "http://127.0.0.1:14173",
+              "query_parameter_names": [],
+              "redacted": false,
+              "url": "http://127.0.0.1:14173/"
+            },
+            "completeness": {
+              "equality_eligible": true,
+              "missing_sections": [],
+              "status": "complete",
+              "truncated_sections": []
+            },
+            "elapsed_ms": 31,
+            "error": null,
+            "event_sequence_end": 20,
+            "event_sequence_start": 21,
+            "status": "completed",
+            "step_id": "fill-title",
+            "step_index": 2
+          },
+          {
+            "action": "click",
+            "after_url": {
+              "origin": "http://127.0.0.1:14173",
+              "query_parameter_names": [],
+              "redacted": false,
+              "url": "http://127.0.0.1:14173/"
+            },
+            "artifacts": {
+              "accessibility": {
+                "state": "captured",
+                "value": {
+                  "bytes": 698,
+                  "sha256": "996981743180c9cda05799c7f720e1347936d62af769113741952149bf82b937",
+                  "text": "- document:\n  - navigation:\n    - link \"Issues\":\n      - /url: /\n    - link \"Analytics\":\n      - /url: /analytics\n  - main:\n    - heading \"PulseBoard Issues\" [level=1]\n    - paragraph: \"Projects: 2\"\n    - textbox \"Issue title\"\n    - button \"Create Issue\"\n    - list:\n      - listitem:\n        - link \"Fix login redirect\":\n          - /url: /issues/1\n        - text: \"[open]\"\n      - listitem:\n        - link \"Add CSV export\":\n          - /url: /issues/2\n        - text: \"[in_progress]\"\n      - listitem:\n        - link \"Dark mode contrast\":\n          - /url: /issues/3\n        - text: \"[closed]\"\n      - listitem:\n        - link \"Add dark mode\":\n          - /url: /issues/4\n        - text: \"[open]\""
+                }
+              },
+              "dom": {
+                "state": "captured",
+                "value": {
+                  "bytes": 1079,
+                  "sha256": "71f2893cde7f89bfbe456d0f4dc0eee32d0fa1f980f504318bbc614cd0071baa",
+                  "text": "<!DOCTYPE html><html lang=\"en\"><head>\n  <meta charset=\"utf-8\">\n  <title>PulseBoard</title>\n  <style>\n    body { font-family: system-ui, sans-serif; margin: 24px; background: #ffffff; color: #111; }\n    nav a { margin-right: 12px; }\n  </style>\n</head>\n<body>\n  <div id=\"root\">\n      <nav><a href=\"/\" id=\"nav-issues\">Issues</a> <a href=\"/analytics\" id=\"nav-analytics\">Analytics</a></nav>\n      <main>\n        <h1>PulseBoard Issues</h1>\n        <p>Projects: 2</p>\n        <form id=\"new-issue-form\">\n          <input id=\"issue-title\" name=\"title\" placeholder=\"Issue title\">\n          <button type=\"submit\" id=\"create-btn\">Create Issue</button>\n        </form>\n        <ul id=\"issue-list\"><li><a class=\"issue-link\" href=\"/issues/1\">Fix login redirect</a> [open]</li><li><a class=\"issue-link\" href=\"/issues/2\">Add CSV export</a> [in_progress]</li><li><a class=\"issue-link\" href=\"/issues/3\">Dark mode contrast</a> [closed]</li><li><a class=\"issue-link\" href=\"/issues/4\">Add dark mode</a> [open]</li></ul>\n      </main>\n    </div>\n  <script src=\"/assets/app.js\"></script>\n\n</body></html>"
+                }
+              },
+              "history": {
+                "state": "not_requested"
+              },
+              "screenshot": {
+                "state": "captured",
+                "value": {
+                  "bytes": 28151,
+                  "data_base64": "<trimmed-png-base64>",
+                  "media_type": "image/png",
+                  "sha256": "ae213756cd5e087a7cbb277c0ea6a6ba8a61060ac0f4477ae2dc05b3802e3b9e"
+                }
+              },
+              "storage": {
+                "state": "not_requested"
+              },
+              "url": {
+                "state": "captured",
+                "value": {
+                  "origin": "http://127.0.0.1:14173",
+                  "query_parameter_names": [],
+                  "redacted": false,
+                  "url": "http://127.0.0.1:14173/"
+                }
+              }
+            },
+            "before_url": {
+              "origin": "http://127.0.0.1:14173",
+              "query_parameter_names": [],
+              "redacted": false,
+              "url": "http://127.0.0.1:14173/"
+            },
+            "completeness": {
+              "equality_eligible": true,
+              "missing_sections": [],
+              "status": "complete",
+              "truncated_sections": []
+            },
+            "elapsed_ms": 67,
+            "error": null,
+            "event_sequence_end": 35,
+            "event_sequence_start": 21,
+            "status": "completed",
+            "step_id": "click-create",
+            "step_index": 3
+          },
+          {
+            "action": "wait_for_timeout",
+            "after_url": {
+              "origin": "http://127.0.0.1:14173",
+              "query_parameter_names": [],
+              "redacted": false,
+              "url": "http://127.0.0.1:14173/"
+            },
+            "artifacts": {
+              "accessibility": {
+                "state": "captured",
+                "value": {
+                  "bytes": 698,
+                  "sha256": "996981743180c9cda05799c7f720e1347936d62af769113741952149bf82b937",
+                  "text": "- document:\n  - navigation:\n    - link \"Issues\":\n      - /url: /\n    - link \"Analytics\":\n      - /url: /analytics\n  - main:\n    - heading \"PulseBoard Issues\" [level=1]\n    - paragraph: \"Projects: 2\"\n    - textbox \"Issue title\"\n    - button \"Create Issue\"\n    - list:\n      - listitem:\n        - link \"Fix login redirect\":\n          - /url: /issues/1\n        - text: \"[open]\"\n      - listitem:\n        - link \"Add CSV export\":\n          - /url: /issues/2\n        - text: \"[in_progress]\"\n      - listitem:\n        - link \"Dark mode contrast\":\n          - /url: /issues/3\n        - text: \"[closed]\"\n      - listitem:\n        - link \"Add dark mode\":\n          - /url: /issues/4\n        - text: \"[open]\""
+                }
+              },
+              "dom": {
+                "state": "captured",
+                "value": {
+                  "bytes": 1088,
+                  "sha256": "88fca51fb093a11a299404958b7994441129852a880df3e289b6ce5c0b3c9745",
+                  "text": "<!DOCTYPE html><html lang=\"en\"><head>\n  <meta charset=\"utf-8\">\n  <title>PulseBoard</title>\n  <style>\n    body { font-family: system-ui, sans-serif; margin: 24px; background: #ffffff; color: #111; }\n    nav a { margin-right: 12px; }\n  </style>\n</head>\n<body>\n  <div id=\"root\">\n      <nav><a href=\"/\" id=\"nav-issues\">Issues</a> <a href=\"/analytics\" id=\"nav-analytics\">Analytics</a></nav>\n      <main>\n        <h1>PulseBoard Issues</h1>\n        <p>Projects: 2</p>\n        <form id=\"new-issue-form\">\n          <input id=\"issue-title\" name=\"title\" placeholder=\"Issue title\" style=\"\">\n          <button type=\"submit\" id=\"create-btn\">Create Issue</button>\n        </form>\n        <ul id=\"issue-list\"><li><a class=\"issue-link\" href=\"/issues/1\">Fix login redirect</a> [open]</li><li><a class=\"issue-link\" href=\"/issues/2\">Add CSV export</a> [in_progress]</li><li><a class=\"issue-link\" href=\"/issues/3\">Dark mode contrast</a> [closed]</li><li><a class=\"issue-link\" href=\"/issues/4\">Add dark mode</a> [open]</li></ul>\n      </main>\n    </div>\n  <script src=\"/assets/app.js\"></script>\n\n</body></html>"
+                }
+              },
+              "history": {
+                "state": "not_requested"
+              },
+              "screenshot": {
+                "state": "captured",
+                "value": {
+                  "bytes": 30581,
+                  "data_base64": "<trimmed-png-base64>",
+                  "media_type": "image/png",
+                  "sha256": "b08cc0cfd3e02b9b0b7b208716937dd5feea18973902298f28e6a2aea1dfecdc"
+                }
+              },
+              "storage": {
+                "state": "not_requested"
+              },
+              "url": {
+                "state": "captured",
+                "value": {
+                  "origin": "http://127.0.0.1:14173",
+                  "query_parameter_names": [],
+                  "redacted": false,
+                  "url": "http://127.0.0.1:14173/"
+                }
+              }
+            },
+            "before_url": {
+              "origin": "http://127.0.0.1:14173",
+              "query_parameter_names": [],
+              "redacted": false,
+              "url": "http://127.0.0.1:14173/"
+            },
+            "completeness": {
+              "equality_eligible": true,
+              "missing_sections": [],
+              "status": "complete",
+              "truncated_sections": []
+            },
+            "elapsed_ms": 335,
+            "error": null,
+            "event_sequence_end": 35,
+            "event_sequence_start": 36,
+            "status": "completed",
+            "step_id": "wait-after-create",
+            "step_index": 4
+          },
+          {
+            "action": "click",
+            "after_url": {
+              "origin": "http://127.0.0.1:14173",
+              "query_parameter_names": [],
+              "redacted": false,
+              "url": "http://127.0.0.1:14173/"
+            },
+            "artifacts": {
+              "accessibility": {
+                "state": "captured",
+                "value": {
+                  "bytes": 698,
+                  "sha256": "996981743180c9cda05799c7f720e1347936d62af769113741952149bf82b937",
+                  "text": "- document:\n  - navigation:\n    - link \"Issues\":\n      - /url: /\n    - link \"Analytics\":\n      - /url: /analytics\n  - main:\n    - heading \"PulseBoard Issues\" [level=1]\n    - paragraph: \"Projects: 2\"\n    - textbox \"Issue title\"\n    - button \"Create Issue\"\n    - list:\n      - listitem:\n        - link \"Fix login redirect\":\n          - /url: /issues/1\n        - text: \"[open]\"\n      - listitem:\n        - link \"Add CSV export\":\n          - /url: /issues/2\n        - text: \"[in_progress]\"\n      - listitem:\n        - link \"Dark mode contrast\":\n          - /url: /issues/3\n        - text: \"[closed]\"\n      - listitem:\n        - link \"Add dark mode\":\n          - /url: /issues/4\n        - text: \"[open]\""
+                }
+              },
+              "dom": {
+                "state": "captured",
+                "value": {
+                  "bytes": 1088,
+                  "sha256": "88fca51fb093a11a299404958b7994441129852a880df3e289b6ce5c0b3c9745",
+                  "text": "<!DOCTYPE html><html lang=\"en\"><head>\n  <meta charset=\"utf-8\">\n  <title>PulseBoard</title>\n  <style>\n    body { font-family: system-ui, sans-serif; margin: 24px; background: #ffffff; color: #111; }\n    nav a { margin-right: 12px; }\n  </style>\n</head>\n<body>\n  <div id=\"root\">\n      <nav><a href=\"/\" id=\"nav-issues\">Issues</a> <a href=\"/analytics\" id=\"nav-analytics\">Analytics</a></nav>\n      <main>\n        <h1>PulseBoard Issues</h1>\n        <p>Projects: 2</p>\n        <form id=\"new-issue-form\">\n          <input id=\"issue-title\" name=\"title\" placeholder=\"Issue title\" style=\"\">\n          <button type=\"submit\" id=\"create-btn\">Create Issue</button>\n        </form>\n        <ul id=\"issue-list\"><li><a class=\"issue-link\" href=\"/issues/1\">Fix login redirect</a> [open]</li><li><a class=\"issue-link\" href=\"/issues/2\">Add CSV export</a> [in_progress]</li><li><a class=\"issue-link\" href=\"/issues/3\">Dark mode contrast</a> [closed]</li><li><a class=\"issue-link\" href=\"/issues/4\">Add dark mode</a> [open]</li></ul>\n      </main>\n    </div>\n  <script src=\"/assets/app.js\"></script>\n\n</body></html>"
+                }
+              },
+              "history": {
+                "state": "not_requested"
+              },
+              "screenshot": {
+                "state": "captured",
+                "value": {
+                  "bytes": 30581,
+                  "data_base64": "<trimmed-png-base64>",
+                  "media_type": "image/png",
+                  "sha256": "b08cc0cfd3e02b9b0b7b208716937dd5feea18973902298f28e6a2aea1dfecdc"
+                }
+              },
+              "storage": {
+                "state": "not_requested"
+              },
+              "url": {
+                "state": "captured",
+                "value": {
+                  "origin": "http://127.0.0.1:14173",
+                  "query_parameter_names": [],
+                  "redacted": false,
+                  "url": "http://127.0.0.1:14173/"
+                }
+              }
+            },
+            "before_url": {
+              "origin": "http://127.0.0.1:14173",
+              "query_parameter_names": [],
+              "redacted": false,
+              "url": "http://127.0.0.1:14173/"
+            },
+            "completeness": {
+              "equality_eligible": false,
+              "missing_sections": [
+                "action"
+              ],
+              "status": "incomplete",
+              "truncated_sections": []
+            },
+            "elapsed_ms": 32,
+            "error": "locator.click: Error: strict mode violation: locator('.issue-link') resolved to 4 elements:\n    1) <a href=\"/issues/1\" class=\"issue-link\">Fix login redirect</a> aka getByRole('link', { name: 'Fix login redirect' })\n    2) <a href=\"/issues/2\" class=\"issue-link\">Add CSV export</a> aka getByRole('link', { name: 'Add CSV export' })\n    3) <a href=\"/issues/3\" class=\"issue-link\">Dark mode contrast</a> aka getByRole('link', { name: 'Dark mode contrast' })\n    4) <a href=\"/issues/4\" class=\"issue-link\">Add dark mode</a> aka getByRole('link', { name: 'Add dark mode' })\n\nCall log:\n  - waiting for locator('.issue-link')\n",
+            "event_sequence_end": 35,
+            "event_sequence_start": 36,
+            "status": "failed",
+            "step_id": "open-issue",
+            "step_index": 5
+          },
+          {
+            "action": "wait_for",
+            "after_url": {
+              "origin": "http://127.0.0.1:14173",
+              "query_parameter_names": [],
+              "redacted": false,
+              "url": "http://127.0.0.1:14173/"
+            },
+            "artifacts": {
+              "accessibility": {
+                "reason": "not executed after an earlier action failure",
+                "state": "missing"
+              },
+              "dom": {
+                "reason": "not executed after an earlier action failure",
+                "state": "missing"
+              },
+              "history": {
+                "state": "not_requested"
+              },
+              "screenshot": {
+                "reason": "not executed after an earlier action failure",
+                "state": "missing"
+              },
+              "storage": {
+                "state": "not_requested"
+              },
+              "url": {
+                "reason": "not executed after an earlier action failure",
+                "state": "missing"
+              }
+            },
+            "before_url": {
+              "origin": "http://127.0.0.1:14173",
+              "query_parameter_names": [],
+              "redacted": false,
+              "url": "http://127.0.0.1:14173/"
+            },
+            "completeness": {
+              "equality_eligible": false,
+              "missing_sections": [
+                "accessibility",
+                "action",
+                "dom",
+                "screenshot",
+                "url"
+              ],
+              "status": "incomplete",
+              "truncated_sections": []
+            },
+            "elapsed_ms": 0,
+            "error": "not executed after an earlier action failure",
+            "event_sequence_end": 35,
+            "event_sequence_start": 36,
+            "status": "cancelled",
+            "step_id": "wait-detail",
+            "step_index": 6
+          },
+          {
+            "action": "click",
+            "after_url": {
+              "origin": "http://127.0.0.1:14173",
+              "query_parameter_names": [],
+              "redacted": false,
+              "url": "http://127.0.0.1:14173/"
+            },
+            "artifacts": {
+              "accessibility": {
+                "reason": "not executed after an earlier action failure",
+                "state": "missing"
+              },
+              "dom": {
+                "reason": "not executed after an earlier action failure",
+                "state": "missing"
+              },
+              "history": {
+                "state": "not_requested"
+              },
+              "screenshot": {
+                "reason": "not executed after an earlier action failure",
+                "state": "missing"
+              },
+              "storage": {
+                "state": "not_requested"
+              },
+              "url": {
+                "reason": "not executed after an earlier action failure",
+                "state": "missing"
+              }
+            },
+            "before_url": {
+              "origin": "http://127.0.0.1:14173",
+              "query_parameter_names": [],
+              "redacted": false,
+              "url": "http://127.0.0.1:14173/"
+            },
+            "completeness": {
+              "equality_eligible": false,
+              "missing_sections": [
+                "accessibility",
+                "action",
+                "dom",
+                "screenshot",
+                "url"
+              ],
+              "status": "incomplete",
+              "truncated_sections": []
+            },
+            "elapsed_ms": 0,
+            "error": "not executed after an earlier action failure",
+            "event_sequence_end": 35,
+            "event_sequence_start": 36,
+            "status": "cancelled",
+            "step_id": "close-issue",
+            "step_index": 7
+          },
+          {
+            "action": "wait_for_timeout",
+            "after_url": {
+              "origin": "http://127.0.0.1:14173",
+              "query_parameter_names": [],
+              "redacted": false,
+              "url": "http://127.0.0.1:14173/"
+            },
+            "artifacts": {
+              "accessibility": {
+                "reason": "not executed after an earlier action failure",
+                "state": "missing"
+              },
+              "dom": {
+                "reason": "not executed after an earlier action failure",
+                "state": "missing"
+              },
+              "history": {
+                "state": "not_requested"
+              },
+              "screenshot": {
+                "reason": "not executed after an earlier action failure",
+                "state": "missing"
+              },
+              "storage": {
+                "state": "not_requested"
+              },
+              "url": {
+                "reason": "not executed after an earlier action failure",
+                "state": "missing"
+              }
+            },
+            "before_url": {
+              "origin": "http://127.0.0.1:14173",
+              "query_parameter_names": [],
+              "redacted": false,
+              "url": "http://127.0.0.1:14173/"
+            },
+            "completeness": {
+              "equality_eligible": false,
+              "missing_sections": [
+                "accessibility",
+                "action",
+                "dom",
+                "screenshot",
+                "url"
+              ],
+              "status": "incomplete",
+              "truncated_sections": []
+            },
+            "elapsed_ms": 0,
+            "error": "not executed after an earlier action failure",
+            "event_sequence_end": 35,
+            "event_sequence_start": 36,
+            "status": "cancelled",
+            "step_id": "wait-after-close",
+            "step_index": 8
+          },
+          {
+            "action": "click",
+            "after_url": {
+              "origin": "http://127.0.0.1:14173",
+              "query_parameter_names": [],
+              "redacted": false,
+              "url": "http://127.0.0.1:14173/"
+            },
+            "artifacts": {
+              "accessibility": {
+                "reason": "not executed after an earlier action failure",
+                "state": "missing"
+              },
+              "dom": {
+                "reason": "not executed after an earlier action failure",
+                "state": "missing"
+              },
+              "history": {
+                "state": "not_requested"
+              },
+              "screenshot": {
+                "reason": "not executed after an earlier action failure",
+                "state": "missing"
+              },
+              "storage": {
+                "state": "not_requested"
+              },
+              "url": {
+                "reason": "not executed after an earlier action failure",
+                "state": "missing"
+              }
+            },
+            "before_url": {
+              "origin": "http://127.0.0.1:14173",
+              "query_parameter_names": [],
+              "redacted": false,
+              "url": "http://127.0.0.1:14173/"
+            },
+            "completeness": {
+              "equality_eligible": false,
+              "missing_sections": [
+                "accessibility",
+                "action",
+                "dom",
+                "screenshot",
+                "url"
+              ],
+              "status": "incomplete",
+              "truncated_sections": []
+            },
+            "elapsed_ms": 0,
+            "error": "not executed after an earlier action failure",
+            "event_sequence_end": 35,
+            "event_sequence_start": 36,
+            "status": "cancelled",
+            "step_id": "go-analytics",
+            "step_index": 9
+          },
+          {
+            "action": "wait_for",
+            "after_url": {
+              "origin": "http://127.0.0.1:14173",
+              "query_parameter_names": [],
+              "redacted": false,
+              "url": "http://127.0.0.1:14173/"
+            },
+            "artifacts": {
+              "accessibility": {
+                "reason": "not executed after an earlier action failure",
+                "state": "missing"
+              },
+              "dom": {
+                "reason": "not executed after an earlier action failure",
+                "state": "missing"
+              },
+              "history": {
+                "state": "not_requested"
+              },
+              "screenshot": {
+                "reason": "not executed after an earlier action failure",
+                "state": "missing"
+              },
+              "storage": {
+                "state": "not_requested"
+              },
+              "url": {
+                "reason": "not executed after an earlier action failure",
+                "state": "missing"
+              }
+            },
+            "before_url": {
+              "origin": "http://127.0.0.1:14173",
+              "query_parameter_names": [],
+              "redacted": false,
+              "url": "http://127.0.0.1:14173/"
+            },
+            "completeness": {
+              "equality_eligible": false,
+              "missing_sections": [
+                "accessibility",
+                "action",
+                "dom",
+                "screenshot",
+                "url"
+              ],
+              "status": "incomplete",
+              "truncated_sections": []
+            },
+            "elapsed_ms": 0,
+            "error": "not executed after an earlier action failure",
+            "event_sequence_end": 35,
+            "event_sequence_start": 36,
+            "status": "cancelled",
+            "step_id": "wait-analytics",
+            "step_index": 10
+          }
+        ]
+      },
+      "operation": "capture_browser_scenario",
+      "parameters": {
+        "actions": [
+          {
+            "action": "wait_for",
+            "locator": {
+              "kind": "css",
+              "selector": "#issue-list"
+            },
+            "state": "visible",
+            "step_id": "wait-list"
+          },
+          {
+            "action": "fill",
+            "locator": {
+              "kind": "css",
+              "selector": "#issue-title"
+            },
+            "step_id": "fill-title",
+            "value": {
+              "source": "literal",
+              "value": "Add dark mode"
+            }
+          },
+          {
+            "action": "click",
+            "button": "left",
+            "click_count": 1,
+            "locator": {
+              "kind": "css",
+              "selector": "#create-btn"
+            },
+            "step_id": "click-create"
+          },
+          {
+            "action": "wait_for_timeout",
+            "duration_ms": 300,
+            "step_id": "wait-after-create"
+          },
+          {
+            "action": "click",
+            "button": "left",
+            "click_count": 1,
+            "locator": {
+              "kind": "css",
+              "selector": ".issue-link"
+            },
+            "step_id": "open-issue"
+          },
+          {
+            "action": "wait_for",
+            "locator": {
+              "kind": "css",
+              "selector": "#close-btn"
+            },
+            "state": "visible",
+            "step_id": "wait-detail"
+          },
+          {
+            "action": "click",
+            "button": "left",
+            "click_count": 1,
+            "locator": {
+              "kind": "css",
+              "selector": "#close-btn"
+            },
+            "step_id": "close-issue"
+          },
+          {
+            "action": "wait_for_timeout",
+            "duration_ms": 300,
+            "step_id": "wait-after-close"
+          },
+          {
+            "action": "click",
+            "button": "left",
+            "click_count": 1,
+            "locator": {
+              "kind": "css",
+              "selector": "#nav-analytics"
+            },
+            "step_id": "go-analytics"
+          },
+          {
+            "action": "wait_for",
+            "locator": {
+              "kind": "css",
+              "selector": "[data-testid='total']"
+            },
+            "state": "visible",
+            "step_id": "wait-analytics"
+          }
+        ],
+        "browser": {
+          "executable_path": "/opt/.devin/chrome/chrome/linux-156.0.8078.47/chrome-linux64/chrome",
+          "headless": true,
+          "mode": "launch"
+        },
+        "capture": {
+          "after_each_step": [
+            "url",
+            "dom",
+            "accessibility",
+            "screenshot"
+          ],
+          "at_end": [
+            "url",
+            "dom",
+            "accessibility",
+            "screenshot"
+          ],
+          "events": [
+            "network"
+          ],
+          "limits": {
+            "max_event_allocation_bytes": 4194304,
+            "max_events": 10000,
+            "max_network_body_allocation_bytes": 1048576,
+            "max_network_body_bytes": 524288,
+            "max_network_header_allocation_bytes": 1048576,
+            "max_network_metadata_allocation_bytes": 1048576,
+            "max_network_transactions": 1024,
+            "max_total_event_allocation_bytes": 16777216
+          },
+          "network": {
+            "header_values": false,
+            "request_body": true,
+            "response_body": true
+          }
+        },
+        "environment": {
+          "color_scheme": "light",
+          "locale": "en-US",
+          "reduced_motion": "reduce",
+          "service_workers": "block",
+          "timezone": "UTC",
+          "viewport": {
+            "device_scale_factor": 1,
+            "height": 720,
+            "width": 1280
+          }
+        },
+        "retain_literal_credentials": false,
+        "scenario_sha256": "1f6be84029acccfe6617e9aabb1ff20d57a277be29c180542e1fd8bd497c97e8",
+        "secrets": [],
+        "start_url": {
+          "query": [],
+          "url": "http://127.0.0.1:14173/"
+        },
+        "storage": {
+          "cookies": [],
+          "local_storage": [],
+          "session_storage": []
+        }
+      },
+      "predicate_type": "rea.browser-scenario-capture",
+      "provider": {
+        "id": "rea-playwright-browser-scenario",
+        "name": "REA Playwright browser scenario capture provider",
+        "version": "1"
+      },
+      "raw_result": null,
+      "relationship_coverage": null,
+      "subject": {
+        "identity": {
+          "kind": "unknown",
+          "reason": "not-observed"
+        },
+        "local_path": null,
+        "name": null
+      }
+    }
+  ],
+  "scenarios": [
+    {
+      "authority": "controlled-replay",
+      "evidence_id": "ev_6bd50c47ff08bf20e78c64432f06e46505c06b5e102228a735d52f0e7acfffb4",
+      "operation": "capture_browser_scenario"
+    }
+  ],
+  "unknowns": []
+}

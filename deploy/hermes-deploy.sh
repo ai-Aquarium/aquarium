@@ -212,6 +212,11 @@ else
 fi
 echo "== site browser (Chromium for hermes) =="
 bash deploy/install-site-browser "$REPO/.venv/bin/python" hermes
+if [ -f deploy/install-rea ] && [ -f deploy/rea/package-lock.json ]; then
+  echo "== REA runtime (/opt/aquarium/rea) =="
+  AQUARIUM_PYTHON="$REPO/.venv/bin/python" bash deploy/install-rea /opt/aquarium/rea "$REPO/deploy/rea" || \
+    echo "WARNING: install-rea failed; web-app cloning will remain unavailable until resolved." >&2
+fi
 # The services run as hermes and can't write __pycache__ in this root-owned
 # tree, so compile here; otherwise every start recompiles in memory.
 nice -n 15 ./.venv/bin/python -I -m compileall -q -j 0 \
@@ -475,14 +480,20 @@ for f in "$REPO"/deploy/aquarium*.service "$REPO"/deploy/aquarium*.timer "$REPO"
   if [ -e "$dest" ] && ! cmp -s "$dest" "$f"; then
     echo "APP RUNTIME UNIT STALE: $dest differs from the reviewed copy at $AFTER. Install it with:"
     echo "    sudo install -m 644 -o root -g root $f $dest && sudo systemctl daemon-reload"
+  elif [ ! -e "$dest" ] && [ "${f##*/}" = "aquarium-capture.slice" ]; then
+    echo "CAPTURE SANDBOX SLICE MISSING: $dest is not installed (required for web-app cloning). Install it with:"
+    echo "    sudo install -m 644 -o root -g root $f $dest && sudo systemctl daemon-reload"
   fi
 done
-for f in "$REPO"/deploy/aquarium-app-*; do
+for f in "$REPO"/deploy/aquarium-app-* "$REPO"/deploy/aquarium-capture-*; do
   case $f in *.service|*.timer|*.slice) continue ;; esac
   [ -f "$f" ] || continue
   dest=/usr/local/sbin/${f##*/}
   if [ -e "$dest" ] && ! cmp -s "$dest" "$f"; then
     echo "APP RUNTIME HELPER STALE: $dest differs from the reviewed copy at $AFTER. Install it with:"
+    echo "    sudo install -m 755 -o root -g root $f $dest"
+  elif [ ! -e "$dest" ] && [ "${f##*/}" = "aquarium-capture-run" ]; then
+    echo "CAPTURE SANDBOX HELPER MISSING: $dest is not installed (required for web-app cloning). Install it with:"
     echo "    sudo install -m 755 -o root -g root $f $dest"
   fi
 done

@@ -597,7 +597,7 @@ aq_install_app_runtime() {  # APP HERMES_HOME: FG-33 local-app units, slices, ro
     install -m 644 "$f" "$units/${f##*/}"
     chown "$AQ_CODE_OWNER" "$units/${f##*/}"
   done
-  for f in "$app"/deploy/aquarium-app-*; do
+  for f in "$app"/deploy/aquarium-app-* "$app"/deploy/aquarium-capture-*; do
     case $f in *.service|*.timer|*.slice) continue ;; esac
     [ -f "$f" ] || continue
     install -m 755 "$f" "$sbin/${f##*/}"

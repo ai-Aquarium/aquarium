@@ -3503,6 +3503,19 @@ DEFAULT_CONFIG = {
         },
     },
 
+    # App workflows (REA-backed web-app cloning; disabled by default).
+    "apps": {
+        "clone": {
+            "enabled": False,
+            "raw_retention_days": 7,
+            "capture_timeout_seconds": 300,
+            "memory_max_mb": 1536,
+            "max_network_body_bytes": 524288,
+            "rea_prefix": "/opt/aquarium/rea",
+            "browsers_path": "/opt/aquarium/browsers",
+        },
+    },
+
     # Config schema version - bump this when adding new required fields
     "_config_version": 32,
 }

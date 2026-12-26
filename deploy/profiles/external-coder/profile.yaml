@@ -9,6 +9,7 @@ description: >-
   verbs. Never holds raw provider tokens.
 skills:
   - software-development/vibe-code-app
+  - software-development/clone-web-app
   - software-development/create-in-house-tool
   - software-development/test-driven-development
   - software-development/systematic-debugging

@@ -4400,6 +4400,8 @@ def _chromium_search_roots(home: Optional[str] = None) -> List[str]:
     env_path = os.environ.get("PLAYWRIGHT_BROWSERS_PATH", "").strip()
     if env_path and env_path != "0":
         roots.append(env_path)
+    if sys.platform != "win32":
+        roots.append("/opt/aquarium/browsers")
     home = home or _browser_subprocess_home()
     roots.append(os.path.join(home, ".agent-browser", "browsers"))
     roots.append(os.path.join(home, ".cache", "ms-playwright"))

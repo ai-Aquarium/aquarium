@@ -1,0 +1,83 @@
+{
+  "evidence_id": "ev_772064fc66cdfe71da6754b5b9cc44073b03b7d9bbc97a333b0ebbdde23d3ad2",
+  "evidence_format": 2,
+  "subject": {
+    "identity": {
+      "kind": "unknown",
+      "reason": "not-observed"
+    },
+    "name": null,
+    "local_path": null
+  },
+  "provider": {
+    "id": "rea-cdp-browser",
+    "name": "REA Chrome DevTools Protocol observation provider",
+    "version": "2"
+  },
+  "analysis_profile": null,
+  "predicate_type": "rea.web-screenshot-diff",
+  "operation": "compare_web_screenshots",
+  "parameters": {
+    "before_artifact_sha256": "7a34f8f07ef04c8cb4505f98fd6ee18d28b3c9330f57ed5f7c854f37196787ea",
+    "after_artifact_sha256": "fbaf627ba4067e529177d0c3b844c5e6774bdfa25c845956448f46be05a9e96c",
+    "channel_threshold": 0,
+    "region_cell_pixels": 16,
+    "max_regions": 32,
+    "include_diff_image": false,
+    "comparison_input_sha256": "34a41c09bddbe5d8d4b5c05201576fc2bce7fc8a45f24bbb8683f699f978899c"
+  },
+  "raw_result": null,
+  "normalized_result": {
+    "before": {
+      "width": 1280,
+      "height": 720
+    },
+    "after": {
+      "width": 1280,
+      "height": 720
+    },
+    "channel_threshold": 0,
+    "limitations": [
+      "Pixel comparison does not perform OCR, semantic layout analysis, or perceptual color correction.",
+      "Only non-interlaced 8-bit RGB and RGBA PNG screenshots are accepted.",
+      "PNG tRNS transparency is accepted only as a six-byte RGB color key; tRNS on RGBA or with another length is rejected."
+    ],
+    "status": "different",
+    "changed_bounds": {
+      "x": 0,
+      "y": 0,
+      "width": 1280,
+      "height": 720
+    },
+    "compared_pixels": 921600,
+    "changed_pixels": 913208,
+    "changed_ratio": 0.9908940972222222,
+    "maximum_channel_delta": 238,
+    "mean_absolute_channel_delta": 4.376209309895834,
+    "changed_regions": {
+      "cell_pixels": 16,
+      "total": 1,
+      "omitted": 0,
+      "items": [
+        {
+          "x": 0,
+          "y": 0,
+          "width": 1280,
+          "height": 720,
+          "changed_pixels": 913208
+        }
+      ]
+    }
+  },
+  "confidence": "derived",
+  "authority": "analyst-inference",
+  "environment": null,
+  "limitations": [
+    "Pixel comparison does not perform OCR, semantic layout analysis, or perceptual color correction.",
+    "Only non-interlaced 8-bit RGB and RGBA PNG screenshots are accepted.",
+    "PNG tRNS transparency is accepted only as a six-byte RGB color key; tRNS on RGBA or with another length is rejected."
+  ],
+  "relationship_coverage": null,
+  "locations": [],
+  "evidence_links": []
+}

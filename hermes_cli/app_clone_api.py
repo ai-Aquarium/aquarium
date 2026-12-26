@@ -1,0 +1,397 @@
+"""``/api/app-clones*`` routes for agent-home (Phase 1 REA web-app cloning).
+
+Provides:
+* ``GET   /api/app-clones`` — list clones (owner/admin sees all; members see own)
+* ``POST  /api/app-clones`` — start a new clone request and raise approval notification
+* ``GET   /api/app-clones/{clone_id}`` — get clone status, artifacts, queue position
+* ``POST  /api/app-clones/{clone_id}/approve`` — owner/admin approval gate
+* ``POST  /api/app-clones/{clone_id}/decline`` — owner/admin decline gate
+* ``POST  /api/app-clones/{clone_id}/retry`` — requester/admin retry from ``failed``
+* ``PATCH /api/app-clones/{clone_id}/origins`` — requester/admin edit origins (resets approval)
+
+Raw Evidence files are NEVER served through this API.
+"""
+
+from __future__ import annotations
+
+import logging
+import threading
+from typing import Any, Dict, List, Optional
+
+from fastapi import APIRouter, HTTPException, Query, Request
+from pydantic import BaseModel
+
+from hermes_cli.app_clone_safety import (
+    CloneSafetyError,
+    get_clone_config,
+    normalize_origin,
+    require_clone_enabled,
+    validate_origin_allowed,
+    validate_target_url,
+)
+from hermes_cli.app_clone_store import AppCloneRecord, AppCloneStore, EvidenceStore
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/api/app-clones", tags=["app-clones"])
+
+
+class StartCloneRequest(BaseModel):
+    source_urls: List[str]
+    allowed_origins: Optional[List[str]] = None
+    hosting: Optional[str] = None
+    target_hosting: Optional[str] = None
+    pages_or_flows: Optional[str] = None
+    permission_confirmed: bool = False
+    permission_statement: Optional[str] = None
+    project: Optional[str] = None
+    login_method: str = "none"
+    target_app_slug: Optional[str] = None
+
+
+class DeclineCloneRequest(BaseModel):
+    reason: Optional[str] = None
+
+
+class UpdateOriginsRequest(BaseModel):
+    allowed_origins: List[str]
+
+
+async def _principal(request: Request):
+    from hermes_cli import web_server as ws
+
+    return await ws._comms_resolve_principal(request)
+
+
+def _principal_identity(principal: Any) -> tuple[str, str]:
+    user_id = str(getattr(principal, "user_id", None) or getattr(principal, "id", None) or "unknown")
+    role = str(getattr(principal, "role", None) or "member").lower()
+    return user_id, role
+
+
+def _queue_info_for_clones() -> Dict[str, Dict[str, Any]]:
+    """Map ``clone_id`` -> ``{state, position, unit_id}`` from the shared ``web-capture`` queue."""
+    out: Dict[str, Dict[str, Any]] = {}
+    try:
+        from hermes_cli import work_queue
+
+        snap = work_queue.snapshot()
+        resources = snap.get("resources") or {}
+        wc = resources.get("web-capture") or {}
+        for item in wc.get("running") or []:
+            ref = item.get("ref") or {}
+            cid = ref.get("clone_id")
+            if cid:
+                out[str(cid)] = {
+                    "state": "running",
+                    "position": 0,
+                    "unit_id": item.get("id"),
+                }
+        for idx, item in enumerate(wc.get("waiting") or [], start=1):
+            ref = item.get("ref") or {}
+            cid = ref.get("clone_id")
+            if cid and str(cid) not in out:
+                out[str(cid)] = {
+                    "state": "waiting",
+                    "position": item.get("position") or idx,
+                    "unit_id": item.get("id"),
+                }
+    except Exception:
+        pass
+    return out
+
+
+def _serialize_clone(
+    record: AppCloneRecord,
+    *,
+    queue_map: Dict[str, Dict[str, Any]],
+    ev_store: Optional[EvidenceStore] = None,
+) -> Dict[str, Any]:
+    data = record.to_dict()
+    q = queue_map.get(record.id)
+    data["queue_state"] = q["state"] if q else None
+    data["queue_position"] = q["position"] if q else None
+    if ev_store is not None:
+        data["artifacts"] = {
+            "derived": ev_store.list_artifacts(record.id, "derived"),
+            "spec": ev_store.list_artifacts(record.id, "spec"),
+            "compare": ev_store.list_artifacts(record.id, "compare"),
+        }
+    return data
+
+
+def _can_view(record: AppCloneRecord, user_id: str, role: str) -> bool:
+    return role in ("owner", "admin") or record.requester == user_id
+
+
+def _get_store() -> AppCloneStore:
+    return AppCloneStore()
+
+
+def _get_evidence_store() -> EvidenceStore:
+    return EvidenceStore()
+
+
+def _normalize_hosting(hosting: Optional[str], target_hosting: Optional[str]) -> str:
+    raw = (target_hosting or hosting or "local").strip().lower()
+    if raw in ("local", "internal"):
+        return "local"
+    if raw == "external":
+        return "external"
+    raise HTTPException(
+        status_code=400,
+        detail=f"Invalid hosting {raw!r}; expected 'local'/'internal' or 'external'",
+    )
+
+
+async def _raise_clone_approval(record: AppCloneRecord) -> Optional[str]:
+    """Raise a private Needs You approval notification for *record* (best-effort)."""
+    try:
+        from urllib.parse import urlparse
+        from hermes_cli.notifications import NotificationStore
+        from hermes_cli.storage_service import get_store
+
+        host = urlparse(record.source_urls[0]).hostname or record.source_urls[0]
+        prod_store = get_store("supabase-app", "prod")
+        notif_store = NotificationStore(prod_store)
+        await notif_store.initialize()
+        res = await notif_store.create(
+            kind="proactive_ask",
+            target_user_id=record.requester,
+            title=f"Approve copying {host}",
+            body=(
+                f"Clone request {record.id} for {host} is pending owner/admin approval "
+                f"via /api/app-clones/{record.id}/approve."
+            ),
+            dedupe_key=f"app-clone-approve:{record.id}",
+            visibility="private",
+            context={
+                "clone_id": record.id,
+                "host": host,
+                "approve_endpoint": f"/api/app-clones/{record.id}/approve",
+                "decline_endpoint": f"/api/app-clones/{record.id}/decline",
+            },
+        )
+        return str(getattr(res, "id", "") or "") or None
+    except Exception as exc:
+        logger.debug("Could not raise Needs You notification for %s: %s", record.id, exc)
+        return None
+
+
+def _enqueue_capture_retry(clone_id: str) -> None:
+    """Spawn a daemon thread to re-run ``cmd_clone_capture`` through the shared ``web-capture`` queue."""
+    def _runner() -> None:
+        try:
+            from hermes_cli.app_clone_cmd import cmd_clone_capture
+
+            cmd_clone_capture(clone_id)
+        except Exception as exc:
+            logger.warning("Background capture retry failed for %s: %s", clone_id, exc)
+
+    t = threading.Thread(target=_runner, name=f"app-clone-retry-{clone_id}", daemon=True)
+    t.start()
+
+
+@router.get("")
+async def list_clones(
+    request: Request,
+    project: Optional[str] = Query(default=None),
+    status: Optional[str] = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=200),
+) -> Dict[str, Any]:
+    principal = await _principal(request)
+    user_id, role = _principal_identity(principal)
+    store = _get_store()
+    requester_filter = None if role in ("owner", "admin") else user_id
+    records = store.list(project=project, requester=requester_filter, status=status, limit=limit)
+    queue_map = _queue_info_for_clones()
+    cfg = get_clone_config()
+    return {
+        "enabled": bool(cfg.get("enabled", False)),
+        "clones": [_serialize_clone(r, queue_map=queue_map) for r in records],
+    }
+
+
+@router.post("")
+async def start_clone(request: Request, body: StartCloneRequest) -> Dict[str, Any]:
+    principal = await _principal(request)
+    user_id, _role = _principal_identity(principal)
+    cfg = get_clone_config()
+    try:
+        require_clone_enabled({"apps": {"clone": cfg}})
+    except CloneSafetyError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+
+    urls = [u.strip() for u in (body.source_urls or []) if isinstance(u, str) and u.strip()]
+    if not urls:
+        raise HTTPException(status_code=400, detail="At least one source URL is required")
+    if body.permission_confirmed is not True:
+        raise HTTPException(
+            status_code=400,
+            detail="Permission confirmation checkbox must be checked before requesting a clone",
+        )
+    statement = (body.permission_statement or "").strip()
+    if not statement:
+        raise HTTPException(status_code=400, detail="permission_statement must be non-empty")
+
+    hosting = _normalize_hosting(body.hosting, body.target_hosting)
+
+    raw_origins = body.allowed_origins if body.allowed_origins else urls
+    try:
+        norm_origins = sorted({normalize_origin(o) for o in raw_origins if str(o).strip()})
+        if not norm_origins:
+            raise CloneSafetyError("allowed_origins must not be empty")
+        for orig in norm_origins:
+            validate_target_url(orig, allow_loopback=False)
+        for u in urls:
+            validate_target_url(u, allow_loopback=False)
+            validate_origin_allowed(u, norm_origins)
+    except CloneSafetyError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    meta: Dict[str, Any] = {}
+    if body.pages_or_flows and body.pages_or_flows.strip():
+        meta["pages_or_flows"] = body.pages_or_flows.strip()
+
+    store = _get_store()
+    record = store.create(
+        requester=user_id,
+        source_urls=urls,
+        allowed_origins=norm_origins,
+        permission_statement=statement,
+        project=body.project.strip() if body.project and body.project.strip() else None,
+        login_method=(body.login_method or "none").strip() or "none",
+        target_app_slug=body.target_app_slug.strip() if body.target_app_slug and body.target_app_slug.strip() else None,
+        target_hosting=hosting,
+        metadata=meta,
+    )
+    notif_id = await _raise_clone_approval(record)
+    if notif_id:
+        record = store.update_status(record.id, "pending_approval", notification_id=notif_id)
+    queue_map = _queue_info_for_clones()
+    return _serialize_clone(record, queue_map=queue_map, ev_store=_get_evidence_store())
+
+
+@router.get("/{clone_id}")
+async def get_clone(request: Request, clone_id: str) -> Dict[str, Any]:
+    principal = await _principal(request)
+    user_id, role = _principal_identity(principal)
+    store = _get_store()
+    record = store.get(clone_id)
+    if record is None or not _can_view(record, user_id, role):
+        raise HTTPException(status_code=404, detail="Clone not found")
+    queue_map = _queue_info_for_clones()
+    return _serialize_clone(record, queue_map=queue_map, ev_store=_get_evidence_store())
+
+
+@router.post("/{clone_id}/approve")
+async def approve_clone(request: Request, clone_id: str) -> Dict[str, Any]:
+    principal = await _principal(request)
+    user_id, role = _principal_identity(principal)
+    store = _get_store()
+    try:
+        record = store.approve(clone_id, confirmed_by=user_id, role=role)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Clone not found")
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    queue_map = _queue_info_for_clones()
+    return _serialize_clone(record, queue_map=queue_map, ev_store=_get_evidence_store())
+
+
+@router.post("/{clone_id}/decline")
+async def decline_clone(
+    request: Request,
+    clone_id: str,
+    body: Optional[DeclineCloneRequest] = None,
+) -> Dict[str, Any]:
+    principal = await _principal(request)
+    user_id, role = _principal_identity(principal)
+    store = _get_store()
+    reason = body.reason if body else None
+    try:
+        record = store.decline(clone_id, confirmed_by=user_id, role=role, reason=reason)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Clone not found")
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    queue_map = _queue_info_for_clones()
+    return _serialize_clone(record, queue_map=queue_map, ev_store=_get_evidence_store())
+
+
+@router.post("/{clone_id}/retry")
+async def retry_clone(request: Request, clone_id: str) -> Dict[str, Any]:
+    principal = await _principal(request)
+    user_id, role = _principal_identity(principal)
+    cfg = get_clone_config()
+    try:
+        require_clone_enabled({"apps": {"clone": cfg}})
+    except CloneSafetyError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+
+    store = _get_store()
+    record = store.get(clone_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="Clone not found")
+    if role not in ("owner", "admin") and record.requester != user_id:
+        raise HTTPException(status_code=403, detail="Only the requester or an owner/admin can retry a clone")
+
+    try:
+        updated = store.requeue_failed(clone_id, requested_by=user_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Clone not found")
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+
+    _enqueue_capture_retry(updated.id)
+    queue_map = _queue_info_for_clones()
+    return _serialize_clone(updated, queue_map=queue_map, ev_store=_get_evidence_store())
+
+
+@router.patch("/{clone_id}/origins")
+async def update_clone_origins(
+    request: Request,
+    clone_id: str,
+    body: UpdateOriginsRequest,
+) -> Dict[str, Any]:
+    principal = await _principal(request)
+    user_id, role = _principal_identity(principal)
+    cfg = get_clone_config()
+    try:
+        require_clone_enabled({"apps": {"clone": cfg}})
+    except CloneSafetyError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+
+    store = _get_store()
+    record = store.get(clone_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="Clone not found")
+    if role not in ("owner", "admin") and record.requester != user_id:
+        raise HTTPException(status_code=403, detail="Only the requester or an owner/admin can edit allowed origins")
+
+    raw_origins = [o.strip() for o in (body.allowed_origins or []) if isinstance(o, str) and o.strip()]
+    if not raw_origins:
+        raise HTTPException(status_code=400, detail="At least one allowed origin is required")
+    try:
+        norm_origins = sorted({normalize_origin(o) for o in raw_origins})
+        for orig in norm_origins:
+            validate_target_url(orig, allow_loopback=False)
+    except CloneSafetyError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    try:
+        updated = store.update_allowed_origins(clone_id, allowed_origins=norm_origins, updated_by=user_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Clone not found")
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+
+    notif_id = await _raise_clone_approval(updated)
+    if notif_id:
+        updated = store.update_status(updated.id, "pending_approval", notification_id=notif_id)
+    queue_map = _queue_info_for_clones()
+    return _serialize_clone(updated, queue_map=queue_map, ev_store=_get_evidence_store())

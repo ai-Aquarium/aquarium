@@ -1,0 +1,669 @@
+"""Phase 1 tests: capture sandbox, doctor, agent-home API, and fixture SPA integration."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import importlib.machinery
+import importlib.util
+import json
+import os
+import shutil
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from hermes_cli.app_clone_api import router as clone_router
+from hermes_cli.app_clone_cmd import (
+    _audit_captured_redirects,
+    cmd_clone_analyze,
+    cmd_clone_capture,
+)
+from hermes_cli.app_clone_doctor import check_rea_runtime, find_chromium_executable
+from hermes_cli.app_clone_safety import CloneSafetyError, OriginNotAllowedError
+from hermes_cli.app_clone_store import (
+    AppCloneStore,
+    EvidenceStore,
+    extract_blocked_third_party_origins,
+)
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _load_capture_run():
+    path = _REPO_ROOT / "deploy" / "aquarium-capture-run"
+    loader = importlib.machinery.SourceFileLoader("aquarium_capture_run", str(path))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+def test_capture_sandbox_nftables_and_systemd_run(tmp_path: Path):
+    mod = _load_capture_run()
+
+    unit_a = "aquarium-capture-clone_0123456789abcdef-1111aaaa"
+    unit_b = "aquarium-capture-clone_fedcba9876543210-2222bbbb"
+    table_a = mod.make_nft_table_name(unit_a)
+    table_b = mod.make_nft_table_name(unit_b)
+    assert table_a != table_b
+
+    # Per-unit table + level-3 cgroupv2 match + loopback LOCKED DOWN (no 127.0.0.1 accept!)
+    rules = mod.build_nftables_ruleset(
+        ["93.184.216.34", "2606:2800:220:1:248:1893:25c8:1946"],
+        table_name=table_a,
+        unit_name=unit_a,
+        allow_dns_stub=False,
+    )
+    assert f"table inet {table_a}" in rules
+    assert f'socket cgroupv2 level 3 "aquarium.slice/aquarium-capture.slice/{unit_a}.service"' in rules
+    assert "93.184.216.34" in rules
+    assert "2606:2800:220:1:248:1893:25c8:1946" in rules
+    assert "tcp dport { 80, 443 } accept" in rules
+    assert "127.0.0.1" not in rules
+    assert "::1" not in rules
+    assert "127.0.0.53" not in rules
+    assert "drop" in rules
+
+    # Optional DNS stub allows ONLY 127.0.0.53:53, never 127.0.0.1
+    rules_dns = mod.build_nftables_ruleset(
+        ["93.184.216.34"],
+        table_name=table_a,
+        unit_name=unit_a,
+        allow_dns_stub=True,
+    )
+    assert "ip daddr 127.0.0.53 udp dport 53 accept" in rules_dns
+    assert "127.0.0.1" not in rules_dns
+
+    for bad_ip in ("127.0.0.1", "10.0.0.1", "169.254.169.254", "100.64.0.1", "192.168.1.5"):
+        with pytest.raises(ValueError):
+            mod.build_nftables_ruleset([bad_ip], table_name=table_a, unit_name=unit_a)
+
+    # Refuses privileged run users (root, hermes)
+    for bad_user in ("root", "hermes"):
+        with pytest.raises(ValueError):
+            mod.select_unprivileged_user(bad_user)
+        with pytest.raises(ValueError):
+            mod.build_systemd_run_argv(
+                ["/opt/aquarium/rea/node_modules/.bin/rea"],
+                unit_name=unit_a,
+                table_name=table_a,
+                allowed_ips=["93.184.216.34"],
+                run_user=bad_user,
+            )
+
+    # Validates clone paths stay strictly inside clones_root/<clone_id>/
+    clone_id = "clone_0123456789abcdef"
+    cdir = tmp_path / clone_id
+    cdir.mkdir()
+    scen = cdir / "scenario.json"
+    scen.write_text("{}", encoding="utf-8")
+    mod.validate_clone_paths(clone_id, str(scen), str(cdir / "out.json"), clones_root=tmp_path)
+    with pytest.raises(ValueError):
+        mod.validate_clone_paths(clone_id, str(scen), "/tmp/escape.json", clones_root=tmp_path)
+
+    # Re-resolves and rejects unstable DNS or private IPs inside root helper
+    ips, host_map = mod.resolve_and_validate_origins(
+        ["https://example.com"],
+        resolver=lambda h, p: ["93.184.216.34"],
+    )
+    assert ips == ["93.184.216.34"]
+    assert "MAP example.com 93.184.216.34" in mod.build_host_resolver_rules(host_map)
+    with pytest.raises(ValueError):
+        mod.resolve_and_validate_origins(
+            ["https://internal.local"],
+            resolver=lambda h, p: ["127.0.0.1"],
+        )
+
+    argv = mod.build_systemd_run_argv(
+        ["/opt/aquarium/rea/node_modules/.bin/rea", "capture-browser-scenario", str(scen)],
+        unit_name=unit_a,
+        table_name=table_a,
+        allowed_ips=["93.184.216.34"],
+        run_user="nobody",
+        memory_max_mb=1536,
+        timeout_seconds=300,
+    )
+    assert "--slice=aquarium-capture.slice" in argv
+    assert "--uid=nobody" in argv
+    assert "--property=MemoryMax=1536M" in argv
+    assert "--property=KillSignal=SIGTERM" in argv
+    assert "--property=RuntimeMaxSec=300" in argv
+    assert "--property=PrivateTmp=yes" in argv
+    assert "--setenv=NO_UPDATE_NOTIFIER=1" in argv
+    assert any(a.startswith("--property=ExecStartPre=+") and f"attach-nft {table_a} {unit_a}" in a for a in argv)
+    assert any(a.startswith("--property=ExecStopPost=+") and f"detach-nft {table_a}" in a for a in argv)
+
+
+def test_capture_fails_closed_when_sandbox_missing(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    store = AppCloneStore(db_path=tmp_path / "app_clones.db")
+    ev = EvidenceStore(root=tmp_path / "clones")
+    rec = store.create(
+        requester="yan",
+        source_urls=["https://example.com"],
+        allowed_origins=["https://example.com"],
+        permission_statement="Owner test",
+    )
+    store.approve(rec.id, confirmed_by="yan", role="owner")
+    cfg = {"apps": {"clone": {"enabled": True, "rea_prefix": str(tmp_path)}}}
+
+    with (
+        patch("hermes_cli.app_clone_cmd.validate_target_url", return_value=("https://example.com", ["93.184.216.34"])),
+        patch("os.access", return_value=False),
+    ):
+        with pytest.raises(CloneSafetyError, match="Refusing unsandboxed capture"):
+            cmd_clone_capture(
+                argparse.Namespace(clone_id=rec.id, scenario_file=None, json=True, as_user="yan"),
+                store=store,
+                evidence_store=ev,
+                config=cfg,
+                allow_loopback=False,
+            )
+
+
+def test_extract_blocked_third_party_origins_marked_unknown():
+    bundle = {
+        "records": [
+            {
+                "normalized_result": {
+                    "events": [
+                        {"kind": "network", "url": "https://app.example.com/api/tasks", "status": 200},
+                        {"kind": "network", "url": "https://fonts.googleapis.com/css2?family=Inter", "error": "net::ERR_CONNECTION_TIMED_OUT"},
+                        {"kind": "network", "url": "https://cdn.analytics.test/v1.js", "status": 0},
+                    ]
+                }
+            }
+        ]
+    }
+    blocked = extract_blocked_third_party_origins(bundle, ["https://app.example.com"])
+    assert [b["origin"] for b in blocked] == [
+        "https://cdn.analytics.test",
+        "https://fonts.googleapis.com",
+    ]
+    assert all(b["status"] == "unknown" for b in blocked)
+    assert all(b["reason"] == "blocked_by_capture_egress_policy" for b in blocked)
+
+
+def test_audit_captured_redirects_rejects_structured_off_origin_urls():
+    from hermes_cli.app_clone_cmd import _audit_captured_redirects
+
+    # Structured artifacts.url dict (REA 7.2.0 format) redirecting off-origin
+    bundle_art = {
+        "records": [
+            {
+                "normalized_result": {
+                    "steps": [
+                        {
+                            "step_index": 0,
+                            "before_url": "https://app.example.com/",
+                            "artifacts": {"url": {"value": "https://evil.example.org/phish"}},
+                        }
+                    ]
+                }
+            }
+        ]
+    }
+    with pytest.raises(CloneSafetyError):
+        _audit_captured_redirects(bundle_art, "https://app.example.com/", ["https://app.example.com"])
+
+    # Step after_url redirecting off-origin
+    bundle_after = {
+        "records": [
+            {
+                "normalized_result": {
+                    "steps": [
+                        {
+                            "step_index": 0,
+                            "before_url": "https://app.example.com/",
+                            "after_url": "https://other.example.net/login",
+                        }
+                    ]
+                }
+            }
+        ]
+    }
+    with pytest.raises(CloneSafetyError):
+        _audit_captured_redirects(bundle_after, "https://app.example.com/", ["https://app.example.com"])
+
+    # Second approved origin is permitted
+    bundle_ok = {
+        "records": [
+            {
+                "normalized_result": {
+                    "steps": [
+                        {
+                            "step_index": 0,
+                            "before_url": "https://app.example.com/",
+                            "after_url": "https://api.example.com/v1",
+                            "artifacts": {"url": {"value": "https://api.example.com/v1"}},
+                        }
+                    ]
+                }
+            }
+        ]
+    }
+    _audit_captured_redirects(
+        bundle_ok,
+        "https://app.example.com/",
+        ["https://app.example.com", "https://api.example.com"],
+    )
+
+
+def test_doctor_checks_rea_version_digest_chromium_and_ps(tmp_path: Path):
+    deploy_rea = tmp_path / "deploy_rea"
+    deploy_rea.mkdir()
+    (deploy_rea / "package.json").write_text(
+        json.dumps({"dependencies": {"rea-agents": "7.2.0"}}), encoding="utf-8"
+    )
+    lock_bytes = b'{"name":"aquarium-rea-runtime","lockfileVersion":3}\n'
+    (deploy_rea / "package-lock.json").write_bytes(lock_bytes)
+    lock_sha = hashlib.sha256(lock_bytes).hexdigest()
+
+    prefix = tmp_path / "rea_prefix"
+    rea_bin = prefix / "node_modules" / ".bin" / "rea"
+    rea_bin.parent.mkdir(parents=True)
+    rea_bin.write_text("#!/bin/sh\necho 7.2.0\n", encoding="utf-8")
+    rea_bin.chmod(0o755)
+    pkg_dir = prefix / "node_modules" / "rea-agents"
+    pkg_dir.mkdir(parents=True)
+    (pkg_dir / "package.json").write_text(json.dumps({"version": "7.2.0"}), encoding="utf-8")
+    (prefix / ".rea-lock-sha256").write_text(lock_sha + "\n", encoding="utf-8")
+
+    browsers = tmp_path / "browsers"
+    fake_chrome = browsers / "chromium-1234" / "chrome-linux" / "chrome"
+    fake_chrome.parent.mkdir(parents=True)
+    fake_chrome.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    fake_chrome.chmod(0o755)
+
+    cfg = {"apps": {"clone": {"enabled": True, "rea_prefix": str(prefix), "browsers_path": str(browsers)}}}
+    report = check_rea_runtime(cfg, deploy_rea_dir=deploy_rea)
+    assert report["ok"] is True
+    assert report["checks"]["rea"]["digest_ok"] is True
+    assert report["checks"]["chromium"]["path"] == str(fake_chrome)
+    assert report["checks"]["ps"]["ok"] is True
+
+    # Tampered digest must fail doctor
+    (prefix / ".rea-lock-sha256").write_text("0" * 64 + "\n", encoding="utf-8")
+    bad = check_rea_runtime(cfg, deploy_rea_dir=deploy_rea)
+    assert bad["ok"] is False
+    assert any(p["kind"] == "rea_digest_mismatch" for p in bad["problems"])
+
+
+def test_audit_captured_redirects_rejects_cross_origin():
+    bundle = {
+        "records": [
+            {
+                "normalized_result": {
+                    "steps": [
+                        {"artifacts": {"url": "https://app.example.com/dashboard"}},
+                        {"artifacts": {"url": "https://evil.example.net/steal"}},
+                    ]
+                }
+            }
+        ]
+    }
+    with pytest.raises(OriginNotAllowedError):
+        _audit_captured_redirects(bundle, "https://app.example.com/", ["https://app.example.com"])
+
+
+def test_agent_home_clone_api_endpoints(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    store = AppCloneStore(db_path=tmp_path / "app_clones.db")
+    ev = EvidenceStore(root=tmp_path / "clones")
+    rec_alice = store.create(
+        requester="alice",
+        source_urls=["https://app.example.com"],
+        allowed_origins=["https://app.example.com"],
+        permission_statement="I own this app",
+    )
+    rec_bob = store.create(
+        requester="bob",
+        source_urls=["https://other.example.com"],
+        allowed_origins=["https://other.example.com"],
+        permission_statement="I own this other app",
+    )
+    ev.write_raw(rec_alice.id, "secret.json", b'{"secret":"never-expose"}')
+
+    app = FastAPI()
+    app.include_router(clone_router)
+    client = TestClient(app)
+
+    fake_snap = {
+        "resources": {
+            "web-capture": {
+                "running": [],
+                "waiting": [{"id": "u1", "position": 2, "ref": {"clone_id": rec_alice.id}}],
+            }
+        }
+    }
+
+    with (
+        patch("hermes_cli.app_clone_api._get_store", return_value=store),
+        patch("hermes_cli.app_clone_api._get_evidence_store", return_value=ev),
+        patch("hermes_cli.work_queue.snapshot", return_value=fake_snap),
+    ):
+        # Member sees only own clones, gets queue position, cannot approve
+        member = SimpleNamespace(user_id="alice", role="member")
+        with patch("hermes_cli.app_clone_api._principal", new=AsyncMock(return_value=member)):
+            r = client.get("/api/app-clones")
+            assert r.status_code == 200
+            clones = r.json()["clones"]
+            assert [c["id"] for c in clones] == [rec_alice.id]
+            assert clones[0]["queue_state"] == "waiting"
+            assert clones[0]["queue_position"] == 2
+
+            assert client.get(f"/api/app-clones/{rec_bob.id}").status_code == 404
+            assert client.post(f"/api/app-clones/{rec_alice.id}/approve").status_code == 403
+            assert client.post(f"/api/app-clones/{rec_alice.id}/decline").status_code == 403
+
+        # Owner sees all clones and can approve / decline
+        owner = SimpleNamespace(user_id="yan", role="owner")
+        with patch("hermes_cli.app_clone_api._principal", new=AsyncMock(return_value=owner)):
+            r_all = client.get("/api/app-clones")
+            assert r_all.status_code == 200
+            assert {c["id"] for c in r_all.json()["clones"]} == {rec_alice.id, rec_bob.id}
+
+            r_ok = client.post(f"/api/app-clones/{rec_alice.id}/approve")
+            assert r_ok.status_code == 200
+            assert r_ok.json()["status"] == "approved"
+            assert r_ok.json()["confirmed_by"] == "yan"
+            assert "never-expose" not in r_ok.text
+
+            # Already approved -> 409
+            assert client.post(f"/api/app-clones/{rec_alice.id}/approve").status_code == 409
+
+            r_dec = client.post(
+                f"/api/app-clones/{rec_bob.id}/decline", json={"reason": "No authorization"}
+            )
+            assert r_dec.status_code == 200
+            assert r_dec.json()["status"] == "declined"
+
+
+def test_agent_home_clone_api_start_retry_and_origins(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    store = AppCloneStore(db_path=tmp_path / "app_clones.db")
+    ev = EvidenceStore(root=tmp_path / "clones")
+
+    app = FastAPI()
+    app.include_router(clone_router)
+    client = TestClient(app)
+
+    alice = SimpleNamespace(user_id="alice", role="member")
+    bob = SimpleNamespace(user_id="bob", role="member")
+    admin = SimpleNamespace(user_id="yan", role="admin")
+
+    retried_ids: list[str] = []
+    notif_mock = AsyncMock(return_value="notif_123")
+
+    with (
+        patch("hermes_cli.app_clone_api._get_store", return_value=store),
+        patch("hermes_cli.app_clone_api._get_evidence_store", return_value=ev),
+        patch("hermes_cli.app_clone_api._raise_clone_approval", new=notif_mock),
+        patch("hermes_cli.app_clone_api._enqueue_capture_retry", side_effect=retried_ids.append),
+        patch("hermes_cli.app_clone_api.validate_target_url", side_effect=lambda u, **kw: (
+            (_ for _ in ()).throw(CloneSafetyError("private")) if "127.0.0.1" in u or "10.0.0.1" in u else ["93.184.216.34"]
+        )),
+    ):
+        # 1. Disabled feature flag -> 403 on POST /api/app-clones
+        with (
+            patch("hermes_cli.app_clone_api.get_clone_config", return_value={"enabled": False}),
+            patch("hermes_cli.app_clone_api._principal", new=AsyncMock(return_value=alice)),
+        ):
+            r_dis = client.post(
+                "/api/app-clones",
+                json={
+                    "source_urls": ["https://app.example.com"],
+                    "target_hosting": "internal",
+                    "permission_confirmed": True,
+                    "permission_statement": "I own this app",
+                },
+            )
+            assert r_dis.status_code == 403
+
+        # Enable feature flag for remaining tests
+        with patch("hermes_cli.app_clone_api.get_clone_config", return_value={"enabled": True}):
+            with patch("hermes_cli.app_clone_api._principal", new=AsyncMock(return_value=alice)):
+                # Missing permission checkbox -> 400
+                r_no_perm = client.post(
+                    "/api/app-clones",
+                    json={
+                        "source_urls": ["https://app.example.com"],
+                        "target_hosting": "internal",
+                        "permission_confirmed": False,
+                        "permission_statement": "I own this app",
+                    },
+                )
+                assert r_no_perm.status_code == 400
+
+                # Private URL rejected -> 400
+                r_priv = client.post(
+                    "/api/app-clones",
+                    json={
+                        "source_urls": ["http://127.0.0.1:8000"],
+                        "target_hosting": "internal",
+                        "permission_confirmed": True,
+                        "permission_statement": "I own this app",
+                    },
+                )
+                assert r_priv.status_code == 400
+
+                # Valid start matching PR #1466 BFF payload -> 200, pending_approval, notification raised
+                r_start = client.post(
+                    "/api/app-clones",
+                    json={
+                        "source_urls": ["https://app.example.com/dashboard"],
+                        "pages_or_flows": "Dashboard and settings",
+                        "target_hosting": "internal",
+                        "permission_confirmed": True,
+                        "permission_statement": "I own this app or have permission to copy it",
+                        "project": "proj-1",
+                    },
+                )
+                assert r_start.status_code == 200
+                created = r_start.json()
+                cid = created["id"]
+                assert created["status"] == "pending_approval"
+                assert created["target_hosting"] == "local"
+                assert created["allowed_origins"] == ["https://app.example.com"]
+                assert created["metadata"]["pages_or_flows"] == "Dashboard and settings"
+                assert created["notification_id"] == "notif_123"
+                assert notif_mock.await_count == 1
+
+                # Retry before failed -> 409
+                assert client.post(f"/api/app-clones/{cid}/retry").status_code == 409
+
+            # Approve then fail the clone so we can test retry
+            store.approve(cid, confirmed_by="yan", role="admin")
+            store.update_status(cid, "failed", error="timed out after 300s")
+
+            # Other member (bob) cannot retry or edit origins -> 403
+            with patch("hermes_cli.app_clone_api._principal", new=AsyncMock(return_value=bob)):
+                assert client.post(f"/api/app-clones/{cid}/retry").status_code == 403
+                assert (
+                    client.patch(
+                        f"/api/app-clones/{cid}/origins",
+                        json={"allowed_origins": ["https://app.example.com"]},
+                    ).status_code
+                    == 403
+                )
+
+            # Requester (alice) can retry from failed -> approved + re-queued
+            with patch("hermes_cli.app_clone_api._principal", new=AsyncMock(return_value=alice)):
+                r_retry = client.post(f"/api/app-clones/{cid}/retry")
+                assert r_retry.status_code == 200
+                retried = r_retry.json()
+                assert retried["status"] == "approved"
+                assert retried["error"] is None
+                assert retried["metadata"]["retry_count"] == 1
+                assert retried_ids == [cid]
+
+                # Editing allowed origins resets approval back to pending_approval
+                r_priv_orig = client.patch(
+                    f"/api/app-clones/{cid}/origins",
+                    json={"allowed_origins": ["http://10.0.0.1"]},
+                )
+                assert r_priv_orig.status_code == 400
+
+                r_orig = client.patch(
+                    f"/api/app-clones/{cid}/origins",
+                    json={"allowed_origins": ["https://app.example.com", "https://api.example.com"]},
+                )
+                assert r_orig.status_code == 200
+                patched = r_orig.json()
+                assert patched["status"] == "pending_approval"
+                assert patched["confirmed_by"] is None
+                assert patched["confirmed_at"] is None
+                assert patched["allowed_origins"] == [
+                    "https://api.example.com",
+                    "https://app.example.com",
+                ]
+                assert notif_mock.await_count == 2
+
+            # Admin can also retry from failed and edit origins
+            store.approve(cid, confirmed_by="yan", role="admin")
+            store.update_status(cid, "failed", error="network error")
+            with patch("hermes_cli.app_clone_api._principal", new=AsyncMock(return_value=admin)):
+                r_admin_retry = client.post(f"/api/app-clones/{cid}/retry")
+                assert r_admin_retry.status_code == 200
+                assert r_admin_retry.json()["status"] == "approved"
+                assert retried_ids == [cid, cid]
+
+                r_admin_orig = client.patch(
+                    f"/api/app-clones/{cid}/origins",
+                    json={"allowed_origins": ["https://app.example.com"]},
+                )
+                assert r_admin_orig.status_code == 200
+                assert r_admin_orig.json()["status"] == "pending_approval"
+                assert r_admin_orig.json()["confirmed_by"] is None
+
+
+def test_fixture_spa_real_rea_integration(tmp_path: Path, monkeypatch):
+    """End-to-end REA capture + analyze against tests/fixtures/clone-sample/ when REA & Chromium exist."""
+    rea_prefix = None
+    for candidate in (Path("/opt/aquarium/rea"), Path("/tmp/rea-test-prefix")):
+        if (candidate / "node_modules" / ".bin" / "rea").is_file():
+            rea_prefix = candidate
+            break
+    chromium = find_chromium_executable()
+    if rea_prefix is None or chromium is None:
+        pytest.skip("Real REA prefix or Chromium not installed in this environment")
+
+    # Ensure node >= 22 is on PATH if installed via nvm
+    nvm_dir = Path.home() / ".nvm" / "versions" / "node"
+    if not shutil.which("node") and nvm_dir.is_dir():
+        for ver_dir in sorted(nvm_dir.iterdir(), reverse=True):
+            bin_dir = ver_dir / "bin"
+            if (bin_dir / "node").is_file():
+                monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ.get('PATH', '')}")
+                break
+    if not shutil.which("node"):
+        pytest.skip("Node runtime not found on PATH")
+
+    fixture_dir = _REPO_ROOT / "tests" / "fixtures" / "clone-sample"
+    sys.path.insert(0, str(fixture_dir))
+    try:
+        from server import start_fixture_server
+    finally:
+        sys.path.pop(0)
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    store = AppCloneStore(db_path=tmp_path / "app_clones.db")
+    ev = EvidenceStore(root=tmp_path / "clones")
+    cfg = {
+        "apps": {
+            "clone": {
+                "enabled": True,
+                "rea_prefix": str(rea_prefix),
+                "capture_timeout_seconds": 120,
+                "max_network_body_bytes": 524288,
+            }
+        }
+    }
+
+    srv, _thread, base_url = start_fixture_server()
+    try:
+        rec = store.create(
+            requester="yan",
+            source_urls=[base_url],
+            allowed_origins=[base_url],
+            permission_statement="Authorized local fixture SPA test",
+        )
+        store.approve(rec.id, confirmed_by="yan", role="owner")
+
+        scenario_file = tmp_path / "scenario.json"
+        scenario_file.write_text(
+            json.dumps(
+                {
+                    "browser": {"mode": "launch", "headless": True, "executable_path": chromium},
+                    "start_url": {"url": f"{base_url}/#/tasks"},
+                    "actions": [
+                        {
+                            "step_id": "goto-tasks",
+                            "action": "goto",
+                            "destination": {"url": f"{base_url}/#/tasks"},
+                            "wait_until": "load",
+                        },
+                        {
+                            "step_id": "goto-analytics",
+                            "action": "goto",
+                            "destination": {"url": f"{base_url}/#/analytics"},
+                            "wait_until": "load",
+                        },
+                    ],
+                    "capture": {
+                        "at_end": ["url", "dom", "screenshot"],
+                        "events": ["network", "console"],
+                        "network": {
+                            "request_body": True,
+                            "response_body": True,
+                            "header_values": False,
+                        },
+                        "limits": {"max_network_body_bytes": 524288},
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        rc_cap = cmd_clone_capture(
+            argparse.Namespace(
+                clone_id=rec.id,
+                scenario_file=str(scenario_file),
+                json=True,
+                as_user="yan",
+            ),
+            store=store,
+            evidence_store=ev,
+            config=cfg,
+            allow_loopback=True,
+        )
+        assert rc_cap == 0
+        raw_file = tmp_path / "clones" / rec.id / "raw" / "browser-scenario.evidence.json"
+        assert raw_file.is_file()
+        assert (raw_file.stat().st_mode & 0o777) == 0o600
+
+        rc_an = cmd_clone_analyze(
+            argparse.Namespace(clone_id=rec.id, cdp_url=None, json=True, as_user="yan"),
+            store=store,
+            evidence_store=ev,
+            config=cfg,
+        )
+        assert rc_an == 0
+        updated = store.get(rec.id)
+        assert updated is not None
+        assert updated.status == "analyzed"
+        assert updated.rea_version == "7.2.0"
+        assert "derived/js-app-struct.evidence.json" in updated.evidence_digests
+        assert "derived/environment-manifest.json" in updated.evidence_digests
+        assert "derived/analysis-summary.json" in updated.evidence_digests
+        # Verify nothing was written under $HERMES_HOME/tools
+        assert not (tmp_path / "tools").exists()
+    finally:
+        srv.shutdown()
+        srv.server_close()
