@@ -30,6 +30,7 @@ from hermes_cli.app_clone_safety import (
     validate_target_url,
 )
 from hermes_cli.app_clone_store import AppCloneRecord, AppCloneStore, EvidenceStore
+from hermes_cli.route_roles import ADMIN
 
 logger = logging.getLogger(__name__)
 
@@ -284,7 +285,7 @@ async def get_clone(request: Request, clone_id: str) -> Dict[str, Any]:
     return _serialize_clone(record, queue_map=queue_map, ev_store=_get_evidence_store())
 
 
-@router.post("/{clone_id}/approve")
+@router.post("/{clone_id}/approve", dependencies=ADMIN)
 async def approve_clone(request: Request, clone_id: str) -> Dict[str, Any]:
     principal = await _principal(request)
     user_id, role = _principal_identity(principal)
@@ -301,7 +302,7 @@ async def approve_clone(request: Request, clone_id: str) -> Dict[str, Any]:
     return _serialize_clone(record, queue_map=queue_map, ev_store=_get_evidence_store())
 
 
-@router.post("/{clone_id}/decline")
+@router.post("/{clone_id}/decline", dependencies=ADMIN)
 async def decline_clone(
     request: Request,
     clone_id: str,
