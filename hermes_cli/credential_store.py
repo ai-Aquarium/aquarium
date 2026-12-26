@@ -339,6 +339,7 @@ CREDENTIAL_KINDS: Dict[str, KindSpec] = {
     "password": KindSpec(
         name="password",
         required=("username", "password"),
+        optional=("allowed_domains", "login_url", "note"),
         secret_fields=("password",),
     ),
     # FG-37: a single secret (PAT, API key) a person typed into the masked
@@ -346,7 +347,7 @@ CREDENTIAL_KINDS: Dict[str, KindSpec] = {
     "secret": KindSpec(
         name="secret",
         required=("value",),
-        optional=("username", "note"),
+        optional=("username", "note", "allowed_domains", "login_url"),
         secret_fields=("value",),
     ),
     "fortinet-vpn": KindSpec(

@@ -2703,6 +2703,8 @@ export interface Project {
   /** The project template (and its version) this project was started from. */
   template_id?: string | null;
   template_rev?: number | null;
+  /** Optimistic-locking version counter; incremented on each project edit. */
+  lock_version?: number;
   /** Short ref (`P12`, FG-36): a stable display handle; `slug`/`id` stay authoritative. */
   ref?: string | null;
   name: string;
@@ -3627,6 +3629,8 @@ export interface ProjectBoardTask {
   toolsets?: string[] | null;
   /** FG-34 C-3: why the card went to its assignee; absent on older cards. */
   assignment?: StepAssignment | null;
+  /** Optimistic-locking version counter; incremented on each card edit. */
+  lock_version?: number;
   [extra: string]: unknown;
 }
 

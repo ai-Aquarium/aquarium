@@ -18,6 +18,7 @@ DEFAULT_CLONE_CONFIG: dict[str, Any] = {
     "memory_max_mb": 1536,
     "max_network_body_bytes": 524288,
     "rea_prefix": "/opt/aquarium/rea",
+    "node_prefix": "/opt/aquarium/node",
     "browsers_path": "/opt/aquarium/browsers",
 }
 

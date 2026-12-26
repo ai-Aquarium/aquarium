@@ -27,6 +27,8 @@ export async function PATCH(
     body?: string;
     assignee?: string | null;
     status?: string;
+    lock_version?: number;
+    expected_lock_version?: number;
   } = {};
   if (body.title !== undefined) {
     const title = String(body.title).trim();
@@ -41,6 +43,11 @@ export async function PATCH(
   if (body.status !== undefined) payload.status = String(body.status);
   if (Object.keys(payload).length === 0) {
     return invalidRequest("Nothing to change.");
+  }
+  if (typeof body.expected_lock_version === "number") {
+    payload.expected_lock_version = body.expected_lock_version;
+  } else if (typeof body.lock_version === "number") {
+    payload.lock_version = body.lock_version;
   }
   return withPrincipal((client) => client.updateProjectCard(slug, taskId, payload));
 }

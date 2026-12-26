@@ -800,6 +800,12 @@ def run_conversation(
                 agent.session_id or "-",
             )
 
+        from agent.context_compressor import prune_tool_images_batch
+
+        _pruned_msgs = prune_tool_images_batch(messages)
+        if _pruned_msgs is not messages:
+            messages[:] = _pruned_msgs
+
         api_messages = []
         for idx, msg in enumerate(messages):
             api_msg = msg.copy()

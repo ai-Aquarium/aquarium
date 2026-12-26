@@ -3303,7 +3303,12 @@ def _generate_totp(
 
 
 def _host_matches_allowed_domains(url: str, allowed_domains: List[str]) -> bool:
-    """Return True if *url*'s hostname matches any entry in *allowed_domains*."""
+    """Return True if *url* matches any trusted domain/origin in *allowed_domains*.
+
+    Requires ``https://`` by default so HTTPS login bindings never permit
+    plaintext HTTP fills. Plaintext ``http://`` is permitted only when the
+    trusted binding explicitly specifies ``http://...`` or targets loopback.
+    """
     from urllib.parse import urlparse
 
     if not url or not allowed_domains:
@@ -3313,35 +3318,131 @@ def _host_matches_allowed_domains(url: str, allowed_domains: List[str]) -> bool:
         return False
     host = parsed.hostname.lower().rstrip(".")
     for raw_dom in allowed_domains:
-        dom = str(raw_dom or "").strip().lower().lstrip("*.").rstrip(".")
+        text = str(raw_dom or "").strip().lower()
+        if not text:
+            continue
+        if "://" in text:
+            dom_parsed = urlparse(text)
+            required_scheme = dom_parsed.scheme
+            dom = (dom_parsed.hostname or "").rstrip(".")
+        else:
+            required_scheme = "http" if host in {"localhost", "127.0.0.1"} else "https"
+            dom = text.lstrip("*.").rstrip(".")
         if not dom:
+            continue
+        if parsed.scheme != required_scheme and not (
+            required_scheme == "http" and parsed.scheme == "https"
+        ):
             continue
         if host == dom or host.endswith("." + dom):
             return True
     return False
 
 
+def _extract_domains_from_value(raw: Any) -> List[str]:
+    """Normalize a string/list of hostnames or URLs, preserving explicit schemes."""
+    from urllib.parse import urlparse
+
+    items = [raw] if isinstance(raw, str) else (list(raw) if isinstance(raw, (list, tuple, set)) else [])
+    domains: List[str] = []
+    for item in items:
+        text = str(item or "").strip()
+        if not text:
+            continue
+        if "://" in text:
+            p = urlparse(text)
+            host = (p.hostname or "").strip().lower().rstrip(".")
+            if p.scheme in {"http", "https"} and host and ("." in host or host == "localhost"):
+                domains.append(f"{p.scheme}://{host}")
+        else:
+            host = text.lower().lstrip("*.").rstrip(".")
+            if host and "." in host and "/" not in host:
+                domains.append(host)
+    return domains
+
+
+def _resolve_browser_secret(secret_name: str) -> tuple[str, List[str]]:
+    """Atomically read a secret value and its trusted domains from one snapshot.
+
+    Reads the caller's own ``CredentialStore`` entry once so credential
+    rotation cannot pair a new secret value with an older allowlist.
+    """
+    from model_tools import _run_async
+    from tools.secret_list_tool import SecretEnvError, _field_of, _principal, own_secrets
+
+    stripped = str(secret_name or "").strip()
+    if not stripped:
+        raise SecretEnvError("secret_name must be a non-empty secret reference")
+    for suffix in ("value", "password", "username"):
+        if stripped.endswith("." + suffix):
+            base_name, field = stripped[: -len(suffix) - 1], suffix
+            break
+    else:
+        base_name, field = stripped, ""
+
+    entries = {e.name: e for e in _run_async(own_secrets(_principal()))}
+    entry = entries.get(base_name)
+    if entry is None:
+        raise SecretEnvError(
+            f"no secret named {base_name!r}; call list_secrets to see yours, "
+            "or request_secret to ask the person for it"
+        )
+
+    raw_secret = _field_of(entry, stripped, field)
+    trusted: List[str] = []
+    payload = entry.payload or {}
+    for key in ("allowed_domains", "domain", "login_url"):
+        trusted.extend(_extract_domains_from_value(payload.get(key)))
+
+    try:
+        from hermes_cli.config import load_config
+
+        cfg = load_config()
+        browser_cfg = cfg.get("browser", {}) if isinstance(cfg, dict) else {}
+        mapping = browser_cfg.get("secret_allowed_domains", {}) if isinstance(browser_cfg, dict) else {}
+        if isinstance(mapping, dict):
+            for key in (stripped, base_name):
+                if key in mapping:
+                    trusted.extend(_extract_domains_from_value(mapping.get(key)))
+    except Exception:
+        pass
+
+    return raw_secret, list(dict.fromkeys(trusted))
+
+
 def _current_page_url_for_secret_guard(effective_task_id: str) -> Optional[str]:
-    """Best-effort active tab URL for domain-scoped secret typing."""
-    with _cleanup_lock:
-        cached = _last_snapshot_state.get(effective_task_id)
-        cached_url = cached.get("url") if cached else None
-    if not _is_camofox_mode():
+    """Live active tab URL for domain-scoped secret typing (never falls back to stale cache)."""
+    if _is_camofox_mode():
         try:
-            url_res = _run_browser_command(
-                effective_task_id, "eval", ["window.location.href"],
-                timeout=5, _engine_override="auto",
+            from tools.browser_camofox import _get, _get_session
+
+            session = _get_session(effective_task_id)
+            if not session.get("tab_id"):
+                return None
+            data = _get(
+                f"/tabs/{session['tab_id']}/snapshot",
+                params={"userId": session["user_id"]},
             )
-            if url_res.get("success"):
-                live = (
-                    str(url_res.get("data", {}).get("result", ""))
-                    .strip().strip('"').strip("'")
-                )
-                if live.startswith(("http://", "https://")):
-                    return live
+            live = str((data or {}).get("url", "") or "").strip()
+            return live if live.startswith(("http://", "https://")) else None
         except Exception:
-            pass
-    return cached_url
+            return None
+
+    try:
+        url_res = _run_browser_command(
+            effective_task_id, "eval", ["window.location.href"],
+            timeout=5, _engine_override="auto",
+        )
+        if url_res.get("success"):
+            live = (
+                str(url_res.get("data", {}).get("result", ""))
+                .strip().strip('"').strip("'")
+            )
+            if live.startswith(("http://", "https://")):
+                return live
+    except Exception:
+        pass
+    return None
 
 
 def _mask_secret_values(value: Any, secrets_to_mask: List[str]) -> Any:
@@ -3423,11 +3524,12 @@ def clear_browser_checkpoint(task_id: str) -> None:
 
 def browser_type(
     ref: str,
-    text: str = "",
+    text: Optional[str] = None,
     task_id: Optional[str] = None,
     secret_name: Optional[str] = None,
     allowed_domains: Optional[List[str]] = None,
     totp: bool = False,
+    _mask_sink: Optional[List[str]] = None,
 ) -> str:
     """
     Type text (or a domain-scoped stored secret / TOTP code) into an input field.
@@ -3437,7 +3539,7 @@ def browser_type(
         text: Text to type (ignored when *secret_name* is supplied)
         task_id: Task identifier for session isolation
         secret_name: Optional stored secret name from ``list_secrets``
-        allowed_domains: Optional domain allowlist enforced against active tab URL
+        allowed_domains: Optional domain allowlist (can only narrow trusted domains)
         totp: When True with *secret_name*, compute and type a 6-digit RFC 6238 code
 
     Returns:
@@ -3447,23 +3549,48 @@ def browser_type(
     secrets_to_mask: List[str] = []
     secret_label: Optional[str] = None
 
-    if secret_name:
-        from tools.secret_list_tool import SecretEnvError, resolve_secret_env
+    if not secret_name and text is None:
+        return json.dumps({
+            "success": False,
+            "error": "browser_type requires either 'text' or 'secret_name'",
+        }, ensure_ascii=False)
 
-        if allowed_domains:
-            current_url = _current_page_url_for_secret_guard(effective_task_id)
-            if not current_url or not _host_matches_allowed_domains(current_url, allowed_domains):
-                return json.dumps({
-                    "success": False,
-                    "error": (
-                        f"Blocked secret typing for {secret_name!r}: active tab URL "
-                        f"({current_url or 'unknown'}) does not match allowed_domains {allowed_domains!r}"
-                    ),
-                }, ensure_ascii=False)
+    if secret_name:
+        from tools.secret_list_tool import SecretEnvError
+
         try:
-            raw_secret = resolve_secret_env({"_BROWSER_SECRET": secret_name})["_BROWSER_SECRET"]
+            raw_secret, trusted_domains = _resolve_browser_secret(secret_name)
         except SecretEnvError as exc:
             return json.dumps({"success": False, "error": str(exc)}, ensure_ascii=False)
+
+        if not trusted_domains:
+            return json.dumps({
+                "success": False,
+                "error": (
+                    f"Blocked secret typing for {secret_name!r}: no trusted allowed_domains "
+                    "configured on this credential or browser.secret_allowed_domains"
+                ),
+            }, ensure_ascii=False)
+
+        current_url = _current_page_url_for_secret_guard(effective_task_id)
+        if not current_url or not _host_matches_allowed_domains(current_url, trusted_domains):
+            return json.dumps({
+                "success": False,
+                "error": (
+                    f"Blocked secret typing for {secret_name!r}: live tab URL "
+                    f"({current_url or 'unknown'}) does not match trusted domains {trusted_domains!r}"
+                ),
+            }, ensure_ascii=False)
+
+        if allowed_domains and not _host_matches_allowed_domains(current_url, allowed_domains):
+            return json.dumps({
+                "success": False,
+                "error": (
+                    f"Blocked secret typing for {secret_name!r}: live tab URL "
+                    f"({current_url}) does not match allowed_domains {allowed_domains!r}"
+                ),
+            }, ensure_ascii=False)
+
         secrets_to_mask.append(raw_secret)
         if totp:
             try:
@@ -3478,6 +3605,8 @@ def browser_type(
         else:
             text = raw_secret
             secret_label = f"[secret:{secret_name}]"
+        if _mask_sink is not None:
+            _mask_sink.extend(secrets_to_mask)
 
     if _is_camofox_mode():
         from tools.browser_camofox import camofox_type
@@ -3829,6 +3958,7 @@ def browser_batch(
     stopped_at: Optional[int] = None
     last_action: Optional[str] = None
     last_url: Optional[str] = None
+    batch_secrets_to_mask: List[str] = []
 
     from tools.interrupt import is_interrupted
 
@@ -3881,6 +4011,7 @@ def browser_batch(
                             secret_name=str(secret_name),
                             allowed_domains=allowed_domains if isinstance(allowed_domains, list) else None,
                             totp=totp,
+                            _mask_sink=batch_secrets_to_mask,
                         )
                     )
                 elif not isinstance(text, str):
@@ -4021,6 +4152,9 @@ def browser_batch(
                     response["error"] = snap_payload.get("error")
                 else:
                     response["snapshot_error"] = snap_payload.get("error", "Failed to capture final snapshot")
+
+    if batch_secrets_to_mask:
+        response = _mask_secret_values(response, batch_secrets_to_mask)
 
     return json.dumps(response, ensure_ascii=False)
 
@@ -5503,7 +5637,7 @@ registry.register(
     schema=_BROWSER_SCHEMA_MAP["browser_type"],
     handler=lambda args, **kw: browser_type(
         ref=args.get("ref", ""),
-        text=args.get("text", ""),
+        text=args.get("text"),
         task_id=kw.get("task_id"),
         secret_name=args.get("secret_name"),
         allowed_domains=args.get("allowed_domains"),

@@ -20,6 +20,11 @@ interface Rule {
 
 const RULES: Rule[] = [
   {
+    test: /conflict:.*updated concurrently/i,
+    say: () =>
+      "This record was updated concurrently — reload and try again.",
+  },
+  {
     test: /is archived/i,
     say: () => "This project is archived — restore it from the ⋯ menu first.",
   },
