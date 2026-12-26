@@ -173,6 +173,9 @@ SIGNED_IN = {
     "PUT /api/me/preferences",
     # FG-35 aquarium: the box-wide snapshot + idle setting, and the caller's own creature
     "GET /api/aquarium/snapshot",
+    # Shared work queue: members/viewers get a read-only redacted view and their own place in line
+    "GET /api/work-queue",
+    "GET /api/work-queue/my-position",
     "GET /api/aquarium/settings",
     "GET /api/me/creature",
     "PUT /api/me/creature",

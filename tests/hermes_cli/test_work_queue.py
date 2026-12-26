@@ -761,3 +761,217 @@ def test_register_custom_resource_and_unknown_resource_rejected(box_home: Path) 
     finally:
         with wq._RESOURCE_LOCK:
             wq._RESOURCES.pop("gpu-render", None)
+
+
+def test_redact_snapshot_for_viewer_and_my_positions(box_home: Path) -> None:
+    _write_box_config(
+        box_home,
+        {
+            "enabled": True,
+            "max_running": 1,
+            "resources": {
+                "model": {"max_running": 1},
+                "app-build": {"max_running": 1},
+                "web-capture": {"max_running": 1},
+            },
+        },
+    )
+    started = threading.Event()
+    release = threading.Event()
+    build_started = threading.Event()
+
+    def _hold_model() -> None:
+        with wq.acquire(
+            _spec(
+                resource="model",
+                title="Owner secret chat",
+                ref={"type": "chat", "session_id": "s-secret"},
+                user_id="owner-1",
+                role="owner",
+            )
+        ):
+            started.set()
+            release.wait(timeout=5.0)
+
+    def _hold_build() -> None:
+        with wq.acquire(
+            _spec(
+                resource="app-build",
+                kind="build",
+                title="Build secret-app",
+                ref={"type": "build", "tool": "secret-app"},
+                user_id="owner-1",
+                role="owner",
+            )
+        ):
+            build_started.set()
+            release.wait(timeout=5.0)
+
+    t1 = threading.Thread(target=_hold_model, daemon=True)
+    t2 = threading.Thread(target=_hold_build, daemon=True)
+    t1.start()
+    t2.start()
+    assert started.wait(timeout=5.0)
+    assert build_started.wait(timeout=5.0)
+
+    def _wait_for_slot(spec: wq.WorkSpec) -> None:
+        try:
+            with wq.acquire(spec):
+                pass
+        except wq.QueueCancelled:
+            pass
+
+    # Enqueue member's own item and another user's item waiting on app-build.
+    t_member = threading.Thread(
+        target=_wait_for_slot,
+        args=(
+            _spec(
+                resource="app-build",
+                kind="build",
+                title="My app build",
+                ref={"type": "build", "tool": "my-app"},
+                user_id="member-1",
+                role="member",
+            ),
+        ),
+        daemon=True,
+    )
+    t_other = threading.Thread(
+        target=_wait_for_slot,
+        args=(
+            _spec(
+                resource="app-build",
+                kind="build",
+                title="Other user build",
+                ref={"type": "build", "tool": "other-app"},
+                user_id="member-2",
+                role="member",
+            ),
+        ),
+        daemon=True,
+    )
+    t_member.start()
+    t_other.start()
+
+    try:
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            snap = wq.snapshot()
+            by_name = {r["name"]: r for r in snap["resources"]}
+            if len(by_name["app-build"]["waiting"]) == 2:
+                break
+            time.sleep(0.02)
+
+        # my_positions returns member-1's waiting build with position and resource info.
+        mine = wq.my_positions("member-1")
+        assert len(mine) == 1
+        assert mine[0]["resource"] == "app-build"
+        assert mine[0]["resource_label"] == "App builds"
+        assert mine[0]["title"] == "My app build"
+        assert mine[0]["position"] in (1, 2)
+        assert mine[0]["capacity"] == 1
+        assert wq.my_positions("member-1", resource="model") == []
+
+        # Redacting for member-1 keeps own title/ref and nulls everyone else's.
+        snap = wq.snapshot()
+        redacted = wq.redact_snapshot_for_viewer(snap, viewer_user_id="member-1")
+        by_name = {r["name"]: r for r in redacted["resources"]}
+
+        # Model running belongs to owner-1 -> redacted.
+        assert by_name["model"]["running"][0]["title"] is None
+        assert by_name["model"]["running"][0]["ref"] is None
+        assert by_name["model"]["running"][0]["user"]["id"] == "owner-1"
+        assert by_name["model"]["running"][0]["role"] == "owner"
+
+        # App-build running belongs to owner-1 -> redacted.
+        assert by_name["app-build"]["running"][0]["title"] is None
+        assert by_name["app-build"]["running"][0]["ref"] is None
+
+        # App-build waiting: member-1's own is visible, member-2's is redacted.
+        waiting_by_uid = {u["user"]["id"]: u for u in by_name["app-build"]["waiting"]}
+        assert waiting_by_uid["member-1"]["title"] == "My app build"
+        assert waiting_by_uid["member-1"]["ref"] == {"type": "build", "tool": "my-app"}
+        assert waiting_by_uid["member-2"]["title"] is None
+        assert waiting_by_uid["member-2"]["ref"] is None
+        assert waiting_by_uid["member-2"]["position"] in (1, 2)
+        assert waiting_by_uid["member-2"]["kind"] == "build"
+    finally:
+        # Cancel waiting threads so cleanup is instant.
+        for res in wq.snapshot()["resources"]:
+            for u in res["waiting"]:
+                try:
+                    wq.cancel(u["id"], by_user="test")
+                except Exception:
+                    pass
+        release.set()
+        t1.join(timeout=5.0)
+        t2.join(timeout=5.0)
+        t_member.join(timeout=5.0)
+        t_other.join(timeout=5.0)
+
+
+def test_update_settings_per_resource_capacity(box_home: Path) -> None:
+    _write_box_config(box_home, {"enabled": True, "max_running": 4})
+    updated = wq.update_settings(
+        resources={"app-build": {"max_running": 2}, "web-capture": {"max_running": 3}},
+        by_user="owner",
+    )
+    assert updated["resources"]["app-build"]["max_running"] == 2
+    assert updated["resources"]["web-capture"]["max_running"] == 3
+    assert wq.resource_capacity("app-build") == 2
+    assert wq.resource_capacity("web-capture") == 3
+    assert wq.resource_capacity("model") == 4
+
+
+def test_diagnose_stuck_slots_per_resource(box_home: Path) -> None:
+    _write_box_config(box_home, {"enabled": True, "max_running": 2})
+    # Empty queue is healthy across all built-in resources.
+    clean = wq.diagnose_stuck_slots()
+    assert clean["healthy"] is True
+    assert clean["issues"] == []
+    assert {r["name"] for r in clean["resources"]} >= {"model", "app-build", "web-capture"}
+
+    # Insert a dead-PID running slot on app-build and a stale waiting item on web-capture.
+    now = time.time()
+    db_path = wq.queue_db_path()
+    conn = wq._connect(db_path)
+    try:
+        conn.execute(
+            "INSERT INTO work_units "
+            "(id, state, kind, resource, priority, profile, user_id, role, watched, title, ref, "
+            " enqueued_at, started_at, pid, pid_start, heartbeat_at) "
+            "VALUES (?, 'running', 'build', 'app-build', 2, 'default', 'u1', 'owner', 1, 'Stuck build', '{}', ?, ?, ?, 0, ?)",
+            ("dead-build-1", now - 300, now - 290, 99999999, now - 290),
+        )
+        conn.execute(
+            "INSERT INTO work_units "
+            "(id, state, kind, resource, priority, profile, user_id, role, watched, title, ref, "
+            " enqueued_at, pid, pid_start, heartbeat_at) "
+            "VALUES (?, 'waiting', 'capture', 'web-capture', 3, 'default', 'u2', 'member', 1, 'Old capture', '{}', ?, ?, 0, ?)",
+            ("stale-cap-1", now - 900, os.getpid(), now),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    report = wq.diagnose_stuck_slots(max_wait_s=600, now=now)
+    assert report["healthy"] is False
+    by_name = {r["name"]: r for r in report["resources"]}
+    assert by_name["model"]["dead_running"] == []
+    assert by_name["model"]["stuck_waiting"] == []
+    assert len(by_name["app-build"]["dead_running"]) == 1
+    assert by_name["app-build"]["dead_running"][0]["reason"] == "dead_pid"
+    assert len(by_name["web-capture"]["stuck_waiting"]) == 1
+    assert by_name["web-capture"]["stuck_waiting"][0]["waited_s"] >= 900
+    assert any("work-queue[app-build]" in msg for msg in report["issues"])
+    assert any("work-queue[web-capture]" in msg for msg in report["issues"])
+
+    # Doctor --fix reaps the dead running slot on app-build.
+    from hermes_cli import doctor
+
+    doc_issues: list[str] = []
+    fixed = doctor._check_work_queue_health(doc_issues, fix=True)
+    assert fixed >= 1
+    after = wq.diagnose_stuck_slots(max_wait_s=600, now=now)
+    after_by_name = {r["name"]: r for r in after["resources"]}
+    assert after_by_name["app-build"]["dead_running"] == []

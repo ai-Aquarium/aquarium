@@ -867,6 +867,8 @@ async def promote_tool(
     approved: bool = False,
     approval_callback: Any = None,
     runtime: Any = None,
+    principal: Any = None,
+    on_wait: Any = None,
 ) -> ToolPromotionResult:
     """Promote one tool definition from ``app_dev`` to ``app_prod`` (C6-gated).
 
@@ -957,9 +959,25 @@ async def promote_tool(
 
             has_prod_db = await _has_prod_app_database(connection, prod, name)
             limits = await unit_limits(tool)
+            rt_inst = runtime or AppRuntime()
+            import inspect
+
+            sig = inspect.signature(rt_inst.promote_local)
+            promote_kwargs: Dict[str, Any] = {
+                "approval_ref": approval_ref,
+                "has_prod_db": has_prod_db,
+                "limits": limits,
+            }
+            if "principal" in sig.parameters:
+                promote_kwargs["principal"] = principal
+            if "actor" in sig.parameters:
+                promote_kwargs["actor"] = actor
+            if "on_wait" in sig.parameters:
+                promote_kwargs["on_wait"] = on_wait
             plan = await asyncio.to_thread(
-                (runtime or AppRuntime()).promote_local,
-                tool, approval_ref=approval_ref, has_prod_db=has_prod_db, limits=limits,
+                rt_inst.promote_local,
+                tool,
+                **promote_kwargs,
             )
             overrides = {
                 "release_sha": plan.release_sha,

@@ -1057,3 +1057,242 @@ def test_agent_home_stream_cancel_endpoint_sets_queue_cancel_and_persists_no_tra
     finally:
         check_db.close()
 
+
+# ── 6. Multi-resource API, member redaction, my-position & app-build waiting ─
+
+
+def test_api_work_queue_member_redaction_and_my_position(
+    isolated_queue: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """GET /api/work-queue returns all resources, redacts other users for members,
+    and GET /api/work-queue/my-position reports the caller's place in line."""
+    from fastapi.testclient import TestClient
+    from hermes_cli import web_server as ws
+
+    # Stub user display names and caller role resolution.
+    async def _fake_names(units):
+        return {"owner-1": "Yan", "member-1": "Alice", "member-2": "Bob"}
+
+    current_caller = {"uid": "owner-1", "is_admin": True}
+
+    async def _fake_caller(_request):
+        return current_caller["uid"], current_caller["is_admin"]
+
+    monkeypatch.setattr(ws, "_work_queue_user_names", _fake_names)
+    monkeypatch.setattr(ws, "_work_queue_caller", _fake_caller)
+
+    tc = TestClient(ws.app)
+    tc.headers[ws._SESSION_HEADER_NAME] = ws._SESSION_TOKEN
+
+    holder_ready = threading.Event()
+    holder_release = threading.Event()
+
+    def _hold_build():
+        with wq.acquire(
+            wq.WorkSpec(
+                resource="app-build",
+                kind="build",
+                profile="default",
+                title="Build secret-crm",
+                ref={"type": "build", "tool": "secret-crm"},
+                user_id="owner-1",
+                role="owner",
+                watched=True,
+            )
+        ):
+            holder_ready.set()
+            holder_release.wait(timeout=10.0)
+
+    t_hold = threading.Thread(target=_hold_build, daemon=True)
+    t_hold.start()
+    assert holder_ready.wait(timeout=5.0)
+
+    def _wait_build():
+        try:
+            with wq.acquire(
+                wq.WorkSpec(
+                    resource="app-build",
+                    kind="build",
+                    profile="default",
+                    title="Build alice-app",
+                    ref={"type": "build", "tool": "alice-app"},
+                    user_id="member-1",
+                    role="member",
+                    watched=True,
+                )
+            ):
+                pass
+        except wq.QueueCancelled:
+            pass
+
+    t_wait = threading.Thread(target=_wait_build, daemon=True)
+    t_wait.start()
+
+    try:
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            by_name = {r["name"]: r for r in wq.snapshot()["resources"]}
+            if len(by_name["app-build"]["waiting"]) == 1:
+                break
+            time.sleep(0.02)
+
+        # 1. Owner sees everything unredacted across all resources.
+        current_caller.update(uid="owner-1", is_admin=True)
+        resp = tc.get("/api/work-queue")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["read_only"] is False
+        by_name = {r["name"]: r for r in body["resources"]}
+        assert set(by_name.keys()) >= {"model", "app-build", "web-capture"}
+        assert by_name["app-build"]["label"] == "App builds"
+        assert by_name["app-build"]["capacity"] == 1
+        assert by_name["app-build"]["running"][0]["title"] == "Build secret-crm"
+        assert by_name["app-build"]["running"][0]["user"] == {"id": "owner-1", "name": "Yan"}
+        assert by_name["app-build"]["waiting"][0]["title"] == "Build alice-app"
+        assert by_name["app-build"]["waiting"][0]["user"] == {"id": "member-1", "name": "Alice"}
+
+        # 2. Member sees own waiting title/ref, but owner's running title/ref are null.
+        current_caller.update(uid="member-1", is_admin=False)
+        resp_m = tc.get("/api/work-queue")
+        assert resp_m.status_code == 200
+        body_m = resp_m.json()
+        assert body_m["read_only"] is True
+        by_name_m = {r["name"]: r for r in body_m["resources"]}
+        assert by_name_m["app-build"]["running"][0]["title"] is None
+        assert by_name_m["app-build"]["running"][0]["ref"] is None
+        assert by_name_m["app-build"]["running"][0]["user"] == {"id": "owner-1", "name": "Yan"}
+        assert by_name_m["app-build"]["running"][0]["role"] == "owner"
+        assert by_name_m["app-build"]["waiting"][0]["title"] == "Build alice-app"
+        assert by_name_m["app-build"]["waiting"][0]["ref"] == {"type": "build", "tool": "alice-app"}
+        assert len(body_m["my_waiting"]) == 1
+        assert body_m["my_waiting"][0]["position"] == 1
+        assert body_m["my_waiting"][0]["resource"] == "app-build"
+
+        # 3. /api/work-queue/my-position returns Alice's place in line.
+        pos_resp = tc.get("/api/work-queue/my-position?resource=app-build")
+        assert pos_resp.status_code == 200
+        pos_body = pos_resp.json()
+        assert len(pos_body["waiting"]) == 1
+        assert pos_body["waiting"][0]["position"] == 1
+        assert pos_body["waiting"][0]["resource_label"] == "App builds"
+        assert pos_body["waiting"][0]["title"] == "Build alice-app"
+
+        # 4. Viewer who has no items sees everyone's title/ref redacted to null.
+        current_caller.update(uid="member-2", is_admin=False)
+        resp_v = tc.get("/api/work-queue")
+        assert resp_v.status_code == 200
+        by_name_v = {r["name"]: r for r in resp_v.json()["resources"]}
+        assert by_name_v["app-build"]["running"][0]["title"] is None
+        assert by_name_v["app-build"]["waiting"][0]["title"] is None
+        assert tc.get("/api/work-queue/my-position").json()["waiting"] == []
+    finally:
+        for res in wq.snapshot()["resources"]:
+            for u in res["waiting"]:
+                try:
+                    wq.cancel(u["id"], by_user="test")
+                except Exception:
+                    pass
+        holder_release.set()
+        t_hold.join(timeout=5.0)
+        t_wait.join(timeout=5.0)
+
+
+def test_app_runtime_build_waits_on_app_build_slot_instead_of_refusing(
+    isolated_queue: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """AppRuntime.build() queues on resource='app-build', reports position via on_wait,
+    and completes once the active build finishes instead of refusing."""
+    from hermes_cli import app_runtime as ar
+
+    repo_dir = tmp_path / "demo-app"
+    repo_dir.mkdir()
+    (repo_dir / "package.json").write_text('{"name":"demo-app"}')
+
+    fake_tool = SimpleNamespace(
+        id="tool-1",
+        slug="demo-app",
+        name="demo-app",
+        hosting="local",
+        owner_user_id="member-1",
+        repo_path=str(repo_dir),
+    )
+    fake_store = SimpleNamespace(
+        initialize=AsyncMock(),
+        set_tool_build=AsyncMock(),
+        set_runtime=AsyncMock(),
+        record_deployment=AsyncMock(return_value={"id": "dep-1"}),
+    )
+    fake_registry = SimpleNamespace(
+        mode="dev",
+        get_for_principal=AsyncMock(return_value=fake_tool),
+        store=SimpleNamespace(),
+    )
+    helper_calls: list[tuple[str, dict]] = []
+    fake_helper = SimpleNamespace(
+        call=lambda verb, **spec: (helper_calls.append((verb, spec)), {"port": 18080, "output": "ok"})[1],
+        db=lambda verb, slug, mode, **kw: {"applied": []},
+    )
+
+    runtime = ar.AppRuntime(helper=fake_helper, tools_root=tmp_path)
+    monkeypatch.setattr(ar, "_git", lambda _repo, *args: "abcdef1234567890" if args[0] == "rev-parse" else "")
+    monkeypatch.setattr(ar, "admit", AsyncMock())
+    monkeypatch.setattr(ar, "unit_limits", AsyncMock(return_value={}))
+    monkeypatch.setattr(ar.AppRuntime, "_store_for", staticmethod(lambda _reg: fake_store))
+    monkeypatch.setattr(runtime, "repo_for", lambda _tool: repo_dir)
+    monkeypatch.setattr(runtime, "migrations", lambda _repo, _sha: [])
+    monkeypatch.setattr(runtime, "publish_source", AsyncMock(return_value=None))
+    monkeypatch.setattr(runtime, "_record", AsyncMock())
+    monkeypatch.setattr(runtime, "_maybe_raise_review_notification", AsyncMock(return_value=None))
+    monkeypatch.setattr(runtime, "_maybe_deliver_to_project", AsyncMock(return_value=None))
+
+    principal = SimpleNamespace(user_id="member-1", role="member", is_owner=False, display_name="Alice")
+
+    holder_ready = threading.Event()
+    holder_release = threading.Event()
+
+    def _hold_existing_build():
+        with wq.acquire(
+            wq.WorkSpec(
+                resource="app-build",
+                kind="build",
+                profile="default",
+                title="Build other-app",
+                ref={"type": "build", "tool": "other-app"},
+                user_id="owner-1",
+                role="owner",
+                watched=True,
+            )
+        ):
+            holder_ready.set()
+            holder_release.wait(timeout=10.0)
+
+    t_hold = threading.Thread(target=_hold_existing_build, daemon=True)
+    t_hold.start()
+    assert holder_ready.wait(timeout=5.0)
+
+    wait_events: list[wq.QueuePosition] = []
+
+    async def _run_build():
+        def _on_wait(pos: wq.QueuePosition) -> None:
+            wait_events.append(pos)
+            # Release the active build once we've observed our queued position.
+            holder_release.set()
+
+        return await runtime.build(fake_registry, principal, "demo-app", on_wait=_on_wait)
+
+    try:
+        result = asyncio.run(_run_build())
+    finally:
+        holder_release.set()
+        t_hold.join(timeout=5.0)
+
+    assert len(wait_events) >= 1
+    assert wait_events[0].resource == "app-build"
+    assert wait_events[0].position == 1
+    assert result["queue_waited"] is True
+    assert result["queue_wait_positions"][0]["resource"] == "app-build"
+    assert result["queue_wait_positions"][0]["position"] == 1
+    assert result["release_sha"] == "abcdef1234567890"
+    assert any(v == "build" for v, _ in helper_calls)
+
+

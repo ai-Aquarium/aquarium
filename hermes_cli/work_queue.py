@@ -1715,3 +1715,206 @@ def update_settings(
     _log.info("work_queue settings updated by %s: %s", by_user, _settings_payload(current))
     _notify_waiters()
     return _settings_payload(current)
+
+
+def redact_snapshot_for_viewer(
+    data: Dict[str, Any], *, viewer_user_id: Optional[str]
+) -> Dict[str, Any]:
+    """Redact ``title`` and ``ref`` to ``None`` for items not owned by ``viewer_user_id``.
+
+    Mutates ``data`` in place and returns it. Owners and admins bypass this helper.
+    """
+    uid = str(viewer_user_id) if viewer_user_id else ""
+
+    def _redact_unit(unit: Dict[str, Any]) -> None:
+        u = unit.get("user")
+        owner_id = str(u.get("id") or "") if isinstance(u, dict) else ""
+        if not uid or owner_id != uid:
+            unit["title"] = None
+            unit["ref"] = None
+
+    seen: set[int] = set()
+    for group in (data.get("running") or [], data.get("waiting") or []):
+        for unit in group:
+            if id(unit) not in seen:
+                seen.add(id(unit))
+                _redact_unit(unit)
+    for res in data.get("resources") or []:
+        for group in (res.get("running") or [], res.get("waiting") or []):
+            for unit in group:
+                if id(unit) not in seen:
+                    seen.add(id(unit))
+                    _redact_unit(unit)
+    return data
+
+
+def my_positions_from_snapshot(
+    data: Dict[str, Any],
+    user_id: Optional[str],
+    *,
+    resource: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """Extract ``user_id``'s waiting items from an unredacted ``snapshot()`` dict."""
+    if not user_id:
+        return []
+    uid = str(user_id)
+    want_res = str(resource).strip().lower() if resource and str(resource).strip() else None
+    out: List[Dict[str, Any]] = []
+    for res in data.get("resources") or []:
+        res_name = str(res.get("name") or DEFAULT_RESOURCE)
+        if want_res is not None and res_name != want_res:
+            continue
+        counts = res.get("counts") or {}
+        for unit in res.get("waiting") or []:
+            u = unit.get("user")
+            if isinstance(u, dict) and str(u.get("id") or "") == uid:
+                pos = int(unit.get("position") or 1)
+                out.append(
+                    {
+                        "id": unit["id"],
+                        "resource": res_name,
+                        "resource_label_key": res.get("label_key") or f"queue.resource.{res_name}",
+                        "resource_label": res.get("label") or res_name,
+                        "kind": unit["kind"],
+                        "title": unit.get("title"),
+                        "ref": unit.get("ref"),
+                        "position": pos,
+                        "ahead": max(0, pos - 1),
+                        "waiting": int(counts.get("waiting", 0)),
+                        "running": int(counts.get("running", 0)),
+                        "capacity": int(res.get("capacity", 1)),
+                        "waited_s": int(unit.get("waited_s", 0)),
+                    }
+                )
+    return out
+
+
+def my_positions(
+    user_id: Optional[str],
+    *,
+    resource: Optional[str] = None,
+    config: Optional[dict] = None,
+) -> List[Dict[str, Any]]:
+    """Return ``user_id``'s currently waiting queue items across all (or one) resource."""
+    if not user_id:
+        return []
+    data = snapshot(config=config)
+    return my_positions_from_snapshot(data, user_id, resource=resource)
+
+
+DEFAULT_STUCK_WAIT_S = 600  # 10 minutes
+
+
+def diagnose_stuck_slots(
+    *,
+    max_wait_s: Optional[int] = None,
+    config: Optional[dict] = None,
+    now: Optional[float] = None,
+) -> Dict[str, Any]:
+    """Inspect ``work_queue.db`` without mutating it and flag stuck slots per resource.
+
+    Flags two classes of problem per resource:
+      - ``dead_running``: a ``running`` row whose owning PID is dead or whose
+        heartbeat is older than ``HEARTBEAT_TIMEOUT_S``.
+      - ``stuck_waiting``: a ``waiting`` row older than ``max_wait_s`` seconds
+        (default 600s, overridable via ``work_queue.stuck_wait_seconds`` in
+        ``config.yaml``).
+    """
+    cfg_raw = config if config is not None else _read_box_root_config_raw()
+    wq_raw = (cfg_raw.get("work_queue") or {}) if isinstance(cfg_raw, dict) else {}
+    if max_wait_s is None:
+        raw_thresh = wq_raw.get("stuck_wait_seconds")
+        max_wait_s = int(raw_thresh) if _is_int(raw_thresh) and raw_thresh > 0 else DEFAULT_STUCK_WAIT_S
+
+    db_path = queue_db_path()
+    ts = time.time() if now is None else float(now)
+
+    by_resource: Dict[str, Dict[str, Any]] = {}
+    for spec in list_resources():
+        by_resource[spec.name] = {
+            "name": spec.name,
+            "label": spec.label or spec.name,
+            "dead_running": [],
+            "stuck_waiting": [],
+        }
+
+    if db_path.exists():
+        conn = _connect(db_path)
+        try:
+            rows = conn.execute(
+                "SELECT id, resource, kind, title, pid, enqueued_at, started_at, heartbeat_at, state "
+                "FROM work_units WHERE state IN ('running', 'waiting')"
+            ).fetchall()
+        finally:
+            conn.close()
+
+        for row in rows:
+            res_name = str(row["resource"] or DEFAULT_RESOURCE)
+            bucket = by_resource.setdefault(
+                res_name,
+                {
+                    "name": res_name,
+                    "label": res_name,
+                    "dead_running": [],
+                    "stuck_waiting": [],
+                },
+            )
+            state = str(row["state"])
+            if state == "running":
+                pid = int(row["pid"]) if row["pid"] is not None else 0
+                hb = float(row["heartbeat_at"] or 0.0)
+                started = float(row["started_at"] or row["enqueued_at"] or ts)
+                reason: Optional[str] = None
+                if pid <= 0 or not _pid_alive(pid):
+                    reason = "dead_pid"
+                elif hb > 0 and (ts - hb) > HEARTBEAT_TIMEOUT_S:
+                    reason = "stale_heartbeat"
+                if reason is not None:
+                    bucket["dead_running"].append(
+                        {
+                            "id": row["id"],
+                            "pid": pid,
+                            "kind": row["kind"],
+                            "title": row["title"],
+                            "reason": reason,
+                            "running_s": max(0, int(ts - started)),
+                        }
+                    )
+            elif state == "waiting":
+                enqueued = float(row["enqueued_at"] or ts)
+                waited_s = max(0, int(ts - enqueued))
+                if waited_s >= max_wait_s:
+                    bucket["stuck_waiting"].append(
+                        {
+                            "id": row["id"],
+                            "kind": row["kind"],
+                            "title": row["title"],
+                            "waited_s": waited_s,
+                        }
+                    )
+
+    issues: List[str] = []
+    resources_out = list(by_resource.values())
+    for bucket in resources_out:
+        res_name = bucket["name"]
+        dead = bucket["dead_running"]
+        stuck = bucket["stuck_waiting"]
+        if dead:
+            pids = ", ".join(str(d["pid"]) for d in dead[:3])
+            issues.append(
+                f"work-queue[{res_name}]: {len(dead)} stuck running slot(s) "
+                f"(dead PID / stale heartbeat: {pids})"
+            )
+        if stuck:
+            oldest = max(int(s["waited_s"]) for s in stuck)
+            issues.append(
+                f"work-queue[{res_name}]: {len(stuck)} waiting item(s) older than "
+                f"{max_wait_s}s (oldest: {oldest}s)"
+            )
+
+    return {
+        "healthy": len(issues) == 0,
+        "max_wait_s": max_wait_s,
+        "resources": resources_out,
+        "issues": issues,
+    }

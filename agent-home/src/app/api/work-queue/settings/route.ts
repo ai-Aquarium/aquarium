@@ -67,6 +67,25 @@ export async function PUT(request: Request): Promise<NextResponse> {
     patch.role_priority = next;
   }
 
+  if ("resources" in body) {
+    const raw = body.resources;
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+      return invalid("resources must be an object mapping resource names to { max_running }.");
+    }
+    const nextRes: Record<string, { max_running: number }> = {};
+    for (const [resName, resVal] of Object.entries(raw as Record<string, unknown>)) {
+      if (!resVal || typeof resVal !== "object" || Array.isArray(resVal)) {
+        return invalid(`resources.${resName} must be an object with max_running.`);
+      }
+      const cap = (resVal as Record<string, unknown>).max_running;
+      if (!intInRange(cap, 1, 20)) {
+        return invalid(`resources.${resName}.max_running must be an integer from 1 to 20.`);
+      }
+      nextRes[resName] = { max_running: cap };
+    }
+    patch.resources = nextRes;
+  }
+
   if (Object.keys(patch).length === 0) {
     return invalid("Provide at least one setting to update.");
   }

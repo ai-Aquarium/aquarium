@@ -268,11 +268,24 @@ async def _run(args, action: str) -> None:
         return
 
     if action == "promote":
-        result = await promote_tool(
-            get_store("supabase-app", "prod"),
-            args.name,
-            actor=principal.user_id,
-        )
+        from hermes_cli import work_queue as _wq
+
+        def _on_promote_wait(pos: _wq.QueuePosition) -> None:
+            print(
+                f"Waiting · #{pos.position} in App builds ({pos.running}/{pos.capacity} running)...",
+                flush=True,
+            )
+
+        try:
+            result = await promote_tool(
+                get_store("supabase-app", "prod"),
+                args.name,
+                actor=principal.user_id,
+                principal=principal,
+                on_wait=_on_promote_wait,
+            )
+        except (_wq.QueueFull, _wq.QueueCancelled) as exc:
+            raise SystemExit(f"error: {exc}") from exc
         print(
             f"Promoted tool {result.tool_name!r} dev→prod (it lands disabled).\n"
             f"  approval={result.approval_ref}\n"
@@ -473,7 +486,18 @@ async def _cmd_app(args, action, principal, registry) -> None:
                 print("  - " + ", ".join(f"{k}={v}" for k, v in problem.items()))
             return
         if action == "build":
-            result = await runtime.build(registry, principal, args.name)
+            from hermes_cli import work_queue as _wq
+
+            def _on_build_wait(pos: _wq.QueuePosition) -> None:
+                print(
+                    f"Waiting · #{pos.position} in App builds ({pos.running}/{pos.capacity} running)...",
+                    flush=True,
+                )
+
+            try:
+                result = await runtime.build(registry, principal, args.name, on_wait=_on_build_wait)
+            except (_wq.QueueFull, _wq.QueueCancelled) as exc:
+                raise SystemExit(f"error: {exc}") from exc
             print(f"Built {result['tool']!r} at {result['release_sha'][:12]}; "
                   f"dev preview: {result['path']}")
             _print_source_publish(result.get("source_publish"))

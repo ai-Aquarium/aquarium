@@ -18273,16 +18273,72 @@ def _work_queue_actor(request: Request) -> str:
     return _comms_session_subject(request) or "operator"
 
 
-@app.get("/api/work-queue", dependencies=_ADMIN)
-async def get_work_queue_endpoint():
-    """Current running and waiting units, capacity, and role defaults (owner/admin only)."""
+def _collect_work_queue_units(data: Dict[str, Any]) -> List[Dict[str, Any]]:
+    seen: set[int] = set()
+    units: List[Dict[str, Any]] = []
+    for group in (data.get("running") or [], data.get("waiting") or []):
+        for unit in group:
+            if id(unit) not in seen:
+                seen.add(id(unit))
+                units.append(unit)
+    for res in data.get("resources") or []:
+        for group in (res.get("running") or [], res.get("waiting") or []):
+            for unit in group:
+                if id(unit) not in seen:
+                    seen.add(id(unit))
+                    units.append(unit)
+    return units
+
+
+async def _work_queue_caller(request: Request) -> Tuple[Optional[str], bool]:
+    """Return ``(user_id, is_admin)`` for a work-queue read request."""
+    subject = _comms_session_subject(request)
+    if not subject:
+        return None, True
+    try:
+        principal = await _comms_resolve_principal(request)
+    except _CommsNotConfigured:
+        return subject, True
+    uid = getattr(principal, "user_id", None) or subject
+    return uid, _route_roles._role_allows(principal, "admin")
+
+
+@app.get("/api/work-queue")
+async def get_work_queue_endpoint(request: Request):
+    """Current running and waiting units per resource.
+
+    Owners and admins see everything. Members and viewers get a read-only view
+    where ``title`` and ``ref`` are redacted to ``null`` for other users' items.
+    """
     from hermes_cli import work_queue
 
+    viewer_uid, is_admin = await _work_queue_caller(request)
     data = await asyncio.to_thread(work_queue.snapshot)
-    all_units = list(data.get("running", [])) + list(data.get("waiting", []))
+    all_units = _collect_work_queue_units(data)
     names = await _work_queue_user_names(all_units)
     _apply_work_queue_user_names(all_units, names)
+    my_waiting = work_queue.my_positions_from_snapshot(data, viewer_uid)
+    if not is_admin:
+        work_queue.redact_snapshot_for_viewer(data, viewer_user_id=viewer_uid)
+    data["read_only"] = not is_admin
+    data["my_waiting"] = my_waiting
     return data
+
+
+@app.get("/api/work-queue/my-position")
+async def get_work_queue_my_position_endpoint(
+    request: Request, resource: Optional[str] = None
+):
+    """Return the signed-in caller's waiting items and place in line per resource."""
+    from hermes_cli import work_queue
+
+    viewer_uid, _ = await _work_queue_caller(request)
+    data = await asyncio.to_thread(work_queue.snapshot)
+    waiting = work_queue.my_positions_from_snapshot(data, viewer_uid, resource=resource)
+    return {
+        "waiting": waiting,
+        "updated_at": data.get("updated_at"),
+    }
 
 
 @app.post("/api/work-queue/{unit_id}/priority", dependencies=_ADMIN)
@@ -18359,7 +18415,7 @@ async def update_work_queue_settings_endpoint(request: Request):
     if not isinstance(body, dict):
         raise HTTPException(status_code=422, detail="JSON object expected")
 
-    allowed = {"max_running", "aging_minutes", "role_priority", "system_priority"}
+    allowed = {"max_running", "aging_minutes", "role_priority", "system_priority", "resources"}
     unknown = set(body.keys()) - allowed
     if unknown:
         raise HTTPException(
@@ -18375,6 +18431,7 @@ async def update_work_queue_settings_endpoint(request: Request):
             aging_minutes=body.get("aging_minutes"),
             role_priority=body.get("role_priority"),
             system_priority=body.get("system_priority"),
+            resources=body.get("resources"),
             by_user=actor,
         )
     except ValueError as exc:
