@@ -480,14 +480,20 @@ for f in "$REPO"/deploy/aquarium*.service "$REPO"/deploy/aquarium*.timer "$REPO"
   if [ -e "$dest" ] && ! cmp -s "$dest" "$f"; then
     echo "APP RUNTIME UNIT STALE: $dest differs from the reviewed copy at $AFTER. Install it with:"
     echo "    sudo install -m 644 -o root -g root $f $dest && sudo systemctl daemon-reload"
+  elif [ ! -e "$dest" ] && [ "${f##*/}" = "aquarium-capture.slice" ]; then
+    echo "CAPTURE SANDBOX SLICE MISSING: $dest is not installed (required for web-app cloning). Install it with:"
+    echo "    sudo install -m 644 -o root -g root $f $dest && sudo systemctl daemon-reload"
   fi
 done
-for f in "$REPO"/deploy/aquarium-app-*; do
+for f in "$REPO"/deploy/aquarium-app-* "$REPO"/deploy/aquarium-capture-*; do
   case $f in *.service|*.timer|*.slice) continue ;; esac
   [ -f "$f" ] || continue
   dest=/usr/local/sbin/${f##*/}
   if [ -e "$dest" ] && ! cmp -s "$dest" "$f"; then
     echo "APP RUNTIME HELPER STALE: $dest differs from the reviewed copy at $AFTER. Install it with:"
+    echo "    sudo install -m 755 -o root -g root $f $dest"
+  elif [ ! -e "$dest" ] && [ "${f##*/}" = "aquarium-capture-run" ]; then
+    echo "CAPTURE SANDBOX HELPER MISSING: $dest is not installed (required for web-app cloning). Install it with:"
     echo "    sudo install -m 755 -o root -g root $f $dest"
   fi
 done
