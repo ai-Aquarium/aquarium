@@ -20,6 +20,7 @@ vi.mock("next/headers", () => ({
 import { getPrincipal } from "@/lib/auth/principal";
 
 import * as appRoute from "./[name]/route";
+import * as build from "./[name]/build/route";
 import * as egress from "./[name]/egress/route";
 import * as enabled from "./[name]/enabled/route";
 import * as feedback from "./[name]/feedback/route";
@@ -123,5 +124,10 @@ describe("app BFF routes", () => {
     });
     await logs.GET(req("GET", "/x?mode=dev"), ctx());
     expect(request).toHaveBeenLastCalledWith("/api/tools/habit-tracker/logs?mode=dev&lines=200");
+  });
+
+  it("sets long maxDuration on build and promote routes so queued builds do not time out", () => {
+    expect(build.maxDuration).toBeGreaterThanOrEqual(1800);
+    expect(promote.maxDuration).toBeGreaterThanOrEqual(1800);
   });
 });

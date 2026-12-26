@@ -102,6 +102,17 @@ DEV_PATH = "/apps-dev/{slug}"
 MAX_LOG_LINES = 500
 MAX_OUTPUT_CHARS = 64 * 1024
 HELPER_TIMEOUT_S = 30 * 60
+BUILD_LOCK_POLL_S = 2.0
+BUILD_LOCK_WAIT_TIMEOUT_S = HELPER_TIMEOUT_S
+_BUILD_LOCK_BUSY_MARKERS = (
+    "another build or live-edit session is running",
+    "one slot box-wide",
+)
+
+
+def _is_build_lock_busy(exc: BaseException) -> bool:
+    msg = str(exc).lower()
+    return any(marker in msg for marker in _BUILD_LOCK_BUSY_MARKERS)
 
 TEMPLATES = ("minimal", "nextjs-supabase")
 HOSTINGS = ("local", "external")
@@ -637,6 +648,58 @@ class AppRuntime:
     async def _call(self, verb: str, **spec: Any) -> dict:
         return await asyncio.to_thread(lambda: self.helper.call(verb, **spec))
 
+    async def _call_build_waiting_for_lock(self, **spec: Any) -> dict:
+        """Call helper ``build``, retrying while an external holder owns ``build.lock``."""
+        import time
+
+        deadline = time.monotonic() + BUILD_LOCK_WAIT_TIMEOUT_S
+        logged = False
+        while True:
+            try:
+                return await self._call("build", **spec)
+            except HelperError as exc:
+                if not _is_build_lock_busy(exc) or time.monotonic() >= deadline:
+                    raise
+                if not logged:
+                    logger.info(
+                        "app build %s: waiting for helper build.lock to clear",
+                        spec.get("slug", "?"),
+                    )
+                    logged = True
+                await asyncio.sleep(BUILD_LOCK_POLL_S)
+
+    def _call_build_waiting_for_lock_sync(
+        self,
+        *,
+        cancel_event: Optional[Any] = None,
+        **spec: Any,
+    ) -> dict:
+        """Sync variant of ``_call_build_waiting_for_lock`` for ``promote_local``."""
+        import time
+        from hermes_cli import work_queue as _wq
+
+        deadline = time.monotonic() + BUILD_LOCK_WAIT_TIMEOUT_S
+        logged = False
+        while True:
+            if cancel_event is not None and cancel_event.is_set():
+                raise _wq.QueueCancelled("Cancelled by caller", by_user=None)
+            try:
+                return self.helper.call("build", **spec)
+            except HelperError as exc:
+                if not _is_build_lock_busy(exc) or time.monotonic() >= deadline:
+                    raise
+                if not logged:
+                    logger.info(
+                        "app promote %s: waiting for helper build.lock to clear",
+                        spec.get("slug", "?"),
+                    )
+                    logged = True
+                if cancel_event is not None:
+                    if cancel_event.wait(BUILD_LOCK_POLL_S):
+                        raise _wq.QueueCancelled("Cancelled by caller", by_user=None) from exc
+                else:
+                    time.sleep(BUILD_LOCK_POLL_S)
+
     async def _db(self, verb: str, slug: str, mode: str, **kwargs: Any) -> dict:
         return await asyncio.to_thread(lambda: self.helper.db(verb, slug, mode, **kwargs))
 
@@ -769,7 +832,7 @@ class AppRuntime:
             try:
                 migrations = await asyncio.to_thread(self.migrations, self.repo_for(tool), sha)
                 await self._db("migrate", slug, mode, migrations=migrations)
-                built = await self._call("build", slug=slug, mode=mode, sha=sha)
+                built = await self._call_build_waiting_for_lock(slug=slug, mode=mode, sha=sha)
                 started = await self._call("restart", slug=slug, mode=mode, limits=await unit_limits(tool))
                 await self._call("route", slug=slug, mode=mode)
             except HelperError as exc:
@@ -1272,6 +1335,7 @@ class AppRuntime:
         principal: Any = None,
         actor: Optional[str] = None,
         on_wait: Optional[Callable[[Any], None]] = None,
+        cancel_event: Optional[Any] = None,
     ) -> LocalPromotion:
         """FG-33 §3.7 steps 1-3: tag ``vN`` on ``main``, migrate prod, build, flip, restart.
 
@@ -1283,18 +1347,6 @@ class AppRuntime:
         slug = self.require_local(tool)
         repo = self.repo_for(tool)
         sha = _git(repo, "rev-parse", "--verify", "dev^{commit}")
-        has_main = subprocess.run(  # noqa: S603
-            ["git", "-C", str(repo), "rev-parse", "--verify", "-q", "main^{commit}"],
-            capture_output=True, text=True, check=False,
-        ).returncode == 0
-        if has_main and subprocess.run(  # noqa: S603
-            ["git", "-C", str(repo), "merge-base", "--is-ancestor", "main", sha],
-            capture_output=True, check=False,
-        ).returncode != 0:
-            raise HelperError(f"`main` of {slug!r} is not an ancestor of `dev`; refusing a non-fast-forward promote")
-        tags = _git(repo, "tag", "--list", "v*").split()
-        numbers = [int(t[1:]) for t in tags if t[1:].isdigit()]
-        tag = f"v{max(numbers, default=0) + 1}"
 
         def _handle_wait(pos: _wq.QueuePosition) -> None:
             logger.info(
@@ -1311,25 +1363,54 @@ class AppRuntime:
             resource="app-build",
             kind="build",
             profile=os.environ.get("HERMES_PROFILE") or "default",
-            title=f"Promote {slug} ({tag})",
-            ref={"type": "build", "tool": slug, "mode": "prod", "tag": tag, "sha": sha[:12]},
+            title=f"Promote {slug}",
+            ref={"type": "build", "tool": slug, "mode": "prod", "sha": sha[:12]},
             user_id=getattr(principal, "user_id", None) or actor,
             role=getattr(principal, "role", None),
             watched=True,
         )
-        with _wq.acquire(spec, on_wait=_handle_wait):
-            created = {}
-            if not has_prod_db:
-                created = self.helper.db("create", slug, "prod", approval_ref=approval_ref)
-            migrated = self.helper.db("migrate", slug, "prod", approval_ref=approval_ref,
-                                      migrations=self.migrations(repo, sha))
-            port, ref = self.allocate(slug, "prod")
-            self.helper.call("build", slug=slug, mode="prod", sha=sha, approval_ref=approval_ref)
-            self.helper.call("restart", slug=slug, mode="prod", limits=limits)
-            self.helper.call("route", slug=slug, mode="prod")
+        with _wq.acquire(spec, on_wait=_handle_wait, cancel_event=cancel_event):
+            import contextlib
+            import fcntl
 
-        _git(repo, "update-ref", "refs/heads/main", sha)
-        _git(repo, "tag", tag, sha)
+            lock_dir = repo / ".git" if (repo / ".git").is_dir() else repo
+            lock_path = lock_dir / "promote.lock"
+            with contextlib.ExitStack() as stack:
+                lock_fh = stack.enter_context(open(lock_path, "a+", encoding="utf-8"))
+                fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
+                stack.callback(fcntl.flock, lock_fh.fileno(), fcntl.LOCK_UN)
+
+                has_main = subprocess.run(  # noqa: S603
+                    ["git", "-C", str(repo), "rev-parse", "--verify", "-q", "main^{commit}"],
+                    capture_output=True, text=True, check=False,
+                ).returncode == 0
+                if has_main and subprocess.run(  # noqa: S603
+                    ["git", "-C", str(repo), "merge-base", "--is-ancestor", "main", sha],
+                    capture_output=True, check=False,
+                ).returncode != 0:
+                    raise HelperError(f"`main` of {slug!r} is not an ancestor of `dev`; refusing a non-fast-forward promote")
+                tags = _git(repo, "tag", "--list", "v*").split()
+                numbers = [int(t[1:]) for t in tags if t[1:].isdigit()]
+                tag = f"v{max(numbers, default=0) + 1}"
+
+                created = {}
+                if not has_prod_db:
+                    created = self.helper.db("create", slug, "prod", approval_ref=approval_ref)
+                migrated = self.helper.db("migrate", slug, "prod", approval_ref=approval_ref,
+                                          migrations=self.migrations(repo, sha))
+                self._call_build_waiting_for_lock_sync(
+                    cancel_event=cancel_event,
+                    slug=slug,
+                    mode="prod",
+                    sha=sha,
+                    approval_ref=approval_ref,
+                )
+                port, ref = self.allocate(slug, "prod")
+                self.helper.call("restart", slug=slug, mode="prod", limits=limits)
+                self.helper.call("route", slug=slug, mode="prod")
+                _git(repo, "update-ref", "refs/heads/main", sha)
+                _git(repo, "tag", tag, sha)
+
         return LocalPromotion(
             slug=slug, release_sha=sha, tag=tag, port=port, secret_ref=ref,
             transport=mcp_transport(port, slug, "prod"),

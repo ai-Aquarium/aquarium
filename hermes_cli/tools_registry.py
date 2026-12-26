@@ -968,17 +968,26 @@ async def promote_tool(
                 "has_prod_db": has_prod_db,
                 "limits": limits,
             }
+            import threading
+
+            cancel_event = threading.Event()
             if "principal" in sig.parameters:
                 promote_kwargs["principal"] = principal
             if "actor" in sig.parameters:
                 promote_kwargs["actor"] = actor
             if "on_wait" in sig.parameters:
                 promote_kwargs["on_wait"] = on_wait
-            plan = await asyncio.to_thread(
-                rt_inst.promote_local,
-                tool,
-                **promote_kwargs,
-            )
+            if "cancel_event" in sig.parameters:
+                promote_kwargs["cancel_event"] = cancel_event
+            try:
+                plan = await asyncio.to_thread(
+                    rt_inst.promote_local,
+                    tool,
+                    **promote_kwargs,
+                )
+            except asyncio.CancelledError:
+                cancel_event.set()
+                raise
             overrides = {
                 "release_sha": plan.release_sha,
                 "build_state": "ready",

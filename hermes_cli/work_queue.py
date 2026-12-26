@@ -487,7 +487,11 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
     """Ensure pre-existing ``work_units`` tables have the ``resource`` column."""
     cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(work_units)").fetchall()}
     if "resource" not in cols:
-        conn.execute("ALTER TABLE work_units ADD COLUMN resource TEXT NOT NULL DEFAULT 'model'")
+        try:
+            conn.execute("ALTER TABLE work_units ADD COLUMN resource TEXT NOT NULL DEFAULT 'model'")
+        except sqlite3.OperationalError as exc:
+            if "duplicate column name" not in str(exc).lower():
+                raise
         conn.execute(
             "UPDATE work_units SET resource = 'model' WHERE resource IS NULL OR resource = ''"
         )

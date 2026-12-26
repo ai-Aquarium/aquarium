@@ -3498,7 +3498,6 @@ DEFAULT_CONFIG = {
         },
         "system_priority": 5,
         "resources": {
-            "model": {"max_running": 4},
             "app-build": {"max_running": 1},
             "web-capture": {"max_running": 1},
         },

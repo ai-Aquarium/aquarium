@@ -18299,6 +18299,12 @@ async def _work_queue_caller(request: Request) -> Tuple[Optional[str], bool]:
         principal = await _comms_resolve_principal(request)
     except _CommsNotConfigured:
         return subject, True
+    except HTTPException as exc:
+        if exc.status_code == 409:
+            # Signed-in user enrolled only in a non-serving profile: allow
+            # read-only redacted queue visibility keyed by their session subject.
+            return subject, False
+        raise
     uid = getattr(principal, "user_id", None) or subject
     return uid, _route_roles._role_allows(principal, "admin")
 

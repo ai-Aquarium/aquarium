@@ -72,7 +72,6 @@ def test_default_config_and_priority_helpers(box_home: Path) -> None:
         "role_priority": {"owner": 1, "admin": 2, "member": 3, "viewer": 4},
         "system_priority": 5,
         "resources": {
-            "model": {"max_running": 4},
             "app-build": {"max_running": 1},
             "web-capture": {"max_running": 1},
         },
@@ -975,3 +974,61 @@ def test_diagnose_stuck_slots_per_resource(box_home: Path) -> None:
     after = wq.diagnose_stuck_slots(max_wait_s=600, now=now)
     after_by_name = {r["name"]: r for r in after["resources"]}
     assert after_by_name["app-build"]["dead_running"] == []
+
+
+def test_legacy_and_explicit_model_max_running_precedence(box_home: Path):
+    """Editing work_queue.max_running on a default config (which omits resources.model)
+    updates model capacity, while an explicit resources.model.max_running always wins."""
+    _write_box_config(
+        box_home,
+        {
+            "enabled": True,
+            "max_running": 8,
+            "resources": {
+                "app-build": {"max_running": 1},
+                "web-capture": {"max_running": 1},
+            },
+        },
+    )
+    assert wq.resource_capacity("model") == 8
+
+    _write_box_config(
+        box_home,
+        {
+            "enabled": True,
+            "max_running": 8,
+            "resources": {
+                "model": {"max_running": 4},
+                "app-build": {"max_running": 1},
+                "web-capture": {"max_running": 1},
+            },
+        },
+    )
+    assert wq.resource_capacity("model") == 4
+
+
+def test_migrate_schema_tolerates_concurrent_duplicate_column(box_home: Path):
+    """Two connections racing on ALTER TABLE work_units ADD COLUMN resource both succeed."""
+    from types import SimpleNamespace
+
+    db_path = wq.queue_db_path()
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(db_path))
+    try:
+        conn.execute(
+            "CREATE TABLE work_units (id TEXT PRIMARY KEY, state TEXT NOT NULL, resource TEXT NOT NULL DEFAULT 'model')"
+        )
+        # Force the migration branch by simulating a stale PRAGMA view that already has the column.
+        class _RacyConn:
+            def __init__(self, inner):
+                self._inner = inner
+
+            def execute(self, sql, *args, **kwargs):
+                if "PRAGMA table_info(work_units)" in sql:
+                    return SimpleNamespace(fetchall=lambda: [(0, "id"), (1, "state")])
+                return self._inner.execute(sql, *args, **kwargs)
+
+        wq._migrate_schema(_RacyConn(conn))
+    finally:
+        conn.close()
+
