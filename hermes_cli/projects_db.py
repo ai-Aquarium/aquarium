@@ -2432,7 +2432,7 @@ def add_project_link(
         from hermes_cli.projects_links_apps import reject_loopback_ref
 
         reject_loopback_ref(ref)
-    elif kind == "external_app":
+    elif kind in ("external_app", "clone_source"):
         from hermes_cli.projects_links_apps import validate_external_app_url
 
         validate_external_app_url(ref)
@@ -2616,6 +2616,7 @@ VALID_LINK_KINDS = (
     # Project-level external app link
     # (ref = ``https://...``, label = ``<display_name>``).
     "external_app",
+    "clone_source",
 )
 VALID_OUTPUT_KINDS = ("artifact", "file", "message", "decision", "report", "code")
 VALID_OUTPUT_STATUSES = ("pending", "in_progress", "delivered", "accepted", "dropped")

@@ -39,6 +39,7 @@ from hermes_cli.tools_registry import app_kind_for
 LINK_KIND = "tool"
 ITEM_LINK_KIND = "tool_item"
 EXTERNAL_APP_LINK_KIND = "external_app"
+CLONE_SOURCE_LINK_KIND = "clone_source"
 OUTPUT_KIND = "code"
 OUTPUT_TITLE_PREFIX = "App: "
 DEFAULT_LINK_PROFILE = "default"
@@ -630,6 +631,91 @@ def unlink_external_app(
         "project": project.slug,
         "url": safe_url,
         "app_kind": "external",
+        "unlinked": removed,
+    }
+
+
+def link_clone_source(
+    conn,
+    project_ref: str,
+    *,
+    url: str,
+    principal: Any,
+    name: Optional[str] = None,
+    clone_id: Optional[str] = None,
+    profile: str = DEFAULT_LINK_PROFILE,
+) -> dict:
+    """Record a ``clone_source`` link (original site URL) on a Project.
+
+    Rendered alongside External app links in agent-home's LinkedAppsCard.
+    """
+    safe_url = validate_external_app_url(url)
+    host_fallback = urlparse(safe_url).netloc or safe_url
+    raw_label = str(name or "").strip() or f"Clone source: {host_fallback}"
+    cleaned_name = raw_label[:MAX_ITEM_NAME_CHARS]
+    if _CONTROL_CHARS_RE.search(cleaned_name):
+        raise ValueError("Clone source label must not contain control characters")
+    project = _resolve_project(conn, project_ref)
+    if project.archived:
+        raise LinkRefused(f"project {project.slug!r} is archived")
+    _require_project_act(conn, project, principal)
+    linked = projects_db.add_project_link(
+        conn,
+        project_id=project.id,
+        kind=CLONE_SOURCE_LINK_KIND,
+        profile=profile,
+        ref=safe_url,
+        label=cleaned_name,
+        added_by=principal.user_id,
+    )
+    if not linked:
+        with projects_db.write_txn(conn):
+            conn.execute(
+                "UPDATE project_links SET label = ? "
+                "WHERE project_id = ? AND kind = ? AND profile = ? AND ref = ?",
+                (cleaned_name, project.id, CLONE_SOURCE_LINK_KIND, profile, safe_url),
+            )
+    return {
+        "project": project.slug,
+        "name": cleaned_name,
+        "display_name": cleaned_name,
+        "url": safe_url,
+        "clone_id": clone_id,
+        "hosting": "external",
+        "app_kind": "external",
+        "link_kind": CLONE_SOURCE_LINK_KIND,
+        "linked": linked,
+    }
+
+
+def unlink_clone_source(
+    conn,
+    project_ref: str,
+    *,
+    url: str,
+    principal: Any,
+) -> dict:
+    """Remove a ``clone_source`` link from a Project."""
+    safe_url = str(url or "").strip()
+    if not safe_url:
+        raise ValueError("Clone source URL is required")
+    project = _resolve_project(conn, project_ref)
+    _require_project_act(conn, project, principal)
+    removed = False
+    for link in projects_db.get_project_links(conn, project.id, kind=CLONE_SOURCE_LINK_KIND):
+        if link["ref"] == safe_url:
+            removed |= projects_db.remove_project_link(
+                conn,
+                project_id=project.id,
+                kind=CLONE_SOURCE_LINK_KIND,
+                profile=link["profile"],
+                ref=safe_url,
+            )
+    return {
+        "project": project.slug,
+        "url": safe_url,
+        "app_kind": "external",
+        "link_kind": CLONE_SOURCE_LINK_KIND,
         "unlinked": removed,
     }
 

@@ -2389,6 +2389,9 @@ async def _linked_apps_for_project(
     external_links: list[dict[str, Any]] = list(
         (detail.get("links") or {}).get("external_app") or []
     )
+    clone_source_links: list[dict[str, Any]] = list(
+        (detail.get("links") or {}).get("clone_source") or []
+    )
 
     dev_tools: dict[str, Any] = {}
     prod_tools: dict[str, Any] = {}
@@ -2416,7 +2419,7 @@ async def _linked_apps_for_project(
                 link_slugs.append(t.name)
 
     all_tool_slugs = set(link_slugs) | item_app_slugs
-    if not all_tool_slugs and not external_links:
+    if not all_tool_slugs and not external_links and not clone_source_links:
         return []
 
     dev_rt = (
@@ -2510,6 +2513,26 @@ async def _linked_apps_for_project(
             "hosting": "external",
             "app_kind": "external",
             "link_kind": "external_app",
+            "url": url,
+            "live_path": url,
+            "preview_path": None,
+            "state": "live",
+            "link_ref": url,
+            "can_promote": False,
+            "preview_opened_at": None,
+        })
+
+    for link in clone_source_links:
+        url = str(link.get("ref") or "").strip()
+        if not url:
+            continue
+        label = str(link.get("label") or "").strip() or url
+        apps.append({
+            "name": label,
+            "display_name": label,
+            "hosting": "external",
+            "app_kind": "external",
+            "link_kind": "clone_source",
             "url": url,
             "live_path": url,
             "preview_path": None,
@@ -4622,7 +4645,7 @@ _PLAN_DRAFT_SYSTEM = (
     '"assignee_reason": "<one sentence>", "fit": "strong|partial|none", '
     '"matched_skills": ["<skill or toolset>"], "suggested_profile": '
     '"<role name, only with fit none>", "in_app": <bool>}], '
-    '"app": {"slug": "<kebab-case>"} or null}. '
+    '"app": {"slug": "<kebab-case>", "hosting": "local|external", "provider": "<provider or null>"} or null}. '
     "Write 3-7 concrete steps that together deliver every listed output; set "
     "checkpoint=true on a step whose result the user should review before "
     "the agent continues (typically before anything is sent or published). "
@@ -4644,18 +4667,33 @@ _PLAN_DRAFT_SYSTEM = (
     '"assignee_reason" what is missing, and optionally put a short role '
     'name in "suggested_profile". '
     "When an output needs a database (tables or records to keep) or an app, "
-    "dashboard or screen for people to use, it is a local app: set \"app\" "
-    "to a short kebab-case slug and \"in_app\": true on each step that "
-    "writes its tables, seed data, screens or checks. The system adds the "
-    "step that creates the app with its own database and gives those steps "
-    "to the app coder. Never plan a step that creates tables by hand, asks "
-    "for database credentials or uses a hosted Supabase project. "
+    "dashboard or screen for people to use, it is an app: set \"app\" to "
+    "{\"slug\": \"<kebab-case>\", \"hosting\": \"local\" or \"external\", "
+    "\"provider\": \"<provider if external, e.g. vercel>\"} and \"in_app\": true "
+    "on each step that writes its tables, seed data, screens or checks. The "
+    "system adds the step that creates the app and routes those steps to the "
+    "matching coder profile (internal-coder for local, external-coder for "
+    "external). Never plan a step that creates tables by hand or asks for "
+    "database credentials for local apps. "
+    "When the project asks to clone or rebuild an existing web app URL "
+    "(\"clone <url>\"), plan the clean-room clone workflow in order: "
+    "(1) Confirm source & permission (person, agent-home; checkpoint=true), "
+    "(2) Capture & analyse (`hermes app clone capture/analyze/spec`), "
+    "(3) Review spec (optional Needs You; checkpoint=true), "
+    "(4) Create the app (added automatically before in_app steps), "
+    "(5) Build features from spec (in_app=true, clean-room, no copied code/assets), "
+    "(6) Parity check (`hermes app clone compare`, in_app=true), "
+    "(7) Review & Make it live (checkpoint=true; external clones are never "
+    "published without a person's approval). "
     "Do not invent outputs, people or tools that are not in the brief."
 )
 
-#: FG-33: the profile that builds local apps, and the step that creates one.
+#: FG-33: the default profile that builds local apps, and the step that creates one.
 APP_CODER_PROFILE = "internal-coder"
 APP_CREATE_KEY = "create-app"
+_DEFAULT_EXTERNAL_PROVIDER = "vercel"
+_PUBLISH_STEP_RE = re.compile(r"\b(publish|make it live|deploy|promote|go live)\b", re.IGNORECASE)
+_CLONE_URL_RE = re.compile(r"\bclone\b.*https?://|https?://.*\bclone\b|\bclone a web app\b", re.IGNORECASE)
 
 
 def _route_app_steps(
@@ -4668,38 +4706,67 @@ def _route_app_steps(
     enabled_toolsets: Optional[list[str]],
     cards: Optional[dict[str, dict]],
 ) -> list[dict]:
-    """Put the drafted app steps on the FG-33 local-app path: one
+    """Put the drafted app steps on the FG-33 hosting-aware app path: one
     "Create the app" step (``hermes tool new``) first, and every app step
-    after it, in the app's source and with the app coder when available."""
-    raw = app.get("slug") if isinstance(app, dict) else app
+    after it, in the app's source and with the coder profile selected by
+    :func:`hermes_cli.app_coder.coder_profile_for` when available."""
+    app_dict = app if isinstance(app, dict) else {}
+    raw = app_dict.get("slug") if isinstance(app, dict) else app
     slug = re.sub(r"[^a-z0-9]+", "-", str(raw or "").lower()).strip("-")[:40].strip("-")
     targets = [s for s in steps if s["key"] in in_app and s.get("mode") != "inline"]
     if not slug or not targets:
         return steps
+    from hermes_cli.app_coder import coder_profile_for
     from hermes_cli.app_runtime import validate_slug
 
     try:
         validate_slug(slug)
     except ValueError:
         return steps
+
+    raw_hosting = str(app_dict.get("hosting") or "local").strip().lower()
+    hosting = "external" if raw_hosting == "external" else "local"
+    provider = str(app_dict.get("provider") or "").strip().lower() or (
+        _DEFAULT_EXTERNAL_PROVIDER if hosting == "external" else ""
+    )
+    tool_spec = {
+        "hosting": hosting,
+        "kind": "external" if hosting == "external" else "in_house",
+        "coder_profile": app_dict.get("coder_profile"),
+    }
+    desired_coder = coder_profile_for(tool_spec)
+
     keys = {s["key"] for s in steps}
     key, n = APP_CREATE_KEY, 2
     while key in keys:
         key, n = f"{APP_CREATE_KEY}-{n}", n + 1
+
     def _usable(names: list[str]) -> list[str]:
         return [t for t in names if enabled_toolsets is None or t in enabled_toolsets]
 
+    if hosting == "external":
+        create_cmd = f"hermes tool new {slug} --template nextjs-supabase --hosting external --provider {provider}"
+        create_body = (
+            f"Run `{create_cmd}`: it creates the external app's source repo and "
+            f"wires the `{provider}` hosting adapter. If `{slug}` already exists "
+            "for this project, reuse it. Done when the command printed the app's path."
+        )
+    else:
+        create_cmd = f"hermes tool new {slug} --template nextjs-supabase --hosting local"
+        create_body = (
+            f"Run `{create_cmd}`: it creates the app's source and its own dev "
+            f"database, so no database credentials are needed. If `{slug}` already "
+            "exists for this project, reuse it. Done when the command printed the app's path."
+        )
+
+    # Preserve dependencies from any pre-app steps (e.g. confirm-source / capture / review-spec)
+    first_target_deps = [d for d in targets[0].get("depends_on") or [] if d not in in_app]
     create: dict = {
         "key": key,
         "title": f"Create the app {slug}",
-        "body": (
-            f"Run `hermes tool new {slug} --template nextjs-supabase --hosting local`: "
-            "it creates the app's source and its own dev database, so no "
-            f"database credentials are needed. If `{slug}` already exists for "
-            "this project, reuse it. Done when the command printed the app's path."
-        ),
+        "body": create_body,
         "assignee": assignee,
-        "depends_on": [],
+        "depends_on": first_target_deps,
         "checkpoint": False,
         "toolsets": _usable(["terminal"]),
         "model_tier": "fast",
@@ -4709,7 +4776,8 @@ def _route_app_steps(
             assignee_reason="Creating the app is one command (hermes tool new), so the host runs it.",
             fit="strong", matched_skills=[], assigned_by="planner", suggested_profile=None,
         )
-    coder = APP_CODER_PROFILE if APP_CODER_PROFILE in profile_names else None
+
+    coder = desired_coder if desired_coder in profile_names else None
     coder_skills = _card_skill_names((cards or {}).get(coder) or {}) if coder else {}
     # The app coder's definition of done includes a browser screenshot of the
     # preview. Not filtered by the host's toolsets: the card is stamped against
@@ -4733,6 +4801,14 @@ def _route_app_steps(
                     assigned_by="planner",
                     suggested_profile=None,
                 )
+
+    # External clones/apps are never published without explicit person approval.
+    if hosting == "external":
+        for step in steps:
+            haystack = f"{step.get('title') or ''} {step.get('body') or ''}"
+            if _PUBLISH_STEP_RE.search(haystack):
+                step["checkpoint"] = True
+
     at = steps.index(targets[0])
     return steps[:at] + [create] + steps[at:]
 
@@ -4778,6 +4854,21 @@ def _plan_draft_prompt(
         "",
         f"Cadence: {project.cadence}; autonomy: {project.autonomy}.",
     ]
+    clone_haystack = " ".join(
+        [str(project.name or ""), str(project.goal or ""), str(project.description or "")]
+    )
+    if _CLONE_URL_RE.search(clone_haystack):
+        lines += [
+            "",
+            "Clone workflow guidance (clean-room rebuild via `hermes app clone`):",
+            "1. Confirm source & permission (person, agent-home; checkpoint=true).",
+            "2. Capture & analyse (`hermes app clone capture`, `analyze`, `spec`).",
+            "3. Review spec (optional Needs You; checkpoint=true).",
+            "4. Create the app (set `app` with `slug`, `hosting`: `local` or `external`, and `provider` when external).",
+            "5. Build features from spec (`in_app: true`, clean-room — no copied code/assets/branding).",
+            "6. Parity check (`hermes app clone compare`, `in_app: true`).",
+            "7. Review & Make it live (`checkpoint: true`; external clones are never published without a person's approval).",
+        ]
     if enabled_toolsets:
         lines += [
             "",

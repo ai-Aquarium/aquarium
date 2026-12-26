@@ -76,6 +76,13 @@ async def _body(request: Request) -> dict:
 
 def _get_sync(ref: str) -> Optional[dict]:
     with projects_db.connect_closing() as conn:
+        if ref in project_templates.BUILTIN_TEMPLATE_SLUGS:
+            known = sorted(_known_profiles())
+            owner = "default" if "default" in known else (known[0] if known else "default")
+            shared = [p for p in known if p != owner]
+            project_templates.ensure_builtin_templates(
+                conn, owner_profile=owner, shared_profiles=shared, slugs=[ref]
+            )
         return project_templates.get_template(conn, ref)
 
 
@@ -114,7 +121,11 @@ async def list_templates_route(request: Request) -> dict[str, Any]:
             )
 
     items = [t for t in await asyncio.to_thread(_sync) if _visible(t, profiles)]
-    return {"items": items, "can_manage": manage}
+    return {
+        "items": items,
+        "builtins": project_templates.list_builtin_templates(),
+        "can_manage": manage,
+    }
 
 
 @router.get("/{ref}")

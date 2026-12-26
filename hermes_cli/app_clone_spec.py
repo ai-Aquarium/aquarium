@@ -23,6 +23,7 @@ Design invariants (plan §§4.2, 4.3, 5):
 
 from __future__ import annotations
 
+import argparse
 import base64
 import json
 import re
@@ -30,6 +31,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 from urllib.parse import parse_qsl, urlparse, urlunparse
+
+from hermes_cli.app_clone_store import (
+    AppCloneStore,
+    EvidenceStore,
+    extract_routes_and_endpoints,
+    redact_evidence,
+    unwrap_evidence_record,
+)
 
 PROVENANCE_LABELS = ("observed", "derived", "inferred", "unknown")
 
@@ -91,13 +100,15 @@ def unwrap_evidence_records(payload: Any) -> List[Dict[str, Any]]:
 
 def unwrap_first_record(payload: Any) -> Optional[Dict[str, Any]]:
     """Return the first Evidence record from a Bundle or Record, or None."""
-    records = unwrap_evidence_records(payload)
-    return records[0] if records else None
+    try:
+        return unwrap_evidence_record(payload)
+    except ValueError:
+        return None
 
 
 def redact_text(text: str) -> str:
     """Scrub tokens, JWTs, API keys, and emails from a string."""
-    out = str(text or "")
+    out = str(redact_evidence(str(text or "")))
     for pat, repl in _SECRET_VALUE_PATTERNS:
         out = pat.sub(repl, out)
     return out
@@ -1220,11 +1231,158 @@ def write_clone_spec(
     }
 
 
+def generate_spec_for_clone(
+    clone_id: str,
+    *,
+    store: Optional[AppCloneStore] = None,
+    evidence_store: Optional[EvidenceStore] = None,
+    app_repo_dir: Optional[Path | str] = None,
+    output_dir: Optional[Path | str] = None,
+) -> Dict[str, Any]:
+    """Generate ``clone-spec.json`` + ``CLONE_SPEC.md`` from a clone's stored Evidence.
+
+    Reads JSON artifacts from ``EvidenceStore`` (``raw/`` and ``derived/``),
+    writes the clean-room spec into ``EvidenceStore`` under ``spec/``, records
+    the SHA-256 digests in ``AppCloneStore``, and optionally copies ONLY the
+    clean-room spec files into ``<app_repo_dir>/docs/clone-spec/`` or ``output_dir``.
+    """
+    clone_store = store or AppCloneStore()
+    ev_store = evidence_store or EvidenceStore()
+    record = clone_store.get(clone_id)
+    if record is None:
+        raise KeyError(f"Clone {clone_id!r} not found")
+
+    payloads: List[Dict[str, Any]] = []
+    for bucket in ("raw", "derived"):
+        for rel in ev_store.list_artifacts(clone_id, bucket=bucket):
+            if not rel.endswith(".json"):
+                continue
+            name = rel.split("/", 1)[1]
+            try:
+                if bucket == "raw":
+                    data = ev_store.read_raw_json(clone_id, name)
+                else:
+                    data = ev_store.read_artifact_json(clone_id, bucket, name)
+            except Exception:
+                continue
+            if isinstance(data, Mapping):
+                payloads.append(dict(data))
+
+    if not payloads:
+        raise ValueError(f"No Evidence artifacts found for clone {clone_id!r}")
+
+    spec = build_clone_spec(
+        payloads,
+        source_urls=record.source_urls,
+        clone_id=record.id,
+        rea_version=record.rea_version,
+    )
+    spec_json_text = json.dumps(spec, indent=2, sort_keys=True) + "\n"
+    spec_md_text = render_clone_spec_markdown(spec)
+
+    json_store_path, json_digest = ev_store.write_artifact(
+        clone_id, "spec", "clone-spec.json", spec_json_text
+    )
+    md_store_path, md_digest = ev_store.write_artifact(
+        clone_id, "spec", "CLONE_SPEC.md", spec_md_text
+    )
+    clone_store.record_evidence_digest(clone_id, "spec/clone-spec.json", json_digest)
+    clone_store.record_evidence_digest(clone_id, "spec/CLONE_SPEC.md", md_digest)
+    clone_store.update_metadata(clone_id, {"spec_summary": spec.get("summary") or {}})
+
+    exported_paths: Dict[str, str] = {}
+    target_dir: Optional[Path] = None
+    if output_dir is not None:
+        target_dir = Path(output_dir)
+    elif app_repo_dir is not None:
+        target_dir = Path(app_repo_dir) / "docs" / "clone-spec"
+
+    if target_dir is not None:
+        target_dir.mkdir(parents=True, exist_ok=True)
+        (target_dir / "clone-spec.json").write_text(spec_json_text, encoding="utf-8")
+        (target_dir / "CLONE_SPEC.md").write_text(spec_md_text, encoding="utf-8")
+        exported_paths = {
+            "json_path": str(target_dir / "clone-spec.json"),
+            "markdown_path": str(target_dir / "CLONE_SPEC.md"),
+        }
+
+    return {
+        "clone_id": clone_id,
+        "spec": spec,
+        "store_json_path": str(json_store_path),
+        "store_markdown_path": str(md_store_path),
+        "digests": {
+            "spec/clone-spec.json": json_digest,
+            "spec/CLONE_SPEC.md": md_digest,
+        },
+        **exported_paths,
+    }
+
+
+def _build_spec_subparser(clone_sub: argparse._SubParsersAction) -> None:
+    from hermes_cli.app_clone_cmd import cmd_app
+
+    p_spec = clone_sub.add_parser(
+        "spec",
+        help="Generate clean-room clone-spec.json + CLONE_SPEC.md from captured REA Evidence",
+    )
+    p_spec.add_argument("clone_id", help="Clone ID from `hermes app clone start`")
+    p_spec.add_argument(
+        "--app-dir",
+        default=None,
+        help="Optional target app repo dir; writes clean-room spec into <app-dir>/docs/clone-spec/",
+    )
+    p_spec.add_argument(
+        "--out",
+        default=None,
+        help="Optional explicit output directory for clone-spec.json and CLONE_SPEC.md",
+    )
+    p_spec.add_argument("--json", action="store_true", help="Output JSON")
+    p_spec.set_defaults(func=cmd_app, app_action="clone", clone_verb="spec")
+
+
+def cmd_clone_spec(
+    args: argparse.Namespace,
+    *,
+    store: Optional[AppCloneStore] = None,
+    evidence_store: Optional[EvidenceStore] = None,
+) -> int:
+    from hermes_cli.app_clone_cmd import _emit, _resolve_actor
+
+    _resolve_actor(getattr(args, "as_user", None))
+    try:
+        result = generate_spec_for_clone(
+            args.clone_id,
+            store=store,
+            evidence_store=evidence_store,
+            app_repo_dir=getattr(args, "app_dir", None),
+            output_dir=getattr(args, "out", None),
+        )
+    except (KeyError, ValueError) as exc:
+        raise SystemExit(str(exc)) from exc
+
+    payload = {
+        "clone_id": result["clone_id"],
+        "summary": result["spec"].get("summary") or {},
+        "store_json_path": result["store_json_path"],
+        "store_markdown_path": result["store_markdown_path"],
+        "digests": result["digests"],
+    }
+    if "json_path" in result:
+        payload["json_path"] = result["json_path"]
+        payload["markdown_path"] = result["markdown_path"]
+    _emit(payload, as_json=bool(getattr(args, "json", False)))
+    return 0
+
+
 __all__ = [
     "PROVENANCE_LABELS",
     "SPEC_SCHEMA_VERSION",
     "build_clone_spec",
     "classify_record",
+    "cmd_clone_spec",
+    "extract_routes_and_endpoints",
+    "generate_spec_for_clone",
     "load_evidence_payloads",
     "redact_headers",
     "redact_json_value",
