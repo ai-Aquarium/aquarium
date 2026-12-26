@@ -103,6 +103,7 @@ export function CloneWebAppButton({
       <button
         ref={triggerRef}
         type="button"
+        data-component="CloneWebAppButton"
         data-action="clone-web-app"
         data-appmcp-hint="Open Clone a web app form"
         onClick={() => setOpen(true)}
