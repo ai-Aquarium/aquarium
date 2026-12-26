@@ -1,0 +1,9 @@
+[Unit]
+Description=Aquarium Web Capture Slice (REA sandbox)
+Before=slices.target
+
+[Slice]
+MemoryMax=1536M
+MemorySwapMax=0
+TasksMax=256
+CPUQuota=150%

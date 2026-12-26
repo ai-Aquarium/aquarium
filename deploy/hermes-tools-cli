@@ -240,6 +240,7 @@ COMMANDS = {
             "analyze": {ARGS: _one("clone id"), "--json": F},
             "status": {ARGS: _one("clone id"), "--json": F},
             "list": {"--project": _NAME, "--status": V, "--limit": _NUM, "--json": F},
+            "doctor": {"--json": F},
         }},
     }},
     "cron": {"subs": {

@@ -17,6 +17,7 @@ set -uo pipefail
 PY=${1:-/opt/data/hermes-agent/.venv/bin/python}
 SVC_USER=${2:-hermes}
 STAMP_DIR=${AQUARIUM_STATE_DIR:-/var/lib/aquarium}
+SHARED_BROWSERS_DIR=${AQUARIUM_BROWSERS_DIR:-/opt/aquarium/browsers}
 TIMEOUT=${SITE_BROWSER_TIMEOUT:-900}
 
 warn() { printf '\033[1;33mwarning: %s\033[0m\n' "$*" >&2; }
@@ -43,6 +44,18 @@ fi
 if ! as_user timeout "$TIMEOUT" "$PY" -I -m playwright install chromium >/dev/null; then
   warn "playwright install chromium failed for $SVC_USER; retry: sudo -u $SVC_USER -H $PY -m playwright install chromium"
   exit 0
+fi
+
+# Also mirror/install Chromium into the shared read-only path (/opt/aquarium/browsers)
+# so hermes-tools and aquarium-capture.slice can launch Chromium without reading
+# ~hermes/.cache/ms-playwright.
+if [ -n "$SHARED_BROWSERS_DIR" ]; then
+  install -d -m 755 "$SHARED_BROWSERS_DIR"
+  if PLAYWRIGHT_BROWSERS_PATH="$SHARED_BROWSERS_DIR" timeout "$TIMEOUT" "$PY" -I -m playwright install chromium >/dev/null 2>&1; then
+    chmod -R a+rX "$SHARED_BROWSERS_DIR"
+  else
+    warn "could not populate shared browser cache at $SHARED_BROWSERS_DIR"
+  fi
 fi
 
 if as_user timeout 120 "$PY" -I -c '

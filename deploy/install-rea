@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+# install-rea — install pinned rea-agents into a fixed root-owned prefix
+# (/opt/aquarium/rea) with --omit=optional --ignore-scripts, lockfile digest
+# verification, and the existing Aquarium OSV supply-chain gate.
+#
+#   sudo bash deploy/install-rea [PREFIX] [SRC_DIR]
+#     PREFIX   target prefix (default: /opt/aquarium/rea)
+#     SRC_DIR  directory holding package.json + package-lock.json
+#              (default: <repo>/deploy/rea)
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PREFIX="${1:-/opt/aquarium/rea}"
+SRC_DIR="${2:-$SCRIPT_DIR/rea}"
+OSV_GATE_BIN="${AQUARIUM_OSV_GATE_HELPER:-$SCRIPT_DIR/aquarium-app-egress}"
+PY_BIN="${AQUARIUM_PYTHON:-python3}"
+
+if [ ! -f "$SRC_DIR/package.json" ] || [ ! -f "$SRC_DIR/package-lock.json" ]; then
+  echo "install-rea: missing package.json or package-lock.json in $SRC_DIR" >&2
+  exit 1
+fi
+
+lock_sha="$(sha256sum "$SRC_DIR/package-lock.json" | awk '{print $1}')"
+expected_ver="$("$PY_BIN" -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["dependencies"]["rea-agents"])' "$SRC_DIR/package.json")"
+
+if [ -f "$PREFIX/.rea-lock-sha256" ] && [ "$(cat "$PREFIX/.rea-lock-sha256")" = "$lock_sha" ] && [ -x "$PREFIX/node_modules/.bin/rea" ]; then
+  installed_ver="$("$PY_BIN" -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$PREFIX/node_modules/rea-agents/package.json" 2>/dev/null || true)"
+  if [ "$installed_ver" = "$expected_ver" ]; then
+    echo "REA runtime OK ($installed_ver, digest ${lock_sha:0:12} at $PREFIX)"
+    exit 0
+  fi
+fi
+
+# Run Aquarium's existing OSV supply-chain gate against deploy/rea/package-lock.json
+if [ -f "$OSV_GATE_BIN" ] && [ "${AQUARIUM_REA_SKIP_OSV:-0}" != "1" ]; then
+  "$PY_BIN" - "$OSV_GATE_BIN" "$SRC_DIR/package-lock.json" <<'PY'
+import http.client, importlib.machinery, importlib.util, json, socket, ssl, sys
+helper_path, lock_path = sys.argv[1], sys.argv[2]
+loader = importlib.machinery.SourceFileLoader("aquarium_app_egress_osv", helper_path)
+spec = importlib.util.spec_from_loader(loader.name, loader)
+mod = importlib.util.module_from_spec(spec)
+loader.exec_module(mod)
+gate = getattr(mod, "osv_gate", None)
+if callable(gate):
+    policy = mod.load_policy() if hasattr(mod, "load_policy") else mod.DEFAULT_POLICY
+    with open(lock_path, encoding="utf-8") as fh:
+        lock_data = json.load(fh)
+    # If the local app-build egress proxy isn't listening, query api.osv.dev directly.
+    proxy_up = False
+    try:
+        with socket.create_connection((mod.PROXY_HOST, mod.BUILD_PROXY_PORT), timeout=0.5):
+            proxy_up = True
+    except OSError:
+        proxy_up = False
+    if not proxy_up:
+        def _direct_osv(queries):
+            body = json.dumps({"queries": queries}).encode()
+            conn = http.client.HTTPSConnection(
+                mod.OSV_HOST, 443, timeout=mod.OSV_TIMEOUT, context=ssl.create_default_context()
+            )
+            try:
+                conn.request(
+                    "POST",
+                    mod.OSV_BATCH_PATH,
+                    body=body,
+                    headers={"Content-Type": "application/json", "User-Agent": "aquarium-install-rea/1"},
+                )
+                resp = conn.getresponse()
+                data = resp.read(64 * 1024 * 1024)
+                if resp.status != 200:
+                    raise mod.HelperError(f"OSV answered HTTP {resp.status}")
+                return json.loads(data).get("results")
+            finally:
+                conn.close()
+        mod.osv_querybatch = _direct_osv
+    gate(lock_data, policy)
+PY
+fi
+
+stage="$(mktemp -d "${PREFIX}.stage.XXXXXX")"
+trap 'rm -rf "$stage"' EXIT
+
+cp "$SRC_DIR/package.json" "$SRC_DIR/package-lock.json" "$stage/"
+(
+  cd "$stage"
+  NO_UPDATE_NOTIFIER=1 CI=true npm_config_update_notifier=false \
+    nice -n 15 npm ci --omit=optional --ignore-scripts --no-audit --no-fund --silent
+)
+
+installed_ver="$("$PY_BIN" -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$stage/node_modules/rea-agents/package.json")"
+if [ "$installed_ver" != "$expected_ver" ]; then
+  echo "install-rea: version mismatch: installed $installed_ver != pinned $expected_ver" >&2
+  exit 1
+fi
+
+# Verify binary runs offline without contacting npm
+NO_UPDATE_NOTIFIER=1 CI=true "$stage/node_modules/.bin/rea" --version >/dev/null
+
+printf '%s\n' "$lock_sha" > "$stage/.rea-lock-sha256"
+chmod -R a+rX "$stage"
+
+mkdir -p "$(dirname "$PREFIX")"
+old_backup=""
+if [ -e "$PREFIX" ]; then
+  old_backup="${PREFIX}.old.$$"
+  mv "$PREFIX" "$old_backup"
+fi
+mv "$stage" "$PREFIX"
+trap - EXIT
+if [ -n "$old_backup" ] && [ -e "$old_backup" ]; then
+  rm -rf "$old_backup"
+fi
+
+echo "REA runtime installed ($installed_ver, digest ${lock_sha:0:12} at $PREFIX)"

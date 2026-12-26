@@ -1,0 +1,179 @@
+#!/usr/bin/python3 -I
+"""aquarium-capture-run: sandboxed REA capture runner in ``aquarium-capture.slice``.
+
+Runs one REA ``capture-browser-scenario`` job inside a transient systemd unit
+in ``aquarium-capture.slice`` with:
+* nftables egress rules (table ``inet aquarium_capture``) allowing ONLY the
+  approved origin's verified public IPs (TCP 80/443) plus loopback CDP;
+* MemoryMax (default 1536M), RuntimeMaxSec (default 300s), PrivateTmp=yes;
+* KillSignal=SIGTERM (never SIGKILL on cancel, so Chromium cleans up profiles);
+* NO_UPDATE_NOTIFIER=1 (zero npm/SaaS traffic at runtime).
+
+Python 3 stdlib only.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ipaddress
+import os
+import shutil
+import signal
+import subprocess
+import sys
+from typing import List, Optional, Sequence
+
+NFT_TABLE = "aquarium_capture"
+CAPTURE_SLICE = "aquarium.slice/aquarium-capture.slice"
+
+
+def _validate_ips(ips: Sequence[str]) -> tuple[List[str], List[str]]:
+    v4: List[str] = []
+    v6: List[str] = []
+    for raw in ips:
+        ip = ipaddress.ip_address(raw.strip())
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_unspecified:
+            raise ValueError(f"Refusing non-public egress IP {raw!r} in capture firewall")
+        if isinstance(ip, ipaddress.IPv4Address):
+            if ip in ipaddress.ip_network("172.16.0.0/12") or ip in ipaddress.ip_network("100.64.0.0/10"):
+                raise ValueError(f"Refusing non-public egress IP {raw!r} in capture firewall")
+            v4.append(str(ip))
+        else:
+            v6.append(str(ip))
+    if not v4 and not v6:
+        raise ValueError("At least one verified public --allow-ip is required")
+    return sorted(set(v4)), sorted(set(v6))
+
+
+def build_nftables_ruleset(
+    allowed_ips: Sequence[str],
+    *,
+    slice_path: str = CAPTURE_SLICE,
+    cdp_ports: Sequence[int] = (),
+) -> str:
+    """Return an nftables ruleset restricting *slice_path* to *allowed_ips* + loopback CDP."""
+    v4, v6 = _validate_ips(allowed_ips)
+    lines = [
+        f"table inet {NFT_TABLE} {{",
+        "  chain output {",
+        "    type filter hook output priority 0; policy accept;",
+        f'    socket cgroupv2 level 2 "{slice_path}" jump capture_egress',
+        "  }",
+        "  chain capture_egress {",
+        "    ct state established,related accept",
+    ]
+    if cdp_ports:
+        ports_fmt = ", ".join(str(int(p)) for p in sorted(set(cdp_ports)))
+        lines.append(f"    oifname \"lo\" tcp dport {{ {ports_fmt} }} accept")
+    else:
+        lines.append('    oifname "lo" ip daddr 127.0.0.1 accept')
+        lines.append('    oifname "lo" ip6 daddr ::1 accept')
+    if v4:
+        lines.append(f"    ip daddr {{ {', '.join(v4)} }} tcp dport {{ 80, 443 }} accept")
+    if v6:
+        lines.append(f"    ip6 daddr {{ {', '.join(v6)} }} tcp dport {{ 80, 443 }} accept")
+    lines.extend([
+        "    drop",
+        "  }",
+        "}",
+    ])
+    return "\n".join(lines) + "\n"
+
+
+def build_systemd_run_argv(
+    command: Sequence[str],
+    *,
+    unit_name: str,
+    memory_max_mb: int = 1536,
+    timeout_seconds: int = 300,
+    run_user: str = "hermes",
+    workdir: Optional[str] = None,
+    env: Optional[dict[str, str]] = None,
+) -> List[str]:
+    """Build ``systemd-run`` argv for a transient unit in ``aquarium-capture.slice``."""
+    argv = [
+        "systemd-run",
+        "--wait",
+        "--collect",
+        "--quiet",
+        f"--unit={unit_name}",
+        "--slice=aquarium-capture.slice",
+        f"--uid={run_user}",
+        f"--property=MemoryMax={int(memory_max_mb)}M",
+        "--property=MemorySwapMax=0",
+        "--property=KillSignal=SIGTERM",
+        "--property=TimeoutStopSec=15",
+        f"--property=RuntimeMaxSec={int(timeout_seconds)}",
+        "--property=PrivateTmp=yes",
+        "--property=NoNewPrivileges=yes",
+        "--setenv=NO_UPDATE_NOTIFIER=1",
+        "--setenv=CI=true",
+        "--setenv=npm_config_update_notifier=false",
+    ]
+    if workdir:
+        argv.append(f"--working-directory={workdir}")
+    for k, v in sorted((env or {}).items()):
+        argv.append(f"--setenv={k}={v}")
+    argv.append("--")
+    argv.extend(command)
+    return argv
+
+
+def _apply_nft(ruleset: str) -> None:
+    nft = shutil.which("nft") or "/usr/sbin/nft"
+    subprocess.run([nft, "delete", "table", "inet", NFT_TABLE], check=False, stderr=subprocess.DEVNULL)
+    subprocess.run([nft, "-f", "-"], input=ruleset, text=True, check=True)
+
+
+def _clear_nft() -> None:
+    nft = shutil.which("nft") or "/usr/sbin/nft"
+    subprocess.run([nft, "delete", "table", "inet", NFT_TABLE], check=False, stderr=subprocess.DEVNULL)
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    parser = argparse.ArgumentParser(description="Run REA capture in aquarium-capture.slice")
+    parser.add_argument("--unit-name", required=True)
+    parser.add_argument("--allow-ip", action="append", required=True)
+    parser.add_argument("--memory-max-mb", type=int, default=1536)
+    parser.add_argument("--timeout-seconds", type=int, default=300)
+    parser.add_argument("--workdir", default=None)
+    parser.add_argument("--run-user", default="hermes")
+    parser.add_argument("cmd", nargs=argparse.REMAINDER)
+    args = parser.parse_args(argv)
+
+    cmd = list(args.cmd)
+    if cmd and cmd[0] == "--":
+        cmd = cmd[1:]
+    if not cmd:
+        print("aquarium-capture-run: missing command after --", file=sys.stderr)
+        return 2
+
+    ruleset = build_nftables_ruleset(args.allow_ip)
+    run_argv = build_systemd_run_argv(
+        cmd,
+        unit_name=args.unit_name,
+        memory_max_mb=args.memory_max_mb,
+        timeout_seconds=args.timeout_seconds,
+        run_user=args.run_user,
+        workdir=args.workdir,
+    )
+
+    _apply_nft(ruleset)
+    proc = subprocess.Popen(run_argv)
+
+    def _forward_term(signum, _frame):
+        try:
+            proc.send_signal(signal.SIGTERM)
+        except OSError:
+            pass
+
+    signal.signal(signal.SIGTERM, _forward_term)
+    signal.signal(signal.SIGINT, _forward_term)
+    try:
+        return proc.wait()
+    finally:
+        _clear_nft()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

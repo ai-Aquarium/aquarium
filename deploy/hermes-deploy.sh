@@ -212,6 +212,11 @@ else
 fi
 echo "== site browser (Chromium for hermes) =="
 bash deploy/install-site-browser "$REPO/.venv/bin/python" hermes
+if [ -f deploy/install-rea ] && [ -f deploy/rea/package-lock.json ]; then
+  echo "== REA runtime (/opt/aquarium/rea) =="
+  AQUARIUM_PYTHON="$REPO/.venv/bin/python" bash deploy/install-rea /opt/aquarium/rea "$REPO/deploy/rea" || \
+    echo "WARNING: install-rea failed; web-app cloning will remain unavailable until resolved." >&2
+fi
 # The services run as hermes and can't write __pycache__ in this root-owned
 # tree, so compile here; otherwise every start recompiles in memory.
 nice -n 15 ./.venv/bin/python -I -m compileall -q -j 0 \

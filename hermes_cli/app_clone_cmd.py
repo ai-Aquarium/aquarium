@@ -30,16 +30,20 @@ import json
 import logging
 import os
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Sequence
 from urllib.parse import urlparse
 
+from hermes_cli.app_clone_doctor import check_rea_runtime, find_chromium_executable
 from hermes_cli.app_clone_safety import (
     ApprovalRequiredError,
     CloneSafetyError,
+    assert_same_origin_redirect,
     get_clone_config,
     normalize_origin,
     require_clone_enabled,
@@ -208,6 +212,88 @@ def _run_rea_subprocess(
     return subprocess.CompletedProcess(list(argv), proc.returncode, stdout, stderr)
 
 
+def _rea_version(cfg: Mapping[str, Any]) -> Optional[str]:
+    prefix = Path(str(cfg.get("rea_prefix") or "/opt/aquarium/rea"))
+    pkg = prefix / "node_modules" / "rea-agents" / "package.json"
+    if pkg.is_file():
+        try:
+            return str(json.loads(pkg.read_text(encoding="utf-8")).get("version") or "") or None
+        except Exception:
+            return None
+    return None
+
+
+def _audit_captured_redirects(
+    bundle: Mapping[str, Any],
+    start_url: str,
+    allowed_origins: Sequence[str],
+) -> None:
+    """Verify every visited page URL in the captured Evidence stayed on the approved origin."""
+    rec = unwrap_evidence_record(bundle)
+    norm = rec.get("normalized_result") if isinstance(rec.get("normalized_result"), Mapping) else rec
+    steps = norm.get("steps") if isinstance(norm, Mapping) else None
+    if isinstance(steps, list):
+        for step in steps:
+            if not isinstance(step, Mapping):
+                continue
+            artifacts = step.get("artifacts") if isinstance(step.get("artifacts"), Mapping) else {}
+            url_val = artifacts.get("url") or step.get("url")
+            if isinstance(url_val, str) and url_val.startswith(("http://", "https://")):
+                assert_same_origin_redirect(start_url, url_val, allowed_origins)
+
+
+def _free_loopback_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+@contextlib.contextmanager
+def _ephemeral_cdp_chrome(chromium_path: str, initial_url: str) -> Iterator[Optional[str]]:
+    """Launch headless Chrome on a loopback CDP port with an ephemeral profile; SIGTERM on exit."""
+    port = _free_loopback_port()
+    with tempfile.TemporaryDirectory(prefix="aquarium-cdp-profile-") as profile_dir:
+        proc = subprocess.Popen(
+            [
+                chromium_path,
+                "--headless=new",
+                "--no-sandbox",
+                "--disable-gpu",
+                f"--remote-debugging-port={port}",
+                f"--user-data-dir={profile_dir}",
+                initial_url,
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        cdp_url = f"http://127.0.0.1:{port}"
+        try:
+            deadline = time.monotonic() + 10.0
+            ready = False
+            while time.monotonic() < deadline:
+                try:
+                    with socket.create_connection(("127.0.0.1", port), timeout=0.25):
+                        ready = True
+                        break
+                except OSError:
+                    time.sleep(0.15)
+            yield cdp_url if ready else None
+        finally:
+            try:
+                os.killpg(proc.pid, signal.SIGTERM)
+            except OSError:
+                proc.terminate()
+            try:
+                proc.wait(timeout=8)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except OSError:
+                    proc.kill()
+                proc.wait()
+
+
 def _emit(payload: Any, *, as_json: bool) -> None:
     if as_json:
         print(json.dumps(payload, indent=2, sort_keys=True))
@@ -308,23 +394,46 @@ def cmd_clone_capture(
     ) as unit_id:
         record = clone_store.update_status(record.id, "capturing", queue_unit_id=unit_id)
         try:
-            scenario = {
-                "start_url": record.source_urls[0],
-                "allowed_origins": record.allowed_origins,
+            chromium = find_chromium_executable(cfg)
+            scenario: Dict[str, Any] = {
+                "browser": {
+                    "mode": "launch",
+                    "executable_path": chromium or "",
+                    "headless": True,
+                },
+                "start_url": {"url": record.source_urls[0]},
+                "actions": [
+                    {
+                        "step_id": f"goto-{idx + 1}",
+                        "action": "goto",
+                        "destination": {"url": u},
+                        "wait_until": "load",
+                    }
+                    for idx, u in enumerate(record.source_urls)
+                ],
+                "retain_literal_credentials": False,
                 "capture": {
-                    "network": {"header_values": False},
+                    "at_end": ["url", "dom", "screenshot"],
+                    "events": ["network", "console", "page-errors"],
+                    "network": {
+                        "request_body": True,
+                        "response_body": True,
+                        "header_values": False,
+                    },
                     "limits": {
                         "max_network_body_bytes": int(cfg["max_network_body_bytes"]),
                     },
                 },
-                "steps": [{"action": "wait_for_timeout", "ms": 1000}],
             }
             if getattr(args, "scenario_file", None):
                 scenario = json.loads(Path(args.scenario_file).read_text(encoding="utf-8"))
-                scenario.setdefault("allowed_origins", record.allowed_origins)
+                scenario.setdefault("retain_literal_credentials", False)
                 scenario.setdefault("capture", {}).setdefault("limits", {}).setdefault(
                     "max_network_body_bytes", int(cfg["max_network_body_bytes"])
                 )
+                if chromium and isinstance(scenario.get("browser"), dict):
+                    scenario["browser"].setdefault("mode", "launch")
+                    scenario["browser"].setdefault("executable_path", chromium)
 
             with tempfile.TemporaryDirectory(prefix="aquarium-rea-capture-") as tmpdir:
                 tmp = Path(tmpdir)
@@ -332,31 +441,60 @@ def cmd_clone_capture(
                 scenario_path.write_text(json.dumps(scenario, indent=2), encoding="utf-8")
                 out_path = tmp / "browser-scenario.evidence.json"
 
+                rea_argv = [
+                    str(rea),
+                    "capture-browser-scenario",
+                    str(scenario_path),
+                    "--detail",
+                    "summary",
+                    "--evidence_output",
+                    str(out_path),
+                    "--json",
+                ]
+                sandbox_bin = "/usr/local/sbin/aquarium-capture-run"
+                if (
+                    not allow_loopback
+                    and os.access(sandbox_bin, os.X_OK)
+                    and Path("/etc/systemd/system/aquarium-capture.slice").is_file()
+                ):
+                    all_ips = sorted({ip for t in verified_targets for ip in t["ips"]})
+                    run_argv = [
+                        sandbox_bin,
+                        "--unit-name",
+                        f"aquarium-capture-{record.id}",
+                        "--memory-max-mb",
+                        str(int(cfg["memory_max_mb"])),
+                        "--timeout-seconds",
+                        str(int(cfg["capture_timeout_seconds"])),
+                        "--workdir",
+                        str(tmp),
+                    ]
+                    for ip in all_ips:
+                        run_argv.extend(["--allow-ip", ip])
+                    run_argv.append("--")
+                    run_argv.extend(rea_argv)
+                else:
+                    run_argv = rea_argv
+
                 res = _run_rea_subprocess(
-                    [
-                        str(rea),
-                        "capture-browser-scenario",
-                        str(scenario_path),
-                        "--detail",
-                        "summary",
-                        "--evidence_output",
-                        str(out_path),
-                        "--json",
-                    ],
+                    run_argv,
                     env=_rea_env(cfg),
                     timeout_seconds=int(cfg["capture_timeout_seconds"]),
                     cwd=tmp,
                 )
                 if res.returncode != 0 or not out_path.exists():
+                    err_detail = (res.stderr.strip() or res.stdout.strip())[:500]
                     raise RuntimeError(
-                        f"REA capture failed (rc={res.returncode}): {res.stderr.strip()[:500]}"
+                        f"REA capture failed (rc={res.returncode}): {err_detail}"
                     )
                 raw_bytes = out_path.read_bytes()
+                parsed_bundle = json.loads(raw_bytes.decode("utf-8"))
+                _audit_captured_redirects(parsed_bundle, record.source_urls[0], record.allowed_origins)
                 _, digest = ev_store.write_raw(record.id, "browser-scenario.evidence.json", raw_bytes)
                 record = clone_store.record_evidence_digest(
                     record.id, "raw/browser-scenario.evidence.json", digest
                 )
-            record = clone_store.update_status(record.id, "captured")
+            record = clone_store.update_status(record.id, "captured", rea_version=_rea_version(cfg))
         except Exception as exc:
             clone_store.update_status(record.id, "failed", error=str(exc))
             raise
@@ -450,7 +588,59 @@ def cmd_clone_analyze(
                         )
                         routes_endpoints = extract_routes_and_endpoints(js_data)
 
-                # 3. Data model / API contract via environment-build
+                # 3. Bundle & chunk map via analyze-web-bundle on loopback headless Chrome CDP
+                chromium = find_chromium_executable(cfg)
+                bundle_ok = False
+                if chromium and getattr(args, "cdp_url", None):
+                    bundle_ev_path = tmp / "web-bundle.evidence.json"
+                    with _ephemeral_cdp_chrome(chromium, args.cdp_url) as cdp_endpoint:
+                        if cdp_endpoint:
+                            res_targets = _run_rea_subprocess(
+                                [str(rea), "list-browser-targets", cdp_endpoint, "--json"],
+                                env=env,
+                                timeout_seconds=30,
+                                cwd=tmp,
+                            )
+                            target_id = None
+                            if res_targets.returncode == 0:
+                                try:
+                                    t_payload = unwrap_evidence_record(json.loads(res_targets.stdout))
+                                    targets = (t_payload.get("normalized_result") or t_payload).get("targets") or []
+                                    if targets and isinstance(targets[0], Mapping):
+                                        target_id = targets[0].get("target_id") or targets[0].get("id")
+                                except Exception:
+                                    target_id = None
+                            if target_id:
+                                res_wb = _run_rea_subprocess(
+                                    [
+                                        str(rea),
+                                        "analyze-web-bundle",
+                                        cdp_endpoint,
+                                        str(target_id),
+                                        "--detail",
+                                        "summary",
+                                        "--evidence_output",
+                                        str(bundle_ev_path),
+                                        "--json",
+                                    ],
+                                    env=env,
+                                    timeout_seconds=int(cfg["capture_timeout_seconds"]),
+                                    cwd=tmp,
+                                )
+                                if res_wb.returncode == 0 and bundle_ev_path.exists():
+                                    wb_data = redact_evidence(
+                                        json.loads(bundle_ev_path.read_text(encoding="utf-8"))
+                                    )
+                                    _, wb_digest = ev_store.write_artifact_json(
+                                        record.id, "derived", "web-bundle.evidence.json", wb_data
+                                    )
+                                    clone_store.record_evidence_digest(
+                                        record.id, "derived/web-bundle.evidence.json", wb_digest
+                                    )
+                                    bundle_ok = True
+
+                # 4. Data model / API contract via environment-build
+                env_name = f"{record.id.replace('_', '-')}-env"
                 res_env = _run_rea_subprocess(
                     [
                         str(rea),
@@ -458,7 +648,7 @@ def cmd_clone_analyze(
                         str(rec_path),
                         str(env_dir),
                         "--name",
-                        f"{record.id}-env",
+                        env_name,
                         "--json",
                     ],
                     env=env,
@@ -466,11 +656,17 @@ def cmd_clone_analyze(
                     cwd=tmp,
                 )
                 manifest_data: Dict[str, Any] = {}
-                manifest_path = env_dir / "envs" / f"{record.id}-env" / "manifest.json"
+                manifest_path = env_dir / "envs" / env_name / "manifest.json"
                 if res_env.returncode == 0 and manifest_path.exists():
                     manifest_data = redact_evidence(
                         json.loads(manifest_path.read_text(encoding="utf-8"))
                     )
+                elif res_env.returncode == 0 and res_env.stdout.strip():
+                    try:
+                        manifest_data = redact_evidence(json.loads(res_env.stdout))
+                    except Exception:
+                        manifest_data = {}
+                if manifest_data:
                     _, m_digest = ev_store.write_artifact_json(
                         record.id, "derived", "environment-manifest.json", manifest_data
                     )
@@ -535,6 +731,17 @@ def cmd_clone_list(
     return 0
 
 
+def cmd_clone_doctor(
+    args: argparse.Namespace,
+    *,
+    config: Optional[Mapping[str, Any]] = None,
+) -> int:
+    _resolve_actor(getattr(args, "as_user", None))
+    report = check_rea_runtime(config)
+    _emit(report, as_json=bool(getattr(args, "json", False)))
+    return 0 if report["ok"] else 1
+
+
 # ── Extensible verb registry (Phase 2 adds `spec` and `compare` here) ────────
 
 VerbBuilder = Callable[[argparse._SubParsersAction], None]
@@ -560,6 +767,8 @@ def _dispatch_clone(args: argparse.Namespace) -> int:
         return cmd_clone_status(args)
     if verb == "list":
         return cmd_clone_list(args)
+    if verb == "doctor":
+        return cmd_clone_doctor(args)
     if verb in CLONE_VERBS:
         return CLONE_VERBS[verb][1](args)
     raise SystemExit(f"Unknown `hermes app clone` verb: {verb!r}")
@@ -646,8 +855,21 @@ def register_app_subparser(subparsers: argparse._SubParsersAction) -> argparse.A
         help="Run offline REA static + data-model analysis on captured Evidence",
     )
     p_an.add_argument("clone_id", help="Clone ID to analyze")
+    p_an.add_argument(
+        "--cdp-url",
+        default=None,
+        help="Optional local URL to load in loopback headless Chrome for analyze-web-bundle",
+    )
     p_an.add_argument("--json", action="store_true", help="Output JSON")
     p_an.set_defaults(func=cmd_app, app_action="clone", clone_verb="analyze")
+
+    # doctor
+    p_doc = clone_sub.add_parser(
+        "doctor",
+        help="Verify REA runtime version/digest, Chromium, /bin/ps, and capture sandbox",
+    )
+    p_doc.add_argument("--json", action="store_true", help="Output JSON")
+    p_doc.set_defaults(func=cmd_app, app_action="clone", clone_verb="doctor")
 
     # status
     p_st = clone_sub.add_parser("status", help="Show status and artifacts for a clone")
