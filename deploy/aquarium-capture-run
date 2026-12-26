@@ -36,6 +36,7 @@ import secrets
 import shutil
 import signal
 import socket
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -44,6 +45,7 @@ from urllib.parse import urlparse
 
 PINNED_REA_PREFIX = Path("/opt/aquarium/rea")
 DEFAULT_CLONES_ROOT = Path("/home/hermes/.hermes/clones")
+RUNTIME_STAGING_BASE = Path("/run/aquarium-capture")
 CAPTURE_SLICE_UNIT = "aquarium-capture.slice"
 CAPTURE_SLICE_CGROUP = "aquarium.slice/aquarium-capture.slice"
 
@@ -344,6 +346,60 @@ def _write_chromium_dns_wrapper(
     return wrapper
 
 
+def _reject_symlink_components(base: Path, target: Path) -> None:
+    """Reject any symlink on *base* or any path component from *base* down to *target*."""
+    if base.is_symlink():
+        raise ValueError(f"Refusing symlink directory: {base}")
+    rel = target.relative_to(base)
+    cur = base
+    for part in rel.parts:
+        cur = cur / part
+        if cur.is_symlink():
+            raise ValueError(f"Refusing symlink component: {cur}")
+
+
+def _read_regular_text_nofollow(path: Path, max_bytes: int = 1024 * 1024) -> str:
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(str(path), flags)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise ValueError(f"Refusing non-regular file: {path}")
+        if st.st_size > max_bytes:
+            raise ValueError(f"File exceeds {max_bytes} bytes: {path}")
+        chunks: List[bytes] = []
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            chunks.append(chunk)
+        return b"".join(chunks).decode("utf-8")
+    finally:
+        os.close(fd)
+
+
+def _write_regular_bytes_nofollow(path: Path, data: bytes, *, owner_uid: int, owner_gid: int) -> None:
+    """Write bytes to *path* without following symlinks and assign caller ownership."""
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(str(path), flags, 0o600)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise ValueError(f"Refusing non-regular output target: {path}")
+        view = memoryview(data)
+        written = 0
+        while written < len(view):
+            n = os.write(fd, view[written:])
+            if n <= 0:
+                raise OSError("short write while copying capture evidence")
+            written += n
+        os.fchmod(fd, 0o600)
+        os.fchown(fd, owner_uid, owner_gid)
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def _cmd_capture() -> int:
     if os.geteuid() != 0:
         print("aquarium-capture-run capture must run as root (use sudo -n)", file=sys.stderr)
@@ -361,7 +417,8 @@ def _cmd_capture() -> int:
     allowed_origins = list(req.get("allowed_origins") or [])
     memory_max_mb = max(256, min(int(req.get("memory_max_mb") or 1536), 4096))
     timeout_seconds = max(10, min(int(req.get("timeout_seconds") or 300), 600))
-    clones_root = Path(str(req.get("clones_root") or DEFAULT_CLONES_ROOT))
+    # Never trust caller-supplied clones_root or rea_prefix
+    clones_root = DEFAULT_CLONES_ROOT
     rea_prefix = Path(str(req.get("rea_prefix") or PINNED_REA_PREFIX)).resolve()
     if rea_prefix != PINNED_REA_PREFIX.resolve():
         # Only allow the pinned REA prefix in production
@@ -376,12 +433,15 @@ def _cmd_capture() -> int:
     clone_dir, scen_path, ev_out_path = validate_clone_paths(
         clone_id, scenario_path, evidence_output, clones_root=clones_root
     )
+    _reject_symlink_components(clone_dir, scen_path)
+    _reject_symlink_components(clone_dir, ev_out_path)
+    clone_owner_st = os.lstat(str(clone_dir))
 
     # Re-resolve and re-validate every allowed origin inside the root helper
     verified_ips, host_to_ips = resolve_and_validate_origins(allowed_origins)
 
-    # Validate scenario URLs against allowed_origins and wrap Chromium with pinned DNS
-    scenario = json.loads(scen_path.read_text(encoding="utf-8"))
+    # Validate scenario URLs against allowed_origins (read with O_NOFOLLOW)
+    scenario = json.loads(_read_regular_text_nofollow(scen_path))
     allowed_set = {
         f"{urlparse(o).scheme}://{urlparse(o).hostname.lower()}"
         + (f":{urlparse(o).port}" if urlparse(o).port else "")
@@ -409,63 +469,87 @@ def _cmd_capture() -> int:
     run_user = select_unprivileged_user()
     pw = pwd.getpwnam(run_user)
 
-    # Pin DNS inside Chromium via --host-resolver-rules so DNS can remain blocked in nftables
-    browser = scenario.get("browser")
-    if isinstance(browser, dict) and browser.get("executable_path"):
-        wrapper = _write_chromium_dns_wrapper(scen_path.parent, str(browser["executable_path"]), host_to_ips)
-        os.chown(wrapper, pw.pw_uid, pw.pw_gid)
-        browser["executable_path"] = str(wrapper)
-        scen_path.write_text(json.dumps(scenario, indent=2), encoding="utf-8")
-
-    # Ensure unprivileged capture user can read scenario and write evidence_output
-    os.chown(scen_path.parent, pw.pw_uid, pw.pw_gid)
-    os.chown(scen_path, pw.pw_uid, pw.pw_gid)
-
     run_nonce = secrets.token_hex(4)
     unit_name = f"aquarium-capture-{clone_id}-{run_nonce}"
     table_name = make_nft_table_name(unit_name)
 
-    rea_cmd = [
-        str(rea_bin),
-        "capture-browser-scenario",
-        str(scen_path),
-        "--detail",
-        "summary",
-        "--evidence_output",
-        str(ev_out_path),
-        "--json",
-    ]
-    run_argv = build_systemd_run_argv(
-        rea_cmd,
-        unit_name=unit_name,
-        table_name=table_name,
-        allowed_ips=verified_ips,
-        run_user=run_user,
-        memory_max_mb=memory_max_mb,
-        timeout_seconds=timeout_seconds,
-        workdir=str(scen_path.parent),
-        allow_dns_stub=False,
-        self_path=os.path.realpath(__file__),
-    )
+    # Stage inside a root-managed isolated runtime directory under /run/aquarium-capture/<unit>
+    # so we NEVER chown or write as root inside caller-owned 0700 clone storage, and so the
+    # unprivileged capture user can traverse its own workdir without access to $HERMES_HOME/clones.
+    RUNTIME_STAGING_BASE.mkdir(mode=0o711, parents=True, exist_ok=True)
+    os.chmod(RUNTIME_STAGING_BASE, 0o711)
+    staging_dir = RUNTIME_STAGING_BASE / unit_name
+    os.mkdir(staging_dir, 0o700)
+    os.chown(staging_dir, pw.pw_uid, pw.pw_gid)
 
-    proc = subprocess.Popen(run_argv)
+    staged_scen_path = staging_dir / "scenario.json"
+    staged_ev_out_path = staging_dir / "evidence.json"
 
-    def _forward_term(signum, _frame):
-        try:
-            proc.send_signal(signal.SIGTERM)
-        except OSError:
-            pass
-
-    signal.signal(signal.SIGTERM, _forward_term)
-    signal.signal(signal.SIGINT, _forward_term)
     try:
-        return proc.wait()
+        # Pin DNS inside Chromium via --host-resolver-rules so DNS can remain blocked in nftables
+        browser = scenario.get("browser")
+        if isinstance(browser, dict) and browser.get("executable_path"):
+            wrapper = _write_chromium_dns_wrapper(staging_dir, str(browser["executable_path"]), host_to_ips)
+            os.chown(wrapper, pw.pw_uid, pw.pw_gid)
+            browser["executable_path"] = str(wrapper)
+
+        staged_scen_path.write_text(json.dumps(scenario, indent=2), encoding="utf-8")
+        os.chmod(staged_scen_path, 0o600)
+        os.chown(staged_scen_path, pw.pw_uid, pw.pw_gid)
+
+        rea_cmd = [
+            str(rea_bin),
+            "capture-browser-scenario",
+            str(staged_scen_path),
+            "--detail",
+            "summary",
+            "--evidence_output",
+            str(staged_ev_out_path),
+            "--json",
+        ]
+        run_argv = build_systemd_run_argv(
+            rea_cmd,
+            unit_name=unit_name,
+            table_name=table_name,
+            allowed_ips=verified_ips,
+            run_user=run_user,
+            memory_max_mb=memory_max_mb,
+            timeout_seconds=timeout_seconds,
+            workdir=str(staging_dir),
+            allow_dns_stub=False,
+            self_path=os.path.realpath(__file__),
+        )
+
+        proc = subprocess.Popen(run_argv)
+
+        def _forward_term(signum, _frame):
+            try:
+                proc.send_signal(signal.SIGTERM)
+            except OSError:
+                pass
+
+        signal.signal(signal.SIGTERM, _forward_term)
+        signal.signal(signal.SIGINT, _forward_term)
+        rc = proc.wait()
+
+        # Copy captured evidence out of isolated staging back to caller's ev_out_path safely
+        if staged_ev_out_path.is_file() and not staged_ev_out_path.is_symlink():
+            _reject_symlink_components(clone_dir, ev_out_path)
+            ev_bytes = _read_regular_text_nofollow(staged_ev_out_path, max_bytes=64 * 1024 * 1024).encode("utf-8")
+            _write_regular_bytes_nofollow(
+                ev_out_path,
+                ev_bytes,
+                owner_uid=clone_owner_st.st_uid,
+                owner_gid=clone_owner_st.st_gid,
+            )
+        return rc
     finally:
         subprocess.run(
             [_nft_bin(), "delete", "table", "inet", table_name],
             check=False,
             stderr=subprocess.DEVNULL,
         )
+        shutil.rmtree(staging_dir, ignore_errors=True)
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
