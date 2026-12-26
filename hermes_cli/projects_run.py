@@ -31,6 +31,8 @@ import json
 import logging
 import os
 import re
+import sqlite3
+import statistics
 import time
 import uuid
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
@@ -582,12 +584,28 @@ def checkpoint_wait_info(
             and status_of.get(key) not in ("done", "archived", "failed", "cancelled")
         }
     )
+    step_of = {s["key"]: s for s in steps}
     checkpoint_key = causing[0] if causing else None
+    checkpoint_step = step_of.get(checkpoint_key) if checkpoint_key else None
+    raw_gate_name = (checkpoint_step or {}).get("gate_name")
+    gate_name = (
+        raw_gate_name.strip()
+        if isinstance(raw_gate_name, str) and raw_gate_name.strip()
+        else None
+    )
+    raw_gate_criteria = (checkpoint_step or {}).get("gate_criteria")
+    gate_criteria = (
+        raw_gate_criteria.strip()
+        if isinstance(raw_gate_criteria, str) and raw_gate_criteria.strip()
+        else None
+    )
     return {
         "checkpoint_step_key": checkpoint_key,
         "checkpoint_step_keys": causing,
         "checkpoint_task_id": task_of.get(checkpoint_key),
         "checkpoint_title": title_of.get(checkpoint_key),
+        "gate_name": gate_name,
+        "gate_criteria": gate_criteria,
         "held_step_keys": held_keys,
         "held_task_ids": [task_of[k] for k in held_keys if task_of.get(k)],
     }
@@ -1335,6 +1353,7 @@ def raise_approval(
     kind: str = "checkpoint",
     dedupe_suffix: Optional[str] = None,
     url: Optional[str] = None,
+    title: Optional[str] = None,
 ) -> None:
     """Checkpoint / budget-stop approval through the shipped FG-10 surface,
     with a best-effort push notification alongside it.
@@ -1363,14 +1382,14 @@ def raise_approval(
     run_no = run.get("run_no")
     link = url or f"/projects/{project.slug}/runs/{run_no}"
     dedupe_key = run_approval_key(project.slug, run_no, kind, dedupe_suffix)
-    title = f"Project '{project.name}' run {run_no} needs you ({kind})"
+    approval_title = title or f"Project '{project.name}' run {run_no} needs you ({kind})"
 
     async def _raise() -> None:
         store = await _open_approval_store()
         result = await store.create(
             kind="approval",
             target_user_id=target,
-            title=title,
+            title=approval_title,
             body=reason,
             reversible=False,
             dedupe_key=dedupe_key,
@@ -1379,7 +1398,7 @@ def raise_approval(
         # human already has one notification for it; pushing again would
         # just be noise for something they haven't acted on yet.
         if getattr(result, "created", True):
-            await _push_approval(title=title, body=reason, url=link, tag=dedupe_key)
+            await _push_approval(title=approval_title, body=reason, url=link, tag=dedupe_key)
 
     try:
         asyncio.run(_raise())
@@ -2261,6 +2280,59 @@ def run_cards_brief(pconn, bconn, run: dict) -> List[dict]:
     return cards
 
 
+#: Past runs sampled for ``step_historical_hints``: recent behaviour, and a
+#: bound on what each project/run detail read costs.
+STEP_HINT_RUNS = 20
+STEP_HINT_MIN_SAMPLES = 2
+
+
+def step_historical_hints(
+    pconn, bconn, project, *, before_run_no: Optional[int] = None,
+) -> Dict[str, dict]:
+    """``{step_key: {median_duration_seconds, samples}}`` from ended runs.
+
+    Informational only, never an ETA. ``before_run_no`` keeps a run's page to
+    the runs that preceded it. Cost is left out: the ledger records it per
+    run trace, so a per-step figure would need a trace read per card.
+    Zero-length attempts are skipped, since closing a card by hand records
+    one. Fail-open: an unreadable store means no hints, never a failed page.
+    """
+    try:
+        cards = pconn.execute(
+            "SELECT rc.task_id, rc.step_key FROM project_run_cards rc JOIN ("
+            " SELECT id FROM project_runs WHERE project_id = ?"
+            " AND ended_at IS NOT NULL AND (? IS NULL OR run_no < ?)"
+            " ORDER BY run_no DESC LIMIT ?"
+            ") r ON r.id = rc.run_id WHERE COALESCE(rc.step_key, '') != ''",
+            (project.id, before_run_no, before_run_no, STEP_HINT_RUNS),
+        ).fetchall()
+        step_by_task = {row["task_id"]: row["step_key"] for row in cards}
+        durations: Dict[str, List[int]] = {}
+        task_ids = list(step_by_task)
+        for i in range(0, len(task_ids), 500):
+            chunk = task_ids[i : i + 500]
+            for row in bconn.execute(
+                "SELECT task_id, ended_at - started_at AS seconds FROM task_runs"
+                " WHERE outcome = 'completed' AND ended_at > started_at"
+                f" AND task_id IN ({','.join('?' for _ in chunk)})",
+                chunk,
+            ).fetchall():
+                durations.setdefault(step_by_task[row["task_id"]], []).append(
+                    int(row["seconds"])
+                )
+    except sqlite3.Error:
+        log.warning("projects: step history unreadable for %s", project.id, exc_info=True)
+        return {}
+    return {
+        key: {
+            "median_duration_seconds": int(statistics.median(values)),
+            "samples": len(values),
+        }
+        for key, values in durations.items()
+        if len(values) >= STEP_HINT_MIN_SAMPLES
+    }
+
+
 def run_cards_all_settled(cards: List[dict]) -> bool:
     """True once every card linked to a run has left the working pipeline
     (``done`` or ``archived``) — nothing left for this run to promote or
@@ -3057,14 +3129,40 @@ def notify_if_awaiting_checkpoint(
     if info is None:
         return False
     comment = _latest_card_note(bconn, info.get("checkpoint_task_id"))
-    reason = f"Checkpoint step \"{info.get('checkpoint_title')}\" is done and waiting on your review before its next step(s) proceed."
+    gate_name = info.get("gate_name")
+    gate_criteria = info.get("gate_criteria")
+    checkpoint_title = info.get("checkpoint_title")
+    if gate_name:
+        if checkpoint_title and checkpoint_title != gate_name:
+            reason = (
+                f'Phase gate "{gate_name}" ("{checkpoint_title}") is done and '
+                "waiting on your review before its next step(s) proceed."
+            )
+        else:
+            reason = (
+                f'Phase gate "{gate_name}" is done and '
+                "waiting on your review before its next step(s) proceed."
+            )
+    else:
+        reason = (
+            f'Checkpoint step "{checkpoint_title}" is done and '
+            "waiting on your review before its next step(s) proceed."
+        )
+    if gate_criteria:
+        reason = f"{reason}\n\nGate criteria:\n{gate_criteria}"
     if comment:
         reason = f"{reason}\n\n{comment}"
+    approval_title = (
+        f"Project '{project.name}' run {run.get('run_no')} needs you ({gate_name})"
+        if gate_name
+        else None
+    )
     try:
         raise_approval(
             project, run, reason, kind="checkpoint",
             dedupe_suffix=info.get("checkpoint_step_key"),
             url=f"/projects/{project.slug}/runs/{run.get('run_no')}",
+            title=approval_title,
         )
     except Exception:  # noqa: BLE001 — a failed-open notify must not break refill
         log.warning(

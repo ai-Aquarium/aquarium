@@ -633,6 +633,8 @@ def _mark_checkpoint_holds(conn, project, runs_brief: list[dict]) -> None:
             info = projects_run.checkpoint_wait_info(conn, project, run, cards)
             row["awaiting_continue"] = info is not None
             row["checkpoint_title"] = info.get("checkpoint_title") if info else None
+            row["gate_name"] = info.get("gate_name") if info else None
+            row["gate_criteria"] = info.get("gate_criteria") if info else None
 
 
 # ---------------------------------------------------------------------------
@@ -2248,6 +2250,21 @@ async def app_link_delete(request: Request) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
+#: Older kinds written beside a ``task_updated`` for the same edit.
+_EDIT_COMPANIONS = frozenset({"edited", "assigned", "reprioritized"})
+
+
+def _without_edit_companions(events: list) -> list:
+    """Drop the generic events a ``task_updated`` diff already covers."""
+    diffed = {
+        ev.created_at for ev in events if ev.kind == kanban_db.TASK_UPDATED_EVENT
+    }
+    return [
+        ev for ev in events
+        if ev.kind not in _EDIT_COMPANIONS or ev.created_at not in diffed
+    ]
+
+
 def _detail_sync(project, principal, *, include_address: bool) -> dict:
     with projects_db.connect_closing() as conn:
         pid = project.id
@@ -2293,7 +2310,7 @@ def _detail_sync(project, principal, *, include_address: bool) -> dict:
         ]
         events: list[dict] = []
         for tid in recent_task_ids:
-            for ev in kanban_db.list_events(bconn, tid)[-5:]:
+            for ev in _without_edit_companions(kanban_db.list_events(bconn, tid))[-5:]:
                 events.append(_event_dict(ev))
         project_cards = [
             (row[0], row[1])
@@ -2325,6 +2342,8 @@ def _detail_sync(project, principal, *, include_address: bool) -> dict:
         paused_fields = projects_schedule.schedule_paused_fields(cron_job)
         clarify = projects_db.clarify_summary(conn, project.id)
         all_runs = projects_db.list_project_runs(conn, project.id, limit=100_000)
+        with _board_conn(project) as bconn:
+            step_hints = projects_run.step_historical_hints(conn, bconn, project)
 
     detail = _project_payload(project, extra={"ref": project_ref})
     detail.update(
@@ -2345,6 +2364,7 @@ def _detail_sync(project, principal, *, include_address: bool) -> dict:
             "recent_events": events,
             "clarify": clarify,
             "usage": _project_usage(all_runs, project_cards),
+            "step_hints": step_hints,
         }
     )
     return detail
@@ -4478,7 +4498,8 @@ async def update_card(request: Request, task_id: str) -> dict[str, Any]:
             if has_assignee:
                 try:
                     kanban_db.assign_task(
-                        bconn, task_id, assignee, expected_lock_version=pending_ver
+                        bconn, task_id, assignee,
+                        expected_lock_version=pending_ver, actor=actor,
                     )
                 except RuntimeError as exc:
                     raise ValueError(str(exc))
@@ -5038,6 +5059,18 @@ def _normalise_draft_steps(
             if isinstance(raw_model_override, str) and raw_model_override.strip()
             else None
         )
+        raw_gate_name = step.get("gate_name")
+        gate_name = (
+            raw_gate_name.strip()
+            if isinstance(raw_gate_name, str) and raw_gate_name.strip()
+            else None
+        )
+        raw_gate_criteria = step.get("gate_criteria")
+        gate_criteria = (
+            raw_gate_criteria.strip()
+            if isinstance(raw_gate_criteria, str) and raw_gate_criteria.strip()
+            else None
+        )
         entry = {
             "key": key,
             "title": title,
@@ -5056,6 +5089,10 @@ def _normalise_draft_steps(
             entry["model_tier"] = model_tier
         if model_override:
             entry["model_override"] = model_override
+        if gate_name:
+            entry["gate_name"] = gate_name
+        if gate_criteria:
+            entry["gate_criteria"] = gate_criteria
         if step.get("in_app") is True:
             in_app.add(key)
         steps.append(entry)
@@ -6418,6 +6455,8 @@ def _checkpoint_wait_payload(conn, bconn, project, run: dict, cards: list[dict])
     return {
         "checkpoint_task_id": task_id,
         "checkpoint_title": info.get("checkpoint_title"),
+        "gate_name": info.get("gate_name"),
+        "gate_criteria": info.get("gate_criteria"),
         "comment": comment,
         "held_task_ids": info.get("held_task_ids") or [],
     }
@@ -6505,6 +6544,9 @@ def _run_payload(
     payload["ref"] = short_refs.run_ref(project_ref, run.get("run_no"))
     payload["cards"] = cards
     payload["completion_percent"] = _run_completion_percent(run, cards)
+    payload["step_hints"] = projects_run.step_historical_hints(
+        conn, bconn, project, before_run_no=run.get("run_no")
+    )
     blocked = _run_blocked_tasks(bconn, cards)
     payload["blocked_tasks"] = blocked
     waiting = (

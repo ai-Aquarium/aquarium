@@ -122,6 +122,8 @@ export type StepChange =
   | { kind: "body" }
   | { kind: "checkpointOn" }
   | { kind: "checkpointOff" }
+  | { kind: "gateName"; to: string | null }
+  | { kind: "gateCriteria" }
   | { kind: "after"; titles: string[] }
   | { kind: "startsFirst" }
   | { kind: "assignee"; to: string | null }
@@ -150,6 +152,12 @@ export function stepChanges(
   if ((before.body ?? "").trim() !== (after.body ?? "").trim()) out.push({ kind: "body" });
   if (!before.checkpoint && after.checkpoint) out.push({ kind: "checkpointOn" });
   if (before.checkpoint && !after.checkpoint) out.push({ kind: "checkpointOff" });
+  const beforeGateName = (before.gate_name ?? "").trim();
+  const afterGateName = (after.gate_name ?? "").trim();
+  if (beforeGateName !== afterGateName) out.push({ kind: "gateName", to: afterGateName || null });
+  if ((before.gate_criteria ?? "").trim() !== (after.gate_criteria ?? "").trim()) {
+    out.push({ kind: "gateCriteria" });
+  }
   const da = depsOf(before).map(beforeTitleOf).sort();
   const db = depsOf(after).map(afterTitleOf).sort();
   if (da.join("\n") !== db.join("\n")) {

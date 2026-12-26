@@ -3360,6 +3360,20 @@ def validate_playbook_steps(steps: Any) -> List[dict]:
                     f"step {key!r}: model_override must be a non-empty model string"
                 )
             model_override = raw_model.strip()
+        raw_gate_name = step.get("gate_name")
+        gate_name: Optional[str] = None
+        if raw_gate_name is not None and raw_gate_name != "":
+            if not isinstance(raw_gate_name, str):
+                raise ValueError(f"step {key!r}: gate_name must be a string")
+            if raw_gate_name.strip():
+                gate_name = raw_gate_name.strip()
+        raw_gate_criteria = step.get("gate_criteria")
+        gate_criteria: Optional[str] = None
+        if raw_gate_criteria is not None and raw_gate_criteria != "":
+            if not isinstance(raw_gate_criteria, str):
+                raise ValueError(f"step {key!r}: gate_criteria must be a string")
+            if raw_gate_criteria.strip():
+                gate_criteria = raw_gate_criteria.strip()
         entry: dict = {
             "key": key,
             "title": title,
@@ -3389,6 +3403,10 @@ def validate_playbook_steps(steps: Any) -> List[dict]:
             entry["model_tier"] = model_tier
         if model_override:
             entry["model_override"] = model_override
+        if gate_name:
+            entry["gate_name"] = gate_name
+        if gate_criteria:
+            entry["gate_criteria"] = gate_criteria
         cleaned.append(entry)
 
     for step in cleaned:

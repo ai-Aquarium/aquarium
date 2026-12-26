@@ -83,6 +83,10 @@ export function RevisionCompare({
         return t("diff.checkpointOn");
       case "checkpointOff":
         return t("diff.checkpointOff");
+      case "gateName":
+        return change.to ? t("diff.gateName", { name: change.to }) : t("diff.gateNameCleared");
+      case "gateCriteria":
+        return t("diff.gateCriteria");
       case "after":
         return t("diff.after", { titles: change.titles.map((x) => `“${x}”`).join(", ") });
       case "startsFirst":

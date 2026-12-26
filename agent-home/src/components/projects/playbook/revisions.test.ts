@@ -89,6 +89,27 @@ describe("playbook revisions", () => {
     expect(rekeyed.unchanged).toBe(true);
     expect(rekeyed.rows.every((r) => r.kind === "same" && r.changes.length === 0)).toBe(true);
   });
+
+  it("Compare detects gate_name and gate_criteria edits", () => {
+    const from = [
+      {
+        key: "design",
+        title: "Produce mockups",
+        checkpoint: true,
+        gate_name: "Design Sign-off",
+        gate_criteria: "Check mobile layout",
+      },
+    ];
+    const gateRenamed = compareSteps(from, [{ ...from[0], gate_name: "UX Review" }]);
+    expect(gateRenamed.unchanged).toBe(false);
+    expect(gateRenamed.changed).toBe(1);
+    expect(gateRenamed.rows[0].changes).toEqual([{ kind: "gateName", to: "UX Review" }]);
+
+    const criteriaEdited = compareSteps(from, [{ ...from[0], gate_criteria: "Check mobile + desktop" }]);
+    expect(criteriaEdited.unchanged).toBe(false);
+    expect(criteriaEdited.changed).toBe(1);
+    expect(criteriaEdited.rows[0].changes).toEqual([{ kind: "gateCriteria" }]);
+  });
 });
 
 describe("several proposals at once", () => {

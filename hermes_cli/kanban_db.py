@@ -87,7 +87,7 @@ import time
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterable, List, Optional
+from typing import Any, Iterable, Iterator, List, Optional
 
 from hermes_cli.access import (
     Principal,
@@ -3087,6 +3087,7 @@ def assign_task(
     profile: Optional[str],
     *,
     expected_lock_version: Optional[int] = None,
+    actor: Optional[str] = None,
 ) -> bool:
     """Assign or reassign a task.  Returns True on success.
 
@@ -3117,12 +3118,13 @@ def assign_task(
             # The retry guard is scoped to the task/profile combination. A
             # human reassigning the task is an explicit recovery action, so the
             # new profile should not inherit the previous profile's streak.
-            conn.execute(
-                "UPDATE tasks SET assignee = ?, consecutive_failures = 0, "
-                "last_failure_error = NULL, lock_version = lock_version + 1 "
-                "WHERE id = ?",
-                (profile, task_id),
-            )
+            with record_task_edits(conn, task_id, actor=actor):
+                conn.execute(
+                    "UPDATE tasks SET assignee = ?, consecutive_failures = 0, "
+                    "last_failure_error = NULL, lock_version = lock_version + 1 "
+                    "WHERE id = ?",
+                    (profile, task_id),
+                )
         else:
             conn.execute(
                 "UPDATE tasks SET assignee = ?, lock_version = lock_version + 1 "
@@ -3222,25 +3224,26 @@ def update_task(
                     f"cannot reassign {task_id}: currently running (claimed). "
                     "Wait for completion or reclaim the stale lock first."
                 )
-        if expected_lock_version is not None:
-            cur = conn.execute(
-                f"UPDATE tasks SET {', '.join(sets)} WHERE id = ? AND lock_version = ?",
-                (*params, task_id, expected_lock_version),
-            )
-            if cur.rowcount == 0:
-                exists = conn.execute(
-                    "SELECT 1 FROM tasks WHERE id = ?", (task_id,)
-                ).fetchone()
-                if exists is not None:
-                    raise ConflictError()
-                return False
-        else:
-            cur = conn.execute(
-                f"UPDATE tasks SET {', '.join(sets)} WHERE id = ?",
-                (*params, task_id),
-            )
-            if cur.rowcount == 0:
-                return False
+        with record_task_edits(conn, task_id, actor=actor):
+            if expected_lock_version is not None:
+                cur = conn.execute(
+                    f"UPDATE tasks SET {', '.join(sets)} WHERE id = ? AND lock_version = ?",
+                    (*params, task_id, expected_lock_version),
+                )
+                if cur.rowcount == 0:
+                    exists = conn.execute(
+                        "SELECT 1 FROM tasks WHERE id = ?", (task_id,)
+                    ).fetchone()
+                    if exists is not None:
+                        raise ConflictError()
+                    return False
+            else:
+                cur = conn.execute(
+                    f"UPDATE tasks SET {', '.join(sets)} WHERE id = ?",
+                    (*params, task_id),
+                )
+                if cur.rowcount == 0:
+                    return False
         payload = {"actor": actor} if actor else None
         _append_event(conn, task_id, "edited", payload)
         return True
@@ -3858,6 +3861,50 @@ def _append_event(
         "VALUES (?, ?, ?, ?, ?)",
         (task_id, run_id, kind, pl, now),
     )
+
+
+# Attributes whose edits are recorded as a field-level ``task_updated`` diff.
+TASK_UPDATED_EVENT = "task_updated"
+_DIFFED_TASK_FIELDS = (
+    "title", "body", "assignee", "priority", "skills", "model_override",
+    "max_runtime_seconds", "max_retries",
+)
+_DIFF_VALUE_CAP = 200
+
+
+def _diff_value(value: Any) -> Any:
+    if isinstance(value, str) and len(value) > _DIFF_VALUE_CAP:
+        return value[:_DIFF_VALUE_CAP] + "…"
+    return value
+
+
+@contextlib.contextmanager
+def record_task_edits(
+    conn: sqlite3.Connection, task_id: str, *, actor: Optional[str] = None,
+) -> Iterator[None]:
+    """Emit one ``task_updated`` event for the fields the block changes.
+
+    Use inside an open write txn, around the ``UPDATE tasks``. Values are
+    compared in full and only then truncated for the payload, so a body edit
+    past the cap is still recorded. No change, no event.
+    """
+    sql = f"SELECT {', '.join(_DIFFED_TASK_FIELDS)} FROM tasks WHERE id = ?"
+    before = conn.execute(sql, (task_id,)).fetchone()
+    yield
+    after = conn.execute(sql, (task_id,)).fetchone()
+    if before is None or after is None:
+        return
+    changes = {
+        field: {"old": _diff_value(before[i]), "new": _diff_value(after[i])}
+        for i, field in enumerate(_DIFFED_TASK_FIELDS)
+        if before[i] != after[i]
+    }
+    if not changes:
+        return
+    payload: dict[str, Any] = {"changes": changes}
+    if actor:
+        payload["actor"] = actor
+    _append_event(conn, task_id, TASK_UPDATED_EVENT, payload)
 
 
 def _end_run(
@@ -4559,6 +4606,7 @@ def reassign_task(
     *,
     reclaim_first: bool = False,
     reason: Optional[str] = None,
+    actor: Optional[str] = None,
 ) -> bool:
     """Reassign a task, optionally reclaiming a stuck running worker first.
 
@@ -4576,7 +4624,7 @@ def reassign_task(
         reclaim_task(conn, task_id, reason=reason or "reassign")
     # assign_task handles its own txn + the still-running guard.
     try:
-        return assign_task(conn, task_id, profile)
+        return assign_task(conn, task_id, profile, actor=actor)
     except RuntimeError:
         # Task is still running and reclaim_first was False; caller
         # needs to decide whether to retry with reclaim.
@@ -5986,11 +6034,12 @@ def specify_triage_task(
             params.append(assignee)
             changed_fields.append("assignee")
         params.append(task_id)
-        cur = conn.execute(
-            f"UPDATE tasks SET {', '.join(sets)} "
-            f"WHERE id = ? AND status = 'triage'",
-            tuple(params),
-        )
+        with record_task_edits(conn, task_id, actor=author):
+            cur = conn.execute(
+                f"UPDATE tasks SET {', '.join(sets)} "
+                f"WHERE id = ? AND status = 'triage'",
+                tuple(params),
+            )
         if cur.rowcount != 1:
             return False
         if changed_fields and author and author.strip():
@@ -6314,10 +6363,11 @@ def decompose_triage_task(
             sets.append("assignee = ?")
             params.append(root_assignee)
         params.append(task_id)
-        conn.execute(
-            f"UPDATE tasks SET {', '.join(sets)} WHERE id = ?",
-            tuple(params),
-        )
+        with record_task_edits(conn, task_id, actor=author):
+            conn.execute(
+                f"UPDATE tasks SET {', '.join(sets)} WHERE id = ?",
+                tuple(params),
+            )
 
         # Audit comment + event on the root so the timeline shows the fan-out.
         if author and author.strip():
@@ -8550,11 +8600,12 @@ def _dispatch_once_locked(
                 if not dry_run:
                     try:
                         with write_txn(conn):
-                            conn.execute(
-                                "UPDATE tasks SET assignee = ? WHERE id = ? "
-                                "AND (assignee IS NULL OR assignee = '')",
-                                (_default_assignee, row["id"]),
-                            )
+                            with record_task_edits(conn, row["id"]):
+                                conn.execute(
+                                    "UPDATE tasks SET assignee = ? WHERE id = ? "
+                                    "AND (assignee IS NULL OR assignee = '')",
+                                    (_default_assignee, row["id"]),
+                                )
                             _append_event(
                                 conn, row["id"], "assigned",
                                 {

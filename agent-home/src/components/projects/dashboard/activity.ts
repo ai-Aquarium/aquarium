@@ -68,6 +68,13 @@ const SENTENCE: Record<string, { verb: (title: string) => string; tone: Activity
   },
 };
 
+function editSentence(title: string, payload: Record<string, unknown> | null): string {
+  const fields = Object.keys((payload?.changes as object | undefined) ?? {});
+  if (fields.length === 1 && fields[0] === "assignee") return `${title} was reassigned`;
+  const names = fields.map((field) => field.replace(/_/g, " ")).join(", ");
+  return names ? `${title} was edited (${names})` : `${title} was edited`;
+}
+
 function actorOf(payload: Record<string, unknown> | null): string | null {
   if (!payload) return null;
   for (const key of ["author", "actor", "by"]) {
@@ -97,7 +104,10 @@ export function activityEntries(
   const out: ActivityEntry[] = [];
   for (const ev of project.recent_events) {
     if (SKIP.has(ev.kind)) continue;
-    const rule = SENTENCE[ev.kind];
+    const rule: (typeof SENTENCE)[string] | undefined =
+      ev.kind === "task_updated"
+        ? { verb: (t) => editSentence(t, ev.payload), tone: "change" }
+        : SENTENCE[ev.kind];
     const title = titles.get(ev.task_id);
     const named = title ? `“${title}”` : "a card";
     const text = rule

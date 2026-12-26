@@ -14,12 +14,13 @@ import {
   VersionRail,
   type VersionRow,
 } from "@/components/projects/steps/VersionRail";
+import { StepHint } from "@/components/projects/StepHint";
 import type { ProjectTabProps } from "@/components/projects/tabs/types";
 import { useT } from "@/i18n";
 import type { Translator } from "@/i18n/translate";
 import { Pill } from "@/components/ui/Pill";
 import { useTimeLabel, type TimeLabelKind } from "@/components/projects/useTimeLabel";
-import type { PlaybookRev, PlaybookStep } from "@/types";
+import type { PlaybookRev, PlaybookStep, ProjectStepHints } from "@/types";
 
 /**
  * The Plan step (redesign, frame "Project detail — Plan step"): the active
@@ -333,7 +334,7 @@ export function PlanStep({
           ) : steps.length ? (
             <ol className="flex flex-col gap-2" data-testid="plan-steps">
               {steps.map((s, i) => (
-                <PlanStepRow key={s.key || i} step={s} n={i + 1} />
+                <PlanStepRow key={s.key || i} step={s} n={i + 1} hints={project.step_hints} />
               ))}
             </ol>
           ) : drafting ? null : (
@@ -354,6 +355,7 @@ export function PlanStep({
               playbook={playbook}
               profiles={project.profiles.map((row) => row.profile)}
               hostProfile={project.host_profile}
+              stepHints={project.step_hints}
               canActivate={canLead}
               canPropose={canLead || role === "member"}
               callerUserId={callerUserId}
@@ -393,7 +395,15 @@ export function PlanStep({
   );
 }
 
-function PlanStepRow({ step, n }: { step: PlaybookStep; n: number }) {
+function PlanStepRow({
+  step,
+  n,
+  hints,
+}: {
+  step: PlaybookStep;
+  n: number;
+  hints: ProjectStepHints | undefined;
+}) {
   const t = useT("projects");
   return (
     <li
@@ -407,12 +417,21 @@ function PlanStepRow({ step, n }: { step: PlaybookStep; n: number }) {
         <p className="flex flex-wrap items-center gap-2 text-sm font-medium">
           {step.title}
           {step.checkpoint ? (
-            <Pill tone="warning">{t("planStep.needsApproval")}</Pill>
+            <Pill tone="warning">
+              {step.gate_name
+                ? `${t("planStep.needsApproval")} · ${step.gate_name}`
+                : t("planStep.needsApproval")}
+            </Pill>
           ) : null}
         </p>
         {step.body ? (
           <p className="mt-0.5 text-xs text-[var(--color-muted)]">
             {step.body}
+          </p>
+        ) : null}
+        {step.checkpoint && step.gate_criteria ? (
+          <p className="mt-0.5 whitespace-pre-wrap text-xs text-[var(--color-muted)]">
+            Criteria: {step.gate_criteria}
           </p>
         ) : null}
         <p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-[var(--color-muted)]">
@@ -423,6 +442,7 @@ function PlanStepRow({ step, n }: { step: PlaybookStep; n: number }) {
             <Pill tone="muted">{step.model_tier}</Pill>
           ) : null}
           {step.assignee_reason ? <span>Why: {step.assignee_reason}</span> : null}
+          <StepHint hints={hints} stepKey={step.key} />
         </p>
       </div>
     </li>

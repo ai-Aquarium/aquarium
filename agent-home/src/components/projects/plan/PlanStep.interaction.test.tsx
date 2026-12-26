@@ -87,6 +87,18 @@ describe("PlanStep", () => {
     expect(screen.queryByText(/u9/)).toBeNull();
   });
 
+  it("shows a viewer the typical time on each step that has history", () => {
+    stubChanges();
+    const base = props({ canLead: false });
+    const key = PLAYBOOK.active!.steps![0].key;
+    const project = {
+      ...base.project,
+      step_hints: { [key]: { median_duration_seconds: 240, samples: 3 } },
+    };
+    render(<PlanStep {...base} project={project} />);
+    expect(screen.getAllByText("typical ~4m")).toHaveLength(1);
+  });
+
   it("renders the toolbar, step rows with why/approval, and the rail", async () => {
     stubChanges();
     render(<PlanStep {...props()} />);

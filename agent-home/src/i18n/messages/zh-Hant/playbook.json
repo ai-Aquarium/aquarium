@@ -49,6 +49,9 @@
     "body": "細節有改動",
     "checkpointOn": "現在會暫停等候批准",
     "checkpointOff": "不再暫停等候批准",
+    "gateName": "階段關卡名稱改為「{name}」",
+    "gateNameCleared": "已清除階段關卡名稱",
+    "gateCriteria": "關卡核對條件有改動",
     "after": "現在在 {titles} 之後",
     "startsFirst": "現在可即時開始",
     "assignee": "現在由 {who} 負責",
@@ -108,5 +111,7 @@
     "saved": "已儲存為 v{rev}（待審）。檢查後再設為使用中。",
     "locked": "這是工作草稿：請在專案對話中提出修改。"
   },
-  "stepN": "步驟 {n}"
+  "stepN": "步驟 {n}",
+  "typicalDuration": "通常約 {duration}",
+  "typicalDurationTitle": "過往 {samples} 次完成的時間中位數，並非此次執行的預計時間"
 }

@@ -9,6 +9,7 @@ import { isUserStoppedRun } from "@/components/projects/dashboard/derive";
 import { ActionButton } from "@/components/projects/ActionButton";
 import { ActionError } from "@/components/projects/ActionError";
 import { ANSWER_MAX_LEN, unblockPath } from "@/components/projects/CardActions";
+import { StepHint } from "@/components/projects/StepHint";
 import { useProjectAction } from "@/components/projects/useProjectAction";
 
 import {
@@ -412,6 +413,8 @@ export function RunView({
   const nextAction = ((): {
     tone: "action" | "attention" | "ok";
     text: string;
+    /** Optional phase gate verification criteria to check before Continue. */
+    criteria?: string;
     /** The checkpoint/blocked card's own words, quoted verbatim — the
      * whole point being a person doesn't have to click through to find
      * out what it's actually waiting on. */
@@ -428,11 +431,17 @@ export function RunView({
   } | null => {
     if (canContinue) {
       const wait = run.checkpoint_wait;
+      const text = wait?.gate_name
+        ? wait.checkpoint_title && wait.checkpoint_title !== wait.gate_name
+          ? `Phase gate "${wait.gate_name}" ("${wait.checkpoint_title}") is done and waiting on your review before its next step(s) proceed.`
+          : `Phase gate "${wait.gate_name}" is done and waiting on your review before its next step(s) proceed.`
+        : wait?.checkpoint_title
+          ? `"${wait.checkpoint_title}" is done and waiting on your review before its next step(s) proceed.`
+          : "Review the checkpoint step's work below, then tap Continue to release the next step(s).";
       return {
         tone: "action",
-        text: wait?.checkpoint_title
-          ? `"${wait.checkpoint_title}" is done and waiting on your review before its next step(s) proceed.`
-          : "Review the checkpoint step's work below, then tap Continue to release the next step(s).",
+        text,
+        criteria: wait?.gate_criteria ?? undefined,
         detail: wait?.comment ?? undefined,
         href: wait?.checkpoint_task_id
           ? `/projects/${encodeURIComponent(slug)}/cards/${encodeURIComponent(wait.checkpoint_task_id)}`
@@ -574,6 +583,15 @@ export function RunView({
                   </span>
                   {nextAction.text}
                 </p>
+                {nextAction.criteria ? (
+                  <div
+                    data-component="CheckpointGateCriteria"
+                    className="mt-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 py-2 text-xs"
+                  >
+                    <p className="font-medium text-[var(--color-muted)]">Gate criteria</p>
+                    <p className="mt-0.5 whitespace-pre-wrap">{nextAction.criteria}</p>
+                  </div>
+                ) : null}
                 {nextAction.detail ? (
                   <p className="mt-1.5 whitespace-pre-wrap border-l-2 border-current/30 pl-2 text-[var(--color-muted)]">
                     {nextAction.detail}
@@ -879,12 +897,19 @@ export function RunView({
                           <span className="block truncate">
                             {card.title ?? card.task_id}
                           </span>
-                          <span className="block truncate text-xs text-[var(--color-muted)]">
-                            {card.step_key ? `${card.step_key} · ` : ""}
-                            {cs.label}
-                            {failed > 0
-                              ? ` · attempt ${card.attempts ?? failed + 1}, ${failed} crashed`
-                              : ""}
+                          <span className="flex items-baseline gap-2 text-xs text-[var(--color-muted)]">
+                            <span className="min-w-0 truncate">
+                              {card.step_key ? `${card.step_key} · ` : ""}
+                              {cs.label}
+                              {failed > 0
+                                ? ` · attempt ${card.attempts ?? failed + 1}, ${failed} crashed`
+                                : ""}
+                            </span>
+                            <StepHint
+                              hints={run.step_hints}
+                              stepKey={card.step_key}
+                              className="ml-auto"
+                            />
                           </span>
                         </span>
                         {card.status === "running" && live ? (

@@ -460,6 +460,54 @@ def test_patch_priority_and_edit(client):
     data = r.json()["task"]
     assert data["priority"] == 5
     assert data["title"] == "renamed"
+    client.patch(f"/api/plugins/kanban/tasks/{t['id']}", json={"priority": 5})
+    events = client.get(f"/api/plugins/kanban/tasks/{t['id']}").json()["events"]
+    changes = [e["payload"]["changes"] for e in events if e["kind"] == "task_updated"]
+    assert changes == [
+        {"priority": {"old": 0, "new": 5}},
+        {"title": {"old": "x", "new": "renamed"}},
+    ]
+
+
+def test_edits_name_the_signed_in_person(kanban_home, monkeypatch):
+    from types import SimpleNamespace
+
+    from hermes_cli import web_server
+
+    app = FastAPI()
+    session = {"value": SimpleNamespace(user_id="login-1")}
+
+    @app.middleware("http")
+    async def _sign_in(request, call_next):
+        request.state.session = session["value"]
+        return await call_next(request)
+
+    async def _resolve(request, **_):
+        return SimpleNamespace(user_id="ada")
+
+    monkeypatch.setattr(web_server, "_comms_resolve_principal", _resolve)
+    app.include_router(_load_plugin_router(), prefix="/api/plugins/kanban")
+    client = TestClient(app)
+    base = "/api/plugins/kanban/tasks"
+    tid = client.post(base, json={"title": "x"}).json()["task"]["id"]
+
+    def actors():
+        events = client.get(f"{base}/{tid}").json()["events"]
+        return [e["payload"].get("actor") for e in events if e["kind"] == "task_updated"]
+
+    edits = (
+        ("patch", f"{base}/{tid}", {"title": "y", "priority": 2, "assignee": "one"}),
+        ("post", f"{base}/bulk", {"ids": [tid], "priority": 3, "assignee": "two"}),
+        ("post", f"{base}/{tid}/reassign", {"profile": "three"}),
+    )
+    for method, url, body in edits:
+        r = getattr(client, method)(url, json=body)
+        assert r.status_code == 200, r.text
+    assert actors() == ["user:ada"] * 6
+
+    session["value"] = None
+    assert client.patch(f"{base}/{tid}", json={"priority": 9}).status_code == 200
+    assert actors()[-1] is None
 
 
 def test_patch_invalid_status(client):

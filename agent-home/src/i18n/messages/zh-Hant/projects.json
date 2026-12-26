@@ -405,7 +405,8 @@
       "replan_proposed": "在「{card}」卡住後提出了劇本 v{rev}",
       "replan_activated": "自動重新規劃：劇本 v{rev} 已啟用",
       "replan_held": "把重新規劃 v{rev} 留待你審閱",
-      "replan_failed": "「{card}」卡住後未能重新規劃"
+      "replan_failed": "「{card}」卡住後未能重新規劃",
+      "task_updated": "修改了「{card}」（{fields}）"
     }
   },
   "chatCard": {

@@ -121,6 +121,24 @@ describe("nextAction priority", () => {
     expect(h.why).toContain("Lock inputs");
   });
 
+  it("(a) a named phase gate surfaces gate_name and gate_criteria in Needs you", () => {
+    const held = run({
+      run_no: 2,
+      status: "running",
+      started_at: NOW - 7_200,
+      ended_at: null,
+      awaiting_continue: true,
+      checkpoint_title: "Produce mockups",
+      gate_name: "Design Sign-off",
+      gate_criteria: "Confirm mobile breakpoints",
+    });
+    const h = hero(project({ runs: [held] }), board(card({ status: "todo" })));
+    expect(h.state).toBe("waiting");
+    expect(h.headline).toContain("Design Sign-off");
+    expect(h.why).toContain("Design Sign-off");
+    expect(h.why).toContain("Confirm mobile breakpoints");
+  });
+
   it("(a) a stalled run is never reported as fine", () => {
     const p = project({ runs: [RUNNING] });
     const h = hero(p, board(card({ status: "blocked", title: "Waiting on tone" })));

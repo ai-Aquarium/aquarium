@@ -2986,6 +2986,10 @@ export interface ProjectRunBrief {
   awaiting_continue?: boolean;
   /** The checkpoint card's title while `awaiting_continue`. */
   checkpoint_title?: string | null;
+  /** Optional phase gate name from the checkpoint step while `awaiting_continue`. */
+  gate_name?: string | null;
+  /** Optional phase gate verification criteria while `awaiting_continue`. */
+  gate_criteria?: string | null;
   /**
    * §8.2: present only when it diverges from `score_user` by ≥2 —
    * presence IS the learning signal.
@@ -3063,6 +3067,10 @@ export interface ProjectRunHumanWait {
 export interface ProjectRunCheckpointWait {
   checkpoint_task_id: string | null;
   checkpoint_title: string | null;
+  /** Optional phase gate label on the checkpoint step (e.g. "Design Sign-off"). */
+  gate_name?: string | null;
+  /** Optional verification criteria / checklist on the checkpoint step. */
+  gate_criteria?: string | null;
   /** The checkpoint card's most recent comment (or run summary if it left
    * no comment) — the worker's findings/questions, verbatim. */
   comment: string | null;
@@ -3152,6 +3160,8 @@ export interface ProjectRun {
   stalled?: boolean;
   /** Server-derived 0–100 from the cards' board state (done = 1, running = ½). */
   completion_percent?: number;
+  /** Typical step times over the runs before this one; absent on older servers. */
+  step_hints?: ProjectStepHints;
   /**
    * Server-derived: a supervised run whose checkpoint step(s) are done while
    * their successors still wait in triage — held on the human's Continue.
@@ -3172,6 +3182,10 @@ export interface PlaybookStep {
   needs?: string[];
   mode?: "card" | "inline";
   checkpoint?: boolean;
+  /** Optional short label for a checkpoint phase gate (e.g. "Design Sign-off"). */
+  gate_name?: string | null;
+  /** Optional checklist/criteria text to verify before continuing past a checkpoint. */
+  gate_criteria?: string | null;
   /** Toolsets this step's worker should load (narrowed ∩ host-enabled
    * plus the core floor). Absent = the worker gets the assignee
    * profile's full tool surface. */
@@ -3405,7 +3419,15 @@ export interface PickerLinkResponse {
 }
 
 /** The whole record in one read (`GET /{slug}`). */
+/** Per step key: the median of its past completions. Steps with fewer than 2 are omitted. */
+export type ProjectStepHints = Record<
+  string,
+  { median_duration_seconds: number; samples: number }
+>;
+
 export interface ProjectDetail extends Project {
+  /** Typical step times over past runs; absent on older servers. */
+  step_hints?: ProjectStepHints;
   /** The caller may change the record and make a playbook active. */
   can_write?: boolean;
   /** Linked apps visible to the caller (C2-scoped), with derived paths & state. */

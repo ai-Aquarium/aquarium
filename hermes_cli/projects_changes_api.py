@@ -236,6 +236,31 @@ def _normalise_reading(
     return {"changes": changes, "affected_outputs": affected, "supersedes": supersedes}
 
 
+def _carry_forward_gate_metadata(
+    steps: list[dict], base_steps: Optional[list[dict]]
+) -> list[dict]:
+    """Preserve saved gate_name / gate_criteria on surviving checkpoint steps
+    when a change-request revision draft omits them."""
+    if not base_steps:
+        return steps
+    base_by_key = {
+        s.get("key"): s
+        for s in base_steps
+        if isinstance(s, dict) and s.get("key")
+    }
+    for step in steps:
+        if not step.get("checkpoint"):
+            continue
+        prev = base_by_key.get(step.get("key"))
+        if not prev or not prev.get("checkpoint"):
+            continue
+        if not step.get("gate_name") and prev.get("gate_name"):
+            step["gate_name"] = prev["gate_name"]
+        if not step.get("gate_criteria") and prev.get("gate_criteria"):
+            step["gate_criteria"] = prev["gate_criteria"]
+    return steps
+
+
 def _change_draft_job(
     *,
     project_id: str,
@@ -266,6 +291,10 @@ def _change_draft_job(
             data.get("reading"), text=text, outputs=outputs, requirements=requirements
         )
         with projects_db.connect_closing() as conn:
+            if base_rev is not None:
+                base_pb = projects_db.get_playbook(conn, project_id, base_rev)
+                if base_pb:
+                    _carry_forward_gate_metadata(steps, base_pb.get("steps"))
             rev = projects_db.save_playbook_rev(
                 conn,
                 project_id=project_id,
