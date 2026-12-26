@@ -49,6 +49,7 @@ def _spec(
     watched: bool = False,
     priority: int | None = None,
     ref: dict | None = None,
+    resource: str = wq.DEFAULT_RESOURCE,
 ) -> wq.WorkSpec:
     return wq.WorkSpec(
         kind=kind,
@@ -59,6 +60,7 @@ def _spec(
         role=role,
         watched=watched,
         priority=priority,
+        resource=resource,
     )
 
 
@@ -69,6 +71,11 @@ def test_default_config_and_priority_helpers(box_home: Path) -> None:
         "aging_minutes": 5,
         "role_priority": {"owner": 1, "admin": 2, "member": 3, "viewer": 4},
         "system_priority": 5,
+        "resources": {
+            "model": {"max_running": 4},
+            "app-build": {"max_running": 1},
+            "web-capture": {"max_running": 1},
+        },
     }
     assert wq.enabled() is True
     assert wq.priority_for("owner") == 1
@@ -608,3 +615,149 @@ with open(log_path, "a", encoding="utf-8") as fh:
     final_snap = wq.snapshot()
     assert final_snap["counts"]["running"] == 0
     assert final_snap["counts"]["waiting"] == 0
+
+
+def test_per_resource_admission_and_nested_cross_resource(box_home: Path) -> None:
+    _write_box_config(
+        box_home,
+        {
+            "enabled": True,
+            "max_running": 1,
+            "resources": {
+                "app-build": {"max_running": 1},
+                "web-capture": {"max_running": 1},
+            },
+        },
+    )
+    assert wq.resource_capacity("model") == 1
+    assert wq.resource_capacity("app-build") == 1
+    assert wq.resource_capacity("web-capture") == 1
+
+    # Filling model (1/1) must NOT block web-capture or app-build, and acquiring
+    # web-capture while holding a model slot acquires a real web-capture slot.
+    with wq.acquire(_spec(title="model-turn", resource="model")) as m_slot:
+        assert m_slot.resource == "model"
+        with wq.acquire(
+            _spec(kind="capture", title="capture-1", resource="web-capture")
+        ) as cap_slot:
+            assert cap_slot._noop is False
+            assert cap_slot.resource == "web-capture"
+            assert wq.current_slot("model") is m_slot
+            assert wq.current_slot("web-capture") is cap_slot
+
+            # A second web-capture from another context must wait in web-capture's queue.
+            positions: List[wq.QueuePosition] = []
+            cancel_ev = threading.Event()
+            got_cancel: List[wq.QueueCancelled] = []
+
+            def _second_capture() -> None:
+                try:
+                    wq.acquire(
+                        _spec(kind="capture", title="capture-2", resource="web-capture"),
+                        on_wait=positions.append,
+                        cancel_event=cancel_ev,
+                    )
+                except wq.QueueCancelled as exc:
+                    got_cancel.append(exc)
+
+            t = threading.Thread(target=_second_capture)
+            t.start()
+            deadline = time.monotonic() + 5.0
+            while not positions and time.monotonic() < deadline:
+                time.sleep(0.02)
+            assert positions
+            assert positions[0].resource == "web-capture"
+            assert positions[0].position == 1
+            assert positions[0].capacity == 1
+
+            snap = wq.snapshot()
+            by_name = {r["name"]: r for r in snap["resources"]}
+            assert by_name["model"]["counts"]["running"] == 1
+            assert by_name["model"]["counts"]["waiting"] == 0
+            assert by_name["web-capture"]["counts"]["running"] == 1
+            assert by_name["web-capture"]["counts"]["waiting"] == 1
+            assert by_name["app-build"]["counts"]["running"] == 0
+
+            cancel_ev.set()
+            t.join(timeout=5.0)
+            assert len(got_cancel) == 1
+
+        # Releasing web-capture leaves model slot active.
+        assert wq.current_slot("model") is m_slot
+        assert wq.current_slot("web-capture") is None
+
+
+def test_schema_migration_backfills_existing_rows_to_model(box_home: Path) -> None:
+    db = wq.queue_db_path()
+    db.parent.mkdir(parents=True, exist_ok=True)
+    now = time.time()
+    pid = os.getpid()
+    pid_start = wq._process_start_time(pid)
+
+    # Create a legacy pre-resource work_units table and insert a running row.
+    conn = sqlite3.connect(str(db))
+    conn.executescript(
+        """
+        CREATE TABLE work_units (
+            id TEXT PRIMARY KEY,
+            state TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            watched INTEGER NOT NULL DEFAULT 0,
+            profile TEXT NOT NULL DEFAULT 'default',
+            user_id TEXT,
+            role TEXT,
+            priority INTEGER NOT NULL,
+            priority_set_by TEXT,
+            title TEXT NOT NULL DEFAULT '',
+            ref TEXT NOT NULL DEFAULT '{}',
+            enqueued_at REAL NOT NULL,
+            started_at REAL,
+            ended_at REAL,
+            pid INTEGER,
+            pid_start REAL,
+            heartbeat_at REAL NOT NULL,
+            resume_boost INTEGER NOT NULL DEFAULT 0,
+            cancelled_by TEXT
+        );
+        """
+    )
+    conn.execute(
+        "INSERT INTO work_units VALUES "
+        "('legacy-1', 'running', 'chat', 1, 'default', 'u1', 'owner', 1, NULL, 'Old chat', '{}', ?, ?, NULL, ?, ?, ?, 0, NULL)",
+        (now - 20, now - 15, pid, pid_start, now),
+    )
+    conn.commit()
+    conn.close()
+
+    snap = wq.snapshot()
+    assert snap["counts"]["running"] == 1
+    assert snap["running"][0]["id"] == "legacy-1"
+    assert snap["running"][0]["resource"] == "model"
+    by_name = {r["name"]: r for r in snap["resources"]}
+    assert by_name["model"]["running"][0]["id"] == "legacy-1"
+    assert by_name["app-build"]["running"] == []
+    assert by_name["web-capture"]["running"] == []
+
+
+def test_register_custom_resource_and_unknown_resource_rejected(box_home: Path) -> None:
+    wq.register_resource(
+        "gpu-render",
+        label_key="queue.resource.gpuRender",
+        default_max_running=2,
+        label="GPU render",
+    )
+    try:
+        assert wq.resource_capacity("gpu-render") == 2
+        with wq.acquire(_spec(kind="system", title="render-1", resource="gpu-render")) as slot:
+            assert slot.resource == "gpu-render"
+            snap = wq.snapshot()
+            by_name = {r["name"]: r for r in snap["resources"]}
+            assert "gpu-render" in by_name
+            assert by_name["gpu-render"]["capacity"] == 2
+            assert by_name["gpu-render"]["counts"]["running"] == 1
+
+        with pytest.raises(ValueError, match="unknown work queue resource"):
+            wq.acquire(_spec(resource="does-not-exist"))
+    finally:
+        with wq._RESOURCE_LOCK:
+            wq._RESOURCES.pop("gpu-render", None)
