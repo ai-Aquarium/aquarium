@@ -68,6 +68,7 @@ SEVERITY_BY_SOURCE = {
     "pin_suggestion": "fyi",
     "source_claim": "approval",
     "upload_approval": "approval",
+    "clone_approval": "approval",
     "goal_atlas": "review",
     "app_review": "review",
 }
@@ -385,6 +386,12 @@ def notification_entries(notifications: Iterable[Any], user_id: str) -> list[dic
                 if app_slug else "/tools"
             )
             context = {"tool_name": app_slug, "mode": "dev", "app_kind": "internal"}
+        elif key.startswith("app-clone-approve:"):
+            # Rendered from AppCloneStore for owner/admin approvers via
+            # clone_approval_entries(); skip the requester's private row so
+            # an admin-requester never sees a duplicate card and members do
+            # not get an unactionable approval card.
+            continue
         else:
             source = "notification"
             href = "/inbox"
@@ -1131,6 +1138,108 @@ def upload_approval_entries(approvals: Iterable[Any]) -> list[dict]:
             ],
         ))
     return out
+
+
+#: Where web-app cloning lives in agent-home.
+CLONES_HREF = "/tools"
+
+
+def is_clone_approver(principal: Any) -> bool:
+    if getattr(principal, "is_owner", False):
+        return True
+    return str(getattr(principal, "role", "") or "").lower() in ("owner", "admin")
+
+
+def clone_approval_entries(
+    records: Iterable[Any],
+    *,
+    retention_days: int = 7,
+    requester_info: Optional[dict[str, tuple[str, Optional[str]]]] = None,
+) -> list[dict]:
+    """Pending web-app clone requests (``AppCloneStore``) for owner/admin approval."""
+    from urllib.parse import urlparse
+
+    out: list[dict] = []
+    for r in records:
+        if getattr(r, "status", None) != "pending_approval":
+            continue
+        origins = list(getattr(r, "allowed_origins", None) or [])
+        source_urls = list(getattr(r, "source_urls", None) or [])
+        site = origins[0] if origins else (source_urls[0] if source_urls else r.id)
+        parsed_site = urlparse(site)
+        site_host = parsed_site.hostname or parsed_site.netloc or site
+        meta = getattr(r, "metadata", None)
+        meta_dict = meta if isinstance(meta, dict) else {}
+        info = (requester_info or {}).get(r.requester)
+        requester_name = (
+            (info[0] if info and info[0] else None)
+            or (meta_dict.get("requester_name") if isinstance(meta_dict.get("requester_name"), str) else None)
+            or r.requester
+        )
+        requester_role = (
+            (info[1] if info and len(info) > 1 else None)
+            or (meta_dict.get("requester_role") if isinstance(meta_dict.get("requester_role"), str) else None)
+        )
+        raw_hosting = str(getattr(r, "target_hosting", None) or "").strip().lower()
+        target_hosting = "external" if raw_hosting == "external" else "internal"
+        approve_ep = f"/api/clones/{quote(r.id, safe='')}/approve"
+        decline_ep = f"/api/clones/{quote(r.id, safe='')}/decline"
+        out.append(entry(
+            id=f"clone_approval:{r.id}",
+            source="clone_approval",
+            title=f"Approve copying {site_host}",
+            detail=getattr(r, "permission_statement", None) or None,
+            context={
+                "clone_id": r.id,
+                "project_slug": getattr(r, "project", None) or None,
+                "site_host": site_host,
+                "requester_name": requester_name,
+                "requester_role": requester_role,
+                "requester_user_id": r.requester,
+                "target_hosting": target_hosting,
+                "permission_statement": getattr(r, "permission_statement", None) or None,
+                "permission_confirmed_at": getattr(r, "created_at", None) or None,
+                "allowed_origins": origins,
+                "retention_days": int(retention_days),
+                "viewer_can_approve": True,
+            },
+            href=CLONES_HREF,
+            created_at=getattr(r, "created_at", None),
+            actions=[
+                _post_action("approve", "Approve", "primary", approve_ep, {}),
+                _post_action("decline", "Decline", "danger", decline_ep, {}),
+            ],
+        ))
+    return out
+
+
+def pending_clone_approvals(
+    principal: Any,
+    *,
+    store: Any = None,
+    config: Optional[dict] = None,
+    requester_info: Optional[dict[str, tuple[str, Optional[str]]]] = None,
+) -> list[dict]:
+    """Pending clone approvals when ``principal`` is owner/admin, else empty."""
+    if not is_clone_approver(principal):
+        return []
+    from hermes_cli.app_clone_safety import get_clone_config
+    from hermes_cli.app_clone_store import AppCloneStore, app_clones_db_path
+
+    if store is None:
+        if not app_clones_db_path().exists():
+            return []
+        store = AppCloneStore()
+    records = store.list(status="pending_approval", limit=_PER_SOURCE_LIMIT)
+    if not records:
+        return []
+    cfg = get_clone_config(config)
+    retention_days = int(cfg.get("raw_retention_days", 7))
+    return clone_approval_entries(
+        records,
+        retention_days=retention_days,
+        requester_info=requester_info,
+    )
 
 
 async def source_claims_for(user_id: str) -> list[dict]:

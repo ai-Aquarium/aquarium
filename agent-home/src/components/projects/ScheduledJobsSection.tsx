@@ -26,6 +26,7 @@ import type { ScheduledItem } from "@/types";
 
 import { cronJobUrl, JobDetailsPanel } from "./JobDetailsPanel";
 import { JobRuns } from "./JobRuns";
+import { ScheduleCalendarView } from "./ScheduleCalendarView";
 import { newIdempotencyKey, sendProjectAction } from "./useProjectAction";
 
 /** Job · schedule · next run · profile/owner · last run · actions/runs. */
@@ -53,6 +54,7 @@ export function ScheduledJobsSection({ canSeeRuns = false }: { canSeeRuns?: bool
   const [confirmCleanup, setConfirmCleanup] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [filter, setFilter] = useState<JobFilter>("all");
+  const [viewMode, setViewMode] = useState<"list" | "calendar">("list");
   const [feedback, setFeedback] = useState<{ tone: "danger" | "info"; text: string } | null>(null);
   const sectionRef = useRef<HTMLElement>(null);
   const scrolled = useRef(false);
@@ -185,6 +187,19 @@ export function ScheduledJobsSection({ canSeeRuns = false }: { canSeeRuns?: bool
       <p data-state="filter-empty" className="px-4 py-3 text-sm text-[var(--color-muted)]">
         {t("scheduled.jobs.filterEmpty")}
       </p>
+    );
+  } else if (viewMode === "calendar") {
+    body = (
+      <div className="p-3">
+        <ScheduleCalendarView
+          jobs={visibleJobs ?? []}
+          now={now}
+          onSelectJob={(jobId) => {
+            setOpenId(jobId);
+            setViewMode("list");
+          }}
+        />
+      </div>
     );
   } else {
     body = (
@@ -344,6 +359,43 @@ export function ScheduledJobsSection({ canSeeRuns = false }: { canSeeRuns?: bool
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {jobs && jobs.length > 0 ? (
+            <div
+              role="group"
+              aria-label="Scheduled jobs view"
+              className="inline-flex rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-0.5 text-xs"
+            >
+              <button
+                type="button"
+                data-action="scheduled-view-list"
+                data-appmcp-hint="Show scheduled jobs as list"
+                aria-pressed={viewMode === "list"}
+                onClick={() => setViewMode("list")}
+                className={`rounded-md px-2 py-0.5 font-medium transition-colors ${
+                  viewMode === "list"
+                    ? "bg-[var(--color-accent)] text-[var(--color-accent-fg)]"
+                    : "text-[var(--color-muted)] hover:text-[var(--color-fg)]"
+                }`}
+              >
+                List
+              </button>
+              <button
+                type="button"
+                data-action="scheduled-view-calendar"
+                data-appmcp-hint="Show scheduled jobs as 7-day calendar"
+                aria-pressed={viewMode === "calendar"}
+                onClick={() => setViewMode("calendar")}
+                className={`rounded-md px-2 py-0.5 font-medium transition-colors ${
+                  viewMode === "calendar"
+                    ? "bg-[var(--color-accent)] text-[var(--color-accent-fg)]"
+                    : "text-[var(--color-muted)] hover:text-[var(--color-fg)]"
+                }`}
+              >
+                Calendar
+              </button>
+            </div>
+          ) : null}
+
           {jobs && jobs.length > 0 && pausedJobsCount > 0 ? (
             <div
               role="group"

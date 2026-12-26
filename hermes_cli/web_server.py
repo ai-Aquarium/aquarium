@@ -14202,6 +14202,39 @@ async def needs_you(request: Request):
         _log.warning("needs-you: upload approvals failed", exc_info=True)
 
     try:
+        if ny.is_clone_approver(principal):
+            clone_items = await asyncio.to_thread(ny.pending_clone_approvals, principal)
+            if clone_items:
+                missing = {
+                    i["context"].get("requester_user_id")
+                    for i in clone_items
+                    if i["context"].get("requester_user_id")
+                    and (
+                        i["context"].get("requester_name") == i["context"].get("requester_user_id")
+                        or not i["context"].get("requester_role")
+                    )
+                }
+                if missing:
+                    try:
+                        from hermes_cli.access import PrincipalStore
+
+                        pstore = PrincipalStore(_comms_app_store())
+                        info = {}
+                        for uid in missing:
+                            p = await pstore.get(uid)
+                            if p is not None:
+                                info[uid] = (p.display or p.user_id, p.role)
+                        if info:
+                            clone_items = await asyncio.to_thread(
+                                ny.pending_clone_approvals, principal, requester_info=info
+                            )
+                    except Exception:
+                        pass
+                items.extend(ny.mark_team(clone_items))
+    except Exception:
+        _log.warning("needs-you: clone approvals failed", exc_info=True)
+
+    try:
         own_enrolled = await _enrolled_profiles(me)
         enrolled = set() if admin else own_enrolled
         if not interactive:

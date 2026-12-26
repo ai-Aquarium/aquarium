@@ -418,6 +418,7 @@ class AppCloneStore:
         status: str,
         *,
         error: Optional[str] = None,
+        clear_error: bool = False,
         rea_version: Optional[str] = None,
         queue_unit_id: Optional[str] = None,
         notification_id: Optional[str] = None,
@@ -431,18 +432,131 @@ class AppCloneStore:
                 row = conn.execute("SELECT * FROM app_clones WHERE id = ?", (clone_id,)).fetchone()
                 if row is None:
                     raise KeyError(f"Clone {clone_id!r} not found")
-                conn.execute(
+                if clear_error and error is None:
+                    conn.execute(
+                        """
+                        UPDATE app_clones
+                        SET status = ?,
+                            error = NULL,
+                            rea_version = COALESCE(?, rea_version),
+                            queue_unit_id = COALESCE(?, queue_unit_id),
+                            notification_id = COALESCE(?, notification_id),
+                            updated_at = ?
+                        WHERE id = ?
+                        """,
+                        (status, rea_version, queue_unit_id, notification_id, now, clone_id),
+                    )
+                else:
+                    conn.execute(
+                        """
+                        UPDATE app_clones
+                        SET status = ?,
+                            error = COALESCE(?, error),
+                            rea_version = COALESCE(?, rea_version),
+                            queue_unit_id = COALESCE(?, queue_unit_id),
+                            notification_id = COALESCE(?, notification_id),
+                            updated_at = ?
+                        WHERE id = ?
+                        """,
+                        (status, error, rea_version, queue_unit_id, notification_id, now, clone_id),
+                    )
+            row = conn.execute("SELECT * FROM app_clones WHERE id = ?", (clone_id,)).fetchone()
+            return self._row_to_record(row)
+        finally:
+            conn.close()
+
+    def claim_approved_for_capture(
+        self,
+        clone_id: str,
+        *,
+        queue_unit_id: str,
+    ) -> AppCloneRecord:
+        """Atomically transition an ``approved`` clone to ``capturing``.
+
+        Serialized via SQLite ``BEGIN IMMEDIATE`` so a concurrent origin edit
+        (which resets status to ``pending_approval``) cannot race with capture
+        startup.
+        """
+        now = _utc_now_iso()
+        conn = self._connect()
+        try:
+            with write_txn(conn):
+                cur = conn.execute(
                     """
                     UPDATE app_clones
-                    SET status = ?,
-                        error = COALESCE(?, error),
-                        rea_version = COALESCE(?, rea_version),
-                        queue_unit_id = COALESCE(?, queue_unit_id),
-                        notification_id = COALESCE(?, notification_id),
+                    SET status = 'capturing',
+                        error = NULL,
+                        queue_unit_id = ?,
                         updated_at = ?
-                    WHERE id = ?
+                    WHERE id = ? AND status = 'approved' AND confirmed_by IS NOT NULL
                     """,
-                    (status, error, rea_version, queue_unit_id, notification_id, now, clone_id),
+                    (queue_unit_id, now, clone_id),
+                )
+                if cur.rowcount != 1:
+                    row = conn.execute(
+                        "SELECT status FROM app_clones WHERE id = ?", (clone_id,)
+                    ).fetchone()
+                    if row is None:
+                        raise KeyError(f"Clone {clone_id!r} not found")
+                    raise ValueError(
+                        f"Clone {clone_id!r} is no longer in 'approved' state "
+                        f"(status={row['status']!r})."
+                    )
+            row = conn.execute("SELECT * FROM app_clones WHERE id = ?", (clone_id,)).fetchone()
+            return self._row_to_record(row)
+        finally:
+            conn.close()
+
+    def mark_failed_if_approved(
+        self,
+        clone_id: str,
+        *,
+        error: str,
+        expected_confirmed_at: Optional[str] = None,
+        expected_updated_at: Optional[str] = None,
+    ) -> bool:
+        """Atomically mark a still-approved clone ``failed`` if it has not been edited, retried, or started.
+
+        Returns True iff the row was transitioned from ``approved`` to ``failed``.
+        """
+        now = _utc_now_iso()
+        conn = self._connect()
+        try:
+            with write_txn(conn):
+                clauses = ["id = ?", "status = 'approved'"]
+                params: List[Any] = [error, now, clone_id]
+                if expected_confirmed_at is not None:
+                    clauses.append("confirmed_at = ?")
+                    params.append(expected_confirmed_at)
+                if expected_updated_at is not None:
+                    clauses.append("updated_at = ?")
+                    params.append(expected_updated_at)
+                cur = conn.execute(
+                    f"""
+                    UPDATE app_clones
+                    SET status = 'failed',
+                        error = ?,
+                        updated_at = ?
+                    WHERE {' AND '.join(clauses)}
+                    """,
+                    tuple(params),
+                )
+                return cur.rowcount == 1
+        finally:
+            conn.close()
+
+    def set_notification_id(self, clone_id: str, notification_id: str) -> AppCloneRecord:
+        """Record ``notification_id`` without overwriting the clone's current ``status``."""
+        now = _utc_now_iso()
+        conn = self._connect()
+        try:
+            with write_txn(conn):
+                row = conn.execute("SELECT * FROM app_clones WHERE id = ?", (clone_id,)).fetchone()
+                if row is None:
+                    raise KeyError(f"Clone {clone_id!r} not found")
+                conn.execute(
+                    "UPDATE app_clones SET notification_id = ?, updated_at = ? WHERE id = ?",
+                    (notification_id, now, clone_id),
                 )
             row = conn.execute("SELECT * FROM app_clones WHERE id = ?", (clone_id,)).fetchone()
             return self._row_to_record(row)
@@ -551,6 +665,36 @@ class AppCloneStore:
                 conn.execute(
                     "UPDATE app_clones SET evidence_digests = ?, updated_at = ? WHERE id = ?",
                     (json.dumps(digests, sort_keys=True), now, clone_id),
+                )
+            row = conn.execute("SELECT * FROM app_clones WHERE id = ?", (clone_id,)).fetchone()
+            return self._row_to_record(row)
+        finally:
+            conn.close()
+
+    def set_project(
+        self,
+        clone_id: str,
+        project: str,
+        *,
+        only_if_unset: bool = False,
+    ) -> AppCloneRecord:
+        """Link a clone record to a project slug."""
+        slug = (project or "").strip()
+        if not slug:
+            raise ValueError("project must be non-empty")
+        now = _utc_now_iso()
+        conn = self._connect()
+        try:
+            with write_txn(conn):
+                row = conn.execute("SELECT id, project FROM app_clones WHERE id = ?", (clone_id,)).fetchone()
+                if row is None:
+                    raise KeyError(f"Clone {clone_id!r} not found")
+                if only_if_unset and row["project"] and str(row["project"]).strip():
+                    full_row = conn.execute("SELECT * FROM app_clones WHERE id = ?", (clone_id,)).fetchone()
+                    return self._row_to_record(full_row)
+                conn.execute(
+                    "UPDATE app_clones SET project = ?, updated_at = ? WHERE id = ?",
+                    (slug, now, clone_id),
                 )
             row = conn.execute("SELECT * FROM app_clones WHERE id = ?", (clone_id,)).fetchone()
             return self._row_to_record(row)

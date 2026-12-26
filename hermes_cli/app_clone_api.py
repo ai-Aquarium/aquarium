@@ -15,9 +15,15 @@ Raw Evidence files are NEVER served through this API.
 from __future__ import annotations
 
 import argparse
+import asyncio
+import contextvars
 import logging
+import os
+import re
 import threading
+from pathlib import Path
 from typing import Any, Dict, List, Optional
+from urllib.parse import urlparse
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel
@@ -154,41 +160,260 @@ def _normalize_hosting(hosting: Optional[str], target_hosting: Optional[str]) ->
 
 
 async def _raise_clone_approval(record: AppCloneRecord) -> Optional[str]:
-    """Raise a private Needs You approval notification for *record* (best-effort)."""
-    try:
-        from urllib.parse import urlparse
-        from hermes_cli.notifications import NotificationStore
-        from hermes_cli.storage_service import get_store
+    """Raise a durable clone approval notification for *record* (best-effort)."""
+    from hermes_cli.app_clone_cmd import raise_clone_approval_notification
 
-        host = urlparse(record.source_urls[0]).hostname or record.source_urls[0]
-        prod_store = get_store("supabase-app", "prod")
-        notif_store = NotificationStore(prod_store)
-        await notif_store.initialize()
-        res = await notif_store.create(
-            kind="proactive_ask",
-            target_user_id=record.requester,
-            title=f"Approve copying {host}",
-            body=(
-                f"Clone request {record.id} for {host} is pending owner/admin approval "
-                f"via /api/app-clones/{record.id}/approve."
-            ),
-            dedupe_key=f"app-clone-approve:{record.id}",
-            visibility="private",
-            context={
-                "clone_id": record.id,
-                "host": host,
-                "approve_endpoint": f"/api/app-clones/{record.id}/approve",
-                "decline_endpoint": f"/api/app-clones/{record.id}/decline",
+    return await raise_clone_approval_notification(record)
+
+
+async def _expire_clone_approval(clone_id: str) -> int:
+    """Expire the pending clone approval notification once decided (best-effort)."""
+    from hermes_cli.app_clone_cmd import expire_clone_approval_notification
+
+    return await expire_clone_approval_notification(clone_id)
+
+
+_CAPTURE_SANDBOX_BIN = "/usr/local/sbin/aquarium-capture-run"
+_CAPTURE_SLICE_UNIT = Path("/etc/systemd/system/aquarium-capture.slice")
+
+
+def _capture_sandbox_available() -> bool:
+    """Return True when the root capture sandbox helper and systemd slice are installed."""
+    return os.access(_CAPTURE_SANDBOX_BIN, os.X_OK) and _CAPTURE_SLICE_UNIT.is_file()
+
+
+def _site_host_for_clone(record: AppCloneRecord) -> str:
+    site = (
+        record.source_urls[0]
+        if record.source_urls
+        else (record.allowed_origins[0] if record.allowed_origins else record.id)
+    )
+    parsed = urlparse(site)
+    return parsed.hostname or parsed.netloc or site
+
+
+def _default_target_slug(site_host: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", (site_host or "").lower()).strip("-")
+    if not slug:
+        return "cloned-app"
+    base = slug[:52].rstrip("-") or "cloned"
+    return f"{base}-clone"
+
+
+async def _lookup_requester_principal(user_id: str) -> tuple[Any, bool]:
+    """Return ``(principal_or_None, store_configured)`` from the comms PrincipalStore."""
+    try:
+        from hermes_cli import web_server as ws
+        from hermes_cli.access import PrincipalStore
+
+        app_store = ws._comms_app_store()
+        pstore = PrincipalStore(app_store)
+        principal = await pstore.get(user_id)
+        return principal, True
+    except Exception:
+        return None, False
+
+
+async def _check_requester_can_own_project(
+    record: AppCloneRecord,
+) -> tuple[bool, Optional[str], Optional[set[str]]]:
+    """Enforce the same project-ownership permission gate as the projects API.
+
+    Returns ``(allowed, reason_if_denied, enrolled_profiles_or_None)``, where
+    ``enrolled_profiles_or_None`` is ``None`` for admins/owners or single-user
+    installs (all template profiles allowed) and a set of profile names for
+    non-admin members.
+    """
+    from hermes_cli import projects_api
+
+    requester = (record.requester or "").strip()
+    if not requester or requester == "unknown":
+        return (
+            False,
+            "Project not created: clone requester is unknown and cannot own projects.",
+            None,
+        )
+
+    meta_role = str((record.metadata or {}).get("requester_role") or "").strip().lower()
+    principal, store_configured = await _lookup_requester_principal(requester)
+
+    if store_configured:
+        if principal is not None:
+            if not getattr(principal, "active", True):
+                return (
+                    False,
+                    f"Project not created: requester {requester!r} is suspended and cannot own projects.",
+                    None,
+                )
+            req_role = str(getattr(principal, "role", "") or "").lower()
+            is_owner = bool(getattr(principal, "is_owner", False))
+            if req_role == "viewer" and not is_owner:
+                return (
+                    False,
+                    f"Project not created: requester {requester!r} has role 'viewer' and cannot own projects.",
+                    None,
+                )
+            if is_owner or req_role in ("owner", "admin"):
+                return (True, None, None)
+            enrolled = await projects_api._enrolled_profiles(requester)  # noqa: SLF001
+            return (True, None, enrolled if enrolled else None)
+
+        if meta_role == "viewer":
+            return (
+                False,
+                f"Project not created: requester {requester!r} has role 'viewer' and cannot own projects.",
+                None,
+            )
+        enrolled = await projects_api._enrolled_profiles(requester)  # noqa: SLF001
+        if not enrolled:
+            return (
+                False,
+                f"Project not created: requester {requester!r} is not an active enrolled member and cannot own projects.",
+                None,
+            )
+        return (True, None, enrolled)
+
+    if meta_role == "viewer":
+        return (
+            False,
+            f"Project not created: requester {requester!r} has role 'viewer' and cannot own projects.",
+            None,
+        )
+    return (True, None, None)
+
+
+def _create_project_from_clone_sync(
+    record: AppCloneRecord,
+    *,
+    enrolled_profiles: Optional[set[str]] = None,
+) -> str:
+    """Instantiate the ``clone-a-web-app`` template for *record* and return the project slug."""
+    from hermes_cli import project_templates, project_templates_api, projects_db
+
+    site_host = _site_host_for_clone(record)
+    source_url = record.source_urls[0]
+    hosting = "external" if (record.target_hosting or "").strip().lower() == "external" else "local"
+    target_slug = (record.target_app_slug or "").strip() or _default_target_slug(site_host)
+    project_name = f"Clone {site_host}"[: projects_db.NAME_MAX_CHARS]
+
+    with projects_db.connect_closing() as conn:
+        known = sorted(project_templates_api._known_profiles())  # noqa: SLF001
+        owner_prof = "default" if "default" in known else (known[0] if known else "default")
+        shared_profs = [p for p in known if p != owner_prof]
+        project_templates.ensure_builtin_templates(
+            conn,
+            owner_profile=owner_prof,
+            shared_profiles=shared_profs,
+            slugs=[project_templates.CLONE_WEB_APP_TEMPLATE_SLUG],
+        )
+        template = project_templates.get_template(
+            conn, project_templates.CLONE_WEB_APP_TEMPLATE_SLUG
+        )
+        if template is None:
+            raise RuntimeError(
+                f"builtin template {project_templates.CLONE_WEB_APP_TEMPLATE_SLUG!r} is unavailable"
+            )
+        if template.get("archived"):
+            raise RuntimeError(
+                f"template {project_templates.CLONE_WEB_APP_TEMPLATE_SLUG!r} is archived"
+            )
+
+        template_profiles = list(template.get("profiles") or [template["owner_profile"]])
+        if enrolled_profiles is not None:
+            allowed_hosts = [p for p in template_profiles if p in enrolled_profiles]
+            if not allowed_hosts:
+                raise PermissionError(
+                    f"requester {record.requester!r} is not enrolled in any profile "
+                    f"that can use template {project_templates.CLONE_WEB_APP_TEMPLATE_SLUG!r}"
+                )
+            host_profile = (
+                template["owner_profile"]
+                if template["owner_profile"] in allowed_hosts
+                else allowed_hosts[0]
+            )
+        else:
+            host_profile = template["owner_profile"]
+
+        pid = project_templates.use_template(
+            conn,
+            template["id"],
+            owner_user_id=record.requester,
+            name=project_name,
+            host_profile=host_profile,
+            values={
+                "source_url": source_url,
+                "hosting": hosting,
+                "target_slug": target_slug,
             },
         )
-        return str(getattr(res, "id", "") or "") or None
+        pages = str((record.metadata or {}).get("pages_or_flows") or "").strip()
+        pages_clause = f" Requested pages/flows: {pages}" if pages else ""
+        guidance = (
+            f"Linked approved clone request: clone_id={record.id} (source: {source_url}). "
+            f"In `confirm-source`, reuse clone_id={record.id} and check `hermes app clone "
+            f"status {record.id}` instead of running `hermes app clone start` again. "
+            f"In `capture-and-analyze`, skip capture if status is already `captured` or "
+            f"`analyzed`, skip analyze if already `analyzed`, and skip spec if "
+            f"`clone-spec.json` and `CLONE_SPEC.md` already exist.{pages_clause}"
+        )
+        projects_db.add_project_directive(
+            conn,
+            project_id=pid,
+            kind="directive",
+            body=guidance,
+            author_user_id=record.requester,
+        )
+        created = projects_db.get_project(conn, pid)
+        if created is None:
+            raise RuntimeError(f"created project {pid!r} could not be loaded")
+        return created.slug
+
+
+async def _ensure_project_for_approved_clone(
+    store: AppCloneStore,
+    record: AppCloneRecord,
+) -> AppCloneRecord:
+    """Create and link a ``clone-a-web-app`` project when an approved clone has none.
+
+    Idempotent: if the clone already has a project, leaves it untouched.
+    Never undoes approval: any permission refusal or creation error is logged
+    and recorded in ``metadata['project_creation_error']`` and ``error``.
+    """
+    latest = store.get(record.id) or record
+    if latest.project and latest.project.strip():
+        return latest
+
+    allowed, reason, enrolled = await _check_requester_can_own_project(latest)
+    if not allowed:
+        msg = reason or "Project not created: requester cannot own projects."
+        logger.warning("Clone %s approved without project: %s", latest.id, msg)
+        latest = store.update_metadata(latest.id, {"project_creation_error": msg})
+        return store.update_status(latest.id, latest.status, error=msg)
+
+    try:
+        project_slug = await asyncio.to_thread(
+            _create_project_from_clone_sync,
+            latest,
+            enrolled_profiles=enrolled,
+        )
+        return store.set_project(latest.id, project_slug, only_if_unset=True)
     except Exception as exc:
-        logger.debug("Could not raise Needs You notification for %s: %s", record.id, exc)
-        return None
+        msg = f"Project not created: {exc}"
+        logger.warning("Failed to create project for approved clone %s: %s", latest.id, exc)
+        latest = store.update_metadata(latest.id, {"project_creation_error": msg})
+        return store.update_status(latest.id, latest.status, error=msg)
 
 
-def _enqueue_capture_retry(clone_id: str, *, as_user: Optional[str] = None) -> None:
-    """Spawn a daemon thread to re-run ``cmd_clone_capture`` through the shared ``web-capture`` queue."""
+def _enqueue_capture_retry(
+    clone_id: str,
+    *,
+    as_user: Optional[str] = None,
+    expected_confirmed_at: Optional[str] = None,
+    expected_updated_at: Optional[str] = None,
+) -> None:
+    """Spawn a daemon thread to run ``cmd_clone_capture`` through the shared ``web-capture`` queue."""
+    ctx = contextvars.copy_context()
+
     def _runner() -> None:
         try:
             from hermes_cli.app_clone_cmd import cmd_clone_capture
@@ -200,10 +425,27 @@ def _enqueue_capture_retry(clone_id: str, *, as_user: Optional[str] = None) -> N
                 json=False,
             )
             cmd_clone_capture(args)
-        except Exception as exc:
-            logger.warning("Background capture retry failed for %s: %s", clone_id, exc)
+        except (Exception, SystemExit) as exc:
+            if isinstance(exc, SystemExit) and (exc.code is None or exc.code == 0):
+                return
+            err_msg = str(exc) or type(exc).__name__
+            logger.warning("Background capture failed for %s: %s", clone_id, err_msg)
+            try:
+                _get_store().mark_failed_if_approved(
+                    clone_id,
+                    error=err_msg,
+                    expected_confirmed_at=expected_confirmed_at,
+                    expected_updated_at=expected_updated_at,
+                )
+            except Exception as store_exc:
+                logger.warning("Failed to record capture startup failure for %s: %s", clone_id, store_exc)
 
-    t = threading.Thread(target=_runner, name=f"app-clone-retry-{clone_id}", daemon=True)
+    t = threading.Thread(
+        target=ctx.run,
+        args=(_runner,),
+        name=f"app-clone-capture-{clone_id}",
+        daemon=True,
+    )
     t.start()
 
 
@@ -267,6 +509,11 @@ async def start_clone(request: Request, body: StartCloneRequest) -> Dict[str, An
     meta: Dict[str, Any] = {}
     if body.pages_or_flows and body.pages_or_flows.strip():
         meta["pages_or_flows"] = body.pages_or_flows.strip()
+    display = getattr(principal, "display", None)
+    if isinstance(display, str) and display.strip():
+        meta["requester_name"] = display.strip()
+    if _role:
+        meta["requester_role"] = _role
 
     store = _get_store()
     record = store.create(
@@ -282,7 +529,9 @@ async def start_clone(request: Request, body: StartCloneRequest) -> Dict[str, An
     )
     notif_id = await _raise_clone_approval(record)
     if notif_id:
-        record = store.update_status(record.id, "pending_approval", notification_id=notif_id)
+        record = store.set_notification_id(record.id, notif_id)
+        if record.status != "pending_approval":
+            await _expire_clone_approval(record.id)
     queue_map = _queue_info_for_clones()
     return _serialize_clone(record, queue_map=queue_map, ev_store=_get_evidence_store())
 
@@ -312,6 +561,33 @@ async def approve_clone(request: Request, clone_id: str) -> Dict[str, Any]:
         raise HTTPException(status_code=403, detail=str(exc))
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
+    await _expire_clone_approval(record.id)
+    record = await _ensure_project_for_approved_clone(store, record)
+
+    cfg = get_clone_config()
+    if not bool(cfg.get("enabled", False)):
+        capture_hint = (
+            "Capture not started automatically: apps.clone.enabled is false. "
+            "Enable cloning in config.yaml and run `hermes app clone capture` to start."
+        )
+        combined_err = f"{record.error} {capture_hint}" if record.error else capture_hint
+        record = store.update_status(record.id, "approved", error=combined_err)
+    elif not _capture_sandbox_available():
+        capture_hint = (
+            "Capture not started automatically: capture sandbox "
+            "(/usr/local/sbin/aquarium-capture-run and /etc/systemd/system/aquarium-capture.slice) "
+            "is not installed. Run `hermes app clone doctor` to inspect prerequisites."
+        )
+        combined_err = f"{record.error} {capture_hint}" if record.error else capture_hint
+        record = store.update_status(record.id, "approved", error=combined_err)
+    else:
+        _enqueue_capture_retry(
+            record.id,
+            as_user=record.requester,
+            expected_confirmed_at=record.confirmed_at,
+            expected_updated_at=record.updated_at,
+        )
+
     queue_map = _queue_info_for_clones()
     return _serialize_clone(record, queue_map=queue_map, ev_store=_get_evidence_store())
 
@@ -334,6 +610,7 @@ async def decline_clone(
         raise HTTPException(status_code=403, detail=str(exc))
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
+    await _expire_clone_approval(record.id)
     queue_map = _queue_info_for_clones()
     return _serialize_clone(record, queue_map=queue_map, ev_store=_get_evidence_store())
 
@@ -362,7 +639,12 @@ async def retry_clone(request: Request, clone_id: str) -> Dict[str, Any]:
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
 
-    _enqueue_capture_retry(updated.id, as_user=user_id)
+    _enqueue_capture_retry(
+        updated.id,
+        as_user=user_id,
+        expected_confirmed_at=updated.confirmed_at,
+        expected_updated_at=updated.updated_at,
+    )
     queue_map = _queue_info_for_clones()
     return _serialize_clone(updated, queue_map=queue_map, ev_store=_get_evidence_store())
 
@@ -407,6 +689,8 @@ async def update_clone_origins(
 
     notif_id = await _raise_clone_approval(updated)
     if notif_id:
-        updated = store.update_status(updated.id, "pending_approval", notification_id=notif_id)
+        updated = store.set_notification_id(updated.id, notif_id)
+        if updated.status != "pending_approval":
+            await _expire_clone_approval(updated.id)
     queue_map = _queue_info_for_clones()
     return _serialize_clone(updated, queue_map=queue_map, ev_store=_get_evidence_store())

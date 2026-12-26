@@ -936,3 +936,116 @@ def test_schedule_resume_needs_you_raised_on_run_close_and_cleared_on_resume_or_
         )
     items3 = ny.project_entries(leo, enrolled=["default"], covered=set())
     assert [i for i in items3 if i["source"] == "schedule_resume"] == []
+
+
+def test_clone_approval_needs_you_owner_admin_only_and_no_duplicate(tmp_path):
+    from hermes_cli.app_clone_store import AppCloneStore
+
+    store = AppCloneStore(hermes_home=tmp_path)
+    pending = store.create(
+        requester="alice",
+        source_urls=["https://pulseboard.example.com/app"],
+        allowed_origins=["https://pulseboard.example.com"],
+        permission_statement="I own this app",
+        target_hosting="local",
+        metadata={"requester_name": "Alice Chen", "requester_role": "member"},
+    )
+    approved = store.create(
+        requester="alice",
+        source_urls=["https://other.example.com"],
+        allowed_origins=["https://other.example.com"],
+        permission_statement="I own other app",
+        target_hosting="external",
+    )
+    store.approve(approved.id, confirmed_by="leo", role="owner")
+
+    owner = SimpleNamespace(user_id="leo", is_owner=True, role="owner")
+    admin = SimpleNamespace(user_id="ada", is_owner=False, role="admin")
+    member = SimpleNamespace(user_id="alice", is_owner=False, role="member")
+    viewer = SimpleNamespace(user_id="bob", is_owner=False, role="viewer")
+
+    for approver in (owner, admin):
+        items = ny.pending_clone_approvals(approver, store=store, config={"apps": {"clone": {"raw_retention_days": 14}}})
+        assert len(items) == 1
+        item = items[0]
+        assert item["id"] == f"clone_approval:{pending.id}"
+        assert item["source"] == "clone_approval"
+        assert item["severity"] == "approval"
+        assert item["title"] == "Approve copying pulseboard.example.com"
+        assert item["detail"] == "I own this app"
+        assert item["href"] == "/tools"
+        ctx = item["context"]
+        assert ctx["clone_id"] == pending.id
+        assert ctx["site_host"] == "pulseboard.example.com"
+        assert ctx["requester_name"] == "Alice Chen"
+        assert ctx["requester_role"] == "member"
+        assert ctx["target_hosting"] == "internal"
+        assert ctx["permission_statement"] == "I own this app"
+        assert ctx["permission_confirmed_at"] == pending.created_at
+        assert ctx["allowed_origins"] == ["https://pulseboard.example.com"]
+        assert ctx["retention_days"] == 14
+        assert ctx["viewer_can_approve"] is True
+        endpoints = {a["id"]: a["endpoint"] for a in item["actions"]}
+        assert endpoints["approve"] == f"/api/clones/{pending.id}/approve"
+        assert endpoints["decline"] == f"/api/clones/{pending.id}/decline"
+
+    assert ny.pending_clone_approvals(member, store=store) == []
+    assert ny.pending_clone_approvals(viewer, store=store) == []
+
+    # Private app-clone-approve notification for an admin-requester must not create a duplicate card.
+    admin_self_notif = _notif(
+        "n_clone_self",
+        target="leo",
+        dedupe_key=f"app-clone-approve:{pending.id}",
+        title="Approve copying pulseboard.example.com",
+    )
+    assert ny.notification_entries([admin_self_notif], "leo") == []
+
+
+def test_route_includes_clone_approval_for_owner_and_hides_for_member(route, tmp_path, monkeypatch):
+    from hermes_cli import web_server
+    from hermes_cli.app_clone_store import AppCloneStore
+
+    client, state, _pushed = route
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+
+    store = AppCloneStore(hermes_home=tmp_path)
+    rec = store.create(
+        requester="leo",
+        source_urls=["https://demo.example.com"],
+        allowed_origins=["https://demo.example.com"],
+        permission_statement="Owner self-request",
+        target_hosting="external",
+        metadata={"requester_name": "Leo", "requester_role": "owner"},
+    )
+    # Matching private notification targeting owner must not duplicate the clone_approval card.
+    state["notifications"] = [
+        _notif(
+            "n_dup",
+            target="leo",
+            dedupe_key=f"app-clone-approve:{rec.id}",
+            title="Approve copying demo.example.com",
+        )
+    ]
+
+    resp = client.get("/api/needs-you")
+    assert resp.status_code == 200
+    items = resp.json()["items"]
+    clone_items = [i for i in items if i["source"] == "clone_approval"]
+    assert len(clone_items) == 1
+    assert clone_items[0]["team"] is True
+    assert clone_items[0]["context"]["clone_id"] == rec.id
+    assert clone_items[0]["context"]["target_hosting"] == "external"
+    assert clone_items[0]["context"]["viewer_can_approve"] is True
+    assert [i for i in items if i["id"] == "notif:n_dup"] == []
+
+    # Member sees no clone_approval entry.
+    member = SimpleNamespace(user_id="member-1", is_owner=False, role="member")
+
+    async def _as_member(_req):
+        return member
+
+    monkeypatch.setattr(web_server, "_comms_resolve_principal", _as_member)
+    resp_member = client.get("/api/needs-you")
+    assert resp_member.status_code == 200
+    assert [i for i in resp_member.json()["items"] if i["source"] == "clone_approval"] == []
