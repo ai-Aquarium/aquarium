@@ -100,9 +100,60 @@ def _resolve_actor(as_user: Optional[str]) -> str:
     return actor
 
 
+def _card_project_context() -> Optional[dict]:
+    """Return the active kanban card's project context if running inside a card worker."""
+    if not (os.environ.get("HERMES_KANBAN_TASK") or "").strip():
+        return None
+    try:
+        from hermes_cli.projects_links_apps import resolve_kanban_project_context
+
+        return resolve_kanban_project_context()
+    except Exception:
+        return None
+
+
 def _require_clone_access(record: AppCloneRecord, actor: str, is_ticket_restricted: bool) -> None:
-    if is_ticket_restricted and record.requester != actor:
-        raise SystemExit(f"Clone {record.id!r} not found.")
+    if not is_ticket_restricted:
+        return
+    if record.requester == actor:
+        return
+    card_ctx = _card_project_context()
+    if card_ctx and record.project:
+        rec_proj = record.project.strip()
+        if rec_proj and rec_proj in (
+            str(card_ctx.get("project_slug") or "").strip(),
+            str(card_ctx.get("project_id") or "").strip(),
+        ):
+            return
+    raise SystemExit(f"Clone {record.id!r} not found.")
+
+
+def _validate_agent_app_dir(
+    app_dir: Optional[Path | str],
+    *,
+    is_ticket_restricted: bool,
+) -> Optional[Path]:
+    """Restrict ``--app-dir`` from the agent terminal to ``<HERMES_HOME>/tools/<slug>``."""
+    if app_dir is None:
+        return None
+    raw = str(app_dir).strip()
+    if not raw:
+        raise SystemExit("refused: --app-dir must not be empty.")
+    if not is_ticket_restricted:
+        return Path(raw)
+    if not os.path.isabs(raw):
+        raise SystemExit("refused: --app-dir must be an absolute path inside the box's app repos root.")
+    if ".." in Path(raw).parts:
+        raise SystemExit("refused: --app-dir must not contain '..'.")
+    from hermes_constants import get_hermes_home
+
+    apps_root = (get_hermes_home() / "tools").resolve()
+    real = Path(raw).resolve()
+    if real == apps_root or not real.is_relative_to(apps_root):
+        raise SystemExit(
+            f"refused: --app-dir must be an app directory inside {apps_root}."
+        )
+    return real
 
 
 @contextlib.contextmanager
@@ -453,6 +504,10 @@ def cmd_clone_start(
     notif_id = _raise_approval_notification(record)
     if notif_id:
         record = clone_store.set_notification_id(record.id, notif_id)
+    if record.project:
+        from hermes_cli.app_clone_api import ensure_clone_source_link
+
+        ensure_clone_source_link(record)
 
     _emit(record.to_dict(), as_json=bool(getattr(args, "json", False)))
     return 0

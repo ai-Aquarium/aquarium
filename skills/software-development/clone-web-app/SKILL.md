@@ -96,13 +96,18 @@ Every item in the spec carries a **provenance label** and cites its REA
 4. **Create the app.** Use `hermes tool new <slug> --template nextjs-supabase`
    with `--hosting local` (Internal app, `internal-coder`) or
    `--hosting external --provider <provider>` (External app, `external-coder`),
-   and record `config_json.clone_source` (`{urls, captured_at, clone_id}`)
-   plus a `clone_source` Project link.
+   record `config_json.clone_source` (`{urls, captured_at, clone_id}`) via
+   `hermes tool config <slug> --json ...`, and export `docs/clone-spec/` into
+   the app repo with `hermes app clone spec <clone_id> --app-dir <app-repo-dir>`
+   (the `clone_source` Project link is recorded automatically by Aquarium).
 5. **Build features from spec.** Implement database schema (migrations),
    API routes, UI screens, and `/api/mcp` tools from `docs/clone-spec/`,
    using fresh UI components and clean-room branding.
-6. **Parity & copy check.** Run:
-   - `hermes app clone compare <slug> --clone-id <clone_id> --clone-capture <capture.json> --app-dir <app-repo-dir>`
+6. **Parity & copy check.** Start the dev preview (`hermes tool start <slug>`)
+   and run:
+   - `hermes app clone compare <slug> --clone-id <clone_id> --app-dir <app-repo-dir>`
+   (which captures `/apps-dev/<slug>/` automatically; from an operator shell
+   you may also pass `--clone-capture <capture.json>`).
    Fix any missing routes/endpoints and **every** copy-check blocker
    (copied bundle code, identical image/font hashes, raw evidence leaks, or
    unintended original brand/logo references) before handing off for review.

@@ -781,9 +781,12 @@ BUILTIN_TEMPLATES: List[dict] = [
                             "Create `{target_slug}` with `hermes tool new "
                             "{target_slug} --template nextjs-supabase --hosting "
                             "{hosting}` (adding `--provider <provider>` when "
-                            "hosting=external), record `config_json.clone_source`, "
-                            "link the original site as a `clone_source` project "
-                            "link, and export docs/clone-spec/ into the app repo."
+                            "hosting=external), record `config_json.clone_source` "
+                            "with `hermes tool config {target_slug} --json "
+                            "'{\"clone_source\": ...}'`, and export `docs/clone-spec/` "
+                            "into the app repo with `hermes app clone spec "
+                            "<clone_id> --app-dir <repo>`. The `clone_source` "
+                            "project link is recorded automatically by Aquarium."
                         ),
                         "depends_on": ["review-spec"],
                         "checkpoint": False,
@@ -808,11 +811,13 @@ BUILTIN_TEMPLATES: List[dict] = [
                         "key": "parity-check",
                         "title": "Parity check",
                         "body": (
-                            "Capture `/apps-dev/{target_slug}/` and run "
-                            "`hermes app clone compare {target_slug} --clone-id "
-                            "<clone_id> --clone-capture <path> --app-dir <repo>`. "
-                            "Resolve any missing routes/endpoints and all copy-check "
-                            "blockers."
+                            "Ensure the dev preview is running (`hermes tool "
+                            "start {target_slug}`) and run `hermes app clone "
+                            "compare {target_slug} --clone-id <clone_id> "
+                            "--app-dir <repo>` (which captures `/apps-dev/{target_slug}/` "
+                            "automatically and runs route/endpoint parity and "
+                            "clean-room copy checks). Resolve any missing "
+                            "routes/endpoints and all copy-check blockers."
                         ),
                         "depends_on": ["build-from-spec"],
                         "checkpoint": False,

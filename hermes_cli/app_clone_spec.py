@@ -1316,7 +1316,16 @@ def generate_spec_for_clone(
     if output_dir is not None:
         target_dir = Path(output_dir)
     elif app_repo_dir is not None:
-        target_dir = Path(app_repo_dir) / "docs" / "clone-spec"
+        app_root = Path(app_repo_dir).resolve()
+        docs_dir = app_root / "docs"
+        spec_dir = docs_dir / "clone-spec"
+        for candidate in (docs_dir, spec_dir, spec_dir / "clone-spec.json", spec_dir / "CLONE_SPEC.md"):
+            if candidate.is_symlink():
+                raise ValueError(f"Refusing to export clone spec through symlink: {candidate}")
+        resolved_spec_dir = spec_dir.resolve()
+        if not resolved_spec_dir.is_relative_to(app_root):
+            raise ValueError(f"Refusing to export clone spec outside app repo: {resolved_spec_dir}")
+        target_dir = spec_dir
 
     if target_dir is not None:
         target_dir.mkdir(parents=True, exist_ok=True)
@@ -1369,19 +1378,40 @@ def cmd_clone_spec(
     store: Optional[AppCloneStore] = None,
     evidence_store: Optional[EvidenceStore] = None,
 ) -> int:
-    from hermes_cli.app_clone_cmd import _emit, _resolve_actor
+    from hermes_cli.app_clone_cmd import (
+        _emit,
+        _require_clone_access,
+        _resolve_actor_context,
+        _validate_agent_app_dir,
+    )
 
-    _resolve_actor(getattr(args, "as_user", None))
+    actor, is_ticket_restricted = _resolve_actor_context(getattr(args, "as_user", None))
+    clone_store = store or AppCloneStore()
+    record = clone_store.get(args.clone_id)
+    if record is None:
+        raise SystemExit(f"Clone {args.clone_id!r} not found.")
+    _require_clone_access(record, actor, is_ticket_restricted)
+    if is_ticket_restricted and getattr(args, "out", None):
+        raise SystemExit("refused: --out is not allowed from the agent's terminal; use --app-dir.")
+    app_dir = _validate_agent_app_dir(
+        getattr(args, "app_dir", None),
+        is_ticket_restricted=is_ticket_restricted,
+    )
     try:
         result = generate_spec_for_clone(
             args.clone_id,
-            store=store,
+            store=clone_store,
             evidence_store=evidence_store,
-            app_repo_dir=getattr(args, "app_dir", None),
+            app_repo_dir=app_dir,
             output_dir=getattr(args, "out", None),
         )
     except (KeyError, ValueError) as exc:
         raise SystemExit(str(exc)) from exc
+
+    if record.project:
+        from hermes_cli.app_clone_api import ensure_clone_source_link
+
+        ensure_clone_source_link(record)
 
     payload = {
         "clone_id": result["clone_id"],

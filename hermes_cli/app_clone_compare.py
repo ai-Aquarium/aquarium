@@ -708,11 +708,187 @@ def render_parity_report_markdown(report: Mapping[str, Any]) -> str:
 # ---------------------------------------------------------------------------
 
 
+def _static_preview_routes(spec_or_sources: Any, *, limit: int = 10) -> List[str]:
+    """Extract up to *limit* static non-API route paths from a clone spec for dev preview capture."""
+    spec = _coerce_spec(spec_or_sources) if spec_or_sources is not None else {}
+    routes: List[str] = []
+    seen: set[str] = {"/"}
+    for item in spec.get("routes") or []:
+        raw = str(item.get("path") or "").strip() if isinstance(item, Mapping) else str(item or "").strip()
+        if not raw or not raw.startswith("/"):
+            continue
+        if any(tok in raw for tok in (":", "[", "]", "{", "}", "*", "..", "//", "?", "#")):
+            continue
+        if raw == "/api" or raw.startswith("/api/"):
+            continue
+        norm = raw.rstrip("/") or "/"
+        if norm in seen:
+            continue
+        seen.add(norm)
+        routes.append(norm)
+        if len(routes) >= limit:
+            break
+    return routes
+
+
+def capture_local_dev_preview(
+    slug: str,
+    clone_id: str,
+    *,
+    routes: Optional[Sequence[str]] = None,
+    evidence_store: Optional[EvidenceStore] = None,
+    config: Optional[Mapping[str, Any]] = None,
+    helper: Any = None,
+    requester: str = "owner",
+) -> Dict[str, Any]:
+    """Capture an Aquarium-owned ``/apps-dev/<slug>/`` preview on its loopback dev port.
+
+    The loopback port is obtained exclusively from Aquarium's local app runtime
+    helper (``status --slug <slug> --mode dev``), never from caller input, so
+    third-party SSRF protections remain intact.
+    """
+    import os
+    import shutil
+    import tempfile
+
+    from hermes_cli.app_clone_cmd import (
+        _audit_captured_redirects,
+        _rea_bin,
+        _rea_env,
+        _run_rea_subprocess,
+        acquire_capture_slot,
+    )
+    from hermes_cli.app_clone_doctor import find_chromium_executable
+    from hermes_cli.app_clone_safety import get_clone_config
+    from hermes_cli.app_runtime import HelperClient, HelperError, validate_slug
+
+    clean_slug = validate_slug(slug)
+    cfg = get_clone_config(config)
+    ev_store = evidence_store or EvidenceStore()
+
+    helper_client = helper if helper is not None else HelperClient()
+    try:
+        status = helper_client.call("status", slug=clean_slug, mode="dev")
+    except HelperError as exc:
+        raise ValueError(
+            f"Could not inspect local dev app {clean_slug!r}: {exc}. "
+            f"Start it first with `hermes tool start {clean_slug}`."
+        ) from exc
+
+    active = (
+        status.get("active_state") == "active"
+        if "active_state" in status
+        else bool(status.get("active"))
+    )
+    if not active:
+        raise ValueError(
+            f"Local dev app {clean_slug!r} is not running. "
+            f"Start it first with `hermes tool start {clean_slug}`."
+        )
+    port = status.get("port")
+    if not isinstance(port, int) or isinstance(port, bool) or not (1024 <= port <= 65535):
+        raise ValueError(
+            f"Local dev app {clean_slug!r} has no valid loopback port (got {port!r})."
+        )
+
+    origin = f"http://127.0.0.1:{port}"
+    base_path = f"/apps-dev/{clean_slug}"
+    target_urls: List[str] = [f"{origin}{base_path}/"]
+    for route in routes or ():
+        clean_r = str(route or "").strip()
+        if not clean_r.startswith("/") or clean_r == "/":
+            continue
+        if any(tok in clean_r for tok in (":", "[", "]", "{", "}", "*", "..", "//", "?", "#")):
+            continue
+        url = f"{origin}{base_path}{clean_r}"
+        if url not in target_urls:
+            target_urls.append(url)
+
+    rea = _rea_bin(cfg)
+    if not rea.exists():
+        raise ValueError(
+            f"REA binary not found at {rea}. Run the REA runtime install or check apps.clone.rea_prefix."
+        )
+
+    with acquire_capture_slot(
+        clone_id,
+        requester=requester,
+        title=f"Capture dev preview /apps-dev/{clean_slug}/ ({clone_id})",
+    ):
+        chromium = find_chromium_executable(cfg)
+        scenario: Dict[str, Any] = {
+            "browser": {
+                "mode": "launch",
+                "executable_path": chromium or "",
+                "headless": True,
+            },
+            "start_url": {"url": target_urls[0]},
+            "actions": [
+                {
+                    "step_id": f"goto-{idx + 1}",
+                    "action": "goto",
+                    "destination": {"url": u},
+                    "wait_until": "load",
+                }
+                for idx, u in enumerate(target_urls)
+            ],
+            "retain_literal_credentials": False,
+            "capture": {
+                "at_end": ["url", "dom", "screenshot"],
+                "events": ["network", "console", "page-errors"],
+                "network": {
+                    "request_body": True,
+                    "response_body": True,
+                    "header_values": False,
+                },
+                "limits": {
+                    "max_network_body_bytes": int(cfg["max_network_body_bytes"]),
+                },
+            },
+        }
+        clone_root_dir = ev_store.clone_dir(clone_id)
+        work_dir = Path(tempfile.mkdtemp(prefix="preview-", dir=str(clone_root_dir)))
+        os.chmod(work_dir, 0o700)
+        try:
+            scenario_path = work_dir / "scenario.json"
+            scenario_path.write_text(json.dumps(scenario, indent=2), encoding="utf-8")
+            out_path = work_dir / "dev-preview.evidence.json"
+            res = _run_rea_subprocess(
+                [
+                    str(rea),
+                    "capture-browser-scenario",
+                    str(scenario_path),
+                    "--detail",
+                    "summary",
+                    "--evidence_output",
+                    str(out_path),
+                    "--json",
+                ],
+                env=_rea_env(cfg),
+                timeout_seconds=int(cfg["capture_timeout_seconds"]),
+                cwd=work_dir,
+            )
+            if res.returncode != 0 or not out_path.exists():
+                err_detail = (res.stderr.strip() or res.stdout.strip())[:500]
+                raise ValueError(
+                    f"REA dev preview capture failed (rc={res.returncode}): {err_detail}"
+                )
+            raw_bytes = out_path.read_bytes()
+            parsed_bundle = json.loads(raw_bytes.decode("utf-8"))
+            _audit_captured_redirects(parsed_bundle, target_urls[0], [origin])
+            ev_store.write_artifact(
+                clone_id, "compare", f"{clean_slug}-dev-capture.evidence.json", raw_bytes
+            )
+            return parsed_bundle
+        finally:
+            shutil.rmtree(work_dir, ignore_errors=True)
+
+
 def compare_clone_to_app(
     slug: str,
     *,
     clone_id: str,
-    clone_capture: Any,
+    clone_capture: Any = None,
     store: Optional[AppCloneStore] = None,
     evidence_store: Optional[EvidenceStore] = None,
     capture_compare_evidence: Any = None,
@@ -723,8 +899,16 @@ def compare_clone_to_app(
     original_brand_names: Optional[Sequence[str]] = None,
     original_logo_filenames: Optional[Sequence[str]] = None,
     owns_original: bool = False,
+    helper: Any = None,
+    config: Optional[Mapping[str, Any]] = None,
+    requester: str = "owner",
 ) -> Dict[str, Any]:
-    """Run parity + copy check against a stored clone and persist results under ``compare/``."""
+    """Run parity + copy check against a stored clone and persist results under ``compare/``.
+
+    When *clone_capture* is omitted, captures the Aquarium-owned local dev
+    preview at ``/apps-dev/<slug>/`` automatically via
+    :func:`capture_local_dev_preview`.
+    """
     clone_store = store or AppCloneStore()
     ev_store = evidence_store or EvidenceStore()
     record = clone_store.get(clone_id)
@@ -753,6 +937,17 @@ def compare_clone_to_app(
                 if isinstance(data, Mapping):
                     payloads.append(dict(data))
         original_source = payloads
+
+    if clone_capture is None:
+        clone_capture = capture_local_dev_preview(
+            slug,
+            clone_id,
+            routes=_static_preview_routes(original_source),
+            evidence_store=ev_store,
+            config=config,
+            helper=helper,
+            requester=requester,
+        )
 
     report = build_parity_report(
         original_source,
@@ -808,8 +1003,8 @@ def _build_compare_subparser(clone_sub: argparse._SubParsersAction) -> None:
     p_cmp.add_argument("--clone-id", required=True, help="Clone ID from `hermes app clone start`")
     p_cmp.add_argument(
         "--clone-capture",
-        required=True,
-        help="Path to REA browser-scenario Evidence JSON (or directory) captured from /apps-dev/<slug>/",
+        default=None,
+        help="Optional path to REA browser-scenario Evidence JSON (or directory); when omitted, captures /apps-dev/<slug>/ automatically",
     )
     p_cmp.add_argument(
         "--compare-captures",
@@ -865,25 +1060,54 @@ def cmd_clone_compare(
     *,
     store: Optional[AppCloneStore] = None,
     evidence_store: Optional[EvidenceStore] = None,
+    helper: Any = None,
+    config: Optional[Mapping[str, Any]] = None,
 ) -> int:
-    from hermes_cli.app_clone_cmd import _emit, _resolve_actor
+    from hermes_cli.app_clone_cmd import (
+        _emit,
+        _require_clone_access,
+        _resolve_actor_context,
+        _validate_agent_app_dir,
+    )
 
-    _resolve_actor(getattr(args, "as_user", None))
+    actor, is_ticket_restricted = _resolve_actor_context(getattr(args, "as_user", None))
+    clone_store = store or AppCloneStore()
+    record = clone_store.get(args.clone_id)
+    if record is None:
+        raise SystemExit(f"Clone {args.clone_id!r} not found.")
+    _require_clone_access(record, actor, is_ticket_restricted)
+    if is_ticket_restricted:
+        for flag_attr, flag_name in (
+            ("clone_capture", "--clone-capture"),
+            ("compare_captures", "--compare-captures"),
+            ("compare_screenshot", "--compare-screenshot"),
+            ("captured_scripts", "--captured-scripts"),
+            ("captured_assets", "--captured-assets"),
+        ):
+            if getattr(args, flag_attr, None):
+                raise SystemExit(f"refused: {flag_name} is not allowed from the agent's terminal.")
+    app_dir = _validate_agent_app_dir(
+        getattr(args, "app_dir", None),
+        is_ticket_restricted=is_ticket_restricted,
+    )
     try:
         result = compare_clone_to_app(
             args.slug,
             clone_id=args.clone_id,
-            clone_capture=args.clone_capture,
-            store=store,
+            clone_capture=getattr(args, "clone_capture", None),
+            store=clone_store,
             evidence_store=evidence_store,
             capture_compare_evidence=getattr(args, "compare_captures", None),
             screenshot_compare_evidences=getattr(args, "compare_screenshot", None),
-            app_repo_dir=getattr(args, "app_dir", None),
+            app_repo_dir=app_dir,
             captured_scripts=getattr(args, "captured_scripts", None),
             captured_assets=getattr(args, "captured_assets", None),
             original_brand_names=getattr(args, "brand", None),
             original_logo_filenames=getattr(args, "logo_name", None),
             owns_original=bool(getattr(args, "owns_original", False)),
+            helper=helper,
+            config=config,
+            requester=actor,
         )
     except (KeyError, ValueError, FileNotFoundError) as exc:
         raise SystemExit(str(exc)) from exc
@@ -904,6 +1128,7 @@ def cmd_clone_compare(
 __all__ = [
     "COMPARE_SCHEMA_VERSION",
     "build_parity_report",
+    "capture_local_dev_preview",
     "cmd_clone_compare",
     "compare_clone_to_app",
     "parse_capture_comparison",
