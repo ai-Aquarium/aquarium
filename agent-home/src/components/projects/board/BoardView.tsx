@@ -198,6 +198,7 @@ export function BoardView({
             <button
               type="button"
               data-action="board-layout-board"
+              data-appmcp-hint="Switch to Kanban board layout"
               aria-pressed={layout === "board"}
               onClick={() => setLayout("board")}
               className={`px-2 py-1 ${
@@ -211,6 +212,7 @@ export function BoardView({
             <button
               type="button"
               data-action="board-layout-table"
+              data-appmcp-hint="Switch to board table layout"
               aria-pressed={layout === "table"}
               onClick={() => setLayout("table")}
               className={`px-2 py-1 ${

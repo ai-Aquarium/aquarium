@@ -368,6 +368,7 @@ export function ScheduledJobsSection({ canSeeRuns = false }: { canSeeRuns?: bool
               <button
                 type="button"
                 data-action="scheduled-view-list"
+                data-appmcp-hint="Show scheduled jobs as list"
                 aria-pressed={viewMode === "list"}
                 onClick={() => setViewMode("list")}
                 className={`rounded-md px-2 py-0.5 font-medium transition-colors ${
@@ -381,6 +382,7 @@ export function ScheduledJobsSection({ canSeeRuns = false }: { canSeeRuns?: bool
               <button
                 type="button"
                 data-action="scheduled-view-calendar"
+                data-appmcp-hint="Show scheduled jobs as 7-day calendar"
                 aria-pressed={viewMode === "calendar"}
                 onClick={() => setViewMode("calendar")}
                 className={`rounded-md px-2 py-0.5 font-medium transition-colors ${

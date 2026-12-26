@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 
 import { useProjectAction } from "@/components/projects/useProjectAction";
@@ -14,6 +15,7 @@ export interface CloneApprovalData {
   permission_confirmed_at?: string | null;
   allowed_origins: string[];
   retention_days?: number;
+  project?: string | null;
 }
 
 /**
@@ -32,9 +34,12 @@ export function CloneApprovalCard({
   fetchImpl?: typeof fetch;
 }) {
   const t = useT("needsYou");
-  const approveAction = useProjectAction(fetchImpl);
+  const approveAction = useProjectAction<{ project?: string | null }>(fetchImpl);
   const declineAction = useProjectAction(fetchImpl);
   const [outcome, setOutcome] = useState<"approved" | "declined" | null>(null);
+  const [linkedProject, setLinkedProject] = useState<string | null>(
+    data.project?.trim() ? data.project.trim() : null,
+  );
 
   const busy = approveAction.busy || declineAction.busy;
   const error = approveAction.error ?? declineAction.error;
@@ -53,6 +58,11 @@ export function CloneApprovalCard({
       { method: "POST", body: {}, skipRefresh: true },
     );
     if (res?.ok) {
+      const slug =
+        typeof res.data?.project === "string" && res.data.project.trim()
+          ? res.data.project.trim()
+          : null;
+      if (slug) setLinkedProject(slug);
       setOutcome("approved");
       onResolved?.("approved");
     }
@@ -147,12 +157,24 @@ export function CloneApprovalCard({
       ) : null}
 
       {outcome === "approved" ? (
-        <p
-          role="status"
-          className="inline-flex w-fit items-center rounded-full border border-[var(--color-success)]/40 bg-[var(--color-success)]/15 px-3 py-1 text-xs font-medium text-[var(--color-success)]"
-        >
-          {t("cloneApproval.approvedStatus")}
-        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <p
+            role="status"
+            className="inline-flex w-fit items-center rounded-full border border-[var(--color-success)]/40 bg-[var(--color-success)]/15 px-3 py-1 text-xs font-medium text-[var(--color-success)]"
+          >
+            {t("cloneApproval.approvedStatus")}
+          </p>
+          {linkedProject ? (
+            <Link
+              href={`/projects/${encodeURIComponent(linkedProject)}`}
+              data-action="clone-open-project"
+              data-appmcp-hint={`Open project ${linkedProject}`}
+              className="inline-flex min-h-[36px] items-center justify-center rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-2)] px-3 text-xs font-semibold text-[var(--color-fg)] hover:bg-[var(--color-border)]/40"
+            >
+              {t("cloneApproval.openProject")}
+            </Link>
+          ) : null}
+        </div>
       ) : outcome === "declined" ? (
         <p
           role="status"
@@ -182,14 +204,36 @@ export function CloneApprovalCard({
           >
             {declineAction.busy ? t("cloneApproval.declining") : t("cloneApproval.decline")}
           </button>
+          {linkedProject ? (
+            <Link
+              href={`/projects/${encodeURIComponent(linkedProject)}`}
+              data-action="clone-open-project"
+              data-appmcp-hint={`Open project ${linkedProject}`}
+              className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-2)] px-3.5 text-sm font-medium text-[var(--color-fg)] hover:bg-[var(--color-border)]/40"
+            >
+              {t("cloneApproval.openProject")}
+            </Link>
+          ) : null}
         </div>
       ) : (
-        <p
-          data-testid="clone-owner-admin-only"
-          className="text-xs text-[var(--color-muted)]"
-        >
-          {t("cloneApproval.ownerAdminOnly")}
-        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <p
+            data-testid="clone-owner-admin-only"
+            className="text-xs text-[var(--color-muted)]"
+          >
+            {t("cloneApproval.ownerAdminOnly")}
+          </p>
+          {linkedProject ? (
+            <Link
+              href={`/projects/${encodeURIComponent(linkedProject)}`}
+              data-action="clone-open-project"
+              data-appmcp-hint={`Open project ${linkedProject}`}
+              className="inline-flex min-h-[36px] items-center justify-center rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-2)] px-3 text-xs font-semibold text-[var(--color-fg)] hover:bg-[var(--color-border)]/40"
+            >
+              {t("cloneApproval.openProject")}
+            </Link>
+          ) : null}
+        </div>
       )}
     </section>
   );

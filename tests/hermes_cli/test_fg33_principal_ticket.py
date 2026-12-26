@@ -347,7 +347,7 @@ def dashboard(monkeypatch):
             seen["config"] = operator.user_id
             return tool
 
-    async def promote(store, name, *, actor, approved):
+    async def promote(store, name, *, actor, approved, principal=None):
         seen["promote"] = actor
         return SimpleNamespace(tool_name=name, approval_ref="a", change_ref="c",
                                promotion_ref="p")

@@ -2,7 +2,7 @@
 
 import { useMemo } from "react";
 
-import { formatHumanSchedule, isPausedScheduled } from "@/components/landing/topbar/scheduledItems";
+import { formatHumanSchedule, isPausedScheduled, toEpochSeconds } from "@/components/landing/topbar/scheduledItems";
 import type { ScheduledItem } from "@/types";
 
 function localDayKey(date: Date): string {
@@ -12,8 +12,9 @@ function localDayKey(date: Date): string {
   return `${y}-${m}-${d}`;
 }
 
-function fmtTime(iso: string): string {
-  const d = new Date(iso);
+function fmtTime(epochSeconds: number | null): string {
+  if (epochSeconds === null) return "";
+  const d = new Date(epochSeconds * 1000);
   if (Number.isNaN(d.getTime())) return "";
   return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
@@ -53,11 +54,12 @@ export function ScheduleCalendarView({
 
     const rest: ScheduledItem[] = [];
     for (const job of jobs) {
-      if (isPausedScheduled(job) || !job.next_run_at) {
+      const nextRun = toEpochSeconds(job.next_run_at);
+      if (isPausedScheduled(job) || nextRun === null) {
         rest.push(job);
         continue;
       }
-      const d = new Date(job.next_run_at);
+      const d = new Date(nextRun * 1000);
       const key = Number.isNaN(d.getTime()) ? "" : localDayKey(d);
       const bucket = byKey.get(key);
       if (bucket) bucket.push(job);
@@ -94,6 +96,7 @@ export function ScheduleCalendarView({
                   <li key={job.id}>
                     <button
                       type="button"
+                      data-appmcp-hint={`Inspect scheduled job ${job.name}`}
                       onClick={() => onSelectJob?.(job.id)}
                       className="w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-2)] px-2 py-1 text-left text-[11px] hover:border-[var(--color-accent)]"
                     >
@@ -101,7 +104,7 @@ export function ScheduleCalendarView({
                         {job.name}
                       </span>
                       <span className="block truncate text-[10px] text-[var(--color-muted)]">
-                        {job.next_run_at ? fmtTime(job.next_run_at) : ""} ·{" "}
+                        {fmtTime(toEpochSeconds(job.next_run_at))} ·{" "}
                         {formatHumanSchedule(job.schedule).label}
                       </span>
                     </button>
@@ -123,6 +126,7 @@ export function ScheduleCalendarView({
               <button
                 key={job.id}
                 type="button"
+                data-appmcp-hint={`Inspect scheduled job ${job.name}`}
                 onClick={() => onSelectJob?.(job.id)}
                 className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2 py-1 text-[11px] text-[var(--color-fg)] hover:border-[var(--color-accent)]"
               >

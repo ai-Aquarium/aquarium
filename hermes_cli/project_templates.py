@@ -732,7 +732,10 @@ BUILTIN_TEMPLATES: List[dict] = [
                         "key": "confirm-source",
                         "title": "Confirm source & permission (person, agent-home)",
                         "body": (
-                            "Run `hermes app clone start --url {source_url} "
+                            "If the project already has a `clone_id` (see project guidance), "
+                            "reuse it and verify its status with `hermes app clone status "
+                            "<clone_id>` instead of running `hermes app clone start` again. "
+                            "Otherwise run `hermes app clone start --url {source_url} "
                             "--hosting {hosting} --target-slug {target_slug} "
                             "--permission-statement \"...\"` and wait for the "
                             "person to approve the Needs You item in agent-home."
@@ -746,10 +749,12 @@ BUILTIN_TEMPLATES: List[dict] = [
                         "key": "capture-and-analyze",
                         "title": "Capture & analyse",
                         "body": (
-                            "Run `hermes app clone capture <clone_id>`, "
-                            "`hermes app clone analyze <clone_id>`, and "
-                            "`hermes app clone spec <clone_id>` to produce "
-                            "clone-spec.json and CLONE_SPEC.md in private storage."
+                            "Check `hermes app clone status <clone_id>` first and skip steps "
+                            "already done: run `hermes app clone capture <clone_id>` only if "
+                            "status is not yet `captured` or `analyzed`; run `hermes app clone "
+                            "analyze <clone_id>` only if status is not yet `analyzed`; run "
+                            "`hermes app clone spec <clone_id>` only if `clone-spec.json` and "
+                            "`CLONE_SPEC.md` are not yet present in private storage."
                         ),
                         "depends_on": ["confirm-source"],
                         "checkpoint": False,

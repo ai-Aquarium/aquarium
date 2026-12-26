@@ -7,6 +7,10 @@ import type { ProjectBoardTask } from "@/types";
 
 type SortKey = "title" | "column" | "assignee";
 
+function taskColumn(task: ProjectBoardTask): string {
+  return typeof task.column === "string" ? task.column : task.status;
+}
+
 /**
  * Compact scannable table view over the same filtered tasks as BoardView's lanes.
  */
@@ -30,13 +34,13 @@ export function BoardTableView({
           ? a.title
           : sortBy === "assignee"
             ? a.assignee ?? ""
-            : a.column;
+            : taskColumn(a);
       const bv =
         sortBy === "title"
           ? b.title
           : sortBy === "assignee"
             ? b.assignee ?? ""
-            : b.column;
+            : taskColumn(b);
       return av.localeCompare(bv) * dir;
     });
   }, [tasks, sortBy, asc]);
@@ -71,6 +75,7 @@ export function BoardTableView({
             <th className="px-3 py-2">
               <button
                 type="button"
+                data-appmcp-hint="Sort table by card title"
                 onClick={() => toggleSort("title")}
                 className="font-semibold hover:text-[var(--color-fg)]"
               >
@@ -80,6 +85,7 @@ export function BoardTableView({
             <th className="px-3 py-2">
               <button
                 type="button"
+                data-appmcp-hint="Sort table by board stage"
                 onClick={() => toggleSort("column")}
                 className="font-semibold hover:text-[var(--color-fg)]"
               >
@@ -89,6 +95,7 @@ export function BoardTableView({
             <th className="px-3 py-2">
               <button
                 type="button"
+                data-appmcp-hint="Sort table by card assignee"
                 onClick={() => toggleSort("assignee")}
                 className="font-semibold hover:text-[var(--color-fg)]"
               >
@@ -109,6 +116,7 @@ export function BoardTableView({
                 <td className="px-3 py-2 font-medium text-[var(--color-fg)]">
                   <Link
                     href={`/projects/${encodeURIComponent(slug)}/cards/${encodeURIComponent(task.id)}`}
+                    data-appmcp-hint={`Open card ${task.title}`}
                     className="hover:text-[var(--color-accent)] hover:underline"
                   >
                     {task.title}
@@ -116,7 +124,7 @@ export function BoardTableView({
                 </td>
                 <td className="whitespace-nowrap px-3 py-2">
                   <span className="rounded-full border border-[var(--color-border)] bg-[var(--color-surface-2)] px-2 py-0.5 text-[11px] text-[var(--color-muted)]">
-                    {task.column.replace(/_/g, " ")}
+                    {taskColumn(task).replace(/_/g, " ")}
                   </span>
                 </td>
                 <td className="whitespace-nowrap px-3 py-2 text-[var(--color-muted)]">
