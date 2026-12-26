@@ -296,7 +296,11 @@ describe("AppCard provenance & CloneReviewPanel", () => {
       preview_only: true,
       state: "preview",
       config_json: {
-        clone_source: { url: "https://pulseboard.example.com", clone_id: "clone_aabbccddeeff" },
+        clone_source: {
+          urls: ["https://pulseboard.example.com", "https://pulseboard.example.com/analytics"],
+          captured_at: "2026-12-26T10:00:00Z",
+          clone_id: "clone_aabbccddeeff",
+        },
       },
       clone_review: REVIEW,
     } as unknown as Tool;

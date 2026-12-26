@@ -30,12 +30,15 @@ export function cloneSourceOfTool(
   }
   if (typeof raw === "object" && !Array.isArray(raw)) {
     const obj = raw as Record<string, unknown>;
+    const firstFromUrls = Array.isArray(obj.urls)
+      ? obj.urls.find((u): u is string => typeof u === "string" && u.trim().length > 0) ?? null
+      : null;
     const url =
       typeof obj.url === "string"
         ? obj.url
         : typeof obj.source_url === "string"
           ? obj.source_url
-          : null;
+          : firstFromUrls;
     const rawSite =
       typeof obj.site === "string"
         ? obj.site
