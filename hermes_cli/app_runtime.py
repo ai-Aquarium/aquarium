@@ -1370,36 +1370,46 @@ class AppRuntime:
             watched=True,
         )
         with _wq.acquire(spec, on_wait=_handle_wait, cancel_event=cancel_event):
-            has_main = subprocess.run(  # noqa: S603
-                ["git", "-C", str(repo), "rev-parse", "--verify", "-q", "main^{commit}"],
-                capture_output=True, text=True, check=False,
-            ).returncode == 0
-            if has_main and subprocess.run(  # noqa: S603
-                ["git", "-C", str(repo), "merge-base", "--is-ancestor", "main", sha],
-                capture_output=True, check=False,
-            ).returncode != 0:
-                raise HelperError(f"`main` of {slug!r} is not an ancestor of `dev`; refusing a non-fast-forward promote")
-            tags = _git(repo, "tag", "--list", "v*").split()
-            numbers = [int(t[1:]) for t in tags if t[1:].isdigit()]
-            tag = f"v{max(numbers, default=0) + 1}"
+            import contextlib
+            import fcntl
 
-            created = {}
-            if not has_prod_db:
-                created = self.helper.db("create", slug, "prod", approval_ref=approval_ref)
-            migrated = self.helper.db("migrate", slug, "prod", approval_ref=approval_ref,
-                                      migrations=self.migrations(repo, sha))
-            port, ref = self.allocate(slug, "prod")
-            self._call_build_waiting_for_lock_sync(
-                cancel_event=cancel_event,
-                slug=slug,
-                mode="prod",
-                sha=sha,
-                approval_ref=approval_ref,
-            )
-            self.helper.call("restart", slug=slug, mode="prod", limits=limits)
-            self.helper.call("route", slug=slug, mode="prod")
-            _git(repo, "update-ref", "refs/heads/main", sha)
-            _git(repo, "tag", tag, sha)
+            lock_dir = repo / ".git" if (repo / ".git").is_dir() else repo
+            lock_path = lock_dir / "promote.lock"
+            with contextlib.ExitStack() as stack:
+                lock_fh = stack.enter_context(open(lock_path, "a+", encoding="utf-8"))
+                fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
+                stack.callback(fcntl.flock, lock_fh.fileno(), fcntl.LOCK_UN)
+
+                has_main = subprocess.run(  # noqa: S603
+                    ["git", "-C", str(repo), "rev-parse", "--verify", "-q", "main^{commit}"],
+                    capture_output=True, text=True, check=False,
+                ).returncode == 0
+                if has_main and subprocess.run(  # noqa: S603
+                    ["git", "-C", str(repo), "merge-base", "--is-ancestor", "main", sha],
+                    capture_output=True, check=False,
+                ).returncode != 0:
+                    raise HelperError(f"`main` of {slug!r} is not an ancestor of `dev`; refusing a non-fast-forward promote")
+                tags = _git(repo, "tag", "--list", "v*").split()
+                numbers = [int(t[1:]) for t in tags if t[1:].isdigit()]
+                tag = f"v{max(numbers, default=0) + 1}"
+
+                created = {}
+                if not has_prod_db:
+                    created = self.helper.db("create", slug, "prod", approval_ref=approval_ref)
+                migrated = self.helper.db("migrate", slug, "prod", approval_ref=approval_ref,
+                                          migrations=self.migrations(repo, sha))
+                self._call_build_waiting_for_lock_sync(
+                    cancel_event=cancel_event,
+                    slug=slug,
+                    mode="prod",
+                    sha=sha,
+                    approval_ref=approval_ref,
+                )
+                port, ref = self.allocate(slug, "prod")
+                self.helper.call("restart", slug=slug, mode="prod", limits=limits)
+                self.helper.call("route", slug=slug, mode="prod")
+                _git(repo, "update-ref", "refs/heads/main", sha)
+                _git(repo, "tag", tag, sha)
 
         return LocalPromotion(
             slug=slug, release_sha=sha, tag=tag, port=port, secret_ref=ref,
