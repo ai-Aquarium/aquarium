@@ -98,6 +98,7 @@ export interface ProjectAction<T> {
   busy: boolean;
   phase: ActionPhase;
   error: string | null;
+  status: number | null;
   clearError: () => void;
 }
 
@@ -109,6 +110,7 @@ export function useProjectAction<T = Record<string, unknown>>(
   const last = useRef<{ path: string; request: ActionRequest<T>; key: string } | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [status, setStatus] = useState<number | null>(null);
 
   const exec = useCallback(
     async (path: string, request: ActionRequest<T>, key: string) => {
@@ -117,10 +119,12 @@ export function useProjectAction<T = Record<string, unknown>>(
       last.current = { path, request, key };
       setPending(true);
       setError(null);
+      setStatus(null);
       try {
         const result = await sendProjectAction<T>(path, key, request, fetchImpl);
         if (!result.ok) {
           setError(result.error);
+          setStatus(result.status);
           return result;
         }
         last.current = null;
@@ -162,6 +166,10 @@ export function useProjectAction<T = Record<string, unknown>>(
     busy,
     phase,
     error,
-    clearError: useCallback(() => setError(null), []),
+    status,
+    clearError: useCallback(() => {
+      setError(null);
+      setStatus(null);
+    }, []),
   };
 }

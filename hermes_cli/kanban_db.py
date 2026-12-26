@@ -142,6 +142,17 @@ VALID_WORKSPACE_KINDS = {"scratch", "worktree", "dir"}
 KNOWN_TOOLSET_NAMES = frozenset(name.casefold() for name in get_toolset_names())
 _IS_WINDOWS = sys.platform == "win32"
 
+_UNSET = object()
+
+CONFLICT_DETAIL = "conflict: record was updated concurrently — reload and try again"
+
+
+class ConflictError(Exception):
+    """Raised when an optimistic-locking ``expected_lock_version`` check fails."""
+
+    def __init__(self, message: str = CONFLICT_DETAIL):
+        super().__init__(message)
+
 
 def _fire_kanban_lifecycle_hook(event: str, task_id: str, **fields: Any) -> None:
     """Fire a kanban lifecycle plugin hook, fully best-effort.
@@ -967,6 +978,7 @@ class Task:
     retry_at: Optional[int] = None
     owner_user_id: Optional[str] = None
     visibility: str = "shared"
+    lock_version: int = 0
 
     @classmethod
     def from_row(cls, row: sqlite3.Row) -> "Task":
@@ -1070,6 +1082,11 @@ class Task:
             ),
             visibility=(
                 row["visibility"] if "visibility" in keys else "shared"
+            ),
+            lock_version=(
+                int(row["lock_version"])
+                if "lock_version" in keys and row["lock_version"] is not None
+                else 0
             ),
         )
 
@@ -1263,7 +1280,11 @@ CREATE TABLE IF NOT EXISTS tasks (
     -- refreshes) rather than needing a human decision. NULL means no timer
     -- — the pre-existing behaviour of waiting for a human. Cleared on any
     -- unblock (manual or automatic) so a stale timestamp never lingers.
-    retry_at              INTEGER
+    retry_at              INTEGER,
+    -- Monotonic optimistic-locking counter incremented on every edit to
+    -- editable task fields. Callers may supply expected_lock_version on
+    -- writes to reject concurrent overwrites with HTTP 409 Conflict.
+    lock_version          INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS task_links (
@@ -2115,6 +2136,11 @@ def _migrate_add_optional_columns(conn: sqlite3.Connection) -> None:
         # Existing rows get NULL — the worker keeps receiving the assignee
         # profile's full CLI surface, same as before this column existed.
         _add_column_if_missing(conn, "tasks", "toolsets", "toolsets TEXT")
+
+    if "lock_version" not in cols:
+        _add_column_if_missing(
+            conn, "tasks", "lock_version", "lock_version INTEGER NOT NULL DEFAULT 0"
+        )
 
     # Indexes over additive ``tasks`` columns must be created after the
     # columns exist. Keeping them in SCHEMA_SQL breaks legacy boards: SQLite
@@ -3040,20 +3066,29 @@ def assign_task(
     task_id: str,
     profile: Optional[str],
     *,
+    expected_lock_version: Optional[int] = None,
     actor: Optional[str] = None,
 ) -> bool:
     """Assign or reassign a task.  Returns True on success.
 
     Refuses to reassign a task that's currently running (claim_lock set).
     Reassign after the current run completes if needed.
+    When ``expected_lock_version`` is provided and does not match the current
+    row's ``lock_version``, raises :class:`ConflictError`.
     """
     profile = _canonical_assignee(profile)
     with write_txn(conn):
         row = conn.execute(
-            "SELECT status, claim_lock, assignee FROM tasks WHERE id = ?", (task_id,)
+            "SELECT status, claim_lock, assignee, lock_version FROM tasks WHERE id = ?",
+            (task_id,),
         ).fetchone()
         if not row:
             return False
+        if (
+            expected_lock_version is not None
+            and int(row["lock_version"] or 0) != expected_lock_version
+        ):
+            raise ConflictError()
         if row["claim_lock"] is not None and row["status"] == "running":
             raise RuntimeError(
                 f"cannot reassign {task_id}: currently running (claimed). "
@@ -3066,12 +3101,131 @@ def assign_task(
             with record_task_edits(conn, task_id, actor=actor):
                 conn.execute(
                     "UPDATE tasks SET assignee = ?, consecutive_failures = 0, "
-                    "last_failure_error = NULL WHERE id = ?",
+                    "last_failure_error = NULL, lock_version = lock_version + 1 "
+                    "WHERE id = ?",
                     (profile, task_id),
                 )
         else:
-            conn.execute("UPDATE tasks SET assignee = ? WHERE id = ?", (profile, task_id))
+            conn.execute(
+                "UPDATE tasks SET assignee = ?, lock_version = lock_version + 1 "
+                "WHERE id = ?",
+                (profile, task_id),
+            )
         _append_event(conn, task_id, "assigned", {"assignee": profile})
+        return True
+
+
+def update_task(
+    conn: sqlite3.Connection,
+    task_id: str,
+    *,
+    title: Any = _UNSET,
+    body: Any = _UNSET,
+    assignee: Any = _UNSET,
+    priority: Any = _UNSET,
+    skills: Any = _UNSET,
+    model_override: Any = _UNSET,
+    toolsets: Any = _UNSET,
+    max_retries: Any = _UNSET,
+    goal_mode: Any = _UNSET,
+    goal_max_turns: Any = _UNSET,
+    expected_lock_version: Optional[int] = None,
+    actor: Optional[str] = None,
+) -> bool:
+    """Update editable fields on a task, incrementing ``lock_version``.
+
+    When ``expected_lock_version`` is provided, the update is guarded by
+    ``WHERE id = ? AND lock_version = ?`` inside a write transaction; if the
+    row exists with a different ``lock_version``, raises :class:`ConflictError`.
+    When ``expected_lock_version`` is ``None``, the update proceeds normally
+    (still incrementing ``lock_version``).
+    """
+    sets: list[str] = []
+    params: list[Any] = []
+    if title is not _UNSET:
+        cleaned = str(title).strip() if title is not None else ""
+        if not cleaned:
+            raise ValueError("title cannot be empty")
+        sets.append("title = ?")
+        params.append(cleaned)
+    if body is not _UNSET:
+        sets.append("body = ?")
+        params.append(str(body) if body is not None else None)
+    if assignee is not _UNSET:
+        sets.append("assignee = ?")
+        params.append(_canonical_assignee(assignee))
+    if priority is not _UNSET:
+        sets.append("priority = ?")
+        params.append(int(priority))
+    if skills is not _UNSET:
+        sets.append("skills = ?")
+        if skills is None:
+            params.append(None)
+        elif isinstance(skills, str):
+            params.append(skills)
+        else:
+            params.append(json.dumps([str(s) for s in skills if s]))
+    if model_override is not _UNSET:
+        cleaned_model = str(model_override).strip() if model_override else None
+        sets.append("model_override = ?")
+        params.append(cleaned_model)
+    if toolsets is not _UNSET:
+        sets.append("toolsets = ?")
+        if toolsets is None:
+            params.append(None)
+        elif isinstance(toolsets, str):
+            params.append(toolsets)
+        else:
+            params.append(json.dumps([str(t) for t in toolsets if t]))
+    if max_retries is not _UNSET:
+        sets.append("max_retries = ?")
+        params.append(int(max_retries) if max_retries is not None else None)
+    if goal_mode is not _UNSET:
+        sets.append("goal_mode = ?")
+        params.append(1 if goal_mode else 0)
+    if goal_max_turns is not _UNSET:
+        sets.append("goal_max_turns = ?")
+        params.append(int(goal_max_turns) if goal_max_turns is not None else None)
+
+    if not sets:
+        return False
+
+    sets.append("lock_version = lock_version + 1")
+
+    with write_txn(conn):
+        if assignee is not _UNSET:
+            row = conn.execute(
+                "SELECT status, claim_lock FROM tasks WHERE id = ?", (task_id,)
+            ).fetchone()
+            if row is None:
+                return False
+            if row["claim_lock"] is not None and row["status"] == "running":
+                raise RuntimeError(
+                    f"cannot reassign {task_id}: currently running (claimed). "
+                    "Wait for completion or reclaim the stale lock first."
+                )
+        with record_task_edits(conn, task_id, actor=actor):
+            if expected_lock_version is not None:
+                cur = conn.execute(
+                    f"UPDATE tasks SET {', '.join(sets)} WHERE id = ? AND lock_version = ?",
+                    (*params, task_id, expected_lock_version),
+                )
+                if cur.rowcount == 0:
+                    exists = conn.execute(
+                        "SELECT 1 FROM tasks WHERE id = ?", (task_id,)
+                    ).fetchone()
+                    if exists is not None:
+                        raise ConflictError()
+                    return False
+            else:
+                cur = conn.execute(
+                    f"UPDATE tasks SET {', '.join(sets)} WHERE id = ?",
+                    (*params, task_id),
+                )
+                if cur.rowcount == 0:
+                    return False
+        payload = {"actor": actor} if actor else None
+        _append_event(conn, task_id, "edited", payload)
         return True
 
 
@@ -5706,6 +5860,7 @@ def specify_triage_task(
     assignee: Optional[str] = None,
     author: Optional[str] = None,
     assignment: Optional[dict] = None,
+    expected_lock_version: Optional[int] = None,
 ) -> bool:
     """Flesh out a triage task and promote it to ``todo``.
 
@@ -5732,12 +5887,17 @@ def specify_triage_task(
     assignee = _canonical_assignee(assignee)
     with write_txn(conn):
         existing = conn.execute(
-            "SELECT title, body, assignee FROM tasks WHERE id = ? AND status = 'triage'",
+            "SELECT title, body, assignee, lock_version FROM tasks WHERE id = ? AND status = 'triage'",
             (task_id,),
         ).fetchone()
         if existing is None:
             return False
-        sets: list[str] = ["status = 'todo'"]
+        if (
+            expected_lock_version is not None
+            and int(existing["lock_version"] or 0) != expected_lock_version
+        ):
+            raise ConflictError()
+        sets: list[str] = ["status = 'todo'", "lock_version = lock_version + 1"]
         params: list[Any] = []
         changed_fields: list[str] = []
         if title is not None and title.strip() != (existing["title"] or ""):

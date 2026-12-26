@@ -26,5 +26,11 @@
   "preview.failed": "Couldn't load preview ({detail}).",
   "preview.unsupported": "Preview isn't available for this file type in the browser. Download it to open locally.",
   "preview.truncated": "Showing the first 2 MB of this file. Download to view the full file.",
-  "preview.rowsTruncated": "Showing the first 500 rows. Download to view the full file."
+  "preview.rowsTruncated": "Showing the first 500 rows. Download to view the full file.",
+  "preview.edit": "Edit",
+  "preview.save": "Save",
+  "preview.saving": "Saving…",
+  "preview.cancel": "Cancel",
+  "preview.saveFailed": "Couldn't save changes ({detail}).",
+  "preview.editorLabel": "Edit file content"
 }

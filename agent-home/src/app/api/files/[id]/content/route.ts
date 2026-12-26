@@ -61,3 +61,37 @@ export async function GET(
     );
   }
 }
+
+export async function PUT(
+  req: Request,
+  { params }: { params: Promise<{ id: string }> },
+): Promise<Response> {
+  const principal = await getPrincipal();
+  if (!principal) {
+    return NextResponse.json({ error: "unauthenticated" }, { status: 401 });
+  }
+  const { id } = await params;
+  const body = await req.json().catch(() => null);
+  const text = typeof body?.text === "string" ? body.text : null;
+  if (text === null) {
+    return NextResponse.json(
+      { error: "bad_request", detail: "`text` string is required" },
+      { status: 400 },
+    );
+  }
+  try {
+    const client = await apiClientForRequest();
+    return NextResponse.json(await client.updateFileContent(id, text));
+  } catch (err) {
+    if (err instanceof HermesApiError) {
+      return NextResponse.json(
+        { error: "api_error", detail: err.message },
+        { status: err.status },
+      );
+    }
+    return NextResponse.json(
+      { error: "api_unreachable", detail: "The AI layer could not be reached." },
+      { status: 502 },
+    );
+  }
+}

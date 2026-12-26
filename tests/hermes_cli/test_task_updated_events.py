@@ -84,3 +84,26 @@ def test_a_rolled_back_edit_leaves_no_event(conn):
                 raise RuntimeError("boom")
     assert _diffs(conn, tid) == []
     assert kanban_db.get_task(conn, tid).title == "Old"
+
+
+def test_versioned_edits_record_a_diff_and_refused_ones_do_not(conn):
+    tid = kanban_db.create_task(conn, title="Old")
+    version = kanban_db.get_task(conn, tid).lock_version
+    assert kanban_db.update_task(
+        conn, tid, title="New", max_retries=4,
+        expected_lock_version=version, actor="user:ada",
+    )
+    with pytest.raises(kanban_db.ConflictError):
+        kanban_db.update_task(conn, tid, title="Stale", expected_lock_version=version)
+    with pytest.raises(kanban_db.ConflictError):
+        kanban_db.assign_task(conn, tid, "coder", expected_lock_version=version)
+    kanban_db.update_task(conn, tid, title="New")
+    (diff,) = _diffs(conn, tid)
+    assert diff == {
+        "changes": {
+            "title": {"old": "Old", "new": "New"},
+            "max_retries": {"old": None, "new": 4},
+        },
+        "actor": "user:ada",
+    }
+    assert kanban_db.get_task(conn, tid).title == "New"

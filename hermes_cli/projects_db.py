@@ -46,6 +46,15 @@ from hermes_constants import get_hermes_home
 
 logger = logging.getLogger(__name__)
 
+CONFLICT_DETAIL = "conflict: record was updated concurrently — reload and try again"
+
+
+class ConflictError(Exception):
+    """Raised when an optimistic-locking ``expected_lock_version`` check fails."""
+
+    def __init__(self, message: str = CONFLICT_DETAIL):
+        super().__init__(message)
+
 # ---------------------------------------------------------------------------
 # Paths
 # ---------------------------------------------------------------------------
@@ -98,7 +107,8 @@ CREATE TABLE IF NOT EXISTS projects (
     board_slug    TEXT,
     primary_path  TEXT,
     created_at    INTEGER NOT NULL,
-    archived      INTEGER NOT NULL DEFAULT 0
+    archived      INTEGER NOT NULL DEFAULT 0,
+    lock_version  INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS project_folders (
@@ -737,6 +747,9 @@ _PROJECT_COLUMN_MIGRATIONS: tuple[tuple[str, str], ...] = (
     # The project template (and its revision) this project was started from.
     ("template_id", "template_id TEXT"),
     ("template_rev", "template_rev INTEGER"),
+    # Monotonic optimistic-locking counter incremented on every edit to
+    # editable project fields.
+    ("lock_version", "lock_version INTEGER NOT NULL DEFAULT 0"),
 )
 
 
@@ -1030,6 +1043,7 @@ class Project:
     completed_at: Optional[int] = None
     template_id: Optional[str] = None
     template_rev: Optional[int] = None
+    lock_version: int = 0
 
     def to_dict(self) -> dict:
         return {
@@ -1074,6 +1088,7 @@ class Project:
             "completed_at": self.completed_at,
             "template_id": self.template_id,
             "template_rev": self.template_rev,
+            "lock_version": self.lock_version,
         }
 
 
@@ -1124,6 +1139,7 @@ def _project_from_row(row: sqlite3.Row) -> Project:
         completed_at=_row_get(row, "completed_at"),
         template_id=_row_get(row, "template_id"),
         template_rev=_row_get(row, "template_rev"),
+        lock_version=int(_row_get(row, "lock_version", 0) or 0),
     )
 
 
@@ -1354,6 +1370,7 @@ def update_project(
     icon: Optional[str] = None,
     color: Optional[str] = None,
     board_slug: Optional[str] = None,
+    expected_lock_version: Optional[int] = None,
 ) -> bool:
     """Patch top-level project fields. Only provided fields change.
 
@@ -1364,6 +1381,9 @@ def update_project(
     ``icon``, ``color``, and ``board_slug`` accept an empty string to clear
     (store NULL) — passing ``None`` leaves the field untouched, so callers that
     want to clear must send ``""``.
+
+    When ``expected_lock_version`` is provided and does not match the current
+    row's ``lock_version``, raises :class:`ConflictError`.
     """
     sets: List[str] = []
     params: List[object] = []
@@ -1387,11 +1407,24 @@ def update_project(
         params.append(normalize_slug(board_slug) if board_slug.strip() else None)
     if not sets:
         return False
-    params.append(project_id)
+    sets.append("lock_version = lock_version + 1")
     with write_txn(conn):
-        cur = conn.execute(
-            f"UPDATE projects SET {', '.join(sets)} WHERE id = ?", params
-        )
+        if expected_lock_version is not None:
+            cur = conn.execute(
+                f"UPDATE projects SET {', '.join(sets)} WHERE id = ? AND lock_version = ?",
+                (*params, project_id, expected_lock_version),
+            )
+            if cur.rowcount == 0:
+                if conn.execute(
+                    "SELECT 1 FROM projects WHERE id = ?", (project_id,)
+                ).fetchone() is not None:
+                    raise ConflictError()
+                return False
+        else:
+            cur = conn.execute(
+                f"UPDATE projects SET {', '.join(sets)} WHERE id = ?",
+                (*params, project_id),
+            )
     return cur.rowcount > 0
 
 
@@ -1399,6 +1432,8 @@ def update_project_fields(
     conn: sqlite3.Connection,
     project_id: str,
     fields: dict,
+    *,
+    expected_lock_version: Optional[int] = None,
 ) -> bool:
     """Patch the §2.2 record fields :func:`update_project` does not cover.
 
@@ -1446,11 +1481,24 @@ def update_project_fields(
         params.append(writers[key](value))
     if not sets:
         return False
-    params.append(project_id)
+    sets.append("lock_version = lock_version + 1")
     with write_txn(conn):
-        cur = conn.execute(
-            f"UPDATE projects SET {', '.join(sets)} WHERE id = ?", params
-        )
+        if expected_lock_version is not None:
+            cur = conn.execute(
+                f"UPDATE projects SET {', '.join(sets)} WHERE id = ? AND lock_version = ?",
+                (*params, project_id, expected_lock_version),
+            )
+            if cur.rowcount == 0:
+                if conn.execute(
+                    "SELECT 1 FROM projects WHERE id = ?", (project_id,)
+                ).fetchone() is not None:
+                    raise ConflictError()
+                return False
+        else:
+            cur = conn.execute(
+                f"UPDATE projects SET {', '.join(sets)} WHERE id = ?",
+                (*params, project_id),
+            )
     return cur.rowcount > 0
 
 
@@ -1478,7 +1526,11 @@ def _needs_completion_missing(
 
 
 def set_project_status(
-    conn: sqlite3.Connection, project_id: str, status: str
+    conn: sqlite3.Connection,
+    project_id: str,
+    status: str,
+    *,
+    expected_lock_version: Optional[int] = None,
 ) -> bool:
     """Move a project between statuses, enforcing the §2.2 exit gate.
 
@@ -1490,18 +1542,29 @@ def set_project_status(
     if status not in VALID_PROJECT_STATUSES:
         raise ValueError(f"status must be one of {sorted(VALID_PROJECT_STATUSES)}")
     with write_txn(conn):
-        return _set_project_status_locked(conn, project_id, status)
+        return _set_project_status_locked(
+            conn, project_id, status, expected_lock_version=expected_lock_version
+        )
 
 
 def _set_project_status_locked(
-    conn: sqlite3.Connection, project_id: str, status: str
+    conn: sqlite3.Connection,
+    project_id: str,
+    status: str,
+    *,
+    expected_lock_version: Optional[int] = None,
 ) -> bool:
     """set_project_status inside the caller's write transaction."""
     row = conn.execute(
-        "SELECT status, goal FROM projects WHERE id = ?", (project_id,)
+        "SELECT status, goal, lock_version FROM projects WHERE id = ?", (project_id,)
     ).fetchone()
     if row is None:
         return False
+    if (
+        expected_lock_version is not None
+        and int(row["lock_version"] or 0) != expected_lock_version
+    ):
+        raise ConflictError()
     if row["status"] == "planning" and status != "planning":
         missing: List[str] = []
         for table, label in (
@@ -1545,14 +1608,18 @@ def _set_project_status_locked(
         completed_sql = "completed_at = ?"
         completed_arg = None
     cur = conn.execute(
-        f"UPDATE projects SET status = ?, {completed_sql} WHERE id = ?",
+        f"UPDATE projects SET status = ?, {completed_sql}, lock_version = lock_version + 1 WHERE id = ?",
         (status, completed_arg, project_id),
     )
     return cur.rowcount > 0
 
 
 def set_project_summary(
-    conn: sqlite3.Connection, project_id: str, summary: str
+    conn: sqlite3.Connection,
+    project_id: str,
+    summary: str,
+    *,
+    expected_lock_version: Optional[int] = None,
 ) -> Optional[int]:
     """Write the rolling \"where this stands\" (§2.2) and stamp ``summary_at``.
 
@@ -1566,10 +1633,24 @@ def set_project_summary(
         raise ValueError("summary must not be empty")
     now = _now()
     with write_txn(conn):
-        cur = conn.execute(
-            "UPDATE projects SET summary = ?, summary_at = ? WHERE id = ?",
-            (summary, now, project_id),
-        )
+        if expected_lock_version is not None:
+            cur = conn.execute(
+                "UPDATE projects SET summary = ?, summary_at = ?, "
+                "lock_version = lock_version + 1 WHERE id = ? AND lock_version = ?",
+                (summary, now, project_id, expected_lock_version),
+            )
+            if cur.rowcount == 0:
+                if conn.execute(
+                    "SELECT 1 FROM projects WHERE id = ?", (project_id,)
+                ).fetchone() is not None:
+                    raise ConflictError()
+                return None
+        else:
+            cur = conn.execute(
+                "UPDATE projects SET summary = ?, summary_at = ?, "
+                "lock_version = lock_version + 1 WHERE id = ?",
+                (summary, now, project_id),
+            )
     return now if cur.rowcount > 0 else None
 
 
@@ -2225,15 +2306,34 @@ def delete_category(conn: sqlite3.Connection, category_id: str) -> Optional[int]
 
 
 def set_project_category(
-    conn: sqlite3.Connection, project_id: str, category_id: Any
+    conn: sqlite3.Connection,
+    project_id: str,
+    category_id: Any,
+    *,
+    expected_lock_version: Optional[int] = None,
 ) -> bool:
     """File a project under a category (``None``/``""`` = Uncategorized).
     An unknown category id raises ``ValueError``."""
     with write_txn(conn):
         cid = _resolve_category_id(conn, category_id)
-        cur = conn.execute(
-            "UPDATE projects SET category_id = ? WHERE id = ?", (cid, project_id)
-        )
+        if expected_lock_version is not None:
+            cur = conn.execute(
+                "UPDATE projects SET category_id = ?, lock_version = lock_version + 1 "
+                "WHERE id = ? AND lock_version = ?",
+                (cid, project_id, expected_lock_version),
+            )
+            if cur.rowcount == 0:
+                if conn.execute(
+                    "SELECT 1 FROM projects WHERE id = ?", (project_id,)
+                ).fetchone() is not None:
+                    raise ConflictError()
+                return False
+        else:
+            cur = conn.execute(
+                "UPDATE projects SET category_id = ?, lock_version = lock_version + 1 "
+                "WHERE id = ?",
+                (cid, project_id),
+            )
     return cur.rowcount > 0
 
 

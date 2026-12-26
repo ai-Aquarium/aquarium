@@ -121,4 +121,59 @@ describe("FilePreviewDialog", () => {
       expect(getByRole("button", { name: "Restore" })).toBeTruthy(),
     );
   });
+
+  it("supports Quick-Edit for workspace and registered Markdown files and hides Edit for network shares", async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === "PUT") {
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      const bytes = new TextEncoder().encode("# Draft\nOriginal");
+      return {
+        ok: true,
+        status: 200,
+        arrayBuffer: async () =>
+          bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+      } as unknown as Response;
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const onSaved = vi.fn();
+    const { findByRole, findByTestId, findByText, unmount } = render(
+      <FilePreviewDialog
+        title="draft.md"
+        url="/api/browse/file?place=workspace&path=draft.md"
+        onSaved={onSaved}
+        onClose={() => {}}
+      />,
+    );
+
+    const editBtn = await findByRole("button", { name: "Edit" });
+    fireEvent.click(editBtn);
+
+    const editor = (await findByTestId("file-preview-editor")) as HTMLTextAreaElement;
+    expect(editor.value).toBe("# Draft\nOriginal");
+    fireEvent.change(editor, { target: { value: "# Final\nSaved line" } });
+    fireEvent.click(await findByRole("button", { name: "Save" }));
+
+    expect(await findByText("Saved line")).toBeTruthy();
+    expect(onSaved).toHaveBeenCalledWith("# Final\nSaved line");
+    const putCall = fetchMock.mock.calls.find((c) => c[1]?.method === "PUT");
+    expect(putCall?.[0]).toBe("/api/browse/file?place=workspace&path=draft.md");
+    expect(JSON.parse(String(putCall?.[1]?.body))).toEqual({ text: "# Final\nSaved line" });
+    unmount();
+
+    // Read-only network share must NOT show Edit
+    const { queryByRole, findByText: findNetText } = render(
+      <FilePreviewDialog
+        title="shared.md"
+        url="/api/browse/file?place=net-docs&path=shared.md"
+        onClose={() => {}}
+      />,
+    );
+    expect(await findNetText("Original")).toBeTruthy();
+    expect(queryByRole("button", { name: "Edit" })).toBeNull();
+  });
 });

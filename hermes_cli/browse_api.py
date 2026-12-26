@@ -273,6 +273,108 @@ async def read_file(request: Request, place: str, path: str, source: str = AUTO)
     )
 
 
+_MAX_WORKSPACE_EDIT_BYTES = 2 * 1024 * 1024
+_EDITABLE_WORKSPACE_SUFFIXES = frozenset(
+    {
+        ".md",
+        ".markdown",
+        ".mdx",
+        ".txt",
+        ".text",
+        ".json",
+        ".csv",
+        ".tsv",
+        ".yaml",
+        ".yml",
+        ".toml",
+        ".xml",
+        ".ini",
+        ".cfg",
+        ".conf",
+        ".log",
+        ".rst",
+        ".org",
+    }
+)
+
+
+def _write_workspace_text(root: str, rel_path: str, data: bytes) -> str:
+    """Atomically overwrite an existing regular file inside *root* without following symlinks."""
+    parts = vpn_folders.split_rel(rel_path)
+    if not parts:
+        raise vpn.VpnError("path is required")
+    parent_rel = "/".join(parts[:-1])
+    name = parts[-1]
+    dir_fd = open_dir_inside(root, parent_rel)
+    try:
+        # Ensure target is an existing regular file (no symlink traversal).
+        st = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+        if not stat.S_ISREG(st.st_mode):
+            raise vpn.VpnError("Only existing regular files can be edited inline.")
+        tmp_name = f".{name}.aquarium-edit.{os.getpid()}.tmp"
+        tmp_fd = os.open(
+            tmp_name,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
+            st.st_mode & 0o777,
+            dir_fd=dir_fd,
+        )
+        try:
+            view = memoryview(data)
+            written = 0
+            while written < len(view):
+                written += os.write(tmp_fd, view[written:])
+            os.fsync(tmp_fd)
+        except Exception:
+            os.close(tmp_fd)
+            try:
+                os.unlink(tmp_name, dir_fd=dir_fd)
+            except OSError:
+                pass
+            raise
+        else:
+            os.close(tmp_fd)
+        os.replace(tmp_name, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+    finally:
+        os.close(dir_fd)
+    return str(Path(root).joinpath(*parts).resolve())
+
+
+@router.put("/file")
+async def write_workspace_file(request: Request):
+    """Quick-edit an existing text/Markdown file inside the caller's own workspace."""
+    principal = await _principal(request)
+    try:
+        body = await request.json()
+    except ValueError:
+        body = None
+    if not isinstance(body, dict):
+        raise HTTPException(400, "body must be a JSON object")
+    place = body.get("place")
+    if place != WORKSPACE:
+        raise HTTPException(403, "Inline editing is only allowed for workspace files.")
+    rel_path = body.get("path")
+    text = body.get("text")
+    if not isinstance(rel_path, str) or not rel_path.strip():
+        raise HTTPException(400, "path is required")
+    if not isinstance(text, str):
+        raise HTTPException(400, "text string is required")
+    suffix = Path(rel_path).suffix.lower()
+    if suffix not in _EDITABLE_WORKSPACE_SUFFIXES:
+        raise HTTPException(415, "Only plain text, Markdown, JSON, or CSV files can be edited inline.")
+    data = text.encode("utf-8")
+    if len(data) > _MAX_WORKSPACE_EDIT_BYTES:
+        raise HTTPException(413, f"File exceeds the {_MAX_WORKSPACE_EDIT_BYTES}-byte inline edit limit.")
+    where = await resolve_place(principal, WORKSPACE, AUTO)
+    abs_path = await _guard(asyncio.to_thread(_write_workspace_text, where.root, rel_path, data))
+    try:
+        from hermes_cli import folder_links
+
+        folder_links.schedule_path_changed(principal.user_id, source_kind="box", path=abs_path)
+    except Exception:  # noqa: BLE001
+        pass
+    return {"ok": True, "path": rel_path, "byte_size": len(data)}
+
+
 @router.post("/save")
 async def save_file(request: Request):
     """Copy one file into the caller's own Files (Storage + ``file_assets``).
