@@ -255,7 +255,10 @@ def test_audit_captured_redirects_rejects_structured_off_origin_urls():
     )
 
 
-def test_doctor_checks_rea_version_digest_chromium_and_ps(tmp_path: Path):
+def test_doctor_checks_rea_version_digest_chromium_and_ps(tmp_path: Path, monkeypatch):
+    import hermes_cli.app_clone_doctor as doctor_mod
+
+    monkeypatch.setattr(doctor_mod, "_USERNS_RESTRICT_SYSCTL", tmp_path / "no-such-sysctl")
     deploy_rea = tmp_path / "deploy_rea"
     deploy_rea.mkdir()
     (deploy_rea / "package.json").write_text(
@@ -1520,3 +1523,25 @@ def test_capture_staging_is_not_on_noexec_run(monkeypatch, tmp_path: Path):
     assert mod.staging_allows_exec(tmp_path) is False
     monkeypatch.setattr(mod.os, "statvfs", lambda _p: _Vfs(0))
     assert mod.staging_allows_exec(tmp_path) is True
+
+
+def test_doctor_flags_chromium_sandbox_blocked_by_apparmor(tmp_path: Path, monkeypatch):
+    import hermes_cli.app_clone_doctor as doctor_mod
+
+    sysctl = tmp_path / "apparmor_restrict_unprivileged_userns"
+    profile = tmp_path / "aquarium-chromium"
+    monkeypatch.setattr(doctor_mod, "_USERNS_RESTRICT_SYSCTL", sysctl)
+    monkeypatch.setattr(doctor_mod, "_CHROMIUM_APPARMOR_PROFILE", profile)
+
+    sysctl.write_text("0\n", encoding="utf-8")
+    assert doctor_mod.chromium_userns_blocked() is False
+    sysctl.write_text("1\n", encoding="utf-8")
+    assert doctor_mod.chromium_userns_blocked() is True
+    profile.write_text("profile\n", encoding="utf-8")
+    assert doctor_mod.chromium_userns_blocked() is False
+
+
+def test_chromium_apparmor_profile_covers_shared_browsers():
+    text = (_REPO_ROOT / "deploy" / "apparmor" / "aquarium-chromium").read_text(encoding="utf-8")
+    assert "userns," in text
+    assert "/opt/aquarium/browsers/{chromium-*/chrome-linux*/chrome," in text

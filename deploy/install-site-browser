@@ -58,6 +58,24 @@ if [ -n "$SHARED_BROWSERS_DIR" ]; then
   fi
 fi
 
+# Ubuntu 23.10+ blocks unprivileged user namespaces through AppArmor, which
+# stops Chromium's sandbox ("No usable sandbox!") for the capture sandbox's
+# shared browser. Give that browser its own userns-allowing profile.
+userns_sysctl=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
+profile_src=$(dirname "$0")/apparmor/aquarium-chromium
+profile_dst=/etc/apparmor.d/aquarium-chromium
+if [ -n "$SHARED_BROWSERS_DIR" ] && [ "$(cat "$userns_sysctl" 2>/dev/null)" = "1" ] && [ -f "$profile_src" ]; then
+  if ! command -v apparmor_parser >/dev/null 2>&1; then
+    warn "apparmor_parser not found; Chromium in $SHARED_BROWSERS_DIR cannot start its sandbox"
+  elif ! cmp -s "$profile_src" "$profile_dst"; then
+    if install -m 644 -o root -g root "$profile_src" "$profile_dst" && apparmor_parser -r "$profile_dst"; then
+      echo "installed AppArmor profile $profile_dst"
+    else
+      warn "could not load AppArmor profile $profile_dst; retry: sudo apparmor_parser -r $profile_dst"
+    fi
+  fi
+fi
+
 if as_user timeout 120 "$PY" -I -c '
 from playwright.sync_api import sync_playwright
 with sync_playwright() as p:

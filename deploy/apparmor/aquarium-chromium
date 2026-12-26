@@ -1,0 +1,14 @@
+# Lets the Playwright Chromium under /opt/aquarium/browsers create the user
+# namespaces its sandbox needs on hosts with
+# kernel.apparmor_restrict_unprivileged_userns=1 (Ubuntu 23.10+), the same way
+# Ubuntu's own /etc/apparmor.d/chrome profile does for Google Chrome.
+# Installed by deploy/install-site-browser.
+
+abi <abi/4.0>,
+include <tunables/global>
+
+profile aquarium-chromium /opt/aquarium/browsers/{chromium-*/chrome-linux*/chrome,chromium_headless_shell-*/chrome-linux*/headless_shell} flags=(unconfined) {
+  userns,
+
+  include if exists <local/aquarium-chromium>
+}
