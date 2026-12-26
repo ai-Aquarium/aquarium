@@ -260,7 +260,7 @@ async def start_clone(request: Request, body: StartCloneRequest) -> Dict[str, An
     )
     notif_id = await _raise_clone_approval(record)
     if notif_id:
-        record = store.update_status(record.id, "pending_approval", notification_id=notif_id)
+        record = store.set_notification_id(record.id, notif_id)
     queue_map = _queue_info_for_clones()
     return _serialize_clone(record, queue_map=queue_map, ev_store=_get_evidence_store())
 
@@ -385,6 +385,6 @@ async def update_clone_origins(
 
     notif_id = await _raise_clone_approval(updated)
     if notif_id:
-        updated = store.update_status(updated.id, "pending_approval", notification_id=notif_id)
+        updated = store.set_notification_id(updated.id, notif_id)
     queue_map = _queue_info_for_clones()
     return _serialize_clone(updated, queue_map=queue_map, ev_store=_get_evidence_store())

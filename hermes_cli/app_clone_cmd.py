@@ -415,7 +415,7 @@ def cmd_clone_start(
     )
     notif_id = _raise_approval_notification(record)
     if notif_id:
-        record = clone_store.update_status(record.id, record.status, notification_id=notif_id)
+        record = clone_store.set_notification_id(record.id, notif_id)
 
     _emit(record.to_dict(), as_json=bool(getattr(args, "json", False)))
     return 0

@@ -877,3 +877,23 @@ def test_cli_start_and_sibling_verbs_accept_as_flag(tmp_path: Path, monkeypatch)
     monkeypatch.setattr(principal_ticket, "verify", lambda _t: "real-user")
     with pytest.raises(SystemExit, match="does not match the requester's principal ticket"):
         cmd_clone_start(args, store=store)
+
+
+def test_set_notification_id_preserves_concurrent_approval(tmp_path: Path):
+    """Recording notification_id after awaiting notification creation must not overwrite an admin decision."""
+    from hermes_cli.app_clone_store import AppCloneStore
+
+    store = AppCloneStore(hermes_home=tmp_path)
+    record = store.create(
+        requester="alice",
+        source_urls=["https://example.com"],
+        allowed_origins=["https://example.com"],
+        permission_statement="I own this site",
+    )
+    approved = store.approve(record.id, confirmed_by="owner-1", role="owner")
+    assert approved.status == "approved"
+
+    after = store.set_notification_id(record.id, "ntf_late_1")
+    assert after.status == "approved"
+    assert after.confirmed_by == "owner-1"
+    assert after.notification_id == "ntf_late_1"
