@@ -28,6 +28,8 @@ from hermes_cli.app_clone_store import clones_store_root
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _DEFAULT_HELPER_PATH = Path("/usr/local/sbin/aquarium-capture-run")
+_USERNS_RESTRICT_SYSCTL = Path("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
+_CHROMIUM_APPARMOR_PROFILE = Path("/etc/apparmor.d/aquarium-chromium")
 
 
 def find_chromium_executable(cfg: Optional[Mapping[str, Any]] = None) -> Optional[str]:
@@ -70,6 +72,14 @@ def find_chromium_executable(cfg: Optional[Mapping[str, Any]] = None) -> Optiona
         if os.path.isfile(path) and os.access(path, os.X_OK):
             return os.path.realpath(path)
     return None
+
+
+def chromium_userns_blocked() -> bool:
+    try:
+        restricted = _USERNS_RESTRICT_SYSCTL.read_text(encoding="utf-8").strip() == "1"
+    except OSError:
+        return False
+    return restricted and not _CHROMIUM_APPARMOR_PROFILE.is_file()
 
 
 def _expected_node_version(deploy_rea_dir: Optional[Path] = None) -> Optional[str]:
@@ -284,7 +294,18 @@ def check_rea_runtime(
             "kind": "chromium_missing",
             "detail": f"No executable Chromium found (checked {cfg.get('browsers_path')} and PATH)",
         })
-    checks["chromium"] = {"ok": chromium_ok, "path": chromium_path}
+    userns_blocked = chromium_ok and chromium_userns_blocked()
+    if userns_blocked:
+        chromium_ok = False
+        problems.append({
+            "kind": "chromium_sandbox_blocked",
+            "detail": (
+                "This host restricts unprivileged user namespaces with AppArmor, so Chromium "
+                f"cannot start its sandbox. Install {_CHROMIUM_APPARMOR_PROFILE}: "
+                "sudo deploy/install-site-browser"
+            ),
+        })
+    checks["chromium"] = {"ok": chromium_ok, "path": chromium_path, "userns_blocked": userns_blocked}
 
     # 3. /bin/ps or /usr/bin/ps (required by REA on Linux)
     ps_path = next(
