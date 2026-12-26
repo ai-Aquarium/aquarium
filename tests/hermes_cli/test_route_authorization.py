@@ -160,6 +160,10 @@ HANDLER_CHECKED = {
     "POST /api/internal/vpn/folders/ensure": ("internal", "_require_app_mcp"),
     "POST /api/internal/vpn/folders/import": ("internal", "_require_app_mcp"),
     "POST /api/internal/folder-copies/import": ("internal", "_require_app_mcp"),
+    # REA web-app cloning (app_clone_api): requester or owner/admin only
+    "GET /api/app-clones/{clone_id}": ("member", "_can_view"),
+    "POST /api/app-clones/{clone_id}/retry": ("member", "record.requester != user_id"),
+    "PATCH /api/app-clones/{clone_id}/origins": ("member", "record.requester != user_id"),
     "WS /api/pty": ("admin", "_ws_ticket_is_admin"),
     "WS /api/ws": ("admin", "_ws_ticket_is_admin"),
     "WS /api/pub": ("admin", "_ws_ticket_is_admin"),
@@ -176,6 +180,9 @@ SIGNED_IN = {
     # Shared work queue: members/viewers get a read-only redacted view and their own place in line
     "GET /api/work-queue",
     "GET /api/work-queue/my-position",
+    # REA web-app cloning (app_clone_api): list scopes members to own clones; start creates a pending_approval row
+    "GET /api/app-clones",
+    "POST /api/app-clones",
     "GET /api/aquarium/settings",
     "GET /api/me/creature",
     "PUT /api/me/creature",
