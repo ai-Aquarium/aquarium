@@ -449,6 +449,90 @@ class AppCloneStore:
         finally:
             conn.close()
 
+    def requeue_failed(
+        self,
+        clone_id: str,
+        *,
+        requested_by: str,
+    ) -> AppCloneRecord:
+        """Transition a previously approved ``failed`` clone back to ``approved`` for retry."""
+        now = _utc_now_iso()
+        conn = self._connect()
+        try:
+            with write_txn(conn):
+                row = conn.execute("SELECT * FROM app_clones WHERE id = ?", (clone_id,)).fetchone()
+                if row is None:
+                    raise KeyError(f"Clone {clone_id!r} not found")
+                if row["status"] != "failed":
+                    raise ValueError(
+                        f"Clone {clone_id!r} is in status {row['status']!r}; only 'failed' clones can be retried"
+                    )
+                if not row["confirmed_by"]:
+                    raise ValueError(f"Clone {clone_id!r} has not been approved and cannot be retried")
+                meta = json.loads(row["metadata_json"] or "{}")
+                meta["retry_count"] = int(meta.get("retry_count") or 0) + 1
+                meta["last_retry_by"] = requested_by
+                meta["last_retry_at"] = now
+                conn.execute(
+                    """
+                    UPDATE app_clones
+                    SET status = 'approved',
+                        error = NULL,
+                        metadata_json = ?,
+                        updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (json.dumps(meta, sort_keys=True), now, clone_id),
+                )
+            row = conn.execute("SELECT * FROM app_clones WHERE id = ?", (clone_id,)).fetchone()
+            return self._row_to_record(row)
+        finally:
+            conn.close()
+
+    def update_allowed_origins(
+        self,
+        clone_id: str,
+        *,
+        allowed_origins: Sequence[str],
+        updated_by: str,
+    ) -> AppCloneRecord:
+        """Update ``allowed_origins`` and reset approval back to ``pending_approval``."""
+        norm = [str(o).strip() for o in allowed_origins if str(o).strip()]
+        if not norm:
+            raise ValueError("allowed_origins must be non-empty")
+        now = _utc_now_iso()
+        conn = self._connect()
+        try:
+            with write_txn(conn):
+                row = conn.execute("SELECT * FROM app_clones WHERE id = ?", (clone_id,)).fetchone()
+                if row is None:
+                    raise KeyError(f"Clone {clone_id!r} not found")
+                if row["status"] in ("capturing", "analyzing"):
+                    raise ValueError(
+                        f"Clone {clone_id!r} is currently {row['status']!r}; wait for it to finish before editing origins"
+                    )
+                meta = json.loads(row["metadata_json"] or "{}")
+                meta["origins_updated_by"] = updated_by
+                meta["origins_updated_at"] = now
+                conn.execute(
+                    """
+                    UPDATE app_clones
+                    SET allowed_origins = ?,
+                        status = 'pending_approval',
+                        confirmed_by = NULL,
+                        confirmed_at = NULL,
+                        error = NULL,
+                        metadata_json = ?,
+                        updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (json.dumps(norm), json.dumps(meta, sort_keys=True), now, clone_id),
+                )
+            row = conn.execute("SELECT * FROM app_clones WHERE id = ?", (clone_id,)).fetchone()
+            return self._row_to_record(row)
+        finally:
+            conn.close()
+
     def record_evidence_digest(
         self,
         clone_id: str,

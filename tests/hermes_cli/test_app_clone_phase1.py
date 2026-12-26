@@ -385,6 +385,164 @@ def test_agent_home_clone_api_endpoints(tmp_path: Path, monkeypatch):
             assert r_dec.json()["status"] == "declined"
 
 
+def test_agent_home_clone_api_start_retry_and_origins(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    store = AppCloneStore(db_path=tmp_path / "app_clones.db")
+    ev = EvidenceStore(root=tmp_path / "clones")
+
+    app = FastAPI()
+    app.include_router(clone_router)
+    client = TestClient(app)
+
+    alice = SimpleNamespace(user_id="alice", role="member")
+    bob = SimpleNamespace(user_id="bob", role="member")
+    admin = SimpleNamespace(user_id="yan", role="admin")
+
+    retried_ids: list[str] = []
+    notif_mock = AsyncMock(return_value="notif_123")
+
+    with (
+        patch("hermes_cli.app_clone_api._get_store", return_value=store),
+        patch("hermes_cli.app_clone_api._get_evidence_store", return_value=ev),
+        patch("hermes_cli.app_clone_api._raise_clone_approval", new=notif_mock),
+        patch("hermes_cli.app_clone_api._enqueue_capture_retry", side_effect=retried_ids.append),
+        patch("hermes_cli.app_clone_api.validate_target_url", side_effect=lambda u, **kw: (
+            (_ for _ in ()).throw(CloneSafetyError("private")) if "127.0.0.1" in u or "10.0.0.1" in u else ["93.184.216.34"]
+        )),
+    ):
+        # 1. Disabled feature flag -> 403 on POST /api/app-clones
+        with (
+            patch("hermes_cli.app_clone_api.get_clone_config", return_value={"enabled": False}),
+            patch("hermes_cli.app_clone_api._principal", new=AsyncMock(return_value=alice)),
+        ):
+            r_dis = client.post(
+                "/api/app-clones",
+                json={
+                    "source_urls": ["https://app.example.com"],
+                    "target_hosting": "internal",
+                    "permission_confirmed": True,
+                    "permission_statement": "I own this app",
+                },
+            )
+            assert r_dis.status_code == 403
+
+        # Enable feature flag for remaining tests
+        with patch("hermes_cli.app_clone_api.get_clone_config", return_value={"enabled": True}):
+            with patch("hermes_cli.app_clone_api._principal", new=AsyncMock(return_value=alice)):
+                # Missing permission checkbox -> 400
+                r_no_perm = client.post(
+                    "/api/app-clones",
+                    json={
+                        "source_urls": ["https://app.example.com"],
+                        "target_hosting": "internal",
+                        "permission_confirmed": False,
+                        "permission_statement": "I own this app",
+                    },
+                )
+                assert r_no_perm.status_code == 400
+
+                # Private URL rejected -> 400
+                r_priv = client.post(
+                    "/api/app-clones",
+                    json={
+                        "source_urls": ["http://127.0.0.1:8000"],
+                        "target_hosting": "internal",
+                        "permission_confirmed": True,
+                        "permission_statement": "I own this app",
+                    },
+                )
+                assert r_priv.status_code == 400
+
+                # Valid start matching PR #1466 BFF payload -> 200, pending_approval, notification raised
+                r_start = client.post(
+                    "/api/app-clones",
+                    json={
+                        "source_urls": ["https://app.example.com/dashboard"],
+                        "pages_or_flows": "Dashboard and settings",
+                        "target_hosting": "internal",
+                        "permission_confirmed": True,
+                        "permission_statement": "I own this app or have permission to copy it",
+                        "project": "proj-1",
+                    },
+                )
+                assert r_start.status_code == 200
+                created = r_start.json()
+                cid = created["id"]
+                assert created["status"] == "pending_approval"
+                assert created["target_hosting"] == "local"
+                assert created["allowed_origins"] == ["https://app.example.com"]
+                assert created["metadata"]["pages_or_flows"] == "Dashboard and settings"
+                assert created["notification_id"] == "notif_123"
+                assert notif_mock.await_count == 1
+
+                # Retry before failed -> 409
+                assert client.post(f"/api/app-clones/{cid}/retry").status_code == 409
+
+            # Approve then fail the clone so we can test retry
+            store.approve(cid, confirmed_by="yan", role="admin")
+            store.update_status(cid, "failed", error="timed out after 300s")
+
+            # Other member (bob) cannot retry or edit origins -> 403
+            with patch("hermes_cli.app_clone_api._principal", new=AsyncMock(return_value=bob)):
+                assert client.post(f"/api/app-clones/{cid}/retry").status_code == 403
+                assert (
+                    client.patch(
+                        f"/api/app-clones/{cid}/origins",
+                        json={"allowed_origins": ["https://app.example.com"]},
+                    ).status_code
+                    == 403
+                )
+
+            # Requester (alice) can retry from failed -> approved + re-queued
+            with patch("hermes_cli.app_clone_api._principal", new=AsyncMock(return_value=alice)):
+                r_retry = client.post(f"/api/app-clones/{cid}/retry")
+                assert r_retry.status_code == 200
+                retried = r_retry.json()
+                assert retried["status"] == "approved"
+                assert retried["error"] is None
+                assert retried["metadata"]["retry_count"] == 1
+                assert retried_ids == [cid]
+
+                # Editing allowed origins resets approval back to pending_approval
+                r_priv_orig = client.patch(
+                    f"/api/app-clones/{cid}/origins",
+                    json={"allowed_origins": ["http://10.0.0.1"]},
+                )
+                assert r_priv_orig.status_code == 400
+
+                r_orig = client.patch(
+                    f"/api/app-clones/{cid}/origins",
+                    json={"allowed_origins": ["https://app.example.com", "https://api.example.com"]},
+                )
+                assert r_orig.status_code == 200
+                patched = r_orig.json()
+                assert patched["status"] == "pending_approval"
+                assert patched["confirmed_by"] is None
+                assert patched["confirmed_at"] is None
+                assert patched["allowed_origins"] == [
+                    "https://api.example.com",
+                    "https://app.example.com",
+                ]
+                assert notif_mock.await_count == 2
+
+            # Admin can also retry from failed and edit origins
+            store.approve(cid, confirmed_by="yan", role="admin")
+            store.update_status(cid, "failed", error="network error")
+            with patch("hermes_cli.app_clone_api._principal", new=AsyncMock(return_value=admin)):
+                r_admin_retry = client.post(f"/api/app-clones/{cid}/retry")
+                assert r_admin_retry.status_code == 200
+                assert r_admin_retry.json()["status"] == "approved"
+                assert retried_ids == [cid, cid]
+
+                r_admin_orig = client.patch(
+                    f"/api/app-clones/{cid}/origins",
+                    json={"allowed_origins": ["https://app.example.com"]},
+                )
+                assert r_admin_orig.status_code == 200
+                assert r_admin_orig.json()["status"] == "pending_approval"
+                assert r_admin_orig.json()["confirmed_by"] is None
+
+
 def test_fixture_spa_real_rea_integration(tmp_path: Path, monkeypatch):
     """End-to-end REA capture + analyze against tests/fixtures/clone-sample/ when REA & Chromium exist."""
     rea_prefix = None
