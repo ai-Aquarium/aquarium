@@ -25,7 +25,7 @@
       "confidence": "derived",
       "environment": null,
       "evidence_format": 2,
-      "evidence_id": "ev_09d073f0750dd3a24dee1bb239fbc8e1f3b43174d0e996b415dcf535228eb0a0",
+      "evidence_id": "ev_dd9f63ec29ab8c080052992b9c3e897f270f4617ae6c2fe1be9775c0b2c14554",
       "evidence_links": [],
       "limitations": [
         "CommonJS and ESM binding relationships were recovered from inert syntax and resolved only within the inventoried artifact container.",
@@ -1501,7 +1501,7 @@
           ],
           "schema": "JavaScriptApplicationGraph"
         },
-        "input_path": "/tmp/rea-fixture-gen/out/exported-scripts/files",
+        "input_path": "/tmp/rea-fixture-gen/out-720/exported-scripts/files",
         "integrity_contradictions": [],
         "inventory_graph_sha256": "c91ea0202c1f172f49c0dba136772e961cd202db9693958f1b58b98e3e03bee5",
         "inventory_manifest_id": "agm_f6ab36d15f3f75c83a7064137b3bc929a43b677a65633c8d6d7611868061949b",
@@ -2124,7 +2124,7 @@
       "operation": "analyze_javascript_application",
       "parameters": {
         "format": "auto",
-        "input_path": "/tmp/rea-fixture-gen/out/exported-scripts/files",
+        "input_path": "/tmp/rea-fixture-gen/out-720/exported-scripts/files",
         "integrity_policy": "fail",
         "semantic_analysis": "structure-only"
       },
@@ -2144,7 +2144,7 @@
           "selection": null,
           "sha256": "c1c9b61d924c547d7564b1e6eab57d7d0ac14177d1517fe0c86c96c0a7c9ed9e"
         },
-        "local_path": "/tmp/rea-fixture-gen/out/exported-scripts/files",
+        "local_path": "/tmp/rea-fixture-gen/out-720/exported-scripts/files",
         "name": "files"
       }
     }

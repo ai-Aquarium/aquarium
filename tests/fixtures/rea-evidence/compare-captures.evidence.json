@@ -1,5 +1,5 @@
 {
-  "evidence_id": "ev_079ca7af3385dcaa1580dfed1b30c1eb8ea805fef3a03c4e488db1d330af4c5c",
+  "evidence_id": "ev_5f04babf8c874384105936747ddaa4ae8d86a33e18d09c28e345e80e3e152215",
   "evidence_format": 2,
   "subject": {
     "identity": {
@@ -36,7 +36,7 @@
     "before_start_origin": "http://127.0.0.1:14173",
     "after_start_origin": "http://127.0.0.1:14174",
     "normalization_sha256": "d46b26e896765267a01418e9959b03278224011bf429ce7123c833630b692376",
-    "comparison_input_sha256": "0a4183ab059893d06d101128cdb4c79677ec6e5fce719ddb000e54b3192cf21e"
+    "comparison_input_sha256": "40afc78b4ca8b10c8d9da03e67e3152f2074fef3418b624de1e1cc6435ebf2e4"
   },
   "raw_result": null,
   "normalized_result": {
@@ -287,7 +287,7 @@
             "status": "changed",
             "before_state": "captured",
             "after_state": "captured",
-            "before_sha256": "557e1559d76ba09fbe61aa64b2bf22e98deefc395df9ca827cd8991149ec0fc2",
+            "before_sha256": "7e2c8e0a1e40dbbbd3913ae6f139287c6e75354b44be8cbf7a457717191f44b7",
             "after_sha256": "3f13ab752b23a5182c3e6a1311bd7d1ae17f46f743e9c9c5537a86420ffb0e78",
             "reason": null
           },

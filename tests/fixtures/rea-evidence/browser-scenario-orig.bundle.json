@@ -29,7 +29,7 @@
         "platform": "unknown"
       },
       "evidence_format": 2,
-      "evidence_id": "ev_535df8bcf711a18f54b5678121368aa9c397dc789918283aa186c76bc9a7ae1b",
+      "evidence_id": "ev_6bd50c47ff08bf20e78c64432f06e46505c06b5e102228a735d52f0e7acfffb4",
       "evidence_links": [],
       "limitations": [
         "Event sequence records provider receipt order; simultaneous browser causality is not inferred.",
@@ -64,7 +64,7 @@
           "status": "incomplete",
           "truncated_sections": []
         },
-        "duration_ms": 1108,
+        "duration_ms": 1041,
         "events": {
           "dropped": 0,
           "items": [
@@ -80,7 +80,7 @@
               ],
               "kind": "request",
               "method": "GET",
-              "observed_at": "2026-12-26T15:42:52.071Z",
+              "observed_at": "2026-12-26T16:00:59.461Z",
               "redirected_from_transaction_id": null,
               "redirected_from_transaction_state": "root",
               "resource_type": "document",
@@ -146,7 +146,7 @@
               ],
               "kind": "request",
               "method": "GET",
-              "observed_at": "2026-12-26T15:42:52.087Z",
+              "observed_at": "2026-12-26T16:00:59.475Z",
               "redirected_from_transaction_id": null,
               "redirected_from_transaction_state": "root",
               "resource_type": "script",
@@ -176,7 +176,7 @@
               "transaction_id": "request-2"
             },
             {
-              "elapsed_ms": 1.548,
+              "elapsed_ms": 3.926,
               "failure": null,
               "header_names": [
                 "accept-language",
@@ -192,7 +192,7 @@
               "redirected_from_transaction_state": "root",
               "resource_type": "document",
               "sequence": 6,
-              "started_at": "2026-12-26T15:42:52.070Z",
+              "started_at": "2026-12-26T16:00:59.460Z",
               "status": null,
               "step_index": 0,
               "transaction_id": "request-1",
@@ -229,7 +229,7 @@
               }
             },
             {
-              "elapsed_ms": 4.172,
+              "elapsed_ms": 6.705,
               "failure": null,
               "header_names": [
                 "accept-language",
@@ -245,7 +245,7 @@
               "redirected_from_transaction_state": "root",
               "resource_type": "script",
               "sequence": 8,
-              "started_at": "2026-12-26T15:42:52.078Z",
+              "started_at": "2026-12-26T16:00:59.473Z",
               "status": null,
               "step_index": 0,
               "transaction_id": "request-2",
@@ -268,7 +268,7 @@
               ],
               "kind": "request",
               "method": "GET",
-              "observed_at": "2026-12-26T15:42:52.090Z",
+              "observed_at": "2026-12-26T16:00:59.480Z",
               "redirected_from_transaction_id": null,
               "redirected_from_transaction_state": "root",
               "resource_type": "fetch",
@@ -309,7 +309,7 @@
               ],
               "kind": "request",
               "method": "GET",
-              "observed_at": "2026-12-26T15:42:52.091Z",
+              "observed_at": "2026-12-26T16:00:59.481Z",
               "redirected_from_transaction_id": null,
               "redirected_from_transaction_state": "root",
               "resource_type": "fetch",
@@ -389,7 +389,7 @@
               }
             },
             {
-              "elapsed_ms": 1.134,
+              "elapsed_ms": 1.898,
               "failure": null,
               "header_names": [
                 "accept-language",
@@ -405,7 +405,7 @@
               "redirected_from_transaction_state": "root",
               "resource_type": "fetch",
               "sequence": 15,
-              "started_at": "2026-12-26T15:42:52.080Z",
+              "started_at": "2026-12-26T16:00:59.477Z",
               "status": null,
               "step_index": 0,
               "transaction_id": "request-3",
@@ -417,7 +417,7 @@
               }
             },
             {
-              "elapsed_ms": 1.925,
+              "elapsed_ms": 1.81,
               "failure": null,
               "header_names": [
                 "accept-language",
@@ -433,7 +433,7 @@
               "redirected_from_transaction_state": "root",
               "resource_type": "fetch",
               "sequence": 16,
-              "started_at": "2026-12-26T15:42:52.080Z",
+              "started_at": "2026-12-26T16:00:59.478Z",
               "status": null,
               "step_index": 0,
               "transaction_id": "request-4",
@@ -545,7 +545,7 @@
               ],
               "kind": "request",
               "method": "POST",
-              "observed_at": "2026-12-26T15:42:52.335Z",
+              "observed_at": "2026-12-26T16:00:59.656Z",
               "redirected_from_transaction_id": null,
               "redirected_from_transaction_state": "root",
               "resource_type": "fetch",
@@ -608,7 +608,7 @@
               "transaction_id": "request-5"
             },
             {
-              "elapsed_ms": 1.901,
+              "elapsed_ms": 1.555,
               "failure": null,
               "header_names": [
                 "accept-language",
@@ -625,7 +625,7 @@
               "redirected_from_transaction_state": "root",
               "resource_type": "fetch",
               "sequence": 24,
-              "started_at": "2026-12-26T15:42:52.334Z",
+              "started_at": "2026-12-26T16:00:59.655Z",
               "status": null,
               "step_index": 3,
               "transaction_id": "request-5",
@@ -648,7 +648,7 @@
               ],
               "kind": "request",
               "method": "GET",
-              "observed_at": "2026-12-26T15:42:52.343Z",
+              "observed_at": "2026-12-26T16:00:59.667Z",
               "redirected_from_transaction_id": null,
               "redirected_from_transaction_state": "root",
               "resource_type": "fetch",
@@ -689,7 +689,7 @@
               ],
               "kind": "request",
               "method": "GET",
-              "observed_at": "2026-12-26T15:42:52.343Z",
+              "observed_at": "2026-12-26T16:00:59.667Z",
               "redirected_from_transaction_id": null,
               "redirected_from_transaction_state": "root",
               "resource_type": "fetch",
@@ -744,32 +744,7 @@
               }
             },
             {
-              "failure": null,
-              "header_names": [
-                "connection",
-                "content-type",
-                "date",
-                "keep-alive",
-                "transfer-encoding"
-              ],
-              "kind": "response",
-              "method": "GET",
-              "redirected_from_transaction_id": null,
-              "redirected_from_transaction_state": "root",
-              "resource_type": "fetch",
-              "sequence": 30,
-              "status": 200,
-              "step_index": 3,
-              "transaction_id": "request-7",
-              "url": {
-                "origin": "http://127.0.0.1:14173",
-                "query_parameter_names": [],
-                "redacted": false,
-                "url": "http://127.0.0.1:14173/api/issues"
-              }
-            },
-            {
-              "elapsed_ms": 0.955,
+              "elapsed_ms": 1.062,
               "failure": null,
               "header_names": [
                 "accept-language",
@@ -784,8 +759,8 @@
               "redirected_from_transaction_id": null,
               "redirected_from_transaction_state": "root",
               "resource_type": "fetch",
-              "sequence": 31,
-              "started_at": "2026-12-26T15:42:52.342Z",
+              "sequence": 30,
+              "started_at": "2026-12-26T16:00:59.665Z",
               "status": null,
               "step_index": 3,
               "transaction_id": "request-6",
@@ -797,7 +772,32 @@
               }
             },
             {
-              "elapsed_ms": 0.968,
+              "failure": null,
+              "header_names": [
+                "connection",
+                "content-type",
+                "date",
+                "keep-alive",
+                "transfer-encoding"
+              ],
+              "kind": "response",
+              "method": "GET",
+              "redirected_from_transaction_id": null,
+              "redirected_from_transaction_state": "root",
+              "resource_type": "fetch",
+              "sequence": 31,
+              "status": 200,
+              "step_index": 3,
+              "transaction_id": "request-7",
+              "url": {
+                "origin": "http://127.0.0.1:14173",
+                "query_parameter_names": [],
+                "redacted": false,
+                "url": "http://127.0.0.1:14173/api/issues"
+              }
+            },
+            {
+              "elapsed_ms": 1.232,
               "failure": null,
               "header_names": [
                 "accept-language",
@@ -813,7 +813,7 @@
               "redirected_from_transaction_state": "root",
               "resource_type": "fetch",
               "sequence": 32,
-              "started_at": "2026-12-26T15:42:52.342Z",
+              "started_at": "2026-12-26T16:00:59.665Z",
               "status": null,
               "step_index": 3,
               "transaction_id": "request-7",
@@ -886,7 +886,7 @@
               "kind": "network-content",
               "phase": "response",
               "sequence": 35,
-              "source_event_sequence": 30,
+              "source_event_sequence": 31,
               "step_index": 3,
               "transaction_id": "request-7"
             }
@@ -963,8 +963,8 @@
               "screenshot": {
                 "state": "captured",
                 "value": {
-                  "bytes": 68,
-                  "data_base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+                  "bytes": 27692,
+                  "data_base64": "<trimmed-png-base64>",
                   "media_type": "image/png",
                   "sha256": "7a34f8f07ef04c8cb4505f98fd6ee18d28b3c9330f57ed5f7c854f37196787ea"
                 }
@@ -994,7 +994,7 @@
               "status": "complete",
               "truncated_sections": []
             },
-            "elapsed_ms": 390,
+            "elapsed_ms": 420,
             "error": null,
             "event_sequence_end": 20,
             "event_sequence_start": 1,
@@ -1033,8 +1033,8 @@
               "screenshot": {
                 "state": "captured",
                 "value": {
-                  "bytes": 68,
-                  "data_base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+                  "bytes": 27692,
+                  "data_base64": "<trimmed-png-base64>",
                   "media_type": "image/png",
                   "sha256": "7a34f8f07ef04c8cb4505f98fd6ee18d28b3c9330f57ed5f7c854f37196787ea"
                 }
@@ -1064,7 +1064,7 @@
               "status": "complete",
               "truncated_sections": []
             },
-            "elapsed_ms": 57,
+            "elapsed_ms": 44,
             "error": null,
             "event_sequence_end": 20,
             "event_sequence_start": 21,
@@ -1103,8 +1103,8 @@
               "screenshot": {
                 "state": "captured",
                 "value": {
-                  "bytes": 68,
-                  "data_base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+                  "bytes": 28228,
+                  "data_base64": "<trimmed-png-base64>",
                   "media_type": "image/png",
                   "sha256": "46b2a7f049be899092404196d72cac3f6ba63cd956c43d19ac8b235774dc8751"
                 }
@@ -1134,7 +1134,7 @@
               "status": "complete",
               "truncated_sections": []
             },
-            "elapsed_ms": 67,
+            "elapsed_ms": 31,
             "error": null,
             "event_sequence_end": 20,
             "event_sequence_start": 21,
@@ -1173,10 +1173,10 @@
               "screenshot": {
                 "state": "captured",
                 "value": {
-                  "bytes": 68,
-                  "data_base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+                  "bytes": 28151,
+                  "data_base64": "<trimmed-png-base64>",
                   "media_type": "image/png",
-                  "sha256": "b08cc0cfd3e02b9b0b7b208716937dd5feea18973902298f28e6a2aea1dfecdc"
+                  "sha256": "ae213756cd5e087a7cbb277c0ea6a6ba8a61060ac0f4477ae2dc05b3802e3b9e"
                 }
               },
               "storage": {
@@ -1204,7 +1204,7 @@
               "status": "complete",
               "truncated_sections": []
             },
-            "elapsed_ms": 84,
+            "elapsed_ms": 67,
             "error": null,
             "event_sequence_end": 35,
             "event_sequence_start": 21,
@@ -1243,8 +1243,8 @@
               "screenshot": {
                 "state": "captured",
                 "value": {
-                  "bytes": 68,
-                  "data_base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+                  "bytes": 30581,
+                  "data_base64": "<trimmed-png-base64>",
                   "media_type": "image/png",
                   "sha256": "b08cc0cfd3e02b9b0b7b208716937dd5feea18973902298f28e6a2aea1dfecdc"
                 }
@@ -1274,7 +1274,7 @@
               "status": "complete",
               "truncated_sections": []
             },
-            "elapsed_ms": 334,
+            "elapsed_ms": 335,
             "error": null,
             "event_sequence_end": 35,
             "event_sequence_start": 36,
@@ -1313,8 +1313,8 @@
               "screenshot": {
                 "state": "captured",
                 "value": {
-                  "bytes": 68,
-                  "data_base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+                  "bytes": 30581,
+                  "data_base64": "<trimmed-png-base64>",
                   "media_type": "image/png",
                   "sha256": "b08cc0cfd3e02b9b0b7b208716937dd5feea18973902298f28e6a2aea1dfecdc"
                 }
@@ -1346,7 +1346,7 @@
               "status": "incomplete",
               "truncated_sections": []
             },
-            "elapsed_ms": 45,
+            "elapsed_ms": 32,
             "error": "locator.click: Error: strict mode violation: locator('.issue-link') resolved to 4 elements:\n    1) <a href=\"/issues/1\" class=\"issue-link\">Fix login redirect</a> aka getByRole('link', { name: 'Fix login redirect' })\n    2) <a href=\"/issues/2\" class=\"issue-link\">Add CSV export</a> aka getByRole('link', { name: 'Add CSV export' })\n    3) <a href=\"/issues/3\" class=\"issue-link\">Dark mode contrast</a> aka getByRole('link', { name: 'Dark mode contrast' })\n    4) <a href=\"/issues/4\" class=\"issue-link\">Add dark mode</a> aka getByRole('link', { name: 'Add dark mode' })\n\nCall log:\n  - waiting for locator('.issue-link')\n",
             "event_sequence_end": 35,
             "event_sequence_start": 36,
@@ -1822,7 +1822,7 @@
   "scenarios": [
     {
       "authority": "controlled-replay",
-      "evidence_id": "ev_535df8bcf711a18f54b5678121368aa9c397dc789918283aa186c76bc9a7ae1b",
+      "evidence_id": "ev_6bd50c47ff08bf20e78c64432f06e46505c06b5e102228a735d52f0e7acfffb4",
       "operation": "capture_browser_scenario"
     }
   ],

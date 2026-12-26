@@ -1,6 +1,6 @@
 """Phase 2 tests for REA-backed web-app cloning (plan §§4.2–4.6, 5).
 
-Exercises real REA 7.1.0 Evidence fixtures under ``tests/fixtures/rea-evidence/``
+Exercises real REA 7.2.0 Evidence fixtures under ``tests/fixtures/rea-evidence/``
 against temp ``HERMES_HOME`` stores, clean-room copy checks, parity reports,
 CLI verb registration, coder profile skills, project template/planner routing,
 and provenance config/links.
@@ -62,11 +62,11 @@ def test_build_clone_spec_from_real_rea_fixtures(tmp_path: Path):
             FIXTURES_DIR / "environment-manifest.json",
         ],
         clone_id="clone_aabbccddeeff0011",
-        rea_version="7.1.0",
+        rea_version="7.2.0",
     )
 
     assert spec["clone_id"] == "clone_aabbccddeeff0011"
-    assert spec["rea_version"] == "7.1.0"
+    assert spec["rea_version"] == "7.2.0"
     assert "untrusted" in spec["untrusted_data_notice"].lower()
 
     # Routes include both observed "/" and graph.nodes-inferred routes (/analytics, /issues/:id)

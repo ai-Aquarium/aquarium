@@ -1,5 +1,5 @@
 {
-  "evidence_id": "ev_163cb9493f2173b7716d037a86e494c2411b25b2e88b1099c1c3b967ff708fa3",
+  "evidence_id": "ev_6009da8bb163767bcbf1c39d230ecde4d253042df7715644c4fe6cc6e6260915",
   "evidence_format": 2,
   "subject": {
     "identity": {
@@ -18,7 +18,7 @@
   "predicate_type": "rea.analysis-view",
   "operation": "inspect_analysis_view",
   "parameters": {
-    "parent_evidence_id": "ev_535df8bcf711a18f54b5678121368aa9c397dc789918283aa186c76bc9a7ae1b",
+    "parent_evidence_id": "ev_6bd50c47ff08bf20e78c64432f06e46505c06b5e102228a735d52f0e7acfffb4",
     "view": {
       "kind": "environment-manifest",
       "template_rules": [
@@ -32,9 +32,9 @@
   },
   "raw_result": null,
   "normalized_result": {
-    "parent_evidence_id": "ev_535df8bcf711a18f54b5678121368aa9c397dc789918283aa186c76bc9a7ae1b",
-    "parent_digest": "535df8bcf711a18f54b5678121368aa9c397dc789918283aa186c76bc9a7ae1b",
-    "view_digest": "83a0b27daef8ae73f80dcd247c5c16dd2ecac8c9ff1a3f6eee2fc448ad42357d",
+    "parent_evidence_id": "ev_6bd50c47ff08bf20e78c64432f06e46505c06b5e102228a735d52f0e7acfffb4",
+    "parent_digest": "6bd50c47ff08bf20e78c64432f06e46505c06b5e102228a735d52f0e7acfffb4",
+    "view_digest": "379487d5edadf95ba5ec50bfc59f89af987dbcc9fd3ab2e2155b56a2fc8e6c75",
     "artifact": {
       "path": "",
       "sha256": null
@@ -238,6 +238,6 @@
   "relationship_coverage": null,
   "locations": [],
   "evidence_links": [
-    "ev_535df8bcf711a18f54b5678121368aa9c397dc789918283aa186c76bc9a7ae1b"
+    "ev_6bd50c47ff08bf20e78c64432f06e46505c06b5e102228a735d52f0e7acfffb4"
   ]
 }
