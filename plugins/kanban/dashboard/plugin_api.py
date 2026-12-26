@@ -44,7 +44,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Optional
 
-from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile, WebSocket, WebSocketDisconnect, status as http_status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile, WebSocket, WebSocketDisconnect, status as http_status
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
@@ -597,8 +597,29 @@ class UpdateTaskBody(BaseModel):
     expected_lock_version: Optional[int] = None
 
 
+async def _editor(request: Request) -> Optional[str]:
+    """``user:<id>`` of the signed-in person, or ``None`` without a login."""
+    session = getattr(request.state, "session", None)
+    subject = (getattr(session, "user_id", None) or "").strip()
+    if not subject:
+        return None
+    from hermes_cli import web_server as ws
+
+    try:
+        principal = await ws._comms_resolve_principal(request)
+    except (HTTPException, ws._CommsNotConfigured):
+        # The route's role gate already decided access; this only names them.
+        return f"user:{subject}"
+    return f"user:{principal.user_id}"
+
+
 @router.patch("/tasks/{task_id}")
-def update_task(task_id: str, payload: UpdateTaskBody, board: Optional[str] = Query(None)):
+def update_task(
+    task_id: str,
+    payload: UpdateTaskBody,
+    board: Optional[str] = Query(None),
+    editor: Optional[str] = Depends(_editor),
+):
     board = _resolve_board(board)
     conn = _conn(board=board)
     try:
@@ -630,6 +651,7 @@ def update_task(task_id: str, payload: UpdateTaskBody, board: Optional[str] = Qu
                 ok = kanban_db.assign_task(
                     conn, task_id, payload.assignee or None,
                     expected_lock_version=pending_ver,
+                    actor=editor,
                 )
             except kanban_db.ConflictError as e:
                 raise HTTPException(status_code=409, detail=str(e))
@@ -703,6 +725,7 @@ def update_task(task_id: str, payload: UpdateTaskBody, board: Optional[str] = Qu
                     conn, task_id,
                     priority=int(payload.priority),
                     expected_lock_version=pending_ver,
+                    actor=editor,
                 )
             except kanban_db.ConflictError as e:
                 raise HTTPException(status_code=409, detail=str(e))
@@ -719,7 +742,7 @@ def update_task(task_id: str, payload: UpdateTaskBody, board: Optional[str] = Qu
         if payload.title is not None or payload.body is not None:
             if payload.title is not None and not payload.title.strip():
                 raise HTTPException(status_code=400, detail="title cannot be empty")
-            kwargs: dict = {"expected_lock_version": pending_ver}
+            kwargs: dict = {"expected_lock_version": pending_ver, "actor": editor}
             if payload.title is not None:
                 kwargs["title"] = payload.title.strip()
             if payload.body is not None:
@@ -958,7 +981,11 @@ class BulkTaskBody(BaseModel):
 
 
 @router.post("/tasks/bulk")
-def bulk_update(payload: BulkTaskBody, board: Optional[str] = Query(None)):
+def bulk_update(
+    payload: BulkTaskBody,
+    board: Optional[str] = Query(None),
+    editor: Optional[str] = Depends(_editor),
+):
     """Apply the same patch to every id in ``payload.ids``.
 
     This is an *independent* iteration — per-task failures don't abort
@@ -1025,10 +1052,12 @@ def bulk_update(payload: BulkTaskBody, board: Optional[str] = Query(None)):
                             ok = kanban_db.reassign_task(
                                 conn, tid, payload.assignee or None,
                                 reclaim_first=True,
+                                actor=editor,
                             )
                         else:
                             ok = kanban_db.assign_task(
                                 conn, tid, payload.assignee or None,
+                                actor=editor,
                             )
                         if not ok:
                             entry.update(ok=False, error="assign refused")
@@ -1036,7 +1065,7 @@ def bulk_update(payload: BulkTaskBody, board: Optional[str] = Query(None)):
                         entry.update(ok=False, error=str(e))
                 if payload.priority is not None:
                     with kanban_db.write_txn(conn):
-                        with kanban_db.record_task_edits(conn, tid):
+                        with kanban_db.record_task_edits(conn, tid, actor=editor):
                             conn.execute(
                                 "UPDATE tasks SET priority = ? WHERE id = ?",
                                 (int(payload.priority), tid),
@@ -1453,6 +1482,7 @@ def reassign_task_endpoint(
     task_id: str,
     payload: ReassignBody,
     board: Optional[str] = Query(None),
+    editor: Optional[str] = Depends(_editor),
 ):
     """Reassign a task to a different profile, optionally reclaiming first.
 
@@ -1469,6 +1499,7 @@ def reassign_task_endpoint(
             payload.profile or None,
             reclaim_first=bool(payload.reclaim_first),
             reason=payload.reason,
+            actor=editor,
         )
         if not ok:
             raise HTTPException(
