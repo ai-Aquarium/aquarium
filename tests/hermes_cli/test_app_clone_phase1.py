@@ -405,7 +405,7 @@ def test_agent_home_clone_api_start_retry_and_origins(tmp_path: Path, monkeypatc
         patch("hermes_cli.app_clone_api._get_store", return_value=store),
         patch("hermes_cli.app_clone_api._get_evidence_store", return_value=ev),
         patch("hermes_cli.app_clone_api._raise_clone_approval", new=notif_mock),
-        patch("hermes_cli.app_clone_api._enqueue_capture_retry", side_effect=retried_ids.append),
+        patch("hermes_cli.app_clone_api._enqueue_capture_retry", side_effect=lambda cid, **_kw: retried_ids.append(cid)),
         patch("hermes_cli.app_clone_api.validate_target_url", side_effect=lambda u, **kw: (
             (_ for _ in ()).throw(CloneSafetyError("private")) if "127.0.0.1" in u or "10.0.0.1" in u else ["93.184.216.34"]
         )),
@@ -667,3 +667,54 @@ def test_fixture_spa_real_rea_integration(tmp_path: Path, monkeypatch):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_queue_info_for_clones_reads_list_resources_snapshot(monkeypatch):
+    """work_queue.snapshot()['resources'] is a list of resource dicts, not a dict."""
+    from hermes_cli import work_queue
+    from hermes_cli.app_clone_api import _queue_info_for_clones
+
+    fake_snap = {
+        "enabled": True,
+        "resources": [
+            {"name": "model", "running": [], "waiting": []},
+            {
+                "name": "web-capture",
+                "capacity": 1,
+                "running": [
+                    {"id": "u_run", "ref": {"clone_id": "clone_1"}},
+                ],
+                "waiting": [
+                    {"id": "u_wait", "position": 1, "ref": {"clone_id": "clone_2"}},
+                ],
+            },
+        ],
+    }
+    monkeypatch.setattr(work_queue, "snapshot", lambda: fake_snap)
+    info = _queue_info_for_clones()
+    assert info["clone_1"] == {"state": "running", "position": 0, "unit_id": "u_run"}
+    assert info["clone_2"] == {"state": "waiting", "position": 1, "unit_id": "u_wait"}
+
+
+def test_enqueue_capture_retry_passes_namespace_to_cmd_clone_capture(monkeypatch):
+    """_enqueue_capture_retry must pass an argparse.Namespace to cmd_clone_capture."""
+    import threading
+    from hermes_cli import app_clone_cmd
+    from hermes_cli.app_clone_api import _enqueue_capture_retry
+
+    seen = {}
+    done = threading.Event()
+
+    def _fake_capture(args, **_kwargs):
+        seen["args"] = args
+        done.set()
+        return 0
+
+    monkeypatch.setattr(app_clone_cmd, "cmd_clone_capture", _fake_capture)
+    _enqueue_capture_retry("clone_retry_1", as_user="alice")
+    assert done.wait(timeout=5.0)
+    assert isinstance(seen["args"], argparse.Namespace)
+    assert seen["args"].clone_id == "clone_retry_1"
+    assert seen["args"].as_user == "alice"
+    assert seen["args"].scenario_file is None
+    assert seen["args"].json is False
