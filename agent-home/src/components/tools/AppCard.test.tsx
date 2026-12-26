@@ -41,6 +41,35 @@ describe("AppCard states & MakeItLiveDialog", () => {
     expect(screen.getByRole("button", { name: /Make it live/i })).toBeTruthy();
   });
 
+  it("renders QueueChip when queuePositions are provided", () => {
+    render(
+      wrap(
+        <AppCard
+          item={PREVIEW_ITEM}
+          queuePositions={[
+            {
+              id: "b-1",
+              resource: "app-build",
+              resource_label_key: "queue.resource.appBuild",
+              resource_label: "App builds",
+              kind: "build",
+              title: "Rebuild expense-tracker",
+              position: 2,
+              running: 1,
+              waiting: 3,
+              ahead: 1,
+              capacity: 1,
+              waited_s: 12,
+              ref: { type: "build", app_name: "expense-tracker" },
+            },
+          ]}
+        />,
+      ),
+    );
+    const chip = screen.getByRole("link", { name: /Waiting · #2 in App builds/i });
+    expect(chip.getAttribute("href")).toBe("/queue#app-build");
+  });
+
   it("renders asleep state with wake notice and Wake & open preview button", () => {
     render(
       wrap(

@@ -12,8 +12,9 @@ import {
   taskAgeSeconds,
   type StatusTone,
 } from "@/components/projects/board/model";
+import { QueueChip } from "@/components/queue/QueueChip";
 import { RefBadge } from "@/components/refs/RefBadge";
-import type { ProjectBoardTask } from "@/types";
+import type { ProjectBoardTask, WorkQueueMyPosition } from "@/types";
 
 const PILL: Record<StatusTone, string> = {
   warn: "bg-amber-500/15 text-[var(--color-warn-text)]",
@@ -55,6 +56,7 @@ export function CardTile({
   memberIds,
   now,
   highlight = false,
+  queuePosition = null,
   children,
 }: {
   slug: string;
@@ -63,6 +65,7 @@ export function CardTile({
   memberIds: ReadonlySet<string>;
   now: number;
   highlight?: boolean;
+  queuePosition?: WorkQueueMyPosition | null;
   children?: ReactNode;
 }) {
   const avatar = assigneeAvatar(task.assignee, memberIds);
@@ -94,6 +97,15 @@ export function CardTile({
         ) : null}
         <StatusPill status={task.status} />
         <RefBadge value={task.ref} />
+        {queuePosition ? (
+          <QueueChip
+            position={queuePosition.position}
+            resource={queuePosition.resource}
+            resourceLabel={queuePosition.resource_label}
+            resourceLabelKey={queuePosition.resource_label_key}
+            size="sm"
+          />
+        ) : null}
         <span
           data-avatar={avatar.kind}
           aria-hidden

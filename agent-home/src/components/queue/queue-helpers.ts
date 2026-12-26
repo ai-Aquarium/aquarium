@@ -1,7 +1,10 @@
 import type {
   WorkQueueKind,
   WorkQueueRef,
+  WorkQueueResourceSnapshot,
   WorkQueueRole,
+  WorkQueueRunningUnit,
+  WorkQueueSnapshot,
   WorkQueueWaitingUnit,
 } from "@/types";
 
@@ -13,6 +16,10 @@ export const WORK_QUEUE_ROLES: readonly WorkQueueRole[] = [
   "member",
   "viewer",
 ];
+
+type TranslateFn = ((key: string, params?: Record<string, string | number>) => string) & {
+  has?: (key: string) => boolean;
+};
 
 /** Format a duration in whole seconds as `"12s"`, `"3m 45s"`, or `"1h 12m"`. */
 export function formatDuration(seconds: number): string {
@@ -31,8 +38,89 @@ export function waitedMinutes(seconds: number): number {
   return Math.max(1, Math.floor(Math.max(0, seconds) / 60));
 }
 
+/**
+ * Resolve a resource's display label from i18n (`label_key`) or backend `label`.
+ * Works for built-in resources (`model`, `app-build`, `web-capture`) and any
+ * dynamically registered resource without hard-coding a resource list.
+ */
+export function resolveResourceLabel(
+  resource: { name: string; label_key?: string; label?: string },
+  t: TranslateFn,
+): string {
+  const rawKey = resource.label_key;
+  if (rawKey) {
+    const localKey = rawKey.startsWith("queue.") ? rawKey.slice("queue.".length) : rawKey;
+    if (t.has ? t.has(localKey) : false) {
+      return t(localKey);
+    }
+  }
+  const byNameKey =
+    resource.name === "model"
+      ? "resource.model"
+      : resource.name === "app-build"
+        ? "resource.appBuild"
+        : resource.name === "web-capture"
+          ? "resource.webCapture"
+          : `resource.${resource.name}`;
+  if (t.has ? t.has(byNameKey) : false) {
+    return t(byNameKey);
+  }
+  return resource.label?.trim() || resource.name;
+}
+
+/**
+ * Resolve the ordered list of resource sections from a `WorkQueueSnapshot`.
+ * Always renders whatever `snapshot.resources` returns from the API; falls back
+ * to a single `model` section only for legacy single-resource payloads.
+ */
+export function resolveResources(snapshot: WorkQueueSnapshot): WorkQueueResourceSnapshot[] {
+  if (Array.isArray(snapshot.resources) && snapshot.resources.length > 0) {
+    return snapshot.resources;
+  }
+  return [
+    {
+      name: "model",
+      label_key: "queue.resource.model",
+      label: "Model work",
+      capacity: snapshot.capacity,
+      counts: snapshot.counts,
+      running: snapshot.running,
+      waiting: snapshot.waiting,
+    },
+  ];
+}
+
+/** Translate a work kind (`chat`, `card`, `cron`, `build`, `capture`, …) safely. */
+export function resolveKindLabel(kind: WorkQueueKind, t: TranslateFn): string {
+  const key = `kind.${kind}`;
+  if (t.has ? t.has(key) : false) {
+    return t(key);
+  }
+  return String(kind).replace(/[-_]/g, " ");
+}
+
+/**
+ * Display title for a running/waiting unit. When the backend redacted `title`
+ * to `null` (member/viewer viewing someone else's work), renders e.g.
+ * `"Leo's chat"` / `"Yan's app build"`.
+ */
+export function displayUnitTitle(
+  unit: Pick<WorkQueueRunningUnit | WorkQueueWaitingUnit, "title" | "user" | "kind">,
+  t: TranslateFn,
+): { text: string; redacted: boolean } {
+  if (typeof unit.title === "string" && unit.title.trim() !== "") {
+    return { text: unit.title, redacted: false };
+  }
+  const kindLabel = resolveKindLabel(unit.kind, t).toLowerCase();
+  if (unit.user?.name) {
+    const firstName = unit.user.name.trim().split(/\s+/)[0] || unit.user.name;
+    return { text: t("redacted.userWork", { name: firstName, kind: kindLabel }), redacted: true };
+  }
+  return { text: t("redacted.systemWork", { kind: kindLabel }), redacted: true };
+}
+
 /** Deep link for a queue item when the work has a navigable surface. */
-export function unitHref(ref: WorkQueueRef | undefined, profile: string): string | null {
+export function unitHref(ref: WorkQueueRef | null | undefined, profile: string): string | null {
   if (!ref || typeof ref !== "object") return null;
   const r = ref as Record<string, unknown>;
   if (
@@ -58,6 +146,9 @@ export function unitHref(ref: WorkQueueRef | undefined, profile: string): string
     const params = new URLSearchParams({ schedule: "set", job: r.job_id });
     if (profile && profile !== "default") params.set("profile", profile);
     return `/projects?${params.toString()}`;
+  }
+  if (r.type === "build" && typeof r.app_name === "string" && r.app_name) {
+    return `/tools?app=${encodeURIComponent(r.app_name)}`;
   }
   return null;
 }
@@ -119,6 +210,10 @@ export function kindBadgeClass(kind: WorkQueueKind): string {
       return "bg-[var(--color-surface-2)] text-[var(--color-text)]";
     case "cron":
       return "bg-[var(--color-attention-bg)] text-[var(--color-warn-text)]";
+    case "build":
+      return "bg-[var(--color-accent)]/15 text-[var(--color-accent)]";
+    case "capture":
+      return "bg-[var(--color-success)]/15 text-[var(--color-success)]";
     case "triage":
       return "bg-[var(--color-surface-2)] text-[var(--color-muted)]";
     default:

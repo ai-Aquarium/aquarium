@@ -44,7 +44,7 @@ export const LOCKED_APP_IDS: readonly string[] = ["home", "settings"];
  * Skills is not here: it follows the role's `view` Skills permission
  * (Settings → Skills permissions, see `withSkillsPermission`).
  */
-export const ADMIN_ONLY_APP_IDS: readonly string[] = ["profiles", "queue"];
+export const ADMIN_ONLY_APP_IDS: readonly string[] = ["profiles"];
 
 /** The app whose visibility follows the `view` Skills permission. */
 export const SKILLS_APP_ID = "skills";
@@ -141,9 +141,7 @@ export const APP_URLS: Record<string, AppUrls> = {
  * their own launcher tile (so they are not in `ROLE_GATED_APPS`, but are still
  * refused for members and viewers via `withAdminOnly` + `blockedAppForPath`).
  */
-export const ADMIN_ONLY_URLS: Record<string, AppUrls> = {
-  queue: { pages: [{ path: "/queue" }], apis: [] },
-};
+export const ADMIN_ONLY_URLS: Record<string, AppUrls> = {};
 
 /** Path the middleware rewrites a hidden page to. */
 export const NOT_AVAILABLE_PATH = "/not-available";

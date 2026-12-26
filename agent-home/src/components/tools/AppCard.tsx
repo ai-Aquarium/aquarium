@@ -3,6 +3,7 @@
 import { useRef, useState, type ReactNode } from "react";
 
 import { useProjectAction } from "@/components/projects/useProjectAction";
+import { QueueChip } from "@/components/queue/QueueChip";
 import { useT } from "@/i18n/client";
 import { cloneSourceOfTool } from "@/lib/clone/provenance";
 import type {
@@ -11,6 +12,7 @@ import type {
   ProjectLinkedApp,
   QueuePositionRef,
   Tool,
+  WorkQueueMyPosition,
 } from "@/types";
 
 import { AppKindIcon, AppKindPill, type ResolvedAppKind } from "./AppKindBadge";
@@ -204,6 +206,7 @@ export function AppCard({
   variant = "full",
   stateOverride,
   errorOverride,
+  queuePositions,
   onOpenPreview,
   onPromoted,
   extraActions,
@@ -215,6 +218,8 @@ export function AppCard({
   /** Optional controlled state (useful for previews and deterministic tests). */
   stateOverride?: AppCardState;
   errorOverride?: string | null;
+  /** Optional waiting queue entries for this app (e.g. App builds / Web capture). */
+  queuePositions?: readonly WorkQueueMyPosition[];
   /** Called when the user clicks Open preview / Wake & open preview. */
   onOpenPreview?: (item: AppCardItem) => void;
   /** Called after Make it live succeeds (live or approval_pending). */
@@ -442,7 +447,20 @@ export function AppCard({
               {t("clone.clonedFrom", { site: item.clone_source.site })}
             </p>
           ) : null}
-          {item.queue_position ? (
+          {queuePositions && queuePositions.length > 0 ? (
+            <div className="mt-2 flex flex-wrap items-center gap-1.5">
+              {queuePositions.map((pos) => (
+                <QueueChip
+                  key={pos.id}
+                  position={pos.position}
+                  resource={pos.resource}
+                  resourceLabel={pos.resource_label}
+                  resourceLabelKey={pos.resource_label_key}
+                  size={variant === "compact" ? "sm" : "md"}
+                />
+              ))}
+            </div>
+          ) : item.queue_position ? (
             <div className="mt-1.5">
               <QueuePositionChip queue={item.queue_position} />
             </div>

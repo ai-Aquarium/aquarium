@@ -5,8 +5,10 @@ import { useState } from "react";
 import {
   PRIORITY_LEVELS,
   defaultPriorityForUnit,
+  displayUnitTitle,
   formatDuration,
   predictPosition,
+  resolveKindLabel,
 } from "@/components/queue/queue-helpers";
 import { ActionButton } from "@/components/ui/ActionButton";
 import { Sheet } from "@/components/ui/Sheet";
@@ -36,8 +38,9 @@ export function PrioritySheet({
   const t = useT("queue");
   const [selected, setSelected] = useState<number>(unit.priority);
   const roleDefault = defaultPriorityForUnit(unit, rolePriority, systemPriority);
-  const kindLabel = t(`kind.${unit.kind}`);
+  const kindLabel = resolveKindLabel(unit.kind, t);
   const roleLabel = unit.role ? t(`role.${unit.role}`) : t("role.system");
+  const { text: unitTitle } = displayUnitTitle(unit, t);
   const title = unit.user
     ? t("priority.sheetTitle", { name: unit.user.name, kind: kindLabel.toLowerCase() })
     : t("priority.sheetTitleSystem");
@@ -70,7 +73,7 @@ export function PrioritySheet({
     >
       <p className="mb-3 text-[12px] text-[var(--color-muted)]">
         {t("priority.sheetMeta", {
-          title: unit.title,
+          title: unitTitle,
           duration: formatDuration(unit.waited_s),
           position: unit.position,
           total: waiting.length,

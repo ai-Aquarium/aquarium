@@ -29,10 +29,23 @@ const MESSAGES = loadMessages("en");
 function renderQueue(
   initialSnapshot: WorkQueueSnapshot | null,
   initialError: string | null = null,
+  opts: {
+    isAdmin?: boolean;
+    viewerId?: string | null;
+    viewerName?: string | null;
+    viewerRole?: "owner" | "admin" | "member" | "viewer";
+  } = {},
 ) {
   return render(
     <I18nProvider locale="en" messages={MESSAGES}>
-      <WorkQueueView initialSnapshot={initialSnapshot} initialError={initialError} />
+      <WorkQueueView
+        initialSnapshot={initialSnapshot}
+        initialError={initialError}
+        isAdmin={opts.isAdmin ?? true}
+        viewerId={opts.viewerId ?? "u-owner"}
+        viewerName={opts.viewerName ?? "Yan"}
+        viewerRole={opts.viewerRole ?? "owner"}
+      />
     </I18nProvider>,
   );
 }
@@ -110,7 +123,7 @@ describe("WorkQueueView", () => {
 
   it("renders summary cards, running work, waiting work with aging note, and role defaults", () => {
     renderQueue(makeSnapshot());
-    expect(screen.getAllByText("4 of 4").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText("4 of 4").length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText("Q3 board summary").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Draft vendor email").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Nightly memory compaction").length).toBeGreaterThan(0);
@@ -217,7 +230,7 @@ describe("WorkQueueView", () => {
     });
   });
 
-  it("updates capacity via the stepper and PUT /api/work-queue/settings", async () => {
+  it("updates per-resource capacity via the stepper and PUT /api/work-queue/settings", async () => {
     const snap = makeSnapshot();
     const fetchMock = vi
       .fn()
@@ -230,6 +243,7 @@ describe("WorkQueueView", () => {
           aging_minutes: 5,
           role_priority: snap.role_priority,
           system_priority: 5,
+          resources: { model: { max_running: 5 } },
         }),
       })
       .mockResolvedValueOnce({
@@ -241,10 +255,10 @@ describe("WorkQueueView", () => {
 
     renderQueue(snap);
     const saveBtns = screen.getAllByRole("button", { name: "Save" }) as HTMLButtonElement[];
-    expect(saveBtns.length).toBeGreaterThanOrEqual(2);
+    expect(saveBtns.length).toBeGreaterThanOrEqual(1);
     expect(saveBtns[0].disabled).toBe(true);
 
-    const incBtn = screen.getAllByRole("button", { name: "Increase runs at once" })[0];
+    const incBtn = screen.getByRole("button", { name: "Increase runs at once for Model work" });
     fireEvent.click(incBtn);
     expect(saveBtns[0].disabled).toBe(false);
     fireEvent.click(saveBtns[0]);
@@ -254,7 +268,7 @@ describe("WorkQueueView", () => {
         "/api/work-queue/settings",
         expect.objectContaining({
           method: "PUT",
-          body: JSON.stringify({ max_running: 5 }),
+          body: JSON.stringify({ resources: { model: { max_running: 5 } } }),
         }),
       );
     });
@@ -270,7 +284,7 @@ describe("WorkQueueView", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     renderQueue(snap);
-    fireEvent.click(screen.getAllByRole("button", { name: "Increase runs at once" })[0]);
+    fireEvent.click(screen.getByRole("button", { name: "Increase runs at once for Model work" }));
     fireEvent.click(screen.getAllByRole("button", { name: "Save" })[0]);
 
     await waitFor(() => {
@@ -278,6 +292,125 @@ describe("WorkQueueView", () => {
     });
     // Applied running summary still reflects original capacity 4.
     expect(screen.getAllByText("4 of 4").length).toBeGreaterThan(0);
+  });
+
+  it("renders one section per API-provided resource including custom resources", () => {
+    const multiSnap = makeSnapshot({
+      resources: [
+        {
+          name: "model",
+          label_key: "queue.resource.model",
+          label: "Model work",
+          capacity: 4,
+          counts: { running: 1, waiting: 1, longest_wait_s: 75 },
+          running: makeSnapshot().running,
+          waiting: [makeSnapshot().waiting[0]],
+        },
+        {
+          name: "app-build",
+          label_key: "queue.resource.appBuild",
+          label: "App builds",
+          capacity: 1,
+          counts: { running: 1, waiting: 0, longest_wait_s: 0 },
+          running: [
+            {
+              id: "b-1",
+              resource: "app-build",
+              kind: "build",
+              title: "Rebuild meal-planner",
+              profile: "default",
+              ref: { type: "build", app_name: "meal-planner" },
+              user: { id: "u-mem", name: "Mei" },
+              role: "member",
+              watched: false,
+              priority: 3,
+              started_at: "2026-04-17T10:01:00Z",
+              running_s: 32,
+            },
+          ],
+          waiting: [],
+        },
+        {
+          name: "gpu-render",
+          label_key: "queue.resource.gpuRender",
+          label: "GPU render",
+          capacity: 2,
+          counts: { running: 0, waiting: 0, longest_wait_s: 0 },
+          running: [],
+          waiting: [],
+        },
+      ],
+    });
+    const { container } = renderQueue(multiSnap);
+    const sections = container.querySelectorAll('[data-component="WorkQueueResourceSection"]');
+    expect(sections).toHaveLength(3);
+    expect(sections[0].getAttribute("id")).toBe("model");
+    expect(sections[1].getAttribute("id")).toBe("app-build");
+    expect(sections[2].getAttribute("id")).toBe("gpu-render");
+    expect(screen.getByRole("heading", { name: "Model work" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "App builds" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "GPU render" })).toBeTruthy();
+    expect(screen.getByText("3 active")).toBeTruthy();
+  });
+
+  it("renders member/viewer read-only view with redacted titles, You badge, and no admin controls", () => {
+    const memberSnap = makeSnapshot({
+      read_only: true,
+      resources: [
+        {
+          name: "model",
+          label_key: "queue.resource.model",
+          label: "Model work",
+          capacity: 4,
+          counts: { running: 1, waiting: 2, longest_wait_s: 318 },
+          running: [
+            {
+              ...makeSnapshot().running[0],
+              title: null,
+              ref: null,
+            },
+          ],
+          waiting: [
+            {
+              ...makeSnapshot().waiting[0],
+              user: { id: "u-mem", name: "Mei" },
+              title: "Draft vendor email",
+            },
+            {
+              ...makeSnapshot().waiting[1],
+              title: null,
+              ref: null,
+            },
+          ],
+        },
+      ],
+    });
+
+    const { container } = renderQueue(memberSnap, null, {
+      isAdmin: false,
+      viewerId: "u-mem",
+      viewerName: "Mei",
+      viewerRole: "member",
+    });
+
+    expect(container.querySelector('[data-component="WorkQueueReadOnlyNotice"]')).toBeTruthy();
+    expect(screen.getByText("Read-only · Member view")).toBeTruthy();
+    // Other user's title is redacted to "<FirstName>'s <kind>"
+    expect(screen.getAllByText("Yan's chat").length).toBeGreaterThan(0);
+    // Viewer's own title remains visible with a "You" badge
+    expect(screen.getAllByText("Draft vendor email").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("You").length).toBeGreaterThan(0);
+    // No admin mutation controls
+    expect(screen.queryByRole("button", { name: /Increase runs at once/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+    expect(screen.queryByText("Priority by role")).toBeNull();
+  });
+
+  it("renders disabled banner with Open System health link when queue is turned off", () => {
+    renderQueue(makeSnapshot({ enabled: false }));
+    expect(screen.getByText("Work queue is turned off")).toBeTruthy();
+    const link = screen.getByRole("link", { name: "Open System health" });
+    expect(link.getAttribute("href")).toBe("/capacity");
   });
 
   it("renders Open links for running chat, card, and cron rows", () => {

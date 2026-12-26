@@ -77,18 +77,15 @@ describe("menu access mapping", () => {
     expect(blockedAppForPath("/api/chat/profiles", ["profiles"])).toBeNull();
   });
 
-  it("locks Profiles and Work queue off for members and viewers; Skills follows the view permission", () => {
+  it("locks Profiles off for members and viewers while allowing /queue read-only; Skills follows the view permission", () => {
     for (const role of ["member", "viewer"]) {
       expect(isLockedOff(role, "profiles")).toBe(true);
-      expect(isLockedOff(role, "queue")).toBe(true);
+      expect(isLockedOff(role, "queue")).toBe(false);
       expect(isLockedOff(role, "skills")).toBe(false);
-      expect(withAdminOnly(role, ["graph"])).toEqual(["graph", "profiles", "queue"]);
-      expect(blockedAppForPath("/queue", withAdminOnly(role, []))).toEqual({
-        app: "queue",
-        kind: "page",
-      });
-      // Members and viewers can GET /api/work-queue (read-only, redacted) and
-      // /api/work-queue/my-position; mutation routes enforce admin in their handlers.
+      expect(withAdminOnly(role, ["graph"])).toEqual(["graph", "profiles"]);
+      // Members and viewers can open /queue (read-only, redacted) and GET
+      // /api/work-queue + /api/work-queue/my-position; mutations enforce admin.
+      expect(blockedAppForPath("/queue", withAdminOnly(role, []))).toBeNull();
       expect(blockedAppForPath("/api/work-queue", withAdminOnly(role, []))).toBeNull();
     }
     expect(withSkillsPermission(["graph"], false)).toEqual(["graph", "skills"]);

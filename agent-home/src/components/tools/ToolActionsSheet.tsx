@@ -5,6 +5,7 @@ import { useState } from "react";
 
 import { ActionButton } from "@/components/projects/ActionButton";
 import { useProjectAction } from "@/components/projects/useProjectAction";
+import { matchAppQueuePositions, useMyQueuePositions } from "@/components/queue/useMyQueuePositions";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { useUndoToast } from "@/components/ui/UndoToast";
 import { useT } from "@/i18n/client";
@@ -70,6 +71,8 @@ export function ToolActionsSheet({
   const isDev = tool.mode === "dev" || tool.preview_only === true;
   const isPreviewOnly = tool.preview_only === true;
   const mode = isPreviewOnly ? "dev" : tool.mode;
+  const myQueuePositions = useMyQueuePositions({ enabled: isPreviewOnly && !archived });
+  const appQueuePositions = matchAppQueuePositions(myQueuePositions, tool.name);
 
   const post = (suffix: string, body: Record<string, unknown> = {}) =>
     void action.run(appApiPath(tool, suffix), { method: "POST", body: { mode, ...body } });
@@ -119,6 +122,7 @@ export function ToolActionsSheet({
             <AppCard
               item={itemFromTool(tool, manage)}
               variant="compact"
+              queuePositions={appQueuePositions}
               onPromoted={() => onClose()}
             />
           </div>

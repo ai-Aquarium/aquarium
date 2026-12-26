@@ -25,6 +25,7 @@ import {
 } from "@/components/projects/board/model";
 import { useBoardContext } from "@/components/projects/board/useBoardContext";
 import { BoardPanel } from "@/components/projects/panels/BoardPanel";
+import { matchCardQueuePosition, useMyQueuePositions } from "@/components/queue/useMyQueuePositions";
 import { useServerState } from "@/components/ui/useRefresh";
 import type {
   ProjectBoardContext,
@@ -75,6 +76,7 @@ export function BoardView({
   const [doneOpen, setDoneOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const [held, setHeld] = useState<Record<string, ProjectBoardTask>>({});
+  const myQueuePositions = useMyQueuePositions({ enabled: Boolean(liveBoard) });
 
   const update = useCallback(
     (fn: (b: ProjectBoardView) => ProjectBoardView) =>
@@ -239,6 +241,7 @@ export function BoardView({
                           runNo={cardRunNo(task, cardRuns)}
                           memberIds={memberIds}
                           now={now}
+                          queuePosition={matchCardQueuePosition(myQueuePositions, task.id, project.id)}
                         />
                       ))}
                     </ul>

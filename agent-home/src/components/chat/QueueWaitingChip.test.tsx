@@ -44,7 +44,8 @@ describe("QueueWaitingChip & queue SSE events", () => {
       </I18nProvider>,
     );
 
-    expect(screen.getByText("Waiting in queue · position 2 of 3")).toBeTruthy();
+    const link = screen.getByRole("link", { name: /Waiting · #2 in Model work/i });
+    expect(link.getAttribute("href")).toBe("/queue#model");
     expect(screen.getByText(/running 4 things at once/i)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(onCancel).toHaveBeenCalledTimes(1);
@@ -201,18 +202,25 @@ describe("QueueWaitingChip & queue SSE events", () => {
     expect(bar.textContent).not.toContain("Agent is replying");
   });
 
-  it("keeps the chip title and info icon on a single non-wrapping line", () => {
+  it("links to the resource anchor and renders the info tip", () => {
     const { container } = render(
       <I18nProvider locale="en" messages={MESSAGES}>
         <QueueWaitingChip
-          queued={{ position: 3, ahead: 2, waiting: 6, capacity: 4 }}
+          queued={{
+            position: 3,
+            ahead: 2,
+            waiting: 6,
+            capacity: 4,
+            resource: "app-build",
+            resource_label_key: "queue.resource.appBuild",
+          }}
           stopping={false}
           onCancel={vi.fn()}
         />
       </I18nProvider>,
     );
-    const titleEl = screen.getByText("Waiting in queue · position 3 of 6");
-    expect(titleEl.parentElement?.className).toContain("flex-nowrap");
+    const link = screen.getByRole("link", { name: /Waiting · #3 in App builds/i });
+    expect(link.getAttribute("href")).toBe("/queue#app-build");
     expect(container.querySelector('[data-component="InfoTip"]')).toBeTruthy();
   });
 });

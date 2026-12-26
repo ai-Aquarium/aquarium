@@ -5708,7 +5708,15 @@ export interface ProjectTemplateDetail extends ProjectTemplate {
 
 // ── Box-wide work queue with priorities ──
 
-export type WorkQueueKind = "chat" | "card" | "cron" | "triage" | "system";
+export type WorkQueueKind =
+  | "chat"
+  | "card"
+  | "cron"
+  | "triage"
+  | "system"
+  | "build"
+  | "capture"
+  | (string & {});
 export type WorkQueueRole = "owner" | "admin" | "member" | "viewer";
 
 export type WorkQueueRef =
@@ -5717,6 +5725,8 @@ export type WorkQueueRef =
   | { type: "cron"; job_id: string }
   | { type: "triage"; batch_id: string }
   | { type: "system"; name: string }
+  | { type: "build"; app_name?: string; mode?: string }
+  | { type: "capture"; url?: string; origin?: string }
   | Record<string, unknown>;
 
 export interface WorkQueueUser {
@@ -5726,10 +5736,11 @@ export interface WorkQueueUser {
 
 export interface WorkQueueRunningUnit {
   id: string;
+  resource?: string;
   kind: WorkQueueKind;
-  title: string;
+  title: string | null;
   profile: string;
-  ref: WorkQueueRef;
+  ref: WorkQueueRef | null;
   user: WorkQueueUser | null;
   role: WorkQueueRole | null;
   watched: boolean;
@@ -5740,10 +5751,11 @@ export interface WorkQueueRunningUnit {
 
 export interface WorkQueueWaitingUnit {
   id: string;
+  resource?: string;
   kind: WorkQueueKind;
-  title: string;
+  title: string | null;
   profile: string;
-  ref: WorkQueueRef;
+  ref: WorkQueueRef | null;
   user: WorkQueueUser | null;
   role: WorkQueueRole | null;
   watched: boolean;
@@ -5828,6 +5840,9 @@ export interface ChatQueuePosition {
   ahead: number;
   waiting: number;
   capacity: number;
+  resource?: string;
+  resource_label?: string;
+  resource_label_key?: string;
 }
 
 /** Chat SSE `queue_cancelled` frame payload. */
