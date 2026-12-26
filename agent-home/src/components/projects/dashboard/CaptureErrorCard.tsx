@@ -249,6 +249,7 @@ export function CaptureErrorCard({
           type="file"
           accept=".har,application/json"
           aria-label={t("clone.error.uploadHar")}
+          data-appmcp-hint="Select a HAR capture file to upload"
           onChange={handleHarChange}
           className="hidden"
         />
