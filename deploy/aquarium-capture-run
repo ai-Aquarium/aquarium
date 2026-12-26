@@ -454,7 +454,11 @@ def resolve_allowed_clones_root(
         raise ValueError(f"Refusing non-absolute clones_root: {raw_str!r}")
     if ".." in req_path.parts:
         raise ValueError(f"Refusing traversal in clones_root: {raw_str!r}")
-    if req_path.is_symlink():
+    try:
+        req_is_symlink = req_path.is_symlink()
+    except OSError as exc:
+        raise ValueError(f"Refusing inaccessible clones_root: {raw_str!r} ({exc})") from exc
+    if req_is_symlink:
         raise ValueError(f"Refusing symlink clones_root: {raw_str!r}")
 
     req_norm = Path(os.path.normpath(raw_str))
@@ -470,7 +474,11 @@ def resolve_allowed_clones_root(
                 trusted_homes.append(enorm)
 
     for home in trusted_homes:
-        if home.is_symlink():
+        try:
+            home_is_symlink = home.is_symlink()
+        except OSError:
+            continue
+        if home_is_symlink:
             try:
                 rel_sym = req_norm.relative_to(home)
             except ValueError:
