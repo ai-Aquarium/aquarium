@@ -3200,7 +3200,7 @@ def stop_run(
 
 def _run_card_subtree(pconn, bconn, run: dict) -> List[str]:
     """The run's cards plus every card a worker spawned beneath them
-    (``task_links`` descendants) that stayed in the same project. A worker
+    (``precedes`` descendants) that stayed in the same project. A worker
     that fans a step out into children leaves nothing in ``run_cards``;
     without this walk Stop archives the parent and the children keep
     running for hours, outside anything the run page shows."""
@@ -3216,7 +3216,8 @@ def _run_card_subtree(pconn, bconn, run: dict) -> List[str]:
         ordered.append(tid)
         rows = bconn.execute(
             "SELECT l.child_id FROM task_links l JOIN tasks t ON t.id = l.child_id "
-            "WHERE l.parent_id = ? AND (t.project_id = ? OR t.project_id IS NULL)",
+            "WHERE l.parent_id = ? AND l.relation_type = 'precedes' "
+            "AND (t.project_id = ? OR t.project_id IS NULL)",
             (tid, project_id),
         ).fetchall()
         stack.extend(r["child_id"] for r in rows)

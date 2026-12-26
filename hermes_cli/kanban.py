@@ -498,10 +498,19 @@ def build_parser(parent_subparsers: argparse._SubParsersAction) -> argparse.Argu
     )
 
     # --- link / unlink ---
-    p_link = sub.add_parser("link", help="Add a parent->child dependency")
+    p_link = sub.add_parser("link", help="Add a typed parent->child link")
     p_link.add_argument("parent_id")
     p_link.add_argument("child_id")
-    p_unlink = sub.add_parser("unlink", help="Remove a parent->child dependency")
+    p_link.add_argument(
+        "--type",
+        dest="relation_type",
+        choices=["precedes", "blocks", "relates"],
+        default="precedes",
+        help="precedes: child can't start until parent is done (default); "
+             "blocks: child can start but can't complete while parent is open; "
+             "relates: informational only",
+    )
+    p_unlink = sub.add_parser("unlink", help="Remove a parent->child link")
     p_unlink.add_argument("parent_id")
     p_unlink.add_argument("child_id")
 
@@ -1474,6 +1483,7 @@ def _cmd_show(args: argparse.Namespace) -> int:
         events = kb.list_events(conn, args.task_id)
         parents = kb.parent_ids(conn, args.task_id)
         children = kb.child_ids(conn, args.task_id)
+        links = kb.task_relations(conn, args.task_id)
         runs = kb.list_runs(conn, args.task_id, **rsk)
         # Workers hand off via ``task_runs.summary``; ``tasks.result`` is left NULL unless the caller explicitly passed
         # ``result=``. Surfacing the latest summary here keeps ``show`` from
@@ -1486,6 +1496,7 @@ def _cmd_show(args: argparse.Namespace) -> int:
             "latest_summary": latest_summary,
             "parents": parents,
             "children": children,
+            "links": links,
             "comments": [
                 {"author": c.author, "body": c.body, "created_at": c.created_at}
                 for c in comments
@@ -1583,6 +1594,10 @@ def _cmd_show(args: argparse.Namespace) -> int:
         print(f"  parents:   {', '.join(parents)}")
     if children:
         print(f"  children:  {', '.join(children)}")
+    for link in links:
+        if link["relation_type"] != "precedes":
+            print(f"  link:      {link['parent_id']} {link['relation_type']} "
+                  f"{link['child_id']}")
     if task.body:
         print()
         print("Body:")
@@ -1811,8 +1826,11 @@ def _cmd_diagnostics(args: argparse.Namespace) -> int:
 
 def _cmd_link(args: argparse.Namespace) -> int:
     with kb.connect_closing() as conn:
-        kb.link_tasks(conn, args.parent_id, args.child_id)
-    print(f"Linked {args.parent_id} -> {args.child_id}")
+        kb.link_tasks(
+            conn, args.parent_id, args.child_id, relation_type=args.relation_type,
+        )
+    suffix = "" if args.relation_type == "precedes" else f" ({args.relation_type})"
+    print(f"Linked {args.parent_id} -> {args.child_id}{suffix}")
     return 0
 
 
@@ -1907,13 +1925,19 @@ def _cmd_complete(args: argparse.Namespace) -> int:
     failed: list[str] = []
     with kb.connect_closing() as conn:
         for tid in ids:
-            if not kb.complete_task(
-                conn, tid,
-                result=args.result,
-                summary=summary,
-                metadata=metadata,
-                expected_run_id=_worker_run_id_for(tid),
-            ):
+            try:
+                ok = kb.complete_task(
+                    conn, tid,
+                    result=args.result,
+                    summary=summary,
+                    metadata=metadata,
+                    expected_run_id=_worker_run_id_for(tid),
+                )
+            except kb.OpenBlockersError as exc:
+                failed.append(tid)
+                print(f"kanban: {exc}", file=sys.stderr)
+                continue
+            if not ok:
                 failed.append(tid)
                 print(f"cannot complete {tid} (unknown id or terminal state)", file=sys.stderr)
             else:

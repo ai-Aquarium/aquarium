@@ -220,23 +220,14 @@ _WARNING_EVENT_KINDS = (
 )
 
 
-def _links_for(conn: sqlite3.Connection, task_id: str) -> dict[str, list[str]]:
-    """Return {'parents': [...], 'children': [...]} for a task."""
-    parents = [
-        r["parent_id"]
-        for r in conn.execute(
-            "SELECT parent_id FROM task_links WHERE child_id = ? ORDER BY parent_id",
-            (task_id,),
-        )
-    ]
-    children = [
-        r["child_id"]
-        for r in conn.execute(
-            "SELECT child_id FROM task_links WHERE parent_id = ? ORDER BY child_id",
-            (task_id,),
-        )
-    ]
-    return {"parents": parents, "children": children}
+def _links_for(conn: sqlite3.Connection, task_id: str) -> dict[str, list]:
+    """``parents``/``children`` are ``precedes`` dependencies; ``typed`` is
+    every link touching the task, with its ``relation_type``."""
+    return {
+        "parents": kanban_db.parent_ids(conn, task_id),
+        "children": kanban_db.child_ids(conn, task_id),
+        "typed": kanban_db.task_relations(conn, task_id),
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -620,12 +611,15 @@ def update_task(task_id: str, payload: UpdateTaskBody, board: Optional[str] = Qu
             s = payload.status
             ok = True
             if s == "done":
-                ok = kanban_db.complete_task(
-                    conn, task_id,
-                    result=payload.result,
-                    summary=payload.summary,
-                    metadata=payload.metadata,
-                )
+                try:
+                    ok = kanban_db.complete_task(
+                        conn, task_id,
+                        result=payload.result,
+                        summary=payload.summary,
+                        metadata=payload.metadata,
+                    )
+                except kanban_db.OpenBlockersError as e:
+                    raise HTTPException(status_code=409, detail=str(e))
             elif s == "blocked":
                 ok = kanban_db.block_task(conn, task_id, reason=payload.block_reason)
             elif s == "scheduled":
@@ -745,7 +739,8 @@ def _parents_blocking_ready(
     rows = conn.execute(
         "SELECT t.id, t.title, t.status FROM tasks t "
         "JOIN task_links l ON l.parent_id = t.id "
-        "WHERE l.child_id = ? AND t.status != 'done'",
+        "WHERE l.child_id = ? AND l.relation_type = 'precedes' "
+        "AND t.status != 'done'",
         (task_id,),
     ).fetchall()
     return [
@@ -783,7 +778,7 @@ def _set_status_direct(
             parent_statuses = conn.execute(
                 "SELECT t.status FROM tasks t "
                 "JOIN task_links l ON l.parent_id = t.id "
-                "WHERE l.child_id = ?",
+                "WHERE l.child_id = ? AND l.relation_type = 'precedes'",
                 (task_id,),
             ).fetchall()
             if parent_statuses and not all(
@@ -825,7 +820,8 @@ def _set_status_direct(
             # the dependency gate. Demote those children immediately so the
             # dashboard does not keep advertising stale-ready work.
             for row in conn.execute(
-                "SELECT child_id FROM task_links WHERE parent_id = ? ORDER BY child_id",
+                "SELECT child_id FROM task_links "
+                "WHERE parent_id = ? AND relation_type = 'precedes' ORDER BY child_id",
                 (task_id,),
             ).fetchall():
                 child_id = row["child_id"]
@@ -889,6 +885,7 @@ def add_comment(task_id: str, payload: CommentBody, board: Optional[str] = Query
 class LinkBody(BaseModel):
     parent_id: str
     child_id: str
+    relation_type: str = "precedes"
 
 
 @router.post("/links")
@@ -896,7 +893,10 @@ def add_link(payload: LinkBody, board: Optional[str] = Query(None)):
     board = _resolve_board(board)
     conn = _conn(board=board)
     try:
-        kanban_db.link_tasks(conn, payload.parent_id, payload.child_id)
+        kanban_db.link_tasks(
+            conn, payload.parent_id, payload.child_id,
+            relation_type=payload.relation_type,
+        )
         return {"ok": True}
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))

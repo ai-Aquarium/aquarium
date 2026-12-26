@@ -2266,3 +2266,38 @@ def test_kanban_guidance_forbids_ending_on_a_question():
     assert "protocol violation" in KANBAN_GUIDANCE
     assert "exactly one of those two calls" in KANBAN_GUIDANCE
     assert "`kanban_complete`/`kanban_block`" in KANBAN_GUIDANCE
+
+
+def test_link_relation_type_blocks_completion(worker_env):
+    from hermes_cli import kanban_db as kb
+    from tools import kanban_tools as kt
+
+    with kb.connect_closing() as conn:
+        blocker = kb.create_task(conn, title="blocker", assignee="x")
+    ids = {"parent_id": blocker, "child_id": worker_env}
+    assert json.loads(kt._handle_link({**ids, "relation_type": "nope"})).get("error")
+    out = json.loads(kt._handle_link({**ids, "relation_type": "blocks"}))
+    assert out["relation_type"] == "blocks"
+
+    shown = json.loads(kt._handle_show({"task_id": worker_env}))
+    assert shown["parents"] == []
+    assert shown["links"] == [{**ids, "relation_type": "blocks"}]
+
+    err = json.loads(kt._handle_complete({"summary": "done"}))["error"]
+    assert blocker in err
+    with kb.connect_closing() as conn:
+        assert kb.get_task(conn, worker_env).status == "running"
+        kb.complete_task(conn, blocker)
+    assert json.loads(kt._handle_complete({"summary": "done"}))["ok"]
+
+
+def test_link_defaults_to_precedes(worker_env):
+    from hermes_cli import kanban_db as kb
+    from tools import kanban_tools as kt
+
+    with kb.connect_closing() as conn:
+        child = kb.create_task(conn, title="child", assignee="x")
+    out = json.loads(kt._handle_link({"parent_id": worker_env, "child_id": child}))
+    assert out["relation_type"] == "precedes"
+    with kb.connect_closing() as conn:
+        assert kb.parent_ids(conn, child) == [worker_env]

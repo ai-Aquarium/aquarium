@@ -130,6 +130,14 @@ VALID_INITIAL_STATUSES = {"running", "blocked"}
 # ``None`` = legacy/un-typed block (treated as a generic human blocker).
 VALID_BLOCK_KINDS = {"dependency", "needs_input", "capability", "transient"}
 
+# ``task_links.relation_type``, read parent -> child:
+#   * ``precedes`` — finish-to-start: the child can't start until the parent
+#     finishes. The only type that counts as a parent/child dependency.
+#   * ``blocks``   — the child may start, but can't complete while the parent
+#     is still open.
+#   * ``relates``  — informational; gates nothing.
+VALID_LINK_TYPES = {"precedes", "blocks", "relates"}
+
 # After a task has been blocked, unblocked, and re-blocked this many times for
 # the same (truly-blocked) reason, the unblock-loop breaker stops trusting the
 # unblocker (usually a cron) and routes the task to ``triage`` instead of back
@@ -1267,8 +1275,10 @@ CREATE TABLE IF NOT EXISTS tasks (
 );
 
 CREATE TABLE IF NOT EXISTS task_links (
-    parent_id  TEXT NOT NULL,
-    child_id   TEXT NOT NULL,
+    parent_id     TEXT NOT NULL,
+    child_id      TEXT NOT NULL,
+    -- One of VALID_LINK_TYPES. Only 'precedes' gates the child's start.
+    relation_type TEXT NOT NULL DEFAULT 'precedes',
     PRIMARY KEY (parent_id, child_id)
 );
 
@@ -2149,6 +2159,16 @@ def _migrate_add_optional_columns(conn: sqlite3.Connection) -> None:
         "CREATE INDEX IF NOT EXISTS idx_events_run "
         "ON task_events(run_id, id)"
     )
+
+    link_cols = {row["name"] for row in conn.execute("PRAGMA table_info(task_links)")}
+    if link_cols and "relation_type" not in link_cols:
+        # Every link that predates typing was a finish-to-start dependency.
+        _add_column_if_missing(
+            conn,
+            "task_links",
+            "relation_type",
+            "relation_type TEXT NOT NULL DEFAULT 'precedes'",
+        )
 
     notify_table_exists = conn.execute(
         "SELECT name FROM sqlite_master WHERE type='table' AND name='kanban_notify_subs'"
@@ -3072,42 +3092,84 @@ def assign_task(conn: sqlite3.Connection, task_id: str, profile: Optional[str]) 
 # Links
 # ---------------------------------------------------------------------------
 
-def link_tasks(conn: sqlite3.Connection, parent_id: str, child_id: str) -> None:
+def link_tasks(
+    conn: sqlite3.Connection,
+    parent_id: str,
+    child_id: str,
+    relation_type: str = "precedes",
+) -> None:
+    """Link ``parent_id`` -> ``child_id`` with one of :data:`VALID_LINK_TYPES`.
+
+    A pair holds a single link, so linking it again with another type
+    replaces the type.
+    """
+    if relation_type not in VALID_LINK_TYPES:
+        raise ValueError(
+            f"relation_type must be one of {sorted(VALID_LINK_TYPES)}, "
+            f"got {relation_type!r}"
+        )
     if parent_id == child_id:
         raise ValueError("a task cannot depend on itself")
     with write_txn(conn):
         missing = _find_missing_parents(conn, [parent_id, child_id])
         if missing:
             raise ValueError(f"unknown task(s): {', '.join(missing)}")
-        if _would_cycle(conn, parent_id, child_id):
+        if relation_type != "relates" and _would_cycle(
+            conn, parent_id, child_id, relation_type
+        ):
             raise ValueError(
                 f"linking {parent_id} -> {child_id} would create a cycle"
             )
-        conn.execute(
-            "INSERT OR IGNORE INTO task_links (parent_id, child_id) VALUES (?, ?)",
+        previous = conn.execute(
+            "SELECT relation_type FROM task_links WHERE parent_id = ? AND child_id = ?",
             (parent_id, child_id),
+        ).fetchone()
+        conn.execute(
+            "INSERT INTO task_links (parent_id, child_id, relation_type) "
+            "VALUES (?, ?, ?) "
+            "ON CONFLICT(parent_id, child_id) "
+            "DO UPDATE SET relation_type = excluded.relation_type",
+            (parent_id, child_id, relation_type),
         )
-        # If child was ready but parent is not yet done, demote child to todo.
-        parent_status = conn.execute(
-            "SELECT status FROM tasks WHERE id = ?", (parent_id,)
-        ).fetchone()["status"]
-        if parent_status != "done":
-            conn.execute(
-                "UPDATE tasks SET status = 'todo' WHERE id = ? AND status = 'ready'",
-                (child_id,),
-            )
+        if relation_type == "precedes":
+            # If child was ready but parent is not yet done, demote child to todo.
+            parent_status = conn.execute(
+                "SELECT status FROM tasks WHERE id = ?", (parent_id,)
+            ).fetchone()["status"]
+            if parent_status != "done":
+                conn.execute(
+                    "UPDATE tasks SET status = 'todo' WHERE id = ? AND status = 'ready'",
+                    (child_id,),
+                )
         _append_event(
             conn, child_id, "linked",
-            {"parent": parent_id, "child": child_id},
+            {
+                "parent": parent_id,
+                "child": child_id,
+                "relation_type": relation_type,
+            },
         )
+        dropped_dependency = (
+            previous is not None
+            and previous["relation_type"] == "precedes"
+            and relation_type != "precedes"
+        )
+    if dropped_dependency:
+        # Same as unlink_tasks: the child may be startable now.
+        recompute_ready(conn)
 
 
-def _would_cycle(conn: sqlite3.Connection, parent_id: str, child_id: str) -> bool:
+def _would_cycle(
+    conn: sqlite3.Connection,
+    parent_id: str,
+    child_id: str,
+    relation_type: str = "precedes",
+) -> bool:
     """Return True if adding parent->child creates a cycle.
 
     A cycle exists iff ``parent_id`` is already a descendant of
-    ``child_id`` via existing parent->child links.  We walk downward
-    from ``child_id`` and check whether we reach ``parent_id``.
+    ``child_id`` via existing links of the same ``relation_type``.  We walk
+    downward from ``child_id`` and check whether we reach ``parent_id``.
     """
     seen = set()
     stack = [child_id]
@@ -3119,7 +3181,9 @@ def _would_cycle(conn: sqlite3.Connection, parent_id: str, child_id: str) -> boo
             continue
         seen.add(node)
         rows = conn.execute(
-            "SELECT child_id FROM task_links WHERE parent_id = ?", (node,)
+            "SELECT child_id FROM task_links "
+            "WHERE parent_id = ? AND relation_type = ?",
+            (node, relation_type),
         ).fetchall()
         stack.extend(r["child_id"] for r in rows)
     return False
@@ -3147,29 +3211,57 @@ def unlink_tasks(conn: sqlite3.Connection, parent_id: str, child_id: str) -> boo
 
 
 def parent_ids(conn: sqlite3.Connection, task_id: str) -> list[str]:
+    """Finish-to-start (``precedes``) parents only; see :func:`task_relations`."""
     rows = conn.execute(
-        "SELECT parent_id FROM task_links WHERE child_id = ? ORDER BY parent_id",
+        "SELECT parent_id FROM task_links "
+        "WHERE child_id = ? AND relation_type = 'precedes' ORDER BY parent_id",
         (task_id,),
     ).fetchall()
     return [r["parent_id"] for r in rows]
 
 
 def child_ids(conn: sqlite3.Connection, task_id: str) -> list[str]:
+    """Finish-to-start (``precedes``) children only; see :func:`task_relations`."""
     rows = conn.execute(
-        "SELECT child_id FROM task_links WHERE parent_id = ? ORDER BY child_id",
+        "SELECT child_id FROM task_links "
+        "WHERE parent_id = ? AND relation_type = 'precedes' ORDER BY child_id",
         (task_id,),
     ).fetchall()
     return [r["child_id"] for r in rows]
 
 
+def task_relations(conn: sqlite3.Connection, task_id: str) -> list[dict[str, str]]:
+    """Every link touching ``task_id``, in either direction, with its type."""
+    rows = conn.execute(
+        "SELECT parent_id, child_id, relation_type FROM task_links "
+        "WHERE parent_id = ? OR child_id = ? "
+        "ORDER BY relation_type, parent_id, child_id",
+        (task_id, task_id),
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def open_blockers(conn: sqlite3.Connection, task_id: str) -> list[str]:
+    """Unfinished tasks whose ``blocks`` link stops ``task_id`` completing."""
+    rows = conn.execute(
+        "SELECT l.parent_id FROM task_links l "
+        "JOIN tasks p ON p.id = l.parent_id "
+        "WHERE l.child_id = ? AND l.relation_type = 'blocks' "
+        "AND p.status NOT IN ('done', 'archived') ORDER BY l.parent_id",
+        (task_id,),
+    ).fetchall()
+    return [r["parent_id"] for r in rows]
+
+
 def parent_results(conn: sqlite3.Connection, task_id: str) -> list[tuple[str, Optional[str]]]:
-    """Return ``(parent_id, result)`` for every done parent of ``task_id``."""
+    """Return ``(parent_id, result)`` for every done ``precedes`` parent."""
     rows = conn.execute(
         """
         SELECT t.id AS id, t.result AS result
         FROM tasks t
         JOIN task_links l ON l.parent_id = t.id
-        WHERE l.child_id = ? AND t.status = 'done'
+        WHERE l.child_id = ? AND l.relation_type = 'precedes'
+          AND t.status = 'done'
         ORDER BY t.completed_at ASC
         """,
         (task_id,),
@@ -3818,7 +3910,7 @@ def recompute_ready(
             parents = conn.execute(
                 "SELECT t.status FROM tasks t "
                 "JOIN task_links l ON l.parent_id = t.id "
-                "WHERE l.child_id = ?",
+                "WHERE l.child_id = ? AND l.relation_type = 'precedes'",
                 (task_id,),
             ).fetchall()
             if all(p["status"] in ("done", "archived") for p in parents):
@@ -3885,7 +3977,8 @@ def claim_task(
         undone = conn.execute(
             "SELECT 1 FROM task_links l "
             "JOIN tasks p ON p.id = l.parent_id "
-            "WHERE l.child_id = ? AND p.status NOT IN ('done', 'archived') LIMIT 1",
+            "WHERE l.child_id = ? AND l.relation_type = 'precedes' "
+            "AND p.status NOT IN ('done', 'archived') LIMIT 1",
             (task_id,),
         ).fetchone()
         if undone:
@@ -4347,7 +4440,7 @@ def _verify_created_cards(
       which stamps ``created_by=A``).
     * ``created_by`` matches the completing task's id (edge case where
       a worker passed its own task id as the ``created_by`` value).
-    * The card is linked as a ``task_links.child`` of the completing
+    * The card is linked as a ``precedes`` child of the completing
       task — i.e. the worker explicitly called ``kanban_create`` with
       ``parents=[<current_task>]``. This accepts cards created through
       the dashboard/CLI by a different principal but then attached to
@@ -4446,6 +4539,21 @@ def _scan_prose_for_phantom_ids(
     return [m for m in unique if m not in existing]
 
 
+class OpenBlockersError(ValueError):
+    """Raised by ``complete_task`` while a ``blocks`` link's parent is open.
+
+    The unfinished task ids are attached as ``.blockers``.
+    """
+
+    def __init__(self, blockers: list[str], task_id: str):
+        self.blockers = list(blockers)
+        self.task_id = task_id
+        super().__init__(
+            f"cannot complete {task_id}: blocked by unfinished task(s): "
+            f"{', '.join(self.blockers)}"
+        )
+
+
 class HallucinatedCardsError(ValueError):
     """Raised by ``complete_task`` when ``created_cards`` contains ids
     that don't exist or weren't created by the completing worker.
@@ -4501,6 +4609,9 @@ def complete_task(
     Any suspected phantom references are recorded as a
     ``suspected_hallucinated_references`` event. This pass is advisory
     and never blocks.
+
+    Raises :class:`OpenBlockersError`, leaving the task untouched, while a
+    ``blocks`` link points at it from a task that is not done/archived.
     """
     now = int(time.time())
 
@@ -4569,6 +4680,11 @@ def complete_task(
             )
         if cur.rowcount != 1:
             return False
+        # Checked after the UPDATE so an uncompletable task still returns
+        # False; raising rolls the UPDATE back.
+        blockers = open_blockers(conn, task_id)
+        if blockers:
+            raise OpenBlockersError(blockers, task_id)
         run_id = _end_run(
             conn, task_id,
             outcome="completed", status="done",
@@ -4906,7 +5022,8 @@ def _cleanup_workspace(conn: sqlite3.Connection, task_id: str) -> None:
         _active_children = conn.execute(
             "SELECT 1 FROM task_links l "
             "JOIN tasks t ON t.id = l.child_id "
-            "WHERE l.parent_id = ? AND t.status NOT IN ('done', 'archived', 'failed', 'cancelled') "
+            "WHERE l.parent_id = ? AND l.relation_type = 'precedes' "
+            "AND t.status NOT IN ('done', 'archived', 'failed', 'cancelled') "
             "LIMIT 1",
             (task_id,),
         ).fetchone()
@@ -4962,7 +5079,8 @@ def _try_cleanup_parent_workspaces(conn: sqlite3.Connection, task_id: str) -> No
     """
     try:
         parents = conn.execute(
-            "SELECT parent_id FROM task_links WHERE child_id = ?",
+            "SELECT parent_id FROM task_links "
+            "WHERE child_id = ? AND relation_type = 'precedes'",
             (task_id,),
         ).fetchall()
         for (parent_id,) in parents:
@@ -4976,7 +5094,8 @@ def _try_cleanup_parent_workspaces(conn: sqlite3.Connection, task_id: str) -> No
             active = conn.execute(
                 "SELECT 1 FROM task_links l "
                 "JOIN tasks t ON t.id = l.child_id "
-                "WHERE l.parent_id = ? AND t.status NOT IN ('done', 'archived', 'failed', 'cancelled') "
+                "WHERE l.parent_id = ? AND l.relation_type = 'precedes' "
+                "AND t.status NOT IN ('done', 'archived', 'failed', 'cancelled') "
                 "LIMIT 1",
                 (parent_id,),
             ).fetchone()
@@ -5460,7 +5579,7 @@ def promote_task(
         parents = conn.execute(
             "SELECT t.id, t.status FROM tasks t "
             "JOIN task_links l ON l.parent_id = t.id "
-            "WHERE l.child_id = ?",
+            "WHERE l.child_id = ? AND l.relation_type = 'precedes'",
             (task_id,),
         ).fetchall()
         unsatisfied = [
@@ -5540,7 +5659,8 @@ def unblock_task(
         undone_parents = conn.execute(
             "SELECT 1 FROM task_links l "
             "JOIN tasks p ON p.id = l.parent_id "
-            "WHERE l.child_id = ? AND p.status != 'done' LIMIT 1",
+            "WHERE l.child_id = ? AND l.relation_type = 'precedes' "
+            "AND p.status != 'done' LIMIT 1",
             (task_id,),
         ).fetchone()
         new_status = "todo" if undone_parents else "ready"
@@ -9161,7 +9281,8 @@ def build_worker_context(conn: sqlite3.Connection, task_id: str) -> str:
     # fall back to ``task.result`` when no run rows exist (legacy DBs,
     # or tasks completed before the runs table landed).
     parent_rows = conn.execute(
-        "SELECT parent_id FROM task_links WHERE child_id = ? ORDER BY parent_id",
+        "SELECT parent_id FROM task_links "
+        "WHERE child_id = ? AND relation_type = 'precedes' ORDER BY parent_id",
         (task_id,),
     ).fetchall()
     parent_ids = [r["parent_id"] for r in parent_rows]

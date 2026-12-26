@@ -4328,9 +4328,12 @@ def _move_card_sync(bconn, task, new_status: str, actor: str) -> tuple[bool, str
     if cur == new_status:
         return True, ""
     if new_status == "done":
-        return kanban_db.complete_task(bconn, task.id), (
-            "only a ready or running card can be marked done"
-        )
+        try:
+            return kanban_db.complete_task(bconn, task.id), (
+                "only a ready or running card can be marked done"
+            )
+        except kanban_db.OpenBlockersError as exc:
+            return False, str(exc)
     if new_status == "blocked":
         return kanban_db.block_task(bconn, task.id, reason=f"blocked by {actor}"), (
             "only a ready or running card can be blocked"

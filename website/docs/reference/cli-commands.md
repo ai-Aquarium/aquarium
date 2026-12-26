@@ -580,7 +580,7 @@ Multi-profile, multi-project collaboration board. Each install can host many boa
 | `list` / `ls` | List tasks on the active board. Filter with `--mine`, `--assignee`, `--status`, `--tenant`, `--archived`, `--json`. |
 | `show <id>` | Show a task with comments and events. `--json` for machine output. |
 | `assign <id> <profile>` | Assign or reassign. Use `none` to unassign. Refused while task is running. |
-| `link <parent> <child>` | Add a dependency. Cycle-detected. Both tasks must be on the same board. |
+| `link <parent> <child>` | Add a link. `--type precedes` (default) is a dependency, `blocks` only stops the child completing while the parent is open, `relates` is informational. `precedes` and `blocks` are cycle-detected. Both tasks must be on the same board. |
 | `unlink <parent> <child>` | Remove a dependency. |
 | `claim <id>` | Atomically claim a ready task. Prints resolved workspace path. |
 | `comment <id> "<text>"` | Append a comment. The next worker that claims the task reads it as part of its `kanban_show()` response. |

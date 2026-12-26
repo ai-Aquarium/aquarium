@@ -196,10 +196,11 @@ def build_board_view(
         project_id=project_id,
         principal=principal,
     )
-    # Pre-fetch link counts per task (cheap: one query).
+    # Pre-fetch dependency link counts per task (cheap: one query).
     link_counts: dict[str, dict[str, int]] = {}
     for row in conn.execute(
-        "SELECT parent_id, child_id FROM task_links"
+        "SELECT parent_id, child_id FROM task_links "
+        "WHERE relation_type = 'precedes'"
     ).fetchall():
         link_counts.setdefault(row["parent_id"], {"parents": 0, "children": 0})[
             "children"
@@ -222,7 +223,8 @@ def build_board_view(
     progress: dict[str, dict[str, int]] = {}
     for row in conn.execute(
         "SELECT l.parent_id AS pid, t.status AS cstatus "
-        "FROM task_links l JOIN tasks t ON t.id = l.child_id"
+        "FROM task_links l JOIN tasks t ON t.id = l.child_id "
+        "WHERE l.relation_type = 'precedes'"
     ).fetchall():
         p = progress.setdefault(row["pid"], {"done": 0, "total": 0})
         p["total"] += 1
