@@ -407,12 +407,21 @@ function PlanStepRow({ step, n }: { step: PlaybookStep; n: number }) {
         <p className="flex flex-wrap items-center gap-2 text-sm font-medium">
           {step.title}
           {step.checkpoint ? (
-            <Pill tone="warning">{t("planStep.needsApproval")}</Pill>
+            <Pill tone="warning">
+              {step.gate_name
+                ? `${t("planStep.needsApproval")} · ${step.gate_name}`
+                : t("planStep.needsApproval")}
+            </Pill>
           ) : null}
         </p>
         {step.body ? (
           <p className="mt-0.5 text-xs text-[var(--color-muted)]">
             {step.body}
+          </p>
+        ) : null}
+        {step.checkpoint && step.gate_criteria ? (
+          <p className="mt-0.5 whitespace-pre-wrap text-xs text-[var(--color-muted)]">
+            Criteria: {step.gate_criteria}
           </p>
         ) : null}
         <p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-[var(--color-muted)]">

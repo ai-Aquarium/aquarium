@@ -302,7 +302,11 @@ export function liveState(
 
   const busy = running.length > 0 || inlineRunning;
   const checkpoint =
-    detail?.checkpoint_wait?.checkpoint_title ?? open.checkpoint_title ?? null;
+    detail?.checkpoint_wait?.gate_name ??
+    open.gate_name ??
+    detail?.checkpoint_wait?.checkpoint_title ??
+    open.checkpoint_title ??
+    null;
   const held =
     open.status === "waiting" ||
     open.status === "blocked" ||

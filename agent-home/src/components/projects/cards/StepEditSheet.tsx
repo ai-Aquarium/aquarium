@@ -61,6 +61,8 @@ export function StepEditSheet({
     assignee: step?.assignee ?? "",
     dependsOn: step ? stepDeps(step) : [],
     checkpoint: Boolean(step?.checkpoint),
+    gateName: step?.gate_name ?? "",
+    gateCriteria: step?.gate_criteria ?? "",
   }));
   const [error, setError] = useState<string | null>(null);
   const save = useProjectAction<{ rev?: number }>();
@@ -229,6 +231,34 @@ export function StepEditSheet({
           />
           <span>{t("edit.checkpointLabel")}</span>
         </label>
+        {edit.checkpoint ? (
+          <div className="flex flex-col gap-2 pl-7">
+            <label className="flex flex-col gap-1 text-xs">
+              <span className="text-[var(--color-muted)]">Gate name (optional)</span>
+              <input
+                type="text"
+                disabled={locked}
+                value={edit.gateName ?? ""}
+                onChange={(e) => setEdit({ ...edit, gateName: e.target.value })}
+                placeholder="e.g. Design Sign-off"
+                data-appmcp-hint="Optional name for this checkpoint phase gate"
+                className="w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 py-1.5 text-sm outline-none focus:border-[var(--color-accent)]"
+              />
+            </label>
+            <label className="flex flex-col gap-1 text-xs">
+              <span className="text-[var(--color-muted)]">Gate criteria (optional)</span>
+              <textarea
+                rows={2}
+                disabled={locked}
+                value={edit.gateCriteria ?? ""}
+                onChange={(e) => setEdit({ ...edit, gateCriteria: e.target.value })}
+                placeholder="Checklist or criteria to verify before continuing"
+                data-appmcp-hint="Optional verification criteria for this checkpoint phase gate"
+                className="w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 py-1.5 text-sm outline-none focus:border-[var(--color-accent)]"
+              />
+            </label>
+          </div>
+        ) : null}
         {locked ? null : (
           <p className="text-xs text-[var(--color-muted)]">{t("edit.hint", { next: nextRev, rev: rev.rev })}</p>
         )}

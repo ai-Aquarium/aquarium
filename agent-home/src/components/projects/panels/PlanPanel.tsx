@@ -61,6 +61,8 @@ interface StepDraft {
   modelChoice: string;
   after: string;
   checkpoint: boolean;
+  gateName: string;
+  gateCriteria: string;
   /** The step's C-3 assignment fields as loaded, and the assignee they explain. */
   assignment: StepAssignment | null;
   origAssignee: string;
@@ -77,6 +79,8 @@ const EMPTY_STEP: StepDraft = {
   modelChoice: "",
   after: "",
   checkpoint: false,
+  gateName: "",
+  gateCriteria: "",
   assignment: null,
   origAssignee: "",
 };
@@ -181,12 +185,16 @@ function stepsToPayload(drafts: StepDraft[]): PlaybookStep[] {
     delete stored.needs;
     delete stored.model_tier;
     delete stored.model_override;
+    delete stored.gate_name;
+    delete stored.gate_criteria;
     const depends_on =
       orig && draft.after === draft.origAfter
         ? (orig.depends_on ?? orig.needs ?? []).filter((k) => live.has(k))
         : draft.after && byTitle.has(draft.after)
           ? [byTitle.get(draft.after)!]
           : [];
+    const gateName = draft.checkpoint ? draft.gateName.trim() : "";
+    const gateCriteria = draft.checkpoint ? draft.gateCriteria.trim() : "";
     return {
       ...stored,
       key,
@@ -194,6 +202,8 @@ function stepsToPayload(drafts: StepDraft[]): PlaybookStep[] {
       assignee: draft.assignee || null,
       depends_on,
       checkpoint: draft.checkpoint,
+      ...(gateName ? { gate_name: gateName } : {}),
+      ...(gateCriteria ? { gate_criteria: gateCriteria } : {}),
       ...modelChoiceFields(draft.modelChoice),
       ...assignmentForSave(draft.assignment, draft.origAssignee, draft.assignee),
     };
@@ -231,6 +241,8 @@ function draftsFromRev(rev: PlaybookRev | null): StepDraft[] {
       modelChoice: stepModelChoice(s),
       after,
       checkpoint: Boolean(s.checkpoint),
+      gateName: s.gate_name ?? "",
+      gateCriteria: s.gate_criteria ?? "",
       assignment: assignmentOf(s),
       origAssignee: s.assignee ?? "",
       orig: s,
@@ -888,6 +900,39 @@ export function PlanPanel({
                           <ProfileFacts profile={cardByName.get(step.assignee)!} />
                         ) : null}
                       </div>
+                      {step.checkpoint ? (
+                        <div className="flex flex-col gap-1.5 pl-5 pt-1 text-xs">
+                          <input
+                            value={step.gateName}
+                            onChange={(e) =>
+                              setSteps((prev) =>
+                                prev.map((s, i) =>
+                                  i === index ? { ...s, gateName: e.target.value } : s,
+                                ),
+                              )
+                            }
+                            placeholder="Gate name (optional, e.g. Design Sign-off)"
+                            aria-label={`Step ${index + 1} gate name`}
+                            data-appmcp-hint="Optional name for this checkpoint phase gate"
+                            className={inputClass}
+                          />
+                          <textarea
+                            value={step.gateCriteria}
+                            onChange={(e) =>
+                              setSteps((prev) =>
+                                prev.map((s, i) =>
+                                  i === index ? { ...s, gateCriteria: e.target.value } : s,
+                                ),
+                              )
+                            }
+                            rows={2}
+                            placeholder="Gate criteria (optional checklist to verify before continuing)"
+                            aria-label={`Step ${index + 1} gate criteria`}
+                            data-appmcp-hint="Optional verification criteria for this checkpoint phase gate"
+                            className={inputClass}
+                          />
+                        </div>
+                      ) : null}
                     </div>
                   ))}
                   <button
@@ -1002,7 +1047,15 @@ function RevisionBody({
                 {step.title}
                 {step.checkpoint ? (
                   <span className="ml-2 rounded-full bg-amber-500/15 px-2 py-0.5 text-xs text-[var(--color-warn-text)]">
-                    checkpoint
+                    {step.gate_name ? `checkpoint · ${step.gate_name}` : "checkpoint"}
+                  </span>
+                ) : null}
+                {step.checkpoint && step.gate_criteria ? (
+                  <span
+                    data-component="StepGateCriteria"
+                    className="mt-1 block whitespace-pre-wrap text-xs text-[var(--color-muted)]"
+                  >
+                    Criteria: {step.gate_criteria}
                   </span>
                 ) : null}
                 {step.assignee && !hasAssignment(step) ? (

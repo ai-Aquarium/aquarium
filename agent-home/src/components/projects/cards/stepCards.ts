@@ -37,6 +37,8 @@ export function stepChanged(step: PlaybookStep, base: PlaybookStep): boolean {
     (step.body ?? "") !== (base.body ?? "") ||
     (step.assignee ?? "") !== (base.assignee ?? "") ||
     Boolean(step.checkpoint) !== Boolean(base.checkpoint) ||
+    (step.gate_name ?? "") !== (base.gate_name ?? "") ||
+    (step.gate_criteria ?? "") !== (base.gate_criteria ?? "") ||
     (step.mode ?? "card") !== (base.mode ?? "card") ||
     !sameList(stepDeps(step), stepDeps(base)) ||
     !sameList(step.toolsets ?? [], base.toolsets ?? [])
@@ -248,6 +250,8 @@ export interface StepEdit {
   assignee: string;
   dependsOn: string[];
   checkpoint: boolean;
+  gateName?: string;
+  gateCriteria?: string;
 }
 
 /**
@@ -274,6 +278,19 @@ export function stepsWithEdit(
       checkpoint: edit.checkpoint,
       ...assignment,
     });
+    if (!edit.checkpoint) {
+      delete next.gate_name;
+      delete next.gate_criteria;
+    } else {
+      if (edit.gateName !== undefined) {
+        if (edit.gateName.trim()) next.gate_name = edit.gateName.trim();
+        else delete next.gate_name;
+      }
+      if (edit.gateCriteria !== undefined) {
+        if (edit.gateCriteria.trim()) next.gate_criteria = edit.gateCriteria.trim();
+        else delete next.gate_criteria;
+      }
+    }
     delete next.needs;
     return next;
   });
