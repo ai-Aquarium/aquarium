@@ -393,6 +393,18 @@ def redact_tool_args_for_display(tool_name: str, args: dict | None) -> dict | No
         safe_args = dict(args)
         safe_args["text"] = redact_sensitive_text(args["text"], force=True)
         return safe_args
+    if tool_name == "browser_batch" and isinstance(args.get("steps"), list):
+        safe_steps = []
+        for step in args["steps"]:
+            if isinstance(step, dict) and isinstance(step.get("text"), str):
+                safe_step = dict(step)
+                safe_step["text"] = redact_sensitive_text(step["text"], force=True)
+                safe_steps.append(safe_step)
+            else:
+                safe_steps.append(step)
+        safe_args = dict(args)
+        safe_args["steps"] = safe_steps
+        return safe_args
     return args
 
 
@@ -432,6 +444,14 @@ def build_tool_preview(tool_name: str, args: dict, max_len: int | None = None) -
         "execute_code": "code", "delegate_task": "goal",
         "clarify": "question", "skill_manage": "name",
     }
+
+    if tool_name == "browser_batch":
+        steps = args.get("steps")
+        if isinstance(steps, list) and steps:
+            actions = [str(s.get("action", "?")) for s in steps[:5] if isinstance(s, dict)]
+            suffix = ", …" if len(steps) > 5 else ""
+            return f"{len(steps)} steps ({', '.join(actions)}{suffix})"
+        return None
 
     # delegate_task: show goal (single) or individual task goals (batch)
     if tool_name == "delegate_task":
@@ -555,6 +575,7 @@ _TOOL_VERBS: dict[str, str] = {
     "browser_navigate": "Browsing",
     "browser_click": "Clicking",
     "browser_type": "Typing",
+    "browser_batch": "Running browser batch",
     "read_file": "Reading",
     "write_file": "Writing",
     "patch": "Editing",

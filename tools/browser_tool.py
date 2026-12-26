@@ -1435,6 +1435,105 @@ BROWSER_SESSION_INACTIVITY_TIMEOUT = _get_session_inactivity_timeout()
 # Track last activity time per session
 _session_last_activity: Dict[str, float] = {}
 
+# Per-session last accessibility snapshot state for AX diff (*) & mutation outcome
+# Protected by _cleanup_lock (subagents run concurrently via ThreadPoolExecutor).
+_last_snapshot_state: Dict[str, Dict[str, Any]] = {}
+_REF_TOKEN_RE = re.compile(r"\s*\[ref=e\d+\]")
+
+
+def _normalize_snapshot_line(line: str) -> str:
+    """Normalize an ariaSnapshot line for diff comparison (ignore ephemeral ref IDs)."""
+    return _REF_TOKEN_RE.sub("", line).strip()
+
+
+def _record_snapshot_state(
+    task_id: str,
+    snapshot_text: str,
+    current_url: Optional[str] = None,
+) -> None:
+    """Record the latest redacted snapshot baseline for *task_id*."""
+    lines = {
+        _normalize_snapshot_line(line)
+        for line in snapshot_text.splitlines()
+        if line.strip()
+    }
+    with _cleanup_lock:
+        prev = _last_snapshot_state.get(task_id)
+        _last_snapshot_state[task_id] = {
+            "lines": lines,
+            "raw": snapshot_text,
+            "url": current_url if current_url else (prev.get("url") if prev else None),
+        }
+
+
+def _annotate_snapshot_diff(
+    task_id: str,
+    snapshot_text: str,
+    current_url: Optional[str] = None,
+    *,
+    update_cache: bool = True,
+) -> tuple[str, str, int]:
+    """Compare *snapshot_text* against the previous baseline for *task_id*.
+
+    Returns ``(annotated_text, outcome, added_lines)`` where newly appeared
+    non-empty lines are prefixed with ``* `` (matching browser-use AX diff
+    markers) and *outcome* is one of ``"initial"``, ``"navigated to <url>"``,
+    ``"no change"``, or ``"page changed"``.
+    """
+    new_lines_list = snapshot_text.splitlines()
+    new_norm_set = {
+        _normalize_snapshot_line(line)
+        for line in new_lines_list
+        if line.strip()
+    }
+
+    with _cleanup_lock:
+        prev = _last_snapshot_state.get(task_id)
+        if prev is None:
+            outcome = "initial"
+            annotated = snapshot_text
+            added_count = 0
+        else:
+            prev_lines = prev.get("lines", set())
+            prev_raw = prev.get("raw", "")
+            prev_url = prev.get("url")
+
+            if current_url and prev_url and current_url != prev_url:
+                outcome = f"navigated to {current_url}"
+            elif snapshot_text == prev_raw:
+                outcome = "no change"
+            else:
+                outcome = "page changed"
+
+            annotated_lines: list[str] = []
+            added_count = 0
+            for line in new_lines_list:
+                if line.strip() and _normalize_snapshot_line(line) not in prev_lines:
+                    annotated_lines.append(f"* {line}")
+                    added_count += 1
+                else:
+                    annotated_lines.append(line)
+            annotated = "\n".join(annotated_lines)
+
+        if update_cache:
+            _last_snapshot_state[task_id] = {
+                "lines": new_norm_set,
+                "raw": snapshot_text,
+                "url": current_url if current_url else (prev.get("url") if prev else None),
+            }
+
+    return annotated, outcome, added_count
+
+
+def _clear_snapshot_state(task_id: Optional[str] = None) -> None:
+    """Clear cached AX snapshot diff state for one task or all tasks."""
+    with _cleanup_lock:
+        if task_id is None:
+            _last_snapshot_state.clear()
+        else:
+            _last_snapshot_state.pop(task_id, None)
+
+
 # Background cleanup thread state
 _cleanup_thread = None
 _cleanup_running = False
@@ -1470,6 +1569,7 @@ def _emergency_cleanup_all_sessions():
             with _cleanup_lock:
                 _active_sessions.clear()
                 _session_last_activity.clear()
+                _last_snapshot_state.clear()
                 _recording_sessions.clear()
 
     # Sweep orphans from other crashed hermes processes.  Safe even if we
@@ -1961,6 +2061,71 @@ BROWSER_TOOL_SCHEMAS = [
                 }
             },
             "required": []
+        }
+    },
+    {
+        "name": "browser_batch",
+        "description": "Execute multiple browser actions in a single tool call (up to 20 steps) and optionally return a compact diff snapshot with '*' marking newly appeared elements plus a page-change outcome ('navigated to ...', 'page changed', or 'no change'). Prefer this over calling browser_type / browser_click / browser_press / browser_snapshot one-by-one when filling forms or chaining known interactions.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "steps": {
+                    "type": "array",
+                    "description": "Ordered list of browser steps to execute (1-20 steps).",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "action": {
+                                "type": "string",
+                                "enum": ["navigate", "click", "type", "press", "scroll", "back", "wait_idle", "snapshot"],
+                                "description": "Action to perform in this step"
+                            },
+                            "url": {
+                                "type": "string",
+                                "description": "Target URL (for action='navigate')"
+                            },
+                            "ref": {
+                                "type": "string",
+                                "description": "Element ref ID such as '@e5' (for action='click' or 'type')"
+                            },
+                            "text": {
+                                "type": "string",
+                                "description": "Text to fill into the input (for action='type')"
+                            },
+                            "key": {
+                                "type": "string",
+                                "description": "Keyboard key name such as 'Enter' or 'Tab' (for action='press')"
+                            },
+                            "direction": {
+                                "type": "string",
+                                "enum": ["up", "down"],
+                                "description": "Scroll direction (for action='scroll', default 'down')"
+                            },
+                            "timeout_ms": {
+                                "type": "integer",
+                                "description": "Wait timeout in ms, 500-15000 (for action='wait_idle', default 5000)"
+                            },
+                            "full": {
+                                "type": "boolean",
+                                "description": "Return full snapshot instead of compact (for action='snapshot')"
+                            }
+                        },
+                        "required": ["action"]
+                    }
+                },
+                "stop_on_error": {
+                    "type": "boolean",
+                    "default": True,
+                    "description": "If true (default), abort remaining steps on the first failed step."
+                },
+                "return_snapshot": {
+                    "type": "string",
+                    "enum": ["diff", "full", "none"],
+                    "default": "diff",
+                    "description": "Final snapshot mode after executing steps: 'diff' (compact snapshot with '*' on newly appeared lines + outcome, fast path with no extra LLM call), 'full' (complete snapshot), or 'none'."
+                }
+            },
+            "required": ["steps"]
         }
     },
 ]
@@ -2691,7 +2856,11 @@ def _redact_browser_output(value: Any) -> Any:
 # Browser Tool Functions
 # ============================================================================
 
-def browser_navigate(url: str, task_id: Optional[str] = None) -> str:
+def browser_navigate(
+    url: str,
+    task_id: Optional[str] = None,
+    _auto_snapshot: bool = True,
+) -> str:
     """
     Navigate to a URL in the browser.
 
@@ -2902,20 +3071,23 @@ def browser_navigate(url: str, task_id: Optional[str] = None) -> str:
 
         # Auto-take a compact snapshot so the model can act immediately
         # without a separate browser_snapshot call.
-        try:
-            snap_result = _run_browser_command(nav_session_key, "snapshot", ["-c"])
-            if snap_result.get("success"):
-                snap_data = snap_result.get("data", {})
-                snapshot_text = snap_data.get("snapshot", "")
-                refs = snap_data.get("refs", {})
-                if len(snapshot_text) > SNAPSHOT_SUMMARIZE_THRESHOLD:
-                    snapshot_text = _truncate_snapshot(snapshot_text)
-                response["snapshot"] = _redact_browser_output(snapshot_text)
-                response["element_count"] = len(refs) if refs else 0
-                if snap_result.get("fallback_warning") and not response.get("fallback_warning"):
-                    _copy_fallback_warning(response, snap_result)
-        except Exception as e:
-            logger.debug("Auto-snapshot after navigate failed: %s", e)
+        if _auto_snapshot:
+            try:
+                snap_result = _run_browser_command(nav_session_key, "snapshot", ["-c"])
+                if snap_result.get("success"):
+                    snap_data = snap_result.get("data", {})
+                    snapshot_text = snap_data.get("snapshot", "")
+                    refs = snap_data.get("refs", {})
+                    if len(snapshot_text) > SNAPSHOT_SUMMARIZE_THRESHOLD:
+                        snapshot_text = _truncate_snapshot(snapshot_text)
+                    redacted_snapshot = _redact_browser_output(snapshot_text)
+                    response["snapshot"] = redacted_snapshot
+                    response["element_count"] = len(refs) if refs else 0
+                    _record_snapshot_state(nav_session_key, redacted_snapshot, current_url=final_url)
+                    if snap_result.get("fallback_warning") and not response.get("fallback_warning"):
+                        _copy_fallback_warning(response, snap_result)
+            except Exception as e:
+                logger.debug("Auto-snapshot after navigate failed: %s", e)
 
         return json.dumps(response, ensure_ascii=False)
     else:
@@ -2996,9 +3168,11 @@ def browser_snapshot(
         elif len(snapshot_text) > SNAPSHOT_SUMMARIZE_THRESHOLD:
             snapshot_text = _truncate_snapshot(snapshot_text)
 
+        redacted_snapshot = _redact_browser_output(snapshot_text)
+        _record_snapshot_state(effective_task_id, redacted_snapshot)
         response = {
             "success": True,
-            "snapshot": _redact_browser_output(snapshot_text),
+            "snapshot": redacted_snapshot,
             "element_count": len(refs) if refs else 0
         }
         _copy_fallback_warning(response, result)
@@ -3256,6 +3430,293 @@ def browser_press(key: str, task_id: Optional[str] = None) -> str:
             "error": result.get("error", f"Failed to press {key}")
         }
         return json.dumps(_copy_fallback_warning(response, result), ensure_ascii=False)
+
+
+MAX_BATCH_STEPS = 20
+_BATCH_ACTIONS = frozenset({"navigate", "click", "type", "press", "scroll", "back", "wait_idle", "snapshot"})
+_BATCH_SNAPSHOT_MODES = frozenset({"diff", "full", "none"})
+
+
+def _take_batch_snapshot(
+    effective_task_id: str,
+    mode: str,
+    task_id: Optional[str] = None,
+    user_task: Optional[str] = None,
+    current_url: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Capture the trailing snapshot for ``browser_batch`` with AX diff & outcome."""
+    if mode == "full":
+        raw_json = browser_snapshot(full=True, task_id=task_id, user_task=user_task)
+        try:
+            parsed = json.loads(raw_json)
+        except Exception:
+            return {"success": False, "error": "Failed to parse full snapshot"}
+        if not parsed.get("success"):
+            return parsed
+        snap_text = parsed.get("snapshot", "")
+        _, outcome, added_lines = _annotate_snapshot_diff(
+            effective_task_id, snap_text, current_url=current_url, update_cache=False
+        )
+        parsed["outcome"] = outcome
+        parsed["added_lines"] = added_lines
+        return parsed
+
+    # Fast diff path: compact snapshot without auxiliary LLM summarization.
+    if _is_camofox_mode():
+        from tools.browser_camofox import camofox_snapshot
+        raw_json = camofox_snapshot(False, task_id, None)
+        try:
+            parsed = json.loads(raw_json)
+        except Exception:
+            return {"success": False, "error": "Failed to parse Camofox snapshot"}
+        if not parsed.get("success"):
+            return parsed
+        redacted = parsed.get("snapshot", "")
+        annotated, outcome, added_lines = _annotate_snapshot_diff(
+            effective_task_id, redacted, current_url=current_url
+        )
+        parsed["snapshot"] = annotated
+        parsed["outcome"] = outcome
+        parsed["added_lines"] = added_lines
+        return parsed
+
+    result = _run_browser_command(effective_task_id, "snapshot", ["-c"])
+    if not result.get("success"):
+        err_resp: Dict[str, Any] = {
+            "success": False,
+            "error": result.get("error", "Failed to get snapshot"),
+        }
+        return _copy_fallback_warning(err_resp, result)
+
+    data = result.get("data", {})
+    snapshot_text = data.get("snapshot", "")
+    refs = data.get("refs", {})
+
+    detected_url = current_url
+    if (
+        not _is_local_backend()
+        and not _is_local_sidecar_key(effective_task_id)
+        and not _allow_private_urls()
+    ):
+        try:
+            _url_result = _run_browser_command(
+                effective_task_id, "eval", ["window.location.href"],
+                timeout=5, _engine_override="auto",
+            )
+            if _url_result.get("success"):
+                _current_url = (
+                    _url_result.get("data", {}).get("result", "")
+                    .strip().strip('"').strip("'")
+                )
+                if _current_url:
+                    if not _is_safe_url(_current_url):
+                        return {
+                            "success": False,
+                            "blocked": True,
+                            "error": (
+                                "Blocked: page URL targets a private or internal address "
+                                f"({_current_url}). This may have been caused by a "
+                                "JavaScript navigation via browser_console."
+                            ),
+                        }
+                    detected_url = _current_url
+        except Exception as _url_exc:
+            logger.debug("browser_batch snapshot: URL safety check failed (%s)", _url_exc)
+
+    if len(snapshot_text) > SNAPSHOT_SUMMARIZE_THRESHOLD:
+        snapshot_text = _truncate_snapshot(snapshot_text)
+
+    redacted_snapshot = _redact_browser_output(snapshot_text)
+    annotated, outcome, added_lines = _annotate_snapshot_diff(
+        effective_task_id, redacted_snapshot, current_url=detected_url
+    )
+
+    snap_resp: Dict[str, Any] = {
+        "success": True,
+        "snapshot": annotated,
+        "element_count": len(refs) if refs else 0,
+        "outcome": outcome,
+        "added_lines": added_lines,
+    }
+    _copy_fallback_warning(snap_resp, result)
+
+    try:
+        from tools.browser_supervisor import SUPERVISOR_REGISTRY  # type: ignore[import-not-found]
+        _supervisor = SUPERVISOR_REGISTRY.get(effective_task_id)
+        if _supervisor is not None:
+            _sv_snap = _supervisor.snapshot()
+            if _sv_snap.active:
+                snap_resp.update(_redact_browser_output(_sv_snap.to_dict()))
+    except Exception as _sv_exc:
+        logger.debug("browser_batch supervisor snapshot merge failed: %s", _sv_exc)
+
+    return snap_resp
+
+
+def browser_batch(
+    steps: List[Dict[str, Any]],
+    stop_on_error: bool = True,
+    return_snapshot: str = "diff",
+    task_id: Optional[str] = None,
+    user_task: Optional[str] = None,
+) -> str:
+    """Execute a sequence of browser actions in a single tool call.
+
+    Each step routes through the existing browser tool implementations so all
+    SSRF, website-policy, private-page, Camofox, and secret-redaction guards
+    apply identically. When ``return_snapshot="diff"`` (default), appends a
+    compact accessibility snapshot with ``* `` marking newly appeared lines
+    and a page-change ``outcome`` without invoking the auxiliary LLM.
+    """
+    if not isinstance(steps, list) or not steps:
+        return json.dumps({
+            "success": False,
+            "error": "steps must be a non-empty list of action objects",
+        }, ensure_ascii=False)
+
+    if len(steps) > MAX_BATCH_STEPS:
+        return json.dumps({
+            "success": False,
+            "error": f"Too many steps ({len(steps)}); maximum is {MAX_BATCH_STEPS}",
+        }, ensure_ascii=False)
+
+    snap_mode = str(return_snapshot or "diff").strip().lower()
+    if snap_mode not in _BATCH_SNAPSHOT_MODES:
+        return json.dumps({
+            "success": False,
+            "error": f"Invalid return_snapshot {return_snapshot!r}; expected 'diff', 'full', or 'none'",
+        }, ensure_ascii=False)
+
+    step_results: List[Dict[str, Any]] = []
+    overall_success = True
+    any_succeeded = False
+    stopped_at: Optional[int] = None
+    last_action: Optional[str] = None
+    last_url: Optional[str] = None
+
+    for idx, step in enumerate(steps):
+        if not isinstance(step, dict):
+            parsed: Dict[str, Any] = {"success": False, "error": f"Step {idx} must be an object"}
+            action = ""
+        else:
+            action = str(step.get("action", "")).strip().lower()
+            if action not in _BATCH_ACTIONS:
+                parsed = {"success": False, "error": f"Unsupported batch action: {action!r}"}
+            elif action == "navigate":
+                url = step.get("url", "")
+                if not isinstance(url, str) or not url.strip():
+                    parsed = {"success": False, "error": "navigate step requires a non-empty 'url'"}
+                else:
+                    parsed = json.loads(browser_navigate(url=url, task_id=task_id, _auto_snapshot=False))
+                    if parsed.get("success") and parsed.get("url"):
+                        last_url = parsed["url"]
+            elif action == "click":
+                ref = step.get("ref", "")
+                if not isinstance(ref, str) or not ref.strip():
+                    parsed = {"success": False, "error": "click step requires a non-empty 'ref'"}
+                else:
+                    parsed = json.loads(browser_click(ref=ref, task_id=task_id))
+            elif action == "type":
+                ref = step.get("ref", "")
+                text = step.get("text")
+                if not isinstance(ref, str) or not ref.strip():
+                    parsed = {"success": False, "error": "type step requires a non-empty 'ref'"}
+                elif not isinstance(text, str):
+                    parsed = {"success": False, "error": "type step requires a string 'text'"}
+                else:
+                    parsed = json.loads(browser_type(ref=ref, text=text, task_id=task_id))
+            elif action == "press":
+                key = step.get("key", "")
+                if not isinstance(key, str) or not key.strip():
+                    parsed = {"success": False, "error": "press step requires a non-empty 'key'"}
+                else:
+                    parsed = json.loads(browser_press(key=key, task_id=task_id))
+            elif action == "scroll":
+                direction = str(step.get("direction", "down"))
+                parsed = json.loads(browser_scroll(direction=direction, task_id=task_id))
+            elif action == "back":
+                parsed = json.loads(browser_back(task_id=task_id))
+            elif action == "wait_idle":
+                effective_tid = _last_session_key(task_id or "default")
+                blocked = _blocked_private_page_action(effective_tid, "wait_idle")
+                if blocked is not None:
+                    parsed = json.loads(blocked)
+                elif _is_camofox_mode():
+                    parsed = {"success": True, "waited": "idle"}
+                else:
+                    raw_ms = step.get("timeout_ms", 5000)
+                    try:
+                        timeout_ms = max(500, min(15000, int(raw_ms)))
+                    except (TypeError, ValueError):
+                        timeout_ms = 5000
+                    wait_res = _run_browser_command(
+                        effective_tid,
+                        "wait",
+                        ["--load", "networkidle"],
+                        timeout=max(2, int((timeout_ms + 999) // 1000) + 1),
+                    )
+                    if wait_res.get("success"):
+                        parsed = {"success": True, "waited": "networkidle"}
+                    else:
+                        parsed = {
+                            "success": False,
+                            "error": wait_res.get("error", "Timed out waiting for network idle"),
+                        }
+                    _copy_fallback_warning(parsed, wait_res)
+            elif action == "snapshot":
+                parsed = json.loads(
+                    browser_snapshot(
+                        full=bool(step.get("full", False)),
+                        task_id=task_id,
+                        user_task=user_task,
+                    )
+                )
+            else:
+                parsed = {"success": False, "error": f"Unsupported batch action: {action!r}"}
+
+        entry = {"index": idx, "action": action}
+        entry.update(parsed)
+        step_results.append(entry)
+        last_action = action
+
+        if parsed.get("success"):
+            any_succeeded = True
+        else:
+            overall_success = False
+            if stop_on_error:
+                stopped_at = idx
+                break
+
+    response: Dict[str, Any] = {
+        "success": overall_success,
+        "steps_executed": len(step_results),
+        "steps_total": len(steps),
+        "results": step_results,
+    }
+    if stopped_at is not None:
+        response["stopped_at"] = stopped_at
+
+    if snap_mode != "none" and any_succeeded and last_action != "snapshot":
+        effective_tid = _last_session_key(task_id or "default")
+        snap_payload = _take_batch_snapshot(
+            effective_tid,
+            mode=snap_mode,
+            task_id=task_id,
+            user_task=user_task,
+            current_url=last_url,
+        )
+        if snap_payload.get("success"):
+            for key in ("snapshot", "element_count", "outcome", "added_lines", "fallback_warning", "dialogs", "frames"):
+                if key in snap_payload:
+                    response[key] = snap_payload[key]
+        else:
+            if snap_payload.get("blocked"):
+                response["success"] = False
+                response["error"] = snap_payload.get("error")
+            else:
+                response["snapshot_error"] = snap_payload.get("error", "Failed to capture final snapshot")
+
+    return json.dumps(response, ensure_ascii=False)
 
 
 def _blocked_private_page_action(effective_task_id: str, action: str) -> Optional[str]:
@@ -4291,6 +4752,7 @@ def _cleanup_single_browser_session(task_id: str) -> None:
         with _cleanup_lock:
             _active_sessions.pop(task_id, None)
             _session_last_activity.pop(task_id, None)
+            _last_snapshot_state.pop(task_id, None)
 
         # Cloud mode: close the cloud browser session via provider API.
         # Local sidecars have bb_session_id=None so this no-ops for them.
@@ -4322,6 +4784,7 @@ def _cleanup_single_browser_session(task_id: str) -> None:
         logger.debug("Removed task %s from active sessions", task_id)
     else:
         logger.debug("No active session found for task_id: %s", task_id)
+    _clear_snapshot_state(task_id)
 
 
 def cleanup_all_browsers() -> None:
@@ -4334,6 +4797,7 @@ def cleanup_all_browsers() -> None:
         task_ids = list(_active_sessions.keys())
     for task_id in task_ids:
         cleanup_browser(task_id)
+    _clear_snapshot_state()
 
     # Tear down CDP supervisors for all tasks so background threads exit.
     try:
@@ -4783,4 +5247,18 @@ registry.register(
     handler=lambda args, **kw: browser_console(clear=args.get("clear", False), expression=args.get("expression"), task_id=kw.get("task_id")),
     check_fn=check_browser_requirements,
     emoji="🖥️",
+)
+registry.register(
+    name="browser_batch",
+    toolset="browser",
+    schema=_BROWSER_SCHEMA_MAP["browser_batch"],
+    handler=lambda args, **kw: browser_batch(
+        steps=args.get("steps", []),
+        stop_on_error=args.get("stop_on_error", True),
+        return_snapshot=args.get("return_snapshot", "diff"),
+        task_id=kw.get("task_id"),
+        user_task=kw.get("user_task"),
+    ),
+    check_fn=check_browser_requirements,
+    emoji="⚡",
 )
