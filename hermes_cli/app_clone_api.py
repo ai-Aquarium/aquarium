@@ -14,6 +14,7 @@ Raw Evidence files are NEVER served through this API.
 
 from __future__ import annotations
 
+import argparse
 import logging
 import threading
 from typing import Any, Dict, List, Optional
@@ -77,8 +78,15 @@ def _queue_info_for_clones() -> Dict[str, Dict[str, Any]]:
         from hermes_cli import work_queue
 
         snap = work_queue.snapshot()
-        resources = snap.get("resources") or {}
-        wc = resources.get("web-capture") or {}
+        resources = snap.get("resources")
+        wc: Dict[str, Any] = {}
+        if isinstance(resources, list):
+            for entry in resources:
+                if isinstance(entry, dict) and entry.get("name") == "web-capture":
+                    wc = entry
+                    break
+        elif isinstance(resources, dict):
+            wc = resources.get("web-capture") or {}
         for item in wc.get("running") or []:
             ref = item.get("ref") or {}
             cid = ref.get("clone_id")
@@ -179,13 +187,19 @@ async def _raise_clone_approval(record: AppCloneRecord) -> Optional[str]:
         return None
 
 
-def _enqueue_capture_retry(clone_id: str) -> None:
+def _enqueue_capture_retry(clone_id: str, *, as_user: Optional[str] = None) -> None:
     """Spawn a daemon thread to re-run ``cmd_clone_capture`` through the shared ``web-capture`` queue."""
     def _runner() -> None:
         try:
             from hermes_cli.app_clone_cmd import cmd_clone_capture
 
-            cmd_clone_capture(clone_id)
+            args = argparse.Namespace(
+                clone_id=clone_id,
+                scenario_file=None,
+                as_user=as_user,
+                json=False,
+            )
+            cmd_clone_capture(args)
         except Exception as exc:
             logger.warning("Background capture retry failed for %s: %s", clone_id, exc)
 
@@ -348,7 +362,7 @@ async def retry_clone(request: Request, clone_id: str) -> Dict[str, Any]:
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
 
-    _enqueue_capture_retry(updated.id)
+    _enqueue_capture_retry(updated.id, as_user=user_id)
     queue_map = _queue_info_for_clones()
     return _serialize_clone(updated, queue_map=queue_map, ev_store=_get_evidence_store())
 
