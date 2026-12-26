@@ -282,6 +282,118 @@ async def _check_requester_can_own_project(
     return (True, None, None)
 
 
+_BACKFILLED_CLONE_LINK_KEYS: set[tuple[str, str]] = set()
+
+
+def ensure_clone_source_link(
+    record: AppCloneRecord,
+    *,
+    conn: Any = None,
+    project_ref: Optional[str] = None,
+) -> bool:
+    """Idempotently record a ``clone_source`` project link for *record*'s source URL.
+
+    Returns True iff a new ``clone_source`` link was inserted.
+    """
+    ref = (project_ref if project_ref is not None else record.project) or ""
+    ref = ref.strip()
+    if not ref or not record.source_urls:
+        return False
+    source_url = str(record.source_urls[0] or "").strip()
+    if not source_url:
+        return False
+    from types import SimpleNamespace
+
+    from hermes_cli import projects_db
+    from hermes_cli.projects_links_apps import (
+        CLONE_SOURCE_LINK_KIND,
+        link_clone_source,
+        validate_external_app_url,
+    )
+
+    try:
+        safe_url = validate_external_app_url(source_url)
+    except ValueError:
+        return False
+
+    def _link(pconn: Any) -> bool:
+        project = projects_db.get_project(pconn, ref)
+        if project is None or project.archived:
+            return False
+        existing = projects_db.get_project_links(
+            pconn, project.id, kind=CLONE_SOURCE_LINK_KIND
+        )
+        if any(str(row.get("ref") or "") == safe_url for row in existing):
+            return False
+        actor_id = (record.requester or "").strip() or (project.owner_user_id or "owner")
+        principal = SimpleNamespace(
+            user_id=actor_id,
+            role="owner",
+            is_owner=True,
+        )
+        res = link_clone_source(
+            pconn,
+            project.slug,
+            url=safe_url,
+            principal=principal,
+            clone_id=record.id,
+        )
+        return bool(res.get("linked"))
+
+    try:
+        if conn is not None:
+            return _link(conn)
+        if not projects_db.projects_db_path().exists():
+            return False
+        with projects_db.connect_closing() as pconn:
+            return _link(pconn)
+    except Exception as exc:
+        logger.debug("Could not link clone_source for clone %s -> %s: %s", record.id, ref, exc)
+        return False
+
+
+def backfill_clone_source_links(
+    store: Optional[AppCloneStore] = None,
+    *,
+    conn: Any = None,
+) -> int:
+    """Backfill missing ``clone_source`` project links for existing clones with a project."""
+    from hermes_cli import projects_db
+
+    if conn is None and not projects_db.projects_db_path().exists():
+        return 0
+    clone_store = store or _get_store()
+    records = clone_store.list(limit=1000)
+    created = 0
+    if conn is not None:
+        for rec in records:
+            if rec.project and ensure_clone_source_link(rec, conn=conn):
+                created += 1
+        return created
+    with projects_db.connect_closing() as pconn:
+        for rec in records:
+            if rec.project and ensure_clone_source_link(rec, conn=pconn):
+                created += 1
+    return created
+
+
+def _maybe_backfill_clone_source_links(store: AppCloneStore) -> None:
+    """Run :func:`backfill_clone_source_links` once per ``(clones_db, projects_db)`` pair."""
+    try:
+        from hermes_cli import projects_db
+
+        pdb = projects_db.projects_db_path()
+        if not pdb.exists():
+            return
+        key = (str(store.db_path), str(pdb))
+        if key in _BACKFILLED_CLONE_LINK_KEYS:
+            return
+        _BACKFILLED_CLONE_LINK_KEYS.add(key)
+        backfill_clone_source_links(store=store)
+    except Exception as exc:
+        logger.debug("Best-effort clone_source link backfill skipped: %s", exc)
+
+
 def _create_project_from_clone_sync(
     record: AppCloneRecord,
     *,
@@ -366,6 +478,7 @@ def _create_project_from_clone_sync(
         created = projects_db.get_project(conn, pid)
         if created is None:
             raise RuntimeError(f"created project {pid!r} could not be loaded")
+        ensure_clone_source_link(record, conn=conn, project_ref=created.slug)
         return created.slug
 
 
@@ -381,6 +494,7 @@ async def _ensure_project_for_approved_clone(
     """
     latest = store.get(record.id) or record
     if latest.project and latest.project.strip():
+        await asyncio.to_thread(ensure_clone_source_link, latest)
         return latest
 
     allowed, reason, enrolled = await _check_requester_can_own_project(latest)
@@ -459,6 +573,7 @@ async def list_clones(
     principal = await _principal(request)
     user_id, role = _principal_identity(principal)
     store = _get_store()
+    await asyncio.to_thread(_maybe_backfill_clone_source_links, store)
     requester_filter = None if role in ("owner", "admin") else user_id
     records = store.list(project=project, requester=requester_filter, status=status, limit=limit)
     queue_map = _queue_info_for_clones()
@@ -527,6 +642,8 @@ async def start_clone(request: Request, body: StartCloneRequest) -> Dict[str, An
         target_hosting=hosting,
         metadata=meta,
     )
+    if record.project:
+        await asyncio.to_thread(ensure_clone_source_link, record)
     notif_id = await _raise_clone_approval(record)
     if notif_id:
         record = store.set_notification_id(record.id, notif_id)
@@ -541,6 +658,7 @@ async def get_clone(request: Request, clone_id: str) -> Dict[str, Any]:
     principal = await _principal(request)
     user_id, role = _principal_identity(principal)
     store = _get_store()
+    await asyncio.to_thread(_maybe_backfill_clone_source_links, store)
     record = store.get(clone_id)
     if record is None or not _can_view(record, user_id, role):
         raise HTTPException(status_code=404, detail="Clone not found")

@@ -100,6 +100,13 @@ cli = _load()
       "--run", "run_97a813187769"], ["projects", "outputs"]),
     (["projects", "--actor", "leo", "outputs", "p7", "deliver", "o_1",
       "--ref", "/x"], ["projects", "outputs"]),
+    (["app", "clone", "spec", "clone_0123456789abcdef"], ["app", "clone", "spec"]),
+    (["app", "clone", "spec", "clone_0123456789abcdef",
+      "--app-dir", "/var/lib/hermes/.hermes/tools/demo", "--json"], ["app", "clone", "spec"]),
+    (["app", "clone", "compare", "demo", "--clone-id", "clone_0123456789abcdef",
+      "--app-dir", "/var/lib/hermes/.hermes/tools/demo",
+      "--brand", "OldBrand", "--logo-name", "old.svg", "--owns-original", "--json"],
+     ["app", "clone", "compare"]),
 ])
 def test_allowed(argv, path):
     assert cli.check(argv) == path
@@ -157,6 +164,14 @@ def test_allowed(argv, path):
     ["projects", "playbook", "p", "draft", "set", "/etc/shadow"],
     ["projects", "playbook", "p", "draft", "patch-step", "pull", "~/.env"],
     ["projects", "playbook", "p", "draft", "save"],
+    ["projects", "link", "clone-example-com", "--kind", "clone_source", "--ref", "https://example.com/"],
+    ["app", "clone", "spec", "clone_0123456789abcdef", "--out", "/tmp/leak"],
+    ["app", "clone", "spec"],
+    ["app", "clone", "compare", "demo", "--clone-id", "clone_0123456789abcdef",
+     "--clone-capture", "/etc/passwd"],
+    ["app", "clone", "compare", "demo", "--clone-id", "clone_0123456789abcdef",
+     "--captured-scripts", "/etc/passwd"],
+    ["app", "clone", "compare", "demo", "--clone-id", "../escape"],
     ["projects", "playbook"],
     ["projects", "delete", "p"],
     ["projects", "archive", "p"],

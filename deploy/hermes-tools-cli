@@ -238,6 +238,9 @@ COMMANDS = {
                       "--json": F},
             "capture": {ARGS: _one("clone id"), "--json": F},
             "analyze": {ARGS: _one("clone id"), "--json": F},
+            "spec": {ARGS: _one("clone id"), "--app-dir": V, "--json": F},
+            "compare": {ARGS: _one("app slug"), "--clone-id": _NAME, "--app-dir": V,
+                        "--brand": V, "--logo-name": V, "--owns-original": F, "--json": F},
             "status": {ARGS: _one("clone id"), "--json": F},
             "list": {"--project": _NAME, "--status": V, "--limit": _NUM, "--json": F},
             "doctor": {"--json": F},
@@ -577,6 +580,28 @@ def _without_option(argv, name):
     return out, values
 
 
+def check_app_dir(path, argv, hermes_home):
+    """Ensure any ``--app-dir`` for ``app clone spec|compare`` stays inside ``<HERMES_HOME>/tools``."""
+    if path not in (["app", "clone", "spec"], ["app", "clone", "compare"]):
+        return
+    _, values = _without_option(argv, "--app-dir")
+    if not values:
+        return
+    apps_root = os.path.realpath(os.path.join(hermes_home, "tools"))
+    for raw in values:
+        if not raw or not os.path.isabs(raw):
+            raise Refused("--app-dir must be an absolute path inside the box's app repos root")
+        if ".." in raw.split("/"):
+            raise Refused("--app-dir must not contain '..'")
+        real = os.path.realpath(raw)
+        try:
+            common = os.path.commonpath([apps_root, real])
+        except ValueError:
+            common = ""
+        if common != apps_root or real == apps_root:
+            raise Refused("--app-dir must be an app directory inside the box's app repos root")
+
+
 def session_args(path, environ):
     """The chat env a ``projects create``/``run`` runs in (checked), else nothing."""
     if path not in (["projects", "create"], ["projects", "run"]):
@@ -601,6 +626,7 @@ def main(argv):
         conf = _read_conf(bad_gids)
         hermes_bin = _trusted(conf["HERMES_BIN"], {0, me.pw_uid}, bad_gids)
         _trusted(conf["HERMES_HOME"], {0, me.pw_uid}, bad_gids)
+        check_app_dir(path, argv, conf["HERMES_HOME"])
     except Refused as exc:
         print(f"hermes: refused: {exc}. From the agent's terminal only these work: "
               + ", ".join(f"hermes {c}" for c in COMMANDS), file=sys.stderr)
