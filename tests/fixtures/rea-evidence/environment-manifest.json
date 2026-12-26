@@ -1,0 +1,243 @@
+{
+  "evidence_id": "ev_163cb9493f2173b7716d037a86e494c2411b25b2e88b1099c1c3b967ff708fa3",
+  "evidence_format": 2,
+  "subject": {
+    "identity": {
+      "kind": "unknown",
+      "reason": "derived-from-linked-evidence"
+    },
+    "name": null,
+    "local_path": null
+  },
+  "provider": {
+    "id": "rea-analysis-view",
+    "name": "REA analysis view projection",
+    "version": "1"
+  },
+  "analysis_profile": null,
+  "predicate_type": "rea.analysis-view",
+  "operation": "inspect_analysis_view",
+  "parameters": {
+    "parent_evidence_id": "ev_535df8bcf711a18f54b5678121368aa9c397dc789918283aa186c76bc9a7ae1b",
+    "view": {
+      "kind": "environment-manifest",
+      "template_rules": [
+        "after-uid-literal",
+        "opaque-token",
+        "sibling-variance",
+        "prefix-variance"
+      ],
+      "include_query_parameter_names": true
+    }
+  },
+  "raw_result": null,
+  "normalized_result": {
+    "parent_evidence_id": "ev_535df8bcf711a18f54b5678121368aa9c397dc789918283aa186c76bc9a7ae1b",
+    "parent_digest": "535df8bcf711a18f54b5678121368aa9c397dc789918283aa186c76bc9a7ae1b",
+    "view_digest": "83a0b27daef8ae73f80dcd247c5c16dd2ecac8c9ff1a3f6eee2fc448ad42357d",
+    "artifact": {
+      "path": "",
+      "sha256": null
+    },
+    "coverage": {
+      "status": "complete-within-view",
+      "examined": 3,
+      "total": 3,
+      "next_offset": null,
+      "exhausted": true
+    },
+    "limitations": [
+      "Body shapes list top-level JSON key types from one recorded request each; they do not establish required fields or a complete schema.",
+      "Browser host platform and architecture were not observed.",
+      "Captured response-body bytes are the result of Playwright's Response.body() API. Playwright may satisfy that API with a credentialed follow-up load of the request URL when CDP has no body, so transaction and event links do not verify that retained bytes came from the original network transaction.",
+      "Event sequence records provider receipt order; simultaneous browser causality is not inferred.",
+      "Network content is retained only when selected; Playwright response-body bytes are API results and are not guaranteed to match wire bytes.",
+      "Network content reads settle within 5 seconds each and the observer does not request bodies from unfinished responses.",
+      "Observed query parameter names do not establish required parameters, value types or a complete API schema.",
+      "Opt-in template rules after-uid-literal, opaque-token, prefix-variance, sibling-variance merge recorded literals by shape; merged parameters may conflate distinct resources.",
+      "Playwright scenario events do not expose request initiator stacks; receipt order does not prove causality.",
+      "Request bytes are limited to what Playwright exposes; not_exposed does not establish body absence or multipart file coverage.",
+      "Scenario record start times, when available, are the browser's own from a unique terminal event, or when the provider observed the request where the browser reported none; durations retain only values reported by a unique terminal event.",
+      "Scenario records are the capture's network transactions in request order; each record ordinal is the transaction's zero-based position.",
+      "Some selected network content was unavailable; per-transaction content states retain the reason.",
+      "Storage values are hashed only after declared-secret redaction.",
+      "Tool templates, parameters and names are inferences from recorded request lines; they do not establish handler identity, URL-space schemas or causality."
+    ],
+    "unknowns": [
+      {
+        "kind": "authorization-model",
+        "statement": "Authorization headers and cookies are structurally excluded from captures; the manifest states no authorization model."
+      },
+      {
+        "kind": "response-semantics",
+        "statement": "Recorded statuses and bodies are retained only as pointers to parent records; the manifest states no response semantics."
+      },
+      {
+        "kind": "state-transition",
+        "statement": "Recorded exchanges are independent observations; the manifest states no ordering, side effects or state transitions between tools."
+      }
+    ],
+    "parent_operation": "capture_browser_scenario",
+    "origin": "http://127.0.0.1:14173",
+    "name": "127-0-0-1-14173",
+    "tools": [
+      {
+        "name": "get_issues",
+        "method": "GET",
+        "path_template": "/api/issues",
+        "api_surface_template": "/api/issues",
+        "params": [],
+        "query_parameter_names": [],
+        "body_shape": null,
+        "statuses": [
+          200
+        ],
+        "content_types": [
+          "application/json"
+        ],
+        "record_ordinals": [
+          3,
+          6
+        ]
+      },
+      {
+        "name": "post_issues",
+        "method": "POST",
+        "path_template": "/api/issues",
+        "api_surface_template": "/api/issues",
+        "params": [],
+        "query_parameter_names": [],
+        "body_shape": {
+          "type": "object",
+          "properties": {
+            "project_id": "number",
+            "title": "string",
+            "status": "string",
+            "priority": "string"
+          }
+        },
+        "statuses": [
+          201
+        ],
+        "content_types": [
+          "application/json"
+        ],
+        "record_ordinals": [
+          4
+        ]
+      },
+      {
+        "name": "get_projects",
+        "method": "GET",
+        "path_template": "/api/projects",
+        "api_surface_template": "/api/projects",
+        "params": [],
+        "query_parameter_names": [],
+        "body_shape": null,
+        "statuses": [
+          200
+        ],
+        "content_types": [
+          "application/json"
+        ],
+        "record_ordinals": [
+          2,
+          5
+        ]
+      }
+    ],
+    "records": [
+      {
+        "ordinal": 2,
+        "method": "GET",
+        "path": "/api/projects",
+        "status": 200,
+        "content_type": "application/json"
+      },
+      {
+        "ordinal": 3,
+        "method": "GET",
+        "path": "/api/issues",
+        "status": 200,
+        "content_type": "application/json"
+      },
+      {
+        "ordinal": 4,
+        "method": "POST",
+        "path": "/api/issues",
+        "status": 201,
+        "content_type": "application/json"
+      },
+      {
+        "ordinal": 5,
+        "method": "GET",
+        "path": "/api/projects",
+        "status": 200,
+        "content_type": "application/json"
+      },
+      {
+        "ordinal": 6,
+        "method": "GET",
+        "path": "/api/issues",
+        "status": 200,
+        "content_type": "application/json"
+      }
+    ],
+    "excluded": [
+      {
+        "method": "GET",
+        "origin": "http://127.0.0.1:14173",
+        "path_template": "/",
+        "reason": "ui-page-or-asset"
+      },
+      {
+        "method": "GET",
+        "origin": "http://127.0.0.1:14173",
+        "path_template": "/assets/app.js",
+        "reason": "ui-page-or-asset"
+      }
+    ],
+    "templated_groups": 0,
+    "kind": "environment-manifest",
+    "view": {
+      "kind": "environment-manifest",
+      "template_rules": [
+        "after-uid-literal",
+        "opaque-token",
+        "sibling-variance",
+        "prefix-variance"
+      ],
+      "include_query_parameter_names": true
+    }
+  },
+  "confidence": "derived",
+  "authority": "controlled-replay",
+  "environment": {
+    "id": "Chromium@156.0.8078.47",
+    "platform": "unknown",
+    "architecture": "unknown",
+    "isolation": "process"
+  },
+  "limitations": [
+    "Body shapes list top-level JSON key types from one recorded request each; they do not establish required fields or a complete schema.",
+    "Browser host platform and architecture were not observed.",
+    "Captured response-body bytes are the result of Playwright's Response.body() API. Playwright may satisfy that API with a credentialed follow-up load of the request URL when CDP has no body, so transaction and event links do not verify that retained bytes came from the original network transaction.",
+    "Event sequence records provider receipt order; simultaneous browser causality is not inferred.",
+    "Network content is retained only when selected; Playwright response-body bytes are API results and are not guaranteed to match wire bytes.",
+    "Network content reads settle within 5 seconds each and the observer does not request bodies from unfinished responses.",
+    "Observed query parameter names do not establish required parameters, value types or a complete API schema.",
+    "Opt-in template rules after-uid-literal, opaque-token, prefix-variance, sibling-variance merge recorded literals by shape; merged parameters may conflate distinct resources.",
+    "Playwright scenario events do not expose request initiator stacks; receipt order does not prove causality.",
+    "Request bytes are limited to what Playwright exposes; not_exposed does not establish body absence or multipart file coverage.",
+    "Scenario record start times, when available, are the browser's own from a unique terminal event, or when the provider observed the request where the browser reported none; durations retain only values reported by a unique terminal event.",
+    "Scenario records are the capture's network transactions in request order; each record ordinal is the transaction's zero-based position.",
+    "Some selected network content was unavailable; per-transaction content states retain the reason.",
+    "Storage values are hashed only after declared-secret redaction.",
+    "Tool templates, parameters and names are inferences from recorded request lines; they do not establish handler identity, URL-space schemas or causality."
+  ],
+  "relationship_coverage": null,
+  "locations": [],
+  "evidence_links": [
+    "ev_535df8bcf711a18f54b5678121368aa9c397dc789918283aa186c76bc9a7ae1b"
+  ]
+}
