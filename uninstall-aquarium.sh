@@ -92,8 +92,8 @@ UNIT_GLOBS=('hermes-*.service' 'hermes-*.timer' 'aquarium*.service' 'aquarium*.t
 UNIT_STOP_PATTERNS=('agent-home.service' 'app-mcp.service' 'hermes-*' 'aquarium*')
 
 # Root-owned helpers in /usr/local/sbin (install-aquarium.sh, lib.sh, hermes-tools-setup).
-SBIN_NAMES=(aquarium hermes-vpn-helper hermes-security-check hermes-wa-bridge-add hermes-tools-exec
-  hermes-tools-cli)
+SBIN_NAMES=(aquarium aquarium-capture-run hermes-vpn-helper hermes-security-check hermes-wa-bridge-add
+  hermes-tools-exec hermes-tools-cli)
 SBIN_GLOBS=('aquarium-app-*')
 SUDOERS_GLOBS=('hermes-*' 'aquarium-*')   # every file of deploy/sudoers.d is named like this
 

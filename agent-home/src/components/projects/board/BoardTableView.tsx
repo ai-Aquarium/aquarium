@@ -75,6 +75,7 @@ export function BoardTableView({
             <th className="px-3 py-2">
               <button
                 type="button"
+                data-appmcp-hint="Sort table by card title"
                 onClick={() => toggleSort("title")}
                 className="font-semibold hover:text-[var(--color-fg)]"
               >
@@ -84,6 +85,7 @@ export function BoardTableView({
             <th className="px-3 py-2">
               <button
                 type="button"
+                data-appmcp-hint="Sort table by board stage"
                 onClick={() => toggleSort("column")}
                 className="font-semibold hover:text-[var(--color-fg)]"
               >
@@ -93,6 +95,7 @@ export function BoardTableView({
             <th className="px-3 py-2">
               <button
                 type="button"
+                data-appmcp-hint="Sort table by card assignee"
                 onClick={() => toggleSort("assignee")}
                 className="font-semibold hover:text-[var(--color-fg)]"
               >
@@ -113,6 +116,7 @@ export function BoardTableView({
                 <td className="px-3 py-2 font-medium text-[var(--color-fg)]">
                   <Link
                     href={`/projects/${encodeURIComponent(slug)}/cards/${encodeURIComponent(task.id)}`}
+                    data-appmcp-hint={`Open card ${task.title}`}
                     className="hover:text-[var(--color-accent)] hover:underline"
                   >
                     {task.title}
