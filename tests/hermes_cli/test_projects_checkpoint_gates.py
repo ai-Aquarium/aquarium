@@ -367,3 +367,41 @@ def test_notify_if_awaiting_checkpoint_formats_gate_metadata_and_fails_open(
             )
             is True
         )
+
+
+def test_change_draft_carries_forward_saved_gate_metadata():
+    from hermes_cli import projects_changes_api
+
+    base_steps = [
+        {
+            "key": "design",
+            "title": "Produce mockups",
+            "checkpoint": True,
+            "gate_name": "Design Sign-off",
+            "gate_criteria": "- Check mobile\n- Check contrast",
+        },
+        {
+            "key": "qa",
+            "title": "Run QA",
+            "checkpoint": True,
+            "gate_name": "QA Gate",
+            "gate_criteria": "All tests pass",
+        },
+    ]
+    draft_steps = [
+        {"key": "design", "title": "Produce mockups v2", "checkpoint": True},
+        {"key": "qa", "title": "Run QA", "checkpoint": False},
+        {
+            "key": "release",
+            "title": "Release",
+            "checkpoint": True,
+            "gate_name": "Launch Gate",
+        },
+    ]
+    merged = projects_changes_api._carry_forward_gate_metadata(draft_steps, base_steps)
+    assert merged[0]["gate_name"] == "Design Sign-off"
+    assert merged[0]["gate_criteria"] == "- Check mobile\n- Check contrast"
+    assert "gate_name" not in merged[1]
+    assert "gate_criteria" not in merged[1]
+    assert merged[2]["gate_name"] == "Launch Gate"
+
