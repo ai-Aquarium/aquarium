@@ -926,3 +926,329 @@ def test_expire_clone_approval_notification_settles_pending_row(monkeypatch):
     count = asyncio.run(_expire_clone_approval("clone_deadbeef1234"))
     assert count == 1
     assert expired_batches == [["app-clone-approve:clone_deadbeef1234"]]
+
+
+def test_capture_run_clones_root_allowlist_and_refusals(tmp_path: Path):
+    """aquarium-capture-run accepts roots derived from root-owned systemd units and refuses arbitrary/symlinked roots."""
+    mod = _load_capture_run()
+
+    systemd_dir = tmp_path / "systemd"
+    systemd_dir.mkdir(mode=0o755)
+
+    prod_home = tmp_path / "hermes-home"
+    staging_home = tmp_path / "hermes-home-staging"
+    envfile_home = tmp_path / "hermes-home-envfile"
+    writable_home = tmp_path / "hermes-home-writable"
+    sym_home_target = tmp_path / "sym-home-target"
+    sym_home = tmp_path / "hermes-home-symlink"
+    evil_dir = tmp_path / "evil"
+
+    for d in (
+        prod_home / "clones",
+        prod_home / "profiles" / "coder" / "clones",
+        staging_home / "clones",
+        envfile_home / "clones",
+        writable_home / "clones",
+        sym_home_target / "clones",
+        evil_dir,
+    ):
+        d.mkdir(parents=True)
+    sym_home.symlink_to(sym_home_target)
+
+    # 1. Standard Environment= unit
+    unit_prod = systemd_dir / "hermes-gateway.service"
+    unit_prod.write_text(f"[Service]\nEnvironment=HERMES_HOME={prod_home}\n", encoding="utf-8")
+    unit_prod.chmod(0o644)
+
+    # 2. Drop-in .service.d/*.conf with quoted Environment=
+    dropin_dir = systemd_dir / "agent-home.service.d"
+    dropin_dir.mkdir(mode=0o755)
+    dropin_conf = dropin_dir / "override.conf"
+    dropin_conf.write_text(
+        f'[Service]\nEnvironment="FOO=1" "HERMES_HOME={staging_home}"\n',
+        encoding="utf-8",
+    )
+    dropin_conf.chmod(0o644)
+
+    # 3. Trusted EnvironmentFile=
+    env_file = tmp_path / "hermes.env"
+    env_file.write_text(f"HERMES_HOME={envfile_home}\n", encoding="utf-8")
+    env_file.chmod(0o600)
+    unit_envfile = systemd_dir / "hermes-dashboard.service"
+    unit_envfile.write_text(f"[Service]\nEnvironmentFile=-{env_file}\n", encoding="utf-8")
+    unit_envfile.chmod(0o644)
+
+    # 4. World-writable unit must be ignored
+    unit_bad_mode = systemd_dir / "hermes-bad.service"
+    unit_bad_mode.write_text(f"[Service]\nEnvironment=HERMES_HOME={writable_home}\n", encoding="utf-8")
+    unit_bad_mode.chmod(0o666)
+
+    # 5. Symlinked HERMES_HOME must be refused
+    unit_sym_home = systemd_dir / "hermes-sym.service"
+    unit_sym_home.write_text(f"[Service]\nEnvironment=HERMES_HOME={sym_home}\n", encoding="utf-8")
+    unit_sym_home.chmod(0o644)
+
+    uids = {os.getuid()}
+
+    # Allowed roots
+    assert mod.resolve_allowed_clones_root(
+        str(prod_home / "clones"), systemd_dir=systemd_dir, trusted_uids=uids
+    ) == (prod_home / "clones").resolve()
+    assert mod.resolve_allowed_clones_root(
+        str(staging_home / "clones"), systemd_dir=systemd_dir, trusted_uids=uids
+    ) == (staging_home / "clones").resolve()
+    assert mod.resolve_allowed_clones_root(
+        str(envfile_home / "clones"), systemd_dir=systemd_dir, trusted_uids=uids
+    ) == (envfile_home / "clones").resolve()
+    assert mod.resolve_allowed_clones_root(
+        str(prod_home / "profiles" / "coder" / "clones"), systemd_dir=systemd_dir, trusted_uids=uids
+    ) == (prod_home / "profiles" / "coder" / "clones").resolve()
+    assert mod.resolve_allowed_clones_root(
+        None, systemd_dir=systemd_dir, trusted_uids=uids
+    ) == mod.DEFAULT_CLONES_ROOT.resolve()
+
+    # Validate clone paths inside an allowed staging root
+    clone_id = "clone_0123456789abcdef"
+    work_dir = staging_home / "clones" / clone_id / "work-abc"
+    work_dir.mkdir(parents=True)
+    scen = work_dir / "scenario.json"
+    scen.write_text("{}", encoding="utf-8")
+    resolved_root = mod.resolve_allowed_clones_root(
+        str(staging_home / "clones"), systemd_dir=systemd_dir, trusted_uids=uids
+    )
+    clone_dir, scen_out, ev_out = mod.validate_clone_paths(
+        clone_id, str(scen), str(work_dir / "evidence.json"), clones_root=resolved_root
+    )
+    assert clone_dir == (staging_home / "clones" / clone_id).resolve()
+    assert scen_out == scen.resolve()
+    assert ev_out == (work_dir / "evidence.json").resolve()
+
+    # Refused arbitrary / untrusted roots
+    for bad_root in (
+        str(tmp_path / "arbitrary" / "clones"),
+        "/tmp/evil/clones",
+        str(writable_home / "clones"),
+        str(prod_home / "tools" / "myapp" / "clones"),
+        str(prod_home / "profiles" / ".." / "clones"),
+        "relative/clones",
+    ):
+        with pytest.raises(ValueError):
+            mod.resolve_allowed_clones_root(bad_root, systemd_dir=systemd_dir, trusted_uids=uids)
+
+    # Refused symlinked roots (symlinked home, symlinked clones dir, symlinked profile dir, symlinked clone_id dir)
+    with pytest.raises(ValueError):
+        mod.resolve_allowed_clones_root(
+            str(sym_home / "clones"), systemd_dir=systemd_dir, trusted_uids=uids
+        )
+
+    sym_clones_home = tmp_path / "hermes-home-symclones"
+    sym_clones_home.mkdir()
+    (sym_clones_home / "clones").symlink_to(evil_dir)
+    unit_sym_clones = systemd_dir / "hermes-symclones.service"
+    unit_sym_clones.write_text(f"[Service]\nEnvironment=HERMES_HOME={sym_clones_home}\n", encoding="utf-8")
+    unit_sym_clones.chmod(0o644)
+    with pytest.raises(ValueError, match="symlink"):
+        mod.resolve_allowed_clones_root(
+            str(sym_clones_home / "clones"), systemd_dir=systemd_dir, trusted_uids=uids
+        )
+
+    sym_profile_target = evil_dir / "prof"
+    (sym_profile_target / "clones").mkdir(parents=True)
+    (prod_home / "profiles" / "evilprof").symlink_to(sym_profile_target)
+    with pytest.raises(ValueError, match="symlink"):
+        mod.resolve_allowed_clones_root(
+            str(prod_home / "profiles" / "evilprof" / "clones"),
+            systemd_dir=systemd_dir,
+            trusted_uids=uids,
+        )
+
+    sym_clone_id = "clone_fedcba9876543210"
+    (staging_home / "clones" / sym_clone_id).symlink_to(evil_dir)
+    (evil_dir / "scenario.json").write_text("{}", encoding="utf-8")
+    with pytest.raises(ValueError, match="symlink"):
+        mod.validate_clone_paths(
+            sym_clone_id,
+            str(staging_home / "clones" / sym_clone_id / "scenario.json"),
+            str(staging_home / "clones" / sym_clone_id / "out.json"),
+            clones_root=resolved_root,
+        )
+
+
+def test_doctor_flags_unaccepted_clones_root(tmp_path: Path, monkeypatch):
+    """hermes app clone doctor flags when the active profile's clones root is rejected by aquarium-capture-run."""
+    deploy_rea = tmp_path / "deploy_rea"
+    deploy_rea.mkdir()
+    (deploy_rea / "package.json").write_text(
+        json.dumps({"dependencies": {"rea-agents": "7.2.0"}}), encoding="utf-8"
+    )
+    lock_bytes = b'{"name":"aquarium-rea-runtime","lockfileVersion":3}\n'
+    (deploy_rea / "package-lock.json").write_bytes(lock_bytes)
+    lock_sha = hashlib.sha256(lock_bytes).hexdigest()
+    (deploy_rea / "node.json").write_text(json.dumps({"version": "22.24.0", "sha256": {}}), encoding="utf-8")
+
+    prefix = tmp_path / "rea_prefix"
+    rea_bin = prefix / "node_modules" / ".bin" / "rea"
+    rea_bin.parent.mkdir(parents=True)
+    rea_bin.write_text("#!/bin/sh\necho 7.2.0\n", encoding="utf-8")
+    rea_bin.chmod(0o755)
+    pkg_dir = prefix / "node_modules" / "rea-agents"
+    pkg_dir.mkdir(parents=True)
+    (pkg_dir / "package.json").write_text(json.dumps({"version": "7.2.0"}), encoding="utf-8")
+    (prefix / ".rea-lock-sha256").write_text(lock_sha + "\n", encoding="utf-8")
+
+    node_prefix = tmp_path / "node"
+    fake_node = node_prefix / "bin" / "node"
+    fake_node.parent.mkdir(parents=True)
+    fake_node.write_text("#!/bin/sh\necho v22.24.0\n", encoding="utf-8")
+    fake_node.chmod(0o755)
+
+    browsers = tmp_path / "browsers"
+    fake_chrome = browsers / "chromium-1234" / "chrome-linux" / "chrome"
+    fake_chrome.parent.mkdir(parents=True)
+    fake_chrome.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    fake_chrome.chmod(0o755)
+
+    allowed_home = tmp_path / "hermes-home"
+    (allowed_home / "clones").mkdir(parents=True)
+    unconfigured_home = tmp_path / "hermes-home-unconfigured"
+    (unconfigured_home / "clones").mkdir(parents=True)
+
+    systemd_dir = tmp_path / "systemd"
+    systemd_dir.mkdir(mode=0o755)
+    unit = systemd_dir / "hermes-gateway.service"
+    unit.write_text(f"[Service]\nEnvironment=HERMES_HOME={allowed_home}\n", encoding="utf-8")
+    unit.chmod(0o644)
+
+    cfg = {
+        "apps": {
+            "clone": {
+                "enabled": True,
+                "rea_prefix": str(prefix),
+                "node_prefix": str(node_prefix),
+                "browsers_path": str(browsers),
+            }
+        }
+    }
+    uids = {os.getuid()}
+
+    # Configured HERMES_HOME passes
+    monkeypatch.setenv("HERMES_HOME", str(allowed_home))
+    ok_report = check_rea_runtime(
+        cfg,
+        deploy_rea_dir=deploy_rea,
+        systemd_dir=systemd_dir,
+        helper_path=_REPO_ROOT / "deploy" / "aquarium-capture-run",
+        trusted_uids=uids,
+    )
+    assert ok_report["ok"] is True
+    assert ok_report["checks"]["capture_sandbox"]["clones_root_allowed"] is True
+
+    # Unconfigured HERMES_HOME is flagged by doctor
+    monkeypatch.setenv("HERMES_HOME", str(unconfigured_home))
+    bad_report = check_rea_runtime(
+        cfg,
+        deploy_rea_dir=deploy_rea,
+        systemd_dir=systemd_dir,
+        helper_path=_REPO_ROOT / "deploy" / "aquarium-capture-run",
+        trusted_uids=uids,
+    )
+    assert bad_report["ok"] is False
+    assert bad_report["checks"]["capture_sandbox"]["clones_root_allowed"] is False
+    assert any(p["kind"] == "clones_root_not_allowed" for p in bad_report["problems"])
+
+    # Stale helper (without allowlist support) is also flagged even for configured HERMES_HOME
+    stale_helper = tmp_path / "aquarium-capture-run-stale"
+    stale_helper.write_text(
+        'from pathlib import Path\nDEFAULT_CLONES_ROOT = Path("/home/hermes/.hermes/clones")\n',
+        encoding="utf-8",
+    )
+    stale_helper.chmod(0o755)
+    monkeypatch.setenv("HERMES_HOME", str(allowed_home))
+    stale_report = check_rea_runtime(
+        cfg,
+        deploy_rea_dir=deploy_rea,
+        systemd_dir=systemd_dir,
+        helper_path=stale_helper,
+        trusted_uids=uids,
+    )
+    assert stale_report["ok"] is False
+    assert stale_report["checks"]["capture_sandbox"]["clones_root_allowed"] is False
+    assert any(p["kind"] == "clones_root_not_allowed" for p in stale_report["problems"])
+
+
+def test_approve_clone_queues_capture_when_enabled_and_sandbox_present(tmp_path: Path, monkeypatch):
+    """POST /api/app-clones/{id}/approve queues capture as requester when enabled+sandboxed, else records a hint."""
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    store = AppCloneStore(db_path=tmp_path / "app_clones.db")
+    ev = EvidenceStore(root=tmp_path / "clones")
+
+    app = FastAPI()
+    app.include_router(clone_router)
+    client = TestClient(app)
+
+    owner = SimpleNamespace(user_id="yan", role="owner")
+    queued_calls: list[tuple[str, str | None]] = []
+
+    def _record_enqueue(cid: str, *, as_user: str | None = None) -> None:
+        queued_calls.append((cid, as_user))
+
+    with (
+        patch("hermes_cli.app_clone_api._get_store", return_value=store),
+        patch("hermes_cli.app_clone_api._get_evidence_store", return_value=ev),
+        patch("hermes_cli.app_clone_api._principal", new=AsyncMock(return_value=owner)),
+        patch("hermes_cli.app_clone_api._expire_clone_approval", new=AsyncMock(return_value=1)),
+        patch("hermes_cli.app_clone_api._enqueue_capture_retry", side_effect=_record_enqueue),
+    ):
+        # 1. Enabled + sandbox present -> queues capture as requester (alice)
+        rec1 = store.create(
+            requester="alice",
+            source_urls=["https://app.example.com"],
+            allowed_origins=["https://app.example.com"],
+            permission_statement="I own this app",
+        )
+        with (
+            patch("hermes_cli.app_clone_api.get_clone_config", return_value={"enabled": True}),
+            patch("hermes_cli.app_clone_api._capture_sandbox_available", return_value=True),
+        ):
+            r1 = client.post(f"/api/app-clones/{rec1.id}/approve")
+            assert r1.status_code == 200
+            body1 = r1.json()
+            assert body1["status"] == "approved"
+            assert body1["error"] is None
+            assert queued_calls == [(rec1.id, "alice")]
+
+        # 2. Cloning disabled -> stays approved, does not queue, records clear hint
+        rec2 = store.create(
+            requester="alice",
+            source_urls=["https://app.example.com"],
+            allowed_origins=["https://app.example.com"],
+            permission_statement="I own this app",
+        )
+        with (
+            patch("hermes_cli.app_clone_api.get_clone_config", return_value={"enabled": False}),
+            patch("hermes_cli.app_clone_api._capture_sandbox_available", return_value=True),
+        ):
+            r2 = client.post(f"/api/app-clones/{rec2.id}/approve")
+            assert r2.status_code == 200
+            body2 = r2.json()
+            assert body2["status"] == "approved"
+            assert body2["error"] and "apps.clone.enabled" in body2["error"]
+            assert len(queued_calls) == 1
+
+        # 3. Sandbox missing -> stays approved, does not queue, records clear hint
+        rec3 = store.create(
+            requester="alice",
+            source_urls=["https://app.example.com"],
+            allowed_origins=["https://app.example.com"],
+            permission_statement="I own this app",
+        )
+        with (
+            patch("hermes_cli.app_clone_api.get_clone_config", return_value={"enabled": True}),
+            patch("hermes_cli.app_clone_api._capture_sandbox_available", return_value=False),
+        ):
+            r3 = client.post(f"/api/app-clones/{rec3.id}/approve")
+            assert r3.status_code == 200
+            body3 = r3.json()
+            assert body3["status"] == "approved"
+            assert body3["error"] and "aquarium-capture-run" in body3["error"]
+            assert len(queued_calls) == 1

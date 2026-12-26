@@ -504,7 +504,9 @@ def cmd_clone_capture(
                 f"Clone {record.id!r} is no longer in 'approved' state "
                 f"(status={latest.status if latest else 'missing'!r})."
             )
-        record = clone_store.update_status(record.id, "capturing", queue_unit_id=unit_id)
+        record = clone_store.update_status(
+            record.id, "capturing", queue_unit_id=unit_id, clear_error=True
+        )
         work_dir: Optional[Path] = None
         try:
             chromium = find_chromium_executable(cfg)

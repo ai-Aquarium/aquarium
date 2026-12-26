@@ -418,6 +418,7 @@ class AppCloneStore:
         status: str,
         *,
         error: Optional[str] = None,
+        clear_error: bool = False,
         rea_version: Optional[str] = None,
         queue_unit_id: Optional[str] = None,
         notification_id: Optional[str] = None,
@@ -431,19 +432,34 @@ class AppCloneStore:
                 row = conn.execute("SELECT * FROM app_clones WHERE id = ?", (clone_id,)).fetchone()
                 if row is None:
                     raise KeyError(f"Clone {clone_id!r} not found")
-                conn.execute(
-                    """
-                    UPDATE app_clones
-                    SET status = ?,
-                        error = COALESCE(?, error),
-                        rea_version = COALESCE(?, rea_version),
-                        queue_unit_id = COALESCE(?, queue_unit_id),
-                        notification_id = COALESCE(?, notification_id),
-                        updated_at = ?
-                    WHERE id = ?
-                    """,
-                    (status, error, rea_version, queue_unit_id, notification_id, now, clone_id),
-                )
+                if clear_error and error is None:
+                    conn.execute(
+                        """
+                        UPDATE app_clones
+                        SET status = ?,
+                            error = NULL,
+                            rea_version = COALESCE(?, rea_version),
+                            queue_unit_id = COALESCE(?, queue_unit_id),
+                            notification_id = COALESCE(?, notification_id),
+                            updated_at = ?
+                        WHERE id = ?
+                        """,
+                        (status, rea_version, queue_unit_id, notification_id, now, clone_id),
+                    )
+                else:
+                    conn.execute(
+                        """
+                        UPDATE app_clones
+                        SET status = ?,
+                            error = COALESCE(?, error),
+                            rea_version = COALESCE(?, rea_version),
+                            queue_unit_id = COALESCE(?, queue_unit_id),
+                            notification_id = COALESCE(?, notification_id),
+                            updated_at = ?
+                        WHERE id = ?
+                        """,
+                        (status, error, rea_version, queue_unit_id, notification_id, now, clone_id),
+                    )
             row = conn.execute("SELECT * FROM app_clones WHERE id = ?", (clone_id,)).fetchone()
             return self._row_to_record(row)
         finally:

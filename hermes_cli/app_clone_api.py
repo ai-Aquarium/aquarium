@@ -15,8 +15,11 @@ Raw Evidence files are NEVER served through this API.
 from __future__ import annotations
 
 import argparse
+import contextvars
 import logging
+import os
 import threading
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -167,8 +170,19 @@ async def _expire_clone_approval(clone_id: str) -> int:
     return await expire_clone_approval_notification(clone_id)
 
 
+_CAPTURE_SANDBOX_BIN = "/usr/local/sbin/aquarium-capture-run"
+_CAPTURE_SLICE_UNIT = Path("/etc/systemd/system/aquarium-capture.slice")
+
+
+def _capture_sandbox_available() -> bool:
+    """Return True when the root capture sandbox helper and systemd slice are installed."""
+    return os.access(_CAPTURE_SANDBOX_BIN, os.X_OK) and _CAPTURE_SLICE_UNIT.is_file()
+
+
 def _enqueue_capture_retry(clone_id: str, *, as_user: Optional[str] = None) -> None:
-    """Spawn a daemon thread to re-run ``cmd_clone_capture`` through the shared ``web-capture`` queue."""
+    """Spawn a daemon thread to run ``cmd_clone_capture`` through the shared ``web-capture`` queue."""
+    ctx = contextvars.copy_context()
+
     def _runner() -> None:
         try:
             from hermes_cli.app_clone_cmd import cmd_clone_capture
@@ -181,9 +195,14 @@ def _enqueue_capture_retry(clone_id: str, *, as_user: Optional[str] = None) -> N
             )
             cmd_clone_capture(args)
         except Exception as exc:
-            logger.warning("Background capture retry failed for %s: %s", clone_id, exc)
+            logger.warning("Background capture failed for %s: %s", clone_id, exc)
 
-    t = threading.Thread(target=_runner, name=f"app-clone-retry-{clone_id}", daemon=True)
+    t = threading.Thread(
+        target=ctx.run,
+        args=(_runner,),
+        name=f"app-clone-capture-{clone_id}",
+        daemon=True,
+    )
     t.start()
 
 
@@ -300,6 +319,30 @@ async def approve_clone(request: Request, clone_id: str) -> Dict[str, Any]:
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
     await _expire_clone_approval(record.id)
+
+    cfg = get_clone_config()
+    if not bool(cfg.get("enabled", False)):
+        record = store.update_status(
+            record.id,
+            "approved",
+            error=(
+                "Capture not started automatically: apps.clone.enabled is false. "
+                "Enable cloning in config.yaml and run `hermes app clone capture` to start."
+            ),
+        )
+    elif not _capture_sandbox_available():
+        record = store.update_status(
+            record.id,
+            "approved",
+            error=(
+                "Capture not started automatically: capture sandbox "
+                "(/usr/local/sbin/aquarium-capture-run and /etc/systemd/system/aquarium-capture.slice) "
+                "is not installed. Run `hermes app clone doctor` to inspect prerequisites."
+            ),
+        )
+    else:
+        _enqueue_capture_retry(record.id, as_user=record.requester)
+
     queue_map = _queue_info_for_clones()
     return _serialize_clone(record, queue_map=queue_map, ev_store=_get_evidence_store())
 
