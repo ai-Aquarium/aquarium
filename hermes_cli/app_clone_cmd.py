@@ -172,9 +172,17 @@ def _rea_bin(cfg: Mapping[str, Any]) -> Path:
     return prefix / "node_modules" / ".bin" / "rea"
 
 
+def _rea_path(cfg: Mapping[str, Any]) -> str:
+    path = os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin")
+    node_bin = Path(str(cfg.get("node_prefix") or "/opt/aquarium/node")) / "bin"
+    if (node_bin / "node").is_file():
+        return f"{node_bin}{os.pathsep}{path}"
+    return path
+
+
 def _rea_env(cfg: Mapping[str, Any]) -> Dict[str, str]:
     env = {
-        "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
+        "PATH": _rea_path(cfg),
         "HOME": os.environ.get("HOME", "/tmp"),
         "LANG": "C.UTF-8",
         "NO_UPDATE_NOTIFIER": "1",

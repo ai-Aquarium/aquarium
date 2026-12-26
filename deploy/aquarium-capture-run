@@ -44,6 +44,8 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 from urllib.parse import urlparse
 
 PINNED_REA_PREFIX = Path("/opt/aquarium/rea")
+PINNED_NODE_BIN_DIR = Path("/opt/aquarium/node/bin")
+SANDBOX_PATH = f"{PINNED_NODE_BIN_DIR}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 DEFAULT_CLONES_ROOT = Path("/home/hermes/.hermes/clones")
 RUNTIME_STAGING_BASE = Path("/run/aquarium-capture")
 CAPTURE_SLICE_UNIT = "aquarium-capture.slice"
@@ -279,6 +281,7 @@ def build_systemd_run_argv(
         "--property=NoNewPrivileges=yes",
         f"--property=ExecStartPre={pre_cmd}",
         f"--property=ExecStopPost={post_cmd}",
+        f"--setenv=PATH={SANDBOX_PATH}",
         "--setenv=NO_UPDATE_NOTIFIER=1",
         "--setenv=CI=true",
         "--setenv=npm_config_update_notifier=false",
@@ -286,6 +289,8 @@ def build_systemd_run_argv(
     if workdir:
         argv.append(f"--working-directory={workdir}")
     for k, v in sorted((env or {}).items()):
+        if k == "PATH":
+            continue
         argv.append(f"--setenv={k}={v}")
     argv.append("--")
     argv.extend(rea_command)
@@ -428,6 +433,9 @@ def _cmd_capture() -> int:
     rea_bin = rea_prefix / "node_modules" / ".bin" / "rea"
     if not rea_bin.is_file():
         print(f"Pinned REA binary missing: {rea_bin}", file=sys.stderr)
+        return 2
+    if not (PINNED_NODE_BIN_DIR / "node").is_file():
+        print(f"Pinned REA Node.js missing: {PINNED_NODE_BIN_DIR / 'node'}", file=sys.stderr)
         return 2
 
     clone_dir, scen_path, ev_out_path = validate_clone_paths(

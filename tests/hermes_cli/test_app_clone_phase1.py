@@ -281,12 +281,35 @@ def test_doctor_checks_rea_version_digest_chromium_and_ps(tmp_path: Path):
     fake_chrome.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
     fake_chrome.chmod(0o755)
 
-    cfg = {"apps": {"clone": {"enabled": True, "rea_prefix": str(prefix), "browsers_path": str(browsers)}}}
+    (deploy_rea / "node.json").write_text(json.dumps({"version": "22.24.0", "sha256": {}}), encoding="utf-8")
+    node_prefix = tmp_path / "node"
+    fake_node = node_prefix / "bin" / "node"
+    fake_node.parent.mkdir(parents=True)
+    fake_node.write_text("#!/bin/sh\necho v22.24.0\n", encoding="utf-8")
+    fake_node.chmod(0o755)
+
+    cfg = {"apps": {"clone": {
+        "enabled": True,
+        "rea_prefix": str(prefix),
+        "node_prefix": str(node_prefix),
+        "browsers_path": str(browsers),
+    }}}
     report = check_rea_runtime(cfg, deploy_rea_dir=deploy_rea)
     assert report["ok"] is True
+    assert report["checks"]["node"]["installed_version"] == "22.24.0"
     assert report["checks"]["rea"]["digest_ok"] is True
     assert report["checks"]["chromium"]["path"] == str(fake_chrome)
     assert report["checks"]["ps"]["ok"] is True
+
+    fake_node.write_text("#!/bin/sh\necho v22.23.2\n", encoding="utf-8")
+    stale_node = check_rea_runtime(cfg, deploy_rea_dir=deploy_rea)
+    assert stale_node["ok"] is False
+    assert any(p["kind"] == "node_version_mismatch" for p in stale_node["problems"])
+    fake_node.unlink()
+    no_node = check_rea_runtime(cfg, deploy_rea_dir=deploy_rea)
+    assert any(p["kind"] == "node_missing" for p in no_node["problems"])
+    fake_node.write_text("#!/bin/sh\necho v22.24.0\n", encoding="utf-8")
+    fake_node.chmod(0o755)
 
     # Tampered digest must fail doctor
     (prefix / ".rea-lock-sha256").write_text("0" * 64 + "\n", encoding="utf-8")
@@ -718,3 +741,26 @@ def test_enqueue_capture_retry_passes_namespace_to_cmd_clone_capture(monkeypatch
     assert seen["args"].as_user == "alice"
     assert seen["args"].scenario_file is None
     assert seen["args"].json is False
+
+
+def test_rea_runs_on_its_pinned_node_not_the_box_node(tmp_path: Path, monkeypatch):
+    from hermes_cli.app_clone_cmd import _rea_env
+
+    node_prefix = tmp_path / "node"
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    assert _rea_env({"node_prefix": str(node_prefix)})["PATH"] == "/usr/bin:/bin"
+    (node_prefix / "bin").mkdir(parents=True)
+    (node_prefix / "bin" / "node").write_text("", encoding="utf-8")
+    assert _rea_env({"node_prefix": str(node_prefix)})["PATH"] == f"{node_prefix / 'bin'}:/usr/bin:/bin"
+
+    mod = _load_capture_run()
+    argv = mod.build_systemd_run_argv(
+        ["/opt/aquarium/rea/node_modules/.bin/rea"],
+        unit_name="aquarium-capture-test1",
+        table_name="aq_cap_test1",
+        allowed_ips=["93.184.216.34"],
+        run_user="nobody",
+        env={"PATH": "/tmp/evil"},
+    )
+    paths = [a for a in argv if a.startswith("--setenv=PATH=")]
+    assert paths == ["--setenv=PATH=/opt/aquarium/node/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"]
