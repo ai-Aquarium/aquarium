@@ -13,9 +13,14 @@ import { stepDeps, stepLevels } from "@/components/projects/cards/stepCards";
 import type { ProjectTabProps } from "@/components/projects/tabs/types";
 import { useProjectAction } from "@/components/projects/useProjectAction";
 import { ActionError } from "@/components/projects/ActionError";
+import { QueueChip } from "@/components/queue/QueueChip";
+import {
+  matchCardQueuePosition,
+  useMyQueuePositions,
+} from "@/components/queue/useMyQueuePositions";
 import { useT } from "@/i18n";
 import { Pill } from "@/components/ui/Pill";
-import type { ProjectBoardTask, PlaybookStep } from "@/types";
+import type { PlaybookStep, ProjectBoardTask, WorkQueueMyPosition } from "@/types";
 
 /**
  * The Cards step (redesign, frames "Cards step (Kanban)" and "(Graph)"): a
@@ -45,6 +50,9 @@ export function CardsStep({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [cardTitle, setCardTitle] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
+  const myQueuePositions = useMyQueuePositions({ enabled: Boolean(board) });
+  const queuePositionFor = (taskId: string): WorkQueueMyPosition | null =>
+    matchCardQueuePosition(myQueuePositions, taskId, project.id);
 
   const tasks = useMemo(() => boardTasks(board), [board]);
   const lanes = useMemo(() => groupIntoLanes(tasks), [tasks]);
@@ -196,6 +204,20 @@ export function CardsStep({
                         <span className="text-[11px] text-[var(--color-muted)]">{task.assignee}</span>
                       ) : null}
                     </button>
+                    {(() => {
+                      const qPos = queuePositionFor(task.id);
+                      return qPos ? (
+                        <div className="mt-1">
+                          <QueueChip
+                            position={qPos.position}
+                            resource={qPos.resource}
+                            resourceLabel={qPos.resource_label}
+                            resourceLabelKey={qPos.resource_label_key}
+                            size="sm"
+                          />
+                        </div>
+                      ) : null;
+                    })()}
                   </li>
                 );
               }),
@@ -343,6 +365,7 @@ export function CardsStep({
             stepIndex={stepIndex}
             selectedId={selectedId}
             onSelect={setSelectedId}
+            queuePositionFor={queuePositionFor}
             t={t}
           />
         ) : (
@@ -368,6 +391,7 @@ export function CardsStep({
           }
           planRev={playbook?.active?.rev ?? null}
           slug={project.slug}
+          queuePosition={queuePositionFor(selected.id)}
           onClose={() => setSelectedId(null)}
           onAsk={() =>
             onDiscussInChat?.(
@@ -388,12 +412,14 @@ function Kanban({
   stepIndex,
   selectedId,
   onSelect,
+  queuePositionFor,
   t,
 }: {
   lanes: Record<LaneKey, ProjectBoardTask[]>;
   stepIndex: Map<string, number>;
   selectedId: string | null;
   onSelect: (id: string) => void;
+  queuePositionFor: (taskId: string) => WorkQueueMyPosition | null;
   t: (k: string) => string;
 }) {
   return (
@@ -429,6 +455,7 @@ function Kanban({
                     : null
                 }
                 selected={task.id === selectedId}
+                queuePosition={queuePositionFor(task.id)}
                 onSelect={onSelect}
                 t={t}
               />
@@ -444,23 +471,21 @@ function CardTile({
   task,
   stepNo,
   selected,
+  queuePosition,
   onSelect,
   t,
 }: {
   task: ProjectBoardTask;
   stepNo: number | null;
   selected: boolean;
+  queuePosition?: WorkQueueMyPosition | null;
   onSelect: (id: string) => void;
   t: (k: string) => string;
 }) {
   const waiting = (task.pending_approvals?.length ?? 0) > 0;
   return (
-    <button
-      type="button"
-      onClick={() => onSelect(task.id)}
-      data-card={task.id}
-      data-appmcp-hint="Open this card's details"
-      className={`flex min-w-0 flex-col gap-1 rounded-[var(--radius-md)] border px-3 py-2 text-left ${
+    <div
+      className={`flex min-w-0 flex-col gap-1 rounded-[var(--radius-md)] border px-3 py-2 ${
         selected
           ? "border-[var(--color-accent)]"
           : waiting
@@ -468,20 +493,39 @@ function CardTile({
             : "border-[var(--color-border)]"
       } bg-[var(--color-surface)]`}
     >
-      <span className="flex items-center gap-2 text-xs text-[var(--color-muted)]">
-        {stepNo != null ? stepNo + 1 : task.ref ?? ""}
-        {waiting ? <Pill tone="warning">{t("cardsStep.approval")}</Pill> : null}
-      </span>
-      <span className="truncate text-sm font-medium">{task.title}</span>
-      <span className="flex items-center gap-1.5 text-xs">
-        {task.assignee ? <Pill tone="muted">{task.assignee}</Pill> : null}
-        <Pill tone="muted">
-          {task.assignment?.assigned_by === "manual"
-            ? t("cardsStep.edited")
-            : t("cardsStep.auto")}
-        </Pill>
-      </span>
-    </button>
+      <button
+        type="button"
+        onClick={() => onSelect(task.id)}
+        data-card={task.id}
+        data-appmcp-hint="Open this card's details"
+        className="flex min-w-0 flex-col gap-1 text-left"
+      >
+        <span className="flex items-center gap-2 text-xs text-[var(--color-muted)]">
+          {stepNo != null ? stepNo + 1 : task.ref ?? ""}
+          {waiting ? <Pill tone="warning">{t("cardsStep.approval")}</Pill> : null}
+        </span>
+        <span className="truncate text-sm font-medium">{task.title}</span>
+        <span className="flex items-center gap-1.5 text-xs">
+          {task.assignee ? <Pill tone="muted">{task.assignee}</Pill> : null}
+          <Pill tone="muted">
+            {task.assignment?.assigned_by === "manual"
+              ? t("cardsStep.edited")
+              : t("cardsStep.auto")}
+          </Pill>
+        </span>
+      </button>
+      {queuePosition ? (
+        <div className="pt-0.5">
+          <QueueChip
+            position={queuePosition.position}
+            resource={queuePosition.resource}
+            resourceLabel={queuePosition.resource_label}
+            resourceLabelKey={queuePosition.resource_label_key}
+            size="sm"
+          />
+        </div>
+      ) : null}
+    </div>
   );
 }
 
@@ -764,6 +808,7 @@ function CardPanel({
   stepNo,
   planRev,
   slug,
+  queuePosition,
   onClose,
   onAsk,
   t,
@@ -773,6 +818,7 @@ function CardPanel({
   stepNo: number | null;
   planRev: number | null;
   slug: string;
+  queuePosition?: WorkQueueMyPosition | null;
   onClose(): void;
   onAsk(): void;
   t: (k: string, p?: Record<string, string | number>) => string;
@@ -806,6 +852,15 @@ function CardPanel({
         {waiting > 0 ? <Pill tone="warning">{t("cardsStep.needsApproval")}</Pill> : null}
         {task.assignment?.assigned_by === "manual" ? (
           <Pill tone="muted">{t("cardsStep.editedBy")}</Pill>
+        ) : null}
+        {queuePosition ? (
+          <QueueChip
+            position={queuePosition.position}
+            resource={queuePosition.resource}
+            resourceLabel={queuePosition.resource_label}
+            resourceLabelKey={queuePosition.resource_label_key}
+            size="sm"
+          />
         ) : null}
       </div>
       {task.body ? (
