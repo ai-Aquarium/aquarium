@@ -1551,3 +1551,40 @@ def test_chromium_apparmor_profile_covers_shared_browsers():
     text = (_REPO_ROOT / "deploy" / "apparmor" / "aquarium-chromium").read_text(encoding="utf-8")
     assert "userns," in text
     assert "/opt/aquarium/browsers/{chromium-*/chrome-linux*/chrome," in text
+
+
+def test_resolve_allowed_clones_root_skips_unreadable_trusted_home(tmp_path: Path):
+    if os.geteuid() == 0:
+        pytest.skip("PermissionError test requires non-root user")
+    from hermes_cli.app_clone_doctor import _load_capture_helper_module
+
+    mod = _load_capture_helper_module(_REPO_ROOT / "deploy" / "aquarium-capture-run")
+    assert mod is not None
+
+    locked_parent = tmp_path / "locked-user-home"
+    locked_parent.mkdir(mode=0o755)
+    unreadable_home = locked_parent / ".hermes"
+    unreadable_home.mkdir(mode=0o755)
+    valid_home = tmp_path / "valid-home"
+    valid_clones = valid_home / "clones"
+    valid_clones.mkdir(parents=True)
+    untrusted_clones = tmp_path / "other" / "clones"
+    untrusted_clones.mkdir(parents=True)
+
+    locked_parent.chmod(0o000)
+    try:
+        resolved = mod.resolve_allowed_clones_root(
+            str(valid_clones),
+            systemd_dir=tmp_path / "empty-systemd",
+            extra_trusted_homes=(unreadable_home, valid_home),
+        )
+        assert resolved == valid_clones.resolve()
+
+        with pytest.raises(ValueError, match="untrusted clones_root"):
+            mod.resolve_allowed_clones_root(
+                str(untrusted_clones),
+                systemd_dir=tmp_path / "empty-systemd",
+                extra_trusted_homes=(unreadable_home,),
+            )
+    finally:
+        locked_parent.chmod(0o755)
