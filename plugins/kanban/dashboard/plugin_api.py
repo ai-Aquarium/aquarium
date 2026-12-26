@@ -584,6 +584,8 @@ class UpdateTaskBody(BaseModel):
     # complete --summary ... --metadata ...``.
     summary: Optional[str] = None
     metadata: Optional[dict] = None
+    lock_version: Optional[int] = None
+    expected_lock_version: Optional[int] = None
 
 
 @router.patch("/tasks/{task_id}")
@@ -595,16 +597,38 @@ def update_task(task_id: str, payload: UpdateTaskBody, board: Optional[str] = Qu
         if task is None:
             raise HTTPException(status_code=404, detail=f"task {task_id} not found")
 
+        expected_ver = (
+            payload.expected_lock_version
+            if payload.expected_lock_version is not None
+            else payload.lock_version
+        )
+        if (
+            payload.expected_lock_version is not None
+            and payload.lock_version is not None
+            and payload.expected_lock_version != payload.lock_version
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail="expected_lock_version and lock_version do not match",
+            )
+        if expected_ver is not None and task.lock_version != expected_ver:
+            raise HTTPException(status_code=409, detail=kanban_db.CONFLICT_DETAIL)
+        pending_ver = expected_ver
+
         # --- assignee ----------------------------------------------------
         if payload.assignee is not None:
             try:
                 ok = kanban_db.assign_task(
                     conn, task_id, payload.assignee or None,
+                    expected_lock_version=pending_ver,
                 )
+            except kanban_db.ConflictError as e:
+                raise HTTPException(status_code=409, detail=str(e))
             except RuntimeError as e:
                 raise HTTPException(status_code=409, detail=str(e))
             if not ok:
                 raise HTTPException(status_code=404, detail="task not found")
+            pending_ver = None
 
         # --- status -------------------------------------------------------
         if payload.status is not None:
@@ -668,11 +692,16 @@ def update_task(task_id: str, payload: UpdateTaskBody, board: Optional[str] = Qu
 
         # --- priority -----------------------------------------------------
         if payload.priority is not None:
-            with kanban_db.write_txn(conn):
-                conn.execute(
-                    "UPDATE tasks SET priority = ? WHERE id = ?",
-                    (int(payload.priority), task_id),
+            try:
+                kanban_db.update_task(
+                    conn, task_id,
+                    priority=int(payload.priority),
+                    expected_lock_version=pending_ver,
                 )
+            except kanban_db.ConflictError as e:
+                raise HTTPException(status_code=409, detail=str(e))
+            pending_ver = None
+            with kanban_db.write_txn(conn):
                 conn.execute(
                     "INSERT INTO task_events (task_id, kind, payload, created_at) "
                     "VALUES (?, 'reprioritized', ?, ?)",
@@ -682,25 +711,18 @@ def update_task(task_id: str, payload: UpdateTaskBody, board: Optional[str] = Qu
 
         # --- title / body -------------------------------------------------
         if payload.title is not None or payload.body is not None:
-            with kanban_db.write_txn(conn):
-                sets, vals = [], []
-                if payload.title is not None:
-                    if not payload.title.strip():
-                        raise HTTPException(status_code=400, detail="title cannot be empty")
-                    sets.append("title = ?")
-                    vals.append(payload.title.strip())
-                if payload.body is not None:
-                    sets.append("body = ?")
-                    vals.append(payload.body)
-                vals.append(task_id)
-                conn.execute(
-                    f"UPDATE tasks SET {', '.join(sets)} WHERE id = ?", vals,
-                )
-                conn.execute(
-                    "INSERT INTO task_events (task_id, kind, payload, created_at) "
-                    "VALUES (?, 'edited', NULL, ?)",
-                    (task_id, int(time.time())),
-                )
+            if payload.title is not None and not payload.title.strip():
+                raise HTTPException(status_code=400, detail="title cannot be empty")
+            kwargs: dict = {"expected_lock_version": pending_ver}
+            if payload.title is not None:
+                kwargs["title"] = payload.title.strip()
+            if payload.body is not None:
+                kwargs["body"] = payload.body
+            try:
+                kanban_db.update_task(conn, task_id, **kwargs)
+            except kanban_db.ConflictError as e:
+                raise HTTPException(status_code=409, detail=str(e))
+            pending_ver = None
 
         updated = kanban_db.get_task(conn, task_id)
         return {"task": _task_dict(updated) if updated else None}

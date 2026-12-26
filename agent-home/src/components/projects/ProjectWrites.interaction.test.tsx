@@ -17,11 +17,12 @@ vi.mock("next/navigation", () => ({
 }));
 
 import { CardEditor } from "@/components/projects/CardEditor";
+import { EditBriefSheet } from "@/components/projects/EditBriefSheet";
 import { SummariseSheet } from "@/components/projects/SummariseSheet";
 import { cardMoves, cardPatch } from "@/components/projects/cardMoves";
 import { BoardPanel } from "@/components/projects/panels/BoardPanel";
 import { RunsPanel, isLiveRun } from "@/components/projects/panels/RunsPanel";
-import type { ProjectBoardView, ProjectCardDetail, ProjectRunBrief } from "@/types";
+import type { ProjectBoardView, ProjectCardDetail, ProjectDetail, ProjectRunBrief } from "@/types";
 
 const NOW = Math.floor(Date.now() / 1000);
 
@@ -176,6 +177,80 @@ describe("CardEditor", () => {
 
     expect(sentJson(fetchMock.mock.calls[0])).toEqual({ status: "ready" });
     expect((await findByRole("alert")).textContent).toContain("cannot be made ready");
+  });
+
+  it("sends lock_version and shows an inline conflict banner with Reload on HTTP 409", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      jsonResponse(409, {
+        detail: "conflict: record was updated concurrently — reload and try again",
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const versionedCard: ProjectCardDetail = { ...CARD, lock_version: 2 };
+    const { getByText, getByLabelText, findByRole } = render(
+      <CardEditor slug="monday-digest" card={versionedCard} profiles={["default"]} />,
+    );
+    fireEvent.click(getByText("Edit card"));
+    fireEvent.change(getByLabelText("Title"), { target: { value: "Concurrent edit" } });
+    fireEvent.click(getByText("Save"));
+
+    const alert = await findByRole("alert");
+    expect(sentJson(fetchMock.mock.calls[0])).toEqual({
+      title: "Concurrent edit",
+      lock_version: 2,
+    });
+    expect(alert.textContent).toContain("updated concurrently");
+    fireEvent.click(getByText("Reload latest"));
+    expect(router.refresh).toHaveBeenCalled();
+  });
+});
+
+describe("EditBriefSheet optimistic locking", () => {
+  it("sends lock_version and shows a conflict banner with Reload on HTTP 409", async () => {
+    const fetchMock = vi.fn((_url: string, init?: RequestInit) => {
+      if (init?.method === "PATCH") {
+        return Promise.resolve(
+          jsonResponse(409, {
+            detail: "conflict: record was updated concurrently — reload and try again",
+          }),
+        );
+      }
+      return Promise.resolve(jsonResponse(200, { items: [] }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const onClose = vi.fn();
+    const project = {
+      id: "prj_1",
+      slug: "monday-digest",
+      name: "Monday digest",
+      goal: "Send the digest",
+      description: "Initial brief",
+      target_audience: "team",
+      status: "active",
+      lock_version: 4,
+      category_id: null,
+    } as unknown as ProjectDetail;
+
+    const { getByText, getByLabelText, findByRole } = render(
+      <EditBriefSheet project={project} onClose={onClose} />,
+    );
+    fireEvent.change(getByLabelText("Name"), { target: { value: "Monday digest v2" } });
+    fireEvent.click(getByText("Save"));
+
+    const alert = await findByRole("alert");
+    const patchCall = fetchMock.mock.calls.find(
+      (c) => (c[1] as RequestInit | undefined)?.method === "PATCH",
+    );
+    expect(patchCall).toBeTruthy();
+    expect(sentJson(patchCall!)).toEqual({
+      name: "Monday digest v2",
+      lock_version: 4,
+    });
+    expect(alert.textContent).toContain("updated concurrently");
+    fireEvent.click(getByText("Reload latest"));
+    expect(onClose).toHaveBeenCalled();
   });
 });
 

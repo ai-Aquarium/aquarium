@@ -76,6 +76,16 @@ async def import_from_copy(body: dict, *, root: Path | None = None, storage: Any
     result = await vpn_folders.store_file(principal, files, body.get("path"), label=label,
                                           storage=storage, registry=registry)
     if result.get("ok"):
+        try:
+            from hermes_cli import folder_links
+
+            folder_links.schedule_path_changed(
+                principal.user_id,
+                source_kind="browser",
+                source_id=str(folder_id),
+            )
+        except Exception:  # noqa: BLE001
+            pass
         result = {"ok": True, "folderId": folder_id, **{k: v for k, v in result.items() if k != "ok"}}
     return result
 

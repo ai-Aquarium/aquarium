@@ -33,6 +33,7 @@ from hermes_cli.projects_api import (
     _require_human,
     _board_conn,
     _move_card_sync,
+    _parse_expected_lock_version,
     _refuse_if_archived,
     _require_read,
     _require_write,
@@ -242,6 +243,7 @@ async def unblock_card(request: Request, task_id: str) -> dict[str, Any]:
     )
     _refuse_if_archived(project, "unblocking a card")
     body = await _json_object(request)
+    expected_lock_version = _parse_expected_lock_version(body)
     reason = str(body.get("reason") or "").strip()
     if len(reason) > _REASON_MAX_LEN:
         raise HTTPException(
@@ -255,6 +257,11 @@ async def unblock_card(request: Request, task_id: str) -> dict[str, Any]:
             task = kanban_db.get_task(bconn, task_id)
             if task is None or getattr(task, "project_id", None) != project.id:
                 raise KeyError(task_id)
+            if (
+                expected_lock_version is not None
+                and task.lock_version != expected_lock_version
+            ):
+                raise kanban_db.ConflictError()
             parked = kanban_db.is_block_loop_parked(task)
             if task.status != "blocked" and not parked:
                 raise ValueError("the card is not blocked")
@@ -273,6 +280,8 @@ async def unblock_card(request: Request, task_id: str) -> dict[str, Any]:
         return await asyncio.to_thread(_sync)
     except KeyError:
         raise HTTPException(status_code=404, detail="card not found")
+    except kanban_db.ConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
 

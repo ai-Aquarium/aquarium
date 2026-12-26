@@ -7,6 +7,11 @@
 #     PREFIX   target prefix (default: /opt/aquarium/rea)
 #     SRC_DIR  directory holding package.json + package-lock.json
 #              (default: <repo>/deploy/rea)
+#
+# REA needs a newer Node.js than the box's shared one, so the Node release
+# pinned in SRC_DIR/node.json (version + tarball SHA-256) is installed into its
+# own prefix (AQUARIUM_REA_NODE_PREFIX, default /opt/aquarium/node) and used
+# only for REA. The box's /usr/bin/node is never touched.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -19,6 +24,53 @@ if [ ! -f "$SRC_DIR/package.json" ] || [ ! -f "$SRC_DIR/package-lock.json" ]; th
   echo "install-rea: missing package.json or package-lock.json in $SRC_DIR" >&2
   exit 1
 fi
+
+NODE_PREFIX="${AQUARIUM_REA_NODE_PREFIX:-/opt/aquarium/node}"
+NODE_PIN="$SRC_DIR/node.json"
+if [ ! -f "$NODE_PIN" ]; then
+  echo "install-rea: missing node.json in $SRC_DIR" >&2
+  exit 1
+fi
+case "$(uname -m)" in
+  x86_64|amd64) node_arch=x64 ;;
+  aarch64|arm64) node_arch=arm64 ;;
+  *) echo "install-rea: unsupported CPU $(uname -m) for the pinned Node.js" >&2; exit 1 ;;
+esac
+read -r node_ver node_sha < <("$PY_BIN" -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["version"], d["sha256"][sys.argv[2]])' "$NODE_PIN" "$node_arch")
+if [ "$(cat "$NODE_PREFIX/.node-sha256" 2>/dev/null)" = "$node_sha" ] && [ -x "$NODE_PREFIX/bin/node" ] \
+   && [ "$("$NODE_PREFIX/bin/node" --version 2>/dev/null)" = "v$node_ver" ]; then
+  echo "REA Node.js OK (v$node_ver at $NODE_PREFIX)"
+else
+  mkdir -p "$(dirname "$NODE_PREFIX")"
+  node_stage="$(mktemp -d "${NODE_PREFIX}.stage.XXXXXX")"
+  trap 'rm -rf "$node_stage"' EXIT
+  node_tar="node-v$node_ver-linux-$node_arch.tar.xz"
+  curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --max-time 600 \
+    -o "$node_stage/$node_tar" "https://nodejs.org/dist/v$node_ver/$node_tar"
+  echo "$node_sha  $node_stage/$node_tar" | sha256sum -c --quiet - || {
+    echo "install-rea: checksum mismatch for $node_tar" >&2
+    exit 1
+  }
+  mkdir "$node_stage/root"
+  tar -xJf "$node_stage/$node_tar" -C "$node_stage/root" --strip-components=1 --no-same-owner
+  rm -rf "$node_stage/$node_tar" "$node_stage/root/include" "$node_stage/root/share"
+  if [ "$("$node_stage/root/bin/node" --version)" != "v$node_ver" ]; then
+    echo "install-rea: extracted Node.js does not report v$node_ver" >&2
+    exit 1
+  fi
+  printf '%s\n' "$node_sha" > "$node_stage/root/.node-sha256"
+  chmod -R a+rX,go-w "$node_stage/root"
+  old_node=""
+  if [ -e "$NODE_PREFIX" ]; then
+    old_node="${NODE_PREFIX}.old.$$"
+    mv "$NODE_PREFIX" "$old_node"
+  fi
+  mv "$node_stage/root" "$NODE_PREFIX"
+  rm -rf "$node_stage" ${old_node:+"$old_node"}
+  trap - EXIT
+  echo "REA Node.js installed (v$node_ver at $NODE_PREFIX)"
+fi
+export PATH="$NODE_PREFIX/bin:$PATH"
 
 lock_sha="$(sha256sum "$SRC_DIR/package-lock.json" | awk '{print $1}')"
 expected_ver="$("$PY_BIN" -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["dependencies"]["rea-agents"])' "$SRC_DIR/package.json")"

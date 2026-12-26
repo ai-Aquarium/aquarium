@@ -154,37 +154,17 @@ def _normalize_hosting(hosting: Optional[str], target_hosting: Optional[str]) ->
 
 
 async def _raise_clone_approval(record: AppCloneRecord) -> Optional[str]:
-    """Raise a private Needs You approval notification for *record* (best-effort)."""
-    try:
-        from urllib.parse import urlparse
-        from hermes_cli.notifications import NotificationStore
-        from hermes_cli.storage_service import get_store
+    """Raise a durable clone approval notification for *record* (best-effort)."""
+    from hermes_cli.app_clone_cmd import raise_clone_approval_notification
 
-        host = urlparse(record.source_urls[0]).hostname or record.source_urls[0]
-        prod_store = get_store("supabase-app", "prod")
-        notif_store = NotificationStore(prod_store)
-        await notif_store.initialize()
-        res = await notif_store.create(
-            kind="proactive_ask",
-            target_user_id=record.requester,
-            title=f"Approve copying {host}",
-            body=(
-                f"Clone request {record.id} for {host} is pending owner/admin approval "
-                f"via /api/app-clones/{record.id}/approve."
-            ),
-            dedupe_key=f"app-clone-approve:{record.id}",
-            visibility="private",
-            context={
-                "clone_id": record.id,
-                "host": host,
-                "approve_endpoint": f"/api/app-clones/{record.id}/approve",
-                "decline_endpoint": f"/api/app-clones/{record.id}/decline",
-            },
-        )
-        return str(getattr(res, "id", "") or "") or None
-    except Exception as exc:
-        logger.debug("Could not raise Needs You notification for %s: %s", record.id, exc)
-        return None
+    return await raise_clone_approval_notification(record)
+
+
+async def _expire_clone_approval(clone_id: str) -> int:
+    """Expire the pending clone approval notification once decided (best-effort)."""
+    from hermes_cli.app_clone_cmd import expire_clone_approval_notification
+
+    return await expire_clone_approval_notification(clone_id)
 
 
 def _enqueue_capture_retry(clone_id: str, *, as_user: Optional[str] = None) -> None:
@@ -267,6 +247,11 @@ async def start_clone(request: Request, body: StartCloneRequest) -> Dict[str, An
     meta: Dict[str, Any] = {}
     if body.pages_or_flows and body.pages_or_flows.strip():
         meta["pages_or_flows"] = body.pages_or_flows.strip()
+    display = getattr(principal, "display", None)
+    if isinstance(display, str) and display.strip():
+        meta["requester_name"] = display.strip()
+    if _role:
+        meta["requester_role"] = _role
 
     store = _get_store()
     record = store.create(
@@ -282,7 +267,9 @@ async def start_clone(request: Request, body: StartCloneRequest) -> Dict[str, An
     )
     notif_id = await _raise_clone_approval(record)
     if notif_id:
-        record = store.update_status(record.id, "pending_approval", notification_id=notif_id)
+        record = store.set_notification_id(record.id, notif_id)
+        if record.status != "pending_approval":
+            await _expire_clone_approval(record.id)
     queue_map = _queue_info_for_clones()
     return _serialize_clone(record, queue_map=queue_map, ev_store=_get_evidence_store())
 
@@ -312,6 +299,7 @@ async def approve_clone(request: Request, clone_id: str) -> Dict[str, Any]:
         raise HTTPException(status_code=403, detail=str(exc))
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
+    await _expire_clone_approval(record.id)
     queue_map = _queue_info_for_clones()
     return _serialize_clone(record, queue_map=queue_map, ev_store=_get_evidence_store())
 
@@ -334,6 +322,7 @@ async def decline_clone(
         raise HTTPException(status_code=403, detail=str(exc))
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
+    await _expire_clone_approval(record.id)
     queue_map = _queue_info_for_clones()
     return _serialize_clone(record, queue_map=queue_map, ev_store=_get_evidence_store())
 
@@ -407,6 +396,8 @@ async def update_clone_origins(
 
     notif_id = await _raise_clone_approval(updated)
     if notif_id:
-        updated = store.update_status(updated.id, "pending_approval", notification_id=notif_id)
+        updated = store.set_notification_id(updated.id, notif_id)
+        if updated.status != "pending_approval":
+            await _expire_clone_approval(updated.id)
     queue_map = _queue_info_for_clones()
     return _serialize_clone(updated, queue_map=queue_map, ev_store=_get_evidence_store())

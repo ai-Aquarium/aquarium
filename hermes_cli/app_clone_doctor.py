@@ -17,6 +17,7 @@ import hashlib
 import json
 import os
 import shutil
+import subprocess
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional
 
@@ -65,6 +66,25 @@ def find_chromium_executable(cfg: Optional[Mapping[str, Any]] = None) -> Optiona
         if os.path.isfile(path) and os.access(path, os.X_OK):
             return os.path.realpath(path)
     return None
+
+
+def _expected_node_version(deploy_rea_dir: Optional[Path] = None) -> Optional[str]:
+    pin = (deploy_rea_dir or (_REPO_ROOT / "deploy" / "rea")) / "node.json"
+    try:
+        return str(json.loads(pin.read_text(encoding="utf-8"))["version"])
+    except Exception:
+        return None
+
+
+def _node_version(node_bin: Path) -> Optional[str]:
+    if not (node_bin.is_file() and os.access(node_bin, os.X_OK)):
+        return None
+    try:
+        out = subprocess.run([str(node_bin), "--version"], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    version = out.stdout.strip()
+    return version[1:] if out.returncode == 0 and version.startswith("v") else None
 
 
 def _expected_rea_spec(deploy_rea_dir: Optional[Path] = None) -> tuple[Optional[str], Optional[str]]:
@@ -133,6 +153,24 @@ def check_rea_runtime(
         "installed_version": installed_ver,
         "expected_version": expected_ver,
         "digest_ok": bool(expected_sha and installed_sha == expected_sha),
+    }
+
+    node_bin = Path(str(cfg.get("node_prefix") or "/opt/aquarium/node")) / "bin" / "node"
+    expected_node = _expected_node_version(deploy_rea_dir)
+    node_version = _node_version(node_bin)
+    node_ok = node_version is not None and (expected_node is None or node_version == expected_node)
+    if node_version is None:
+        problems.append({"kind": "node_missing", "detail": f"REA's Node.js not found at {node_bin}"})
+    elif not node_ok:
+        problems.append({
+            "kind": "node_version_mismatch",
+            "detail": f"REA's Node.js {node_version!r} != pinned {expected_node!r}",
+        })
+    checks["node"] = {
+        "ok": node_ok,
+        "path": str(node_bin),
+        "installed_version": node_version,
+        "expected_version": expected_node,
     }
 
     # 2. Chromium executable

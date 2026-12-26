@@ -222,6 +222,7 @@ SIGNED_IN = {
     "GET /api/browse/places",
     "GET /api/browse/list",
     "GET /api/browse/file",
+    "PUT /api/browse/file",
     "POST /api/browse/save",
     "GET /api/registry/files",
     "GET /api/registry/files/surfaces",
@@ -229,6 +230,7 @@ SIGNED_IN = {
     "GET /api/registry/files/by-path",
     "GET /api/registry/files/{asset_id}",
     "GET /api/registry/files/{asset_id}/link",
+    "PUT /api/registry/files/{asset_id}/content",
     # incomings_api: incomings scoped to the caller
     "GET /api/registry/incomings",
     "GET /api/registry/incomings/facets",

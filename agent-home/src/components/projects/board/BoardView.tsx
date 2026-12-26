@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useMemo, useState, type ReactNode } from "react";
 
 import { CardTile } from "@/components/projects/board/CardTile";
+import { BoardTableView } from "@/components/projects/board/BoardTableView";
 import { NeedsYouStrip, type StripItem } from "@/components/projects/board/NeedsYouStrip";
 import { NewCardForm } from "@/components/projects/board/NewCardForm";
 import {
@@ -73,6 +74,7 @@ export function BoardView({
   const [filter, setFilter] = useState<BoardFilter>("all");
   const [runFilter, setRunFilter] = useState<number | null>(null);
   const [allStages, setAllStages] = useState(false);
+  const [layout, setLayout] = useState<"board" | "table">("board");
   const [doneOpen, setDoneOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const [held, setHeld] = useState<Record<string, ProjectBoardTask>>({});
@@ -187,6 +189,40 @@ export function BoardView({
             ＋ New card
           </button>
         ) : null}
+        {!allStages ? (
+          <div
+            role="group"
+            aria-label="Board layout"
+            className="inline-flex overflow-hidden rounded-lg border border-[var(--color-border)] text-xs"
+          >
+            <button
+              type="button"
+              data-action="board-layout-board"
+              aria-pressed={layout === "board"}
+              onClick={() => setLayout("board")}
+              className={`px-2 py-1 ${
+                layout === "board"
+                  ? "bg-[var(--color-accent)] text-[var(--color-accent-fg)]"
+                  : "text-[var(--color-muted)] hover:bg-[var(--color-surface-2)]"
+              }`}
+            >
+              Board
+            </button>
+            <button
+              type="button"
+              data-action="board-layout-table"
+              aria-pressed={layout === "table"}
+              onClick={() => setLayout("table")}
+              className={`px-2 py-1 ${
+                layout === "table"
+                  ? "bg-[var(--color-accent)] text-[var(--color-accent-fg)]"
+                  : "text-[var(--color-muted)] hover:bg-[var(--color-surface-2)]"
+              }`}
+            >
+              Table
+            </button>
+          </div>
+        ) : null}
         <button
           type="button"
           aria-pressed={allStages}
@@ -216,6 +252,9 @@ export function BoardView({
             onHold={onHold}
             onRelease={onRelease}
           />
+          {layout === "table" ? (
+            <BoardTableView slug={slug} tasks={filtered} cardRuns={cardRuns} />
+          ) : (
           <div data-component="BoardLanes" className="grid gap-3 md:grid-cols-4">
             {LANES.map((lane) => {
               const cards = lanes[lane.key];
@@ -267,6 +306,7 @@ export function BoardView({
               );
             })}
           </div>
+          )}
         </>
       )}
     </section>

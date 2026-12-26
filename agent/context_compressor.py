@@ -3219,6 +3219,7 @@ This compaction should PRIORITISE preserving all information related to the focu
         # past the provider's body-size limit and wedge the session.
         # Port of Kilo-Org/kilocode#9434.
         compressed = _strip_historical_media(compressed)
+        compressed = prune_tool_images_batch(compressed)
 
         new_estimate = estimate_messages_tokens_rough(compressed)
         saved_estimate = display_tokens - new_estimate
