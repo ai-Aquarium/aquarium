@@ -471,6 +471,18 @@ def resolve_allowed_clones_root(
 
     for home in trusted_homes:
         if home.is_symlink():
+            try:
+                rel_sym = req_norm.relative_to(home)
+            except ValueError:
+                continue
+            parts_sym = rel_sym.parts
+            if parts_sym == ("clones",) or (
+                len(parts_sym) == 3
+                and parts_sym[0] == "profiles"
+                and bool(_PROFILE_NAME_RE.match(parts_sym[1]))
+                and parts_sym[2] == "clones"
+            ):
+                raise ValueError(f"Refusing symlinked HERMES_HOME for clones_root: {raw_str!r}")
             continue
         bases = [home]
         try:

@@ -1487,5 +1487,21 @@ def test_doctor_inconclusive_on_unreadable_env_file(tmp_path: Path, monkeypatch)
         assert report["checks"]["capture_sandbox"]["clones_root_allowed"] is None
         assert "unreadable" in (report["checks"]["capture_sandbox"]["clones_root_error"] or "").lower()
         assert not any(p["kind"] == "clones_root_not_allowed" for p in report["problems"])
+
+        # A symlinked HERMES_HOME must STILL be reported as a definite rejection, even with
+        # an unrelated unreadable EnvironmentFile present.
+        sym_home = tmp_path / "symlinked-home"
+        sym_home.symlink_to(priv_home)
+        monkeypatch.setenv("HERMES_HOME", str(sym_home))
+        sym_report = check_rea_runtime(
+            cfg,
+            deploy_rea_dir=deploy_rea,
+            systemd_dir=systemd_dir,
+            helper_path=_REPO_ROOT / "deploy" / "aquarium-capture-run",
+            trusted_uids=uids,
+        )
+        assert sym_report["ok"] is False
+        assert sym_report["checks"]["capture_sandbox"]["clones_root_allowed"] is False
+        assert any(p["kind"] == "clones_root_not_allowed" for p in sym_report["problems"])
     finally:
         secret_env.chmod(0o600)

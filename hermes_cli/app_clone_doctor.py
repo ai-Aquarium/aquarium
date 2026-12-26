@@ -166,7 +166,21 @@ def check_clones_root_accepted(
         except ValueError as exc:
             err_text = str(exc)
             lower = err_text.lower()
-            if not any(tok in lower for tok in ("symlink", "traversal", "non-absolute")):
+            # Never downgrade definite symlink/traversal/non-absolute rejections to inconclusive,
+            # including when HERMES_HOME (or profile dir) is a symlink declared in an unreadable env file.
+            home_or_profile_symlink = target.is_symlink() or target.parent.is_symlink()
+            if (
+                not home_or_profile_symlink
+                and target.name == "clones"
+                and target.parent.parent.name == "profiles"
+            ):
+                home_or_profile_symlink = (
+                    target.parent.parent.is_symlink()
+                    or target.parent.parent.parent.is_symlink()
+                )
+            if not home_or_profile_symlink and not any(
+                tok in lower for tok in ("symlink", "traversal", "non-absolute")
+            ):
                 unreadable_fn = getattr(mod, "discover_unreadable_trusted_env_files", None)
                 if callable(unreadable_fn):
                     unreadable = unreadable_fn(**kwargs)
