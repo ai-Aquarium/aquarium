@@ -128,8 +128,13 @@ def check_clones_root_accepted(
     helper_path: Optional[Path] = None,
     systemd_dir: Optional[Path] = None,
     trusted_uids: Optional[AbstractSet[int]] = None,
-) -> Tuple[bool, Optional[str]]:
-    """Return ``(accepted, reason)`` for whether ``aquarium-capture-run`` would accept *clones_root*."""
+) -> Tuple[Optional[bool], Optional[str]]:
+    """Return ``(accepted, reason)`` for whether ``aquarium-capture-run`` would accept *clones_root*.
+
+    Returns ``(True, None)`` when accepted, ``(False, reason)`` on a proven
+    rejection, or ``(None, reason)`` when non-root doctor cannot read one or
+    more root-owned systemd ``EnvironmentFile``s that might declare the home.
+    """
     target = Path(clones_root) if clones_root is not None else clones_store_root()
     candidate_helper = helper_path
     if candidate_helper is None:
@@ -159,7 +164,20 @@ def check_clones_root_accepted(
             resolver(str(target), **kwargs)
             return True, None
         except ValueError as exc:
-            return False, str(exc)
+            err_text = str(exc)
+            lower = err_text.lower()
+            if not any(tok in lower for tok in ("symlink", "traversal", "non-absolute")):
+                unreadable_fn = getattr(mod, "discover_unreadable_trusted_env_files", None)
+                if callable(unreadable_fn):
+                    unreadable = unreadable_fn(**kwargs)
+                    if unreadable:
+                        paths = ", ".join(str(p) for p in unreadable)
+                        return (
+                            None,
+                            f"Could not verify clones_root without root (unreadable root-owned "
+                            f"EnvironmentFile(s): {paths}); re-run doctor as root to verify",
+                        )
+            return False, err_text
 
     # Stale helper installed on disk without allowlist support (hardcoded DEFAULT_CLONES_ROOT).
     default_root = getattr(mod, "DEFAULT_CLONES_ROOT", Path("/home/hermes/.hermes/clones"))
@@ -277,7 +295,7 @@ def check_rea_runtime(
         systemd_dir=systemd_dir,
         trusted_uids=trusted_uids,
     )
-    if (runner_installed or systemd_dir is not None) and not clones_root_ok:
+    if (runner_installed or systemd_dir is not None) and clones_root_ok is False:
         problems.append({
             "kind": "clones_root_not_allowed",
             "detail": (
@@ -286,7 +304,7 @@ def check_rea_runtime(
             ),
         })
     checks["capture_sandbox"] = {
-        "ok": slice_installed and runner_installed and clones_root_ok,
+        "ok": slice_installed and runner_installed and (clones_root_ok is not False),
         "slice_installed": slice_installed,
         "runner_installed": runner_installed,
         "clones_root": str(clones_root),

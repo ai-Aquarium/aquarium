@@ -369,6 +369,72 @@ def discover_trusted_hermes_homes(
     return seen
 
 
+def discover_unreadable_trusted_env_files(
+    *,
+    systemd_dir: Path = SYSTEMD_UNIT_DIR,
+    trusted_uids: AbstractSet[int] = frozenset({0}),
+) -> List[Path]:
+    """Return root-owned ``EnvironmentFile``s referenced by trusted units that the caller cannot read.
+
+    Used by non-root diagnostics (``hermes app clone doctor``) to distinguish an
+    unreadable root-only env file from a proven allowlist rejection.
+    """
+    unreadable: List[Path] = []
+    if not systemd_dir.is_dir():
+        return unreadable
+
+    unit_files: List[Path] = []
+    try:
+        entries = sorted(systemd_dir.iterdir())
+    except OSError:
+        entries = []
+    for entry in entries:
+        if entry.name.endswith(".service"):
+            unit_files.append(entry)
+        elif entry.name.endswith(".service.d") and _is_trusted_root_dir(
+            entry, trusted_uids=trusted_uids
+        ):
+            try:
+                dropins = sorted(entry.iterdir())
+            except OSError:
+                dropins = []
+            for conf in dropins:
+                if conf.name.endswith(".conf"):
+                    unit_files.append(conf)
+
+    for unit_path in unit_files:
+        if not _is_trusted_root_file(unit_path, trusted_uids=trusted_uids):
+            continue
+        try:
+            content = unit_path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        for raw_line in content.splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#") or line.startswith(";"):
+                continue
+            m_file = _ENV_FILE_RE.match(line)
+            if not m_file:
+                continue
+            rhs = m_file.group(1).strip()
+            if len(rhs) >= 2 and rhs[0] == rhs[-1] and rhs[0] in ("'", '"'):
+                rhs = rhs[1:-1].strip()
+            if not rhs or "%" in rhs or not Path(rhs).is_absolute():
+                continue
+            env_path = Path(rhs)
+            if not _is_trusted_root_file(env_path, trusted_uids=trusted_uids):
+                continue
+            try:
+                with open(env_path, "r", encoding="utf-8"):
+                    pass
+            except PermissionError:
+                if env_path not in unreadable:
+                    unreadable.append(env_path)
+            except OSError:
+                continue
+    return unreadable
+
+
 def resolve_allowed_clones_root(
     requested: Optional[str] = None,
     *,

@@ -465,6 +465,89 @@ class AppCloneStore:
         finally:
             conn.close()
 
+    def claim_approved_for_capture(
+        self,
+        clone_id: str,
+        *,
+        queue_unit_id: str,
+    ) -> AppCloneRecord:
+        """Atomically transition an ``approved`` clone to ``capturing``.
+
+        Serialized via SQLite ``BEGIN IMMEDIATE`` so a concurrent origin edit
+        (which resets status to ``pending_approval``) cannot race with capture
+        startup.
+        """
+        now = _utc_now_iso()
+        conn = self._connect()
+        try:
+            with write_txn(conn):
+                cur = conn.execute(
+                    """
+                    UPDATE app_clones
+                    SET status = 'capturing',
+                        error = NULL,
+                        queue_unit_id = ?,
+                        updated_at = ?
+                    WHERE id = ? AND status = 'approved' AND confirmed_by IS NOT NULL
+                    """,
+                    (queue_unit_id, now, clone_id),
+                )
+                if cur.rowcount != 1:
+                    row = conn.execute(
+                        "SELECT status FROM app_clones WHERE id = ?", (clone_id,)
+                    ).fetchone()
+                    if row is None:
+                        raise KeyError(f"Clone {clone_id!r} not found")
+                    raise ValueError(
+                        f"Clone {clone_id!r} is no longer in 'approved' state "
+                        f"(status={row['status']!r})."
+                    )
+            row = conn.execute("SELECT * FROM app_clones WHERE id = ?", (clone_id,)).fetchone()
+            return self._row_to_record(row)
+        finally:
+            conn.close()
+
+    def mark_failed_if_approved(
+        self,
+        clone_id: str,
+        *,
+        error: str,
+        expected_confirmed_at: Optional[str] = None,
+    ) -> bool:
+        """Atomically mark a still-approved clone ``failed`` if it has not been edited or started.
+
+        Returns True iff the row was transitioned from ``approved`` to ``failed``.
+        """
+        now = _utc_now_iso()
+        conn = self._connect()
+        try:
+            with write_txn(conn):
+                if expected_confirmed_at is not None:
+                    cur = conn.execute(
+                        """
+                        UPDATE app_clones
+                        SET status = 'failed',
+                            error = ?,
+                            updated_at = ?
+                        WHERE id = ? AND status = 'approved' AND confirmed_at = ?
+                        """,
+                        (error, now, clone_id, expected_confirmed_at),
+                    )
+                else:
+                    cur = conn.execute(
+                        """
+                        UPDATE app_clones
+                        SET status = 'failed',
+                            error = ?,
+                            updated_at = ?
+                        WHERE id = ? AND status = 'approved'
+                        """,
+                        (error, now, clone_id),
+                    )
+                return cur.rowcount == 1
+        finally:
+            conn.close()
+
     def set_notification_id(self, clone_id: str, notification_id: str) -> AppCloneRecord:
         """Record ``notification_id`` without overwriting the clone's current ``status``."""
         now = _utc_now_iso()
