@@ -313,9 +313,8 @@ def _click_problem(
         effect, opened = click.get("effect"), str(click.get("opened") or "")
         if effect in (NO_EFFECT, NOT_CLICKABLE, INCONCLUSIVE):
             continue
-        if effect == NAVIGATED and _kind(clone_link) == LINK_EXTERNAL and opened.startswith("http"):
-            if _url_key(opened)[1:3] != _url_key(target)[1:3]:
-                continue
+        if effect == NAVIGATED and opened.startswith("http") and _url_key(opened) != _url_key(target):
+            continue
         return None
     effects = {c.get("effect") for c in same}
     if INCONCLUSIVE in effects:

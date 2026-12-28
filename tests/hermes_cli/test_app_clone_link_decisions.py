@@ -184,6 +184,8 @@ def test_api_records_who_reason_and_time(seeded, monkeypatch):
         (ABOUT, "#about", {"effect": "inconclusive"}, _override(), "unverified"),
         (f'<a href="{IANA}">Learn more</a>', IANA, {"effect": "navigated", "opened": IANA}, None, "covered"),
         (f'<a href="{IANA}">Learn more</a>', IANA, {"effect": "navigated", "opened": "https://x.test/"}, None, "dead"),
+        (f'<a href="{IANA}">Learn more</a>', IANA, {"effect": "navigated", "opened": IANA + "?a=1"}, None, "dead"),
+        (ABOUT, "#about", {"effect": "navigated", "opened": f"{DEV}/other"}, _override(), "dead"),
         (f'<a href="{IANA}">Learn more</a>', IANA, {"effect": "none"}, None, "no_effect"),
         (f'<a href="{IANA}">Learn more</a>', IANA, {"effect": "not_clickable"}, None, "no_effect"),
     ],
@@ -196,6 +198,18 @@ def test_click_effect_decides_the_status(html, target, click, override, status):
     assert item["clone_target"] == target
     assert report["summary"]["passed"] is (status not in ("no_effect", "dead"))
     assert bool(item["approval"]) is (status == "replaced")
+
+
+def test_in_app_link_that_opens_another_route_is_dead():
+    original = '<a href="/pricing">Pricing</a>'
+    clone = f'<a href="{DEV}/pricing">Pricing</a>'
+
+    def status(opened: str) -> str:
+        click = _click(f"{DEV}/pricing", "navigated", label="Pricing", opened=opened)
+        return _report(clone, original=original, link_clicks=[click])["links"]["items"][0]["status"]
+
+    assert status(f"{DEV}/pricing/") == "covered"
+    assert status(f"{DEV}/about") == "dead"
 
 
 def test_one_working_copy_of_a_hidden_link_is_enough():

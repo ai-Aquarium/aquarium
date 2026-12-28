@@ -14,7 +14,7 @@ import urllib.request
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 from urllib.parse import urldefrag, urlparse
 
-from hermes_cli.app_clone_spec import classify_link, redact_text, sanitize_url
+from hermes_cli.app_clone_spec import classify_link, redact_text
 
 NAVIGATED = "navigated"
 CURRENT_PAGE = "current_page"
@@ -88,7 +88,7 @@ class _Cdp:
     def _on_event(self, msg: Mapping[str, Any]) -> None:
         method, params = msg.get("method"), msg.get("params") or {}
         if method == "Fetch.requestPaused":
-            url = params["request"]["url"]
+            url = params["request"]["url"] + params["request"].get("urlFragment", "")
             is_page = params.get("resourceType") == "Document"
             if is_page and self.stop_loads:
                 self.opened.append(url)
@@ -243,6 +243,7 @@ def click_links(cdp_url: str, page_urls: Sequence[str], *, max_seconds: float = 
                     effect, opened = INCONCLUSIVE, ""
                 else:
                     effect, opened = _click(cdp, page_url, link)
+                shown = classify_link(opened, page_url=landed) if opened else None
                 results.append(
                     {
                         "page": urlparse(landed).path or "/",
@@ -250,7 +251,7 @@ def click_links(cdp_url: str, page_urls: Sequence[str], *, max_seconds: float = 
                         "url": target["url"] or target["path"],
                         "kind": target["kind"],
                         "effect": effect,
-                        "opened": sanitize_url(opened)[0] if opened.startswith("http") else redact_text(opened),
+                        "opened": shown["url"] if shown else "",
                     }
                 )
     return results
