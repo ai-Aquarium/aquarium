@@ -327,15 +327,22 @@ function browseQuery(place: string, path: string, source?: BrowseSource): URLSea
 }
 
 function upstreamDetail(parsed: unknown, fallback: string): string {
-  if (
-    parsed &&
-    typeof parsed === "object" &&
-    typeof (parsed as { detail?: unknown }).detail === "string" &&
-    (parsed as { detail: string }).detail
-  ) {
-    return (parsed as { detail: string }).detail;
-  }
-  return fallback;
+  const detail =
+    parsed && typeof parsed === "object" ? (parsed as { detail?: unknown }).detail : undefined;
+  if (typeof detail === "string" && detail) return detail;
+  return validationDetail(detail) || fallback;
+}
+
+/** FastAPI's 422 `detail` is a list of `{loc, msg}`; join it as "field: message". */
+function validationDetail(detail: unknown): string {
+  if (!Array.isArray(detail)) return "";
+  return detail
+    .flatMap((item: { loc?: unknown; msg?: unknown } | null) => {
+      if (typeof item?.msg !== "string" || !item.msg) return [];
+      const field = Array.isArray(item.loc) ? item.loc.slice(1).join(".") : "";
+      return [field ? `${field}: ${item.msg}` : item.msg];
+    })
+    .join("; ");
 }
 
 export interface HermesApiClientOptions {

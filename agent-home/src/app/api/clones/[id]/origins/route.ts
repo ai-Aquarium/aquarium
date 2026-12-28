@@ -32,7 +32,7 @@ export async function PATCH(
   return forwardClone(() =>
     client.request(`/api/app-clones/${encodeURIComponent(id)}/origins`, {
       method: "PATCH",
-      body: JSON.stringify({ allowed_origins: origins.map((o) => o.trim()) }),
+      json: { allowed_origins: origins.map((o) => o.trim()) },
     }),
   );
 }

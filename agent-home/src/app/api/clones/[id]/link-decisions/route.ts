@@ -28,7 +28,7 @@ export async function POST(
   return forwardClone(() =>
     client.request(`/api/app-clones/${encodeURIComponent(id)}/link-decisions`, {
       method: "POST",
-      body: JSON.stringify({ decisions: body.decisions }),
+      json: { decisions: body.decisions },
     }),
   );
 }

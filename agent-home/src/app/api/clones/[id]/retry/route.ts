@@ -25,7 +25,7 @@ export async function POST(
   return forwardClone(() =>
     client.request(`/api/app-clones/${encodeURIComponent(id)}/retry`, {
       method: "POST",
-      body: JSON.stringify(body),
+      json: body,
     }),
   );
 }
