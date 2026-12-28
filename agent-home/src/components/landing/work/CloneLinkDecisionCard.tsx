@@ -31,10 +31,8 @@ function sectionTarget(raw: string): string {
   return text === "" || text.startsWith("#") ? text : `#${text}`;
 }
 
-/** A redacted target cannot be kept as it was, so that link needs a deliberate choice. */
-function defaultAnswer(link: CloneLinkQuestion): Answer {
-  return { action: link.redacted ? null : "keep", replacement: "", reason: "" };
-}
+/** Only links that can't be copied as-is reach this card, so none has a preselected choice. */
+const UNANSWERED: Answer = { action: null, replacement: "", reason: "" };
 
 function isComplete(answer: Answer): boolean {
   if (answer.action === null) return false;
@@ -64,9 +62,9 @@ export function CloneLinkDecisionCard({
   const [answers, setAnswers] = useState<Record<string, Answer>>({});
   const [saved, setSaved] = useState(false);
 
-  const answerFor = (link: CloneLinkQuestion) => answers[link.target] ?? defaultAnswer(link);
+  const answerFor = (link: CloneLinkQuestion) => answers[link.target] ?? UNANSWERED;
   const update = (link: CloneLinkQuestion, change: Partial<Answer>) =>
-    setAnswers((prev) => ({ ...prev, [link.target]: { ...(prev[link.target] ?? defaultAnswer(link)), ...change } }));
+    setAnswers((prev) => ({ ...prev, [link.target]: { ...(prev[link.target] ?? UNANSWERED), ...change } }));
   const incomplete = data.links.some((link) => !isComplete(answerFor(link)));
 
   const save = async () => {
