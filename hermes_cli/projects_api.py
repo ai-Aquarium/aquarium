@@ -4943,7 +4943,7 @@ def _plan_draft_prompt(
             "2. Capture & analyse (`hermes app clone capture`, `analyze`, `spec`).",
             "3. Review spec (optional Needs You; checkpoint=true).",
             "4. Create the app (set `app` with `slug`, `hosting`: `local` or `external`, and `provider` when external).",
-            "5. Build features from spec (`in_app: true`, clean-room — no copied code/assets/branding).",
+            "5. Build features from spec (`in_app: true`, clean-room — no copied code/assets/branding; reproduce every observed link, never placeholder anchors).",
             "6. Parity check (`hermes app clone compare`, `in_app: true`).",
             "7. Review & Make it live (`checkpoint: true`; external clones are never published without a person's approval).",
         ]

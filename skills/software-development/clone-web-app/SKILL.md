@@ -80,6 +80,27 @@ Every item in the spec carries a **provenance label** and cites its REA
   third-party integrations that cannot be observed from the client. **Do not
   guess silently** — see "When to Ask the Person" below.
 
+### Links
+
+`CLONE_SPEC.md` has a **Links** section per screen (label, target, kind).
+Reproduce every observed link's behavior:
+
+- `external` — keep a real link to the listed off-site target.
+- `same-origin` — link to a route your app serves (use Next.js `<Link>` so the
+  app's base path is applied).
+- `fragment` — scroll to a section that exists on the page.
+- `placeholder` — the original had no real target; nothing to reproduce.
+- `unknown` — an older spec without link kinds. Re-run
+  `hermes app clone spec` to classify it. Do not assume it is same-site.
+
+**Never substitute a placeholder anchor** (`#`, `javascript:`, or an in-page
+section such as `#about`) for a real target: the parity check fails it. The
+only exception is an entry under **Approved link replacements**. If the person
+wants different behavior, ask them. An operator then records their decision
+from an operator shell (this is refused from the agent's terminal):
+
+`hermes app clone link-override <clone_id> --target <original-url> --replacement '#about' --reason "..." --as <person>`
+
 ## Workflow (`hermes app clone`)
 
 1. **Confirm source & permission (person, agent-home).** Record source URLs,
@@ -108,7 +129,7 @@ Every item in the spec carries a **provenance label** and cites its REA
    - `hermes app clone compare <slug> --clone-id <clone_id> --app-dir <app-repo-dir>`
    (which captures `/apps-dev/<slug>/` automatically; from an operator shell
    you may also pass `--clone-capture <capture.json>`).
-   Fix any missing routes/endpoints and **every** copy-check blocker
+   Fix any missing routes/endpoints, every missing or dead link, and **every** copy-check blocker
    (copied bundle code, identical image/font hashes, raw evidence leaks, or
    unintended original brand/logo references) before handing off for review.
 7. **Review & Make it live.** Follow **vibe-code-app** and **promote-artifact**

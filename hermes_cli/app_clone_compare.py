@@ -4,7 +4,7 @@ Implements Phase 2 (plan §§4.2, 5):
 
 * **Parity report** (:func:`build_parity_report`): compares original REA Evidence
   (or ``clone-spec.json``) against a capture of the built clone at
-  ``/apps-dev/<slug>/``, reporting route coverage, API endpoint coverage,
+  ``/apps-dev/<slug>/``, reporting route, link and API endpoint coverage,
   REA ``compare-web-captures`` alignment/diffs, and per-screen
   ``compare-web-screenshots`` pixel metrics.
 * **Clean-room copy check** (:func:`run_copy_check`): scans a clone app repo
@@ -27,7 +27,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 
+from hermes_cli.app_clone_links import build_link_parity, render_link_parity_markdown, strip_clone_prefix
 from hermes_cli.app_clone_spec import (
+    LINK_SAME_ORIGIN,
     build_clone_spec,
     load_evidence_payloads,
     unwrap_evidence_records,
@@ -62,11 +64,6 @@ _TEXT_SCAN_EXTS = _CODE_EXTS | frozenset({".html", ".htm", ".json", ".md", ".txt
 _TOKEN_RE = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*|\d+|==|!=|<=|>=|=>|[{}()\[\].,;:+\-*/=<>!&|?]")
 _BLOCK_COMMENT_RE = re.compile(r"/\*.*?\*/", re.DOTALL)
 _LINE_COMMENT_RE = re.compile(r"(?<!:)//[^\n]*")
-_NUMERIC_SEG_RE = re.compile(r"/\d+(?=/|$)")
-_UUID_SEG_RE = re.compile(
-    r"/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?=/|$)",
-    re.IGNORECASE,
-)
 
 
 def _utc_now_iso() -> str:
@@ -83,26 +80,6 @@ def _sha256_file(path: Path) -> str:
         for chunk in iter(lambda: fh.read(65536), b""):
             h.update(chunk)
     return h.hexdigest()
-
-
-def _strip_clone_prefix(path: str, slug: Optional[str]) -> str:
-    """Normalize ``/apps-dev/<slug>/foo`` or ``/apps/<slug>/foo`` back to ``/foo``."""
-    p = (path or "/").strip()
-    if not p.startswith("/"):
-        p = "/" + p
-    if slug:
-        for prefix in (f"/apps-dev/{slug}", f"/apps/{slug}"):
-            if p == prefix or p == prefix + "/":
-                return "/"
-            if p.startswith(prefix + "/"):
-                p = p[len(prefix) :]
-                break
-    p = _UUID_SEG_RE.sub("/{id}", p)
-    p = _NUMERIC_SEG_RE.sub("/{id}", p)
-    p = re.sub(r"/:[A-Za-z_][A-Za-z0-9_]*", "/{id}", p)
-    if len(p) > 1 and p.endswith("/"):
-        p = p.rstrip("/")
-    return p or "/"
 
 
 def _coerce_spec(
@@ -495,6 +472,14 @@ def run_copy_check(
 # ---------------------------------------------------------------------------
 
 
+def _error_routes(spec: Mapping[str, Any], slug: Optional[str]) -> Set[str]:
+    return {
+        strip_clone_prefix(str(r.get("path") or "/"), slug)
+        for r in spec.get("routes") or []
+        if int(r.get("http_status") or 0) >= 400
+    }
+
+
 def build_parity_report(
     original_sources: Any,
     clone_sources: Any,
@@ -510,6 +495,7 @@ def build_parity_report(
     original_brand_names: Optional[Sequence[str]] = None,
     original_logo_filenames: Optional[Sequence[str]] = None,
     owns_original: bool = False,
+    link_overrides: Optional[Sequence[Mapping[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """Build a parity report comparing original Evidence/spec against a clone capture."""
     orig_spec = _coerce_spec(original_sources, clone_id=clone_id)
@@ -517,10 +503,14 @@ def build_parity_report(
 
     # Route coverage
     orig_routes = sorted(
-        {_strip_clone_prefix(str(r.get("path") or "/"), None) for r in (orig_spec.get("routes") or [])}
+        {strip_clone_prefix(str(r.get("path") or "/"), None) for r in (orig_spec.get("routes") or [])}
     )
+    orig_error_routes = _error_routes(orig_spec, None)
+    # A route whose page load failed is not served, unless the original fails there too.
+    clone_error_routes = _error_routes(clone_spec, slug) - orig_error_routes
     clone_routes = sorted(
-        {_strip_clone_prefix(str(r.get("path") or "/"), slug) for r in (clone_spec.get("routes") or [])}
+        {strip_clone_prefix(str(r.get("path") or "/"), slug) for r in (clone_spec.get("routes") or [])}
+        - clone_error_routes
     )
     orig_route_set = set(orig_routes)
     clone_route_set = set(clone_routes)
@@ -529,13 +519,22 @@ def build_parity_report(
     extra_routes = sorted(clone_route_set - orig_route_set)
     route_coverage = round(len(covered_routes) / len(orig_route_set), 4) if orig_route_set else 1.0
 
+    links = build_link_parity(
+        orig_spec,
+        clone_spec,
+        slug=slug,
+        served_routes=clone_route_set,
+        error_routes=clone_error_routes,
+        overrides=link_overrides,
+    )
+
     # Endpoint coverage (normalize method + path; ANY matches any method on same path)
     orig_ep_list = orig_spec.get("endpoints") or []
     clone_ep_list = clone_spec.get("endpoints") or []
 
     def _ep_key(ep: Mapping[str, Any], strip_slug: Optional[str]) -> Tuple[str, str]:
         method = str(ep.get("method") or "ANY").upper()
-        path = _strip_clone_prefix(str(ep.get("path") or "/"), strip_slug)
+        path = strip_clone_prefix(str(ep.get("path") or "/"), strip_slug)
         return (method, path)
 
     orig_eps = sorted({_ep_key(ep, None) for ep in orig_ep_list})
@@ -599,8 +598,15 @@ def build_parity_report(
     if missing_eps:
         review_warnings.append(f"[PARITY] Missing endpoints: {', '.join(missing_eps)}")
 
+    review_warnings += links["review_warnings"]
+
     copy_errors = int((copy_check or {}).get("error_count") or 0)
-    passed = (not missing_routes) and (not missing_eps) and (copy_errors == 0)
+    passed = (
+        (not missing_routes)
+        and (not missing_eps)
+        and (links["failed_count"] == 0)
+        and (copy_errors == 0)
+    )
 
     return {
         "schema_version": COMPARE_SCHEMA_VERSION,
@@ -624,6 +630,7 @@ def build_parity_report(
             "extra": extra_eps,
             "coverage_ratio": endpoint_coverage,
         },
+        "links": links,
         "capture_comparison": capture_cmp,
         "screenshots": screenshots,
         "copy_check": copy_check,
@@ -631,6 +638,7 @@ def build_parity_report(
         "summary": {
             "route_coverage": route_coverage,
             "endpoint_coverage": endpoint_coverage,
+            "link_coverage": links["coverage_ratio"],
             "screens_compared": len(screenshots),
             "copy_error_count": copy_errors,
             "copy_warning_count": int((copy_check or {}).get("warning_count") or 0),
@@ -644,6 +652,7 @@ def render_parity_report_markdown(report: Mapping[str, Any]) -> str:
     summary = report.get("summary") or {}
     routes = report.get("routes") or {}
     endpoints = report.get("endpoints") or {}
+    links = report.get("links") or {}
     lines: List[str] = [
         f"# Clone Parity Report — `{report.get('slug', '')}`",
         "",
@@ -658,12 +667,15 @@ def render_parity_report_markdown(report: Mapping[str, Any]) -> str:
         "| --- | ---: | ---: | ---: |",
         f"| Routes | {routes.get('covered_count', 0)} | {routes.get('original_count', 0)} | {routes.get('coverage_ratio', 0):.0%} |",
         f"| API Endpoints | {endpoints.get('covered_count', 0)} | {endpoints.get('original_count', 0)} | {endpoints.get('coverage_ratio', 0):.0%} |",
+        f"| Links | {links.get('covered_count', 0)} | {links.get('original_count', 0)} | {links.get('coverage_ratio', 0):.0%} |",
         "",
     ]
     if routes.get("missing"):
         lines += ["### Missing Routes", ""] + [f"- `{r}`" for r in routes["missing"]] + [""]
     if endpoints.get("missing"):
         lines += ["### Missing Endpoints", ""] + [f"- `{e}`" for e in endpoints["missing"]] + [""]
+
+    lines += render_link_parity_markdown(links)
 
     cap_cmp = report.get("capture_comparison")
     if isinstance(cap_cmp, Mapping):
@@ -708,12 +720,18 @@ def render_parity_report_markdown(report: Mapping[str, Any]) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _static_preview_routes(spec_or_sources: Any, *, limit: int = 10) -> List[str]:
-    """Extract up to *limit* static non-API route paths from a clone spec for dev preview capture."""
+def _static_preview_routes(spec_or_sources: Any, *, limit: int = 25) -> List[str]:
+    """Extract up to *limit* static non-API paths (routes, then same-origin links) for preview capture."""
     spec = _coerce_spec(spec_or_sources) if spec_or_sources is not None else {}
     routes: List[str] = []
     seen: set[str] = {"/"}
-    for item in spec.get("routes") or []:
+    link_targets = [
+        link
+        for screen in spec.get("screens") or []
+        for link in screen.get("nav_links") or []
+        if link.get("kind") == LINK_SAME_ORIGIN
+    ]
+    for item in [*(spec.get("routes") or []), *link_targets]:
         raw = str(item.get("path") or "").strip() if isinstance(item, Mapping) else str(item or "").strip()
         if not raw or not raw.startswith("/"):
             continue
@@ -962,6 +980,7 @@ def compare_clone_to_app(
         original_brand_names=original_brand_names,
         original_logo_filenames=original_logo_filenames,
         owns_original=owns_original,
+        link_overrides=(record.metadata or {}).get("link_overrides"),
     )
     report_json_text = json.dumps(report, indent=2, sort_keys=True) + "\n"
     report_md_text = render_parity_report_markdown(report)

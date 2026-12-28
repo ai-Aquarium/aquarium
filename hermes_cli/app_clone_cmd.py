@@ -977,7 +977,7 @@ def register_clone_verb(name: str, builder: VerbBuilder, handler: VerbHandler) -
 
 
 def _register_builtin_extension_verbs() -> None:
-    """Register Phase 2 ``spec`` and ``compare`` verbs if not already present."""
+    """Register ``spec``, ``compare`` and ``link-override`` verbs if not already present."""
     if "spec" not in CLONE_VERBS:
         from hermes_cli.app_clone_spec import _build_spec_subparser, cmd_clone_spec
 
@@ -986,6 +986,10 @@ def _register_builtin_extension_verbs() -> None:
         from hermes_cli.app_clone_compare import _build_compare_subparser, cmd_clone_compare
 
         register_clone_verb("compare", _build_compare_subparser, cmd_clone_compare)
+    if "link-override" not in CLONE_VERBS:
+        from hermes_cli.app_clone_links import _build_link_override_subparser, cmd_clone_link_override
+
+        register_clone_verb("link-override", _build_link_override_subparser, cmd_clone_link_override)
 
 
 def _dispatch_clone(args: argparse.Namespace) -> int:
