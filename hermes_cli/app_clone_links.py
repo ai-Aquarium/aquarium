@@ -1,19 +1,22 @@
 """Link parity for ``hermes app clone compare`` and person-approved link replacements.
 
-Every link observed on the original must do the same thing in the clone. A
-person can approve a different behaviour for one link with ``hermes app clone
-link-override``; that approval lives in the clone's private record, never in
-the app repo, so the coder building the app cannot grant it to itself.
+Every link observed on the original must do the same thing in the clone. An
+owner or admin can approve a different behaviour for one link in agent-home
+(Needs you) or with ``hermes app clone link-override``; that approval lives in
+the clone's private record, never in the app repo, so the coder building the
+app cannot grant it to itself.
 """
 
 from __future__ import annotations
 
 import argparse
 import re
+import string
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
-from urllib.parse import parse_qsl, urlparse
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
+from urllib.parse import parse_qsl, quote, urlparse
 
+from hermes_cli.app_clone_clicks import INCONCLUSIVE, NAVIGATED, NO_EFFECT, NOT_CLICKABLE
 from hermes_cli.app_clone_spec import (
     LINK_EXTERNAL,
     LINK_FRAGMENT,
@@ -32,7 +35,13 @@ NO_TARGET = "no_target"
 UNVERIFIED = "unverified"
 MISSING = "missing"
 DEAD = "dead"
-_FAILED = (MISSING, DEAD)
+NO_VISIBLE_EFFECT = "no_effect"
+_FAILED = (MISSING, DEAD, NO_VISIBLE_EFFECT)
+
+KEEP = "keep"
+REPLACE = "replace"
+REMOVE = "remove"
+LINK_ACTIONS = (KEEP, REPLACE, REMOVE)
 
 _NUMERIC_SEG_RE = re.compile(r"/\d+(?=/|$)")
 _UUID_SEG_RE = re.compile(
@@ -64,6 +73,9 @@ def strip_clone_prefix(path: str, slug: Optional[str]) -> str:
     return re.sub(r"/:[A-Za-z_][A-Za-z0-9_]*", "/{id}", p)
 
 
+_STATUS_WORDS = {NO_VISIBLE_EFFECT: "No visible effect from"}
+
+
 def _label_key(link: Mapping[str, Any]) -> str:
     return " ".join(str(link.get("label") or "").split()).casefold()
 
@@ -76,12 +88,38 @@ def _shown_target(link: Mapping[str, Any]) -> str:
     return str(link.get("url") or link.get("path") or "")
 
 
+_REDACTED_RE = re.compile(r"\[REDACTED[^\]]*\]")
+_ESCAPE_RE = re.compile(r"%[0-9a-fA-F]{2}")
+
+
+def _encoded(text: str) -> str:
+    """Percent-encode as a browser does, leaving existing escapes: ``%2F`` is not ``/``."""
+    return _ESCAPE_RE.sub(lambda m: m.group().upper(), quote(text, safe=string.punctuation))
+
+
+def _fragment_key(fragment: str) -> Tuple[str, Tuple[str, ...]]:
+    """``(section or hash route, its parameters in order)`` without redacted values."""
+    route, sep, query = fragment.partition("?")
+    if not sep and "=" in route:
+        route, query = "", route
+    pairs = tuple(p for p in _encoded(query).split("&") if p and not _REDACTED_RE.search(p))
+    return _REDACTED_RE.sub("", _encoded(route)), pairs
+
+
 def _url_key(url: str) -> Tuple[Any, ...]:
-    """Compare URLs ignoring http/https, a trailing slash, and redacted query values."""
+    """Compare URLs ignoring http/https, a trailing slash, how non-ASCII is written, and redacted values."""
     parsed = urlparse(url)
     scheme = "http" if parsed.scheme in ("http", "https") else parsed.scheme
-    query = sorted((k, v) for k, v in parse_qsl(parsed.query, keep_blank_values=True) if v != "[REDACTED]")
-    return (scheme, parsed.netloc.lower(), parsed.path.rstrip("/"), tuple(query), parsed.fragment)
+    pairs = [
+        (k, v) for k, v in parse_qsl(parsed.query, keep_blank_values=True) if not _REDACTED_RE.search(v)
+    ]
+    return (
+        scheme,
+        parsed.netloc.lower(),
+        _REDACTED_RE.sub("", _encoded(parsed.path)).rstrip("/"),
+        tuple(sorted(pairs, key=lambda kv: kv[0])),
+        _fragment_key(parsed.fragment),
+    )
 
 
 def _is_target(link: Mapping[str, Any], target: str) -> bool:
@@ -167,13 +205,15 @@ class _CloneLinks:
             return _destination(link, self.slug) == _destination(original, None)
         return path.rstrip("/") == str(link.get("path") or "").rstrip("/")
 
-    def has_replacement(self, links: Sequence[Mapping[str, Any]], replacement: str) -> bool:
+    def find_replacement(
+        self, links: Sequence[Mapping[str, Any]], replacement: str
+    ) -> Optional[Mapping[str, Any]]:
         for link in links:
             if self.broken_reason(link):
                 continue
             if replacement.startswith("#"):
                 if _kind(link) == LINK_FRAGMENT and link.get("path") == replacement:
-                    return True
+                    return link
             elif replacement.startswith("/"):
                 if (
                     _kind(link) == LINK_SAME_ORIGIN
@@ -181,10 +221,15 @@ class _CloneLinks:
                     and self.route(link) in self.served_routes
                     and link.get("target_exists") is not False
                 ):
-                    return True
+                    return link
             elif _is_target(link, replacement):
-                return True
-        return False
+                return link
+        return None
+
+
+def override_action(override: Mapping[str, Any]) -> str:
+    """Records written before keep/remove existed carry no action and are replacements."""
+    return str(override.get("action") or REPLACE)
 
 
 def _matching_override(
@@ -194,13 +239,27 @@ def _matching_override(
         o
         for o in overrides
         if o.get("target")
-        and o.get("replacement")
+        and (o.get("replacement") or override_action(o) != REPLACE)
         and o.get("reason")
         and o.get("approved_by")
         and o.get("screen") in (None, screen)
         and _is_target(link, str(o["target"]))
     ]
-    return next((o for o in matches if o.get("screen")), matches[0] if matches else None)
+    # URLs that differ only by a trailing slash or scheme can carry different decisions.
+    shown = _shown_target(link)
+    return max(matches, key=lambda o: (o["target"] == shown, bool(o.get("screen"))), default=None)
+
+
+def _stands_for(
+    clone: _CloneLinks,
+    candidate: Mapping[str, Any],
+    original: Mapping[str, Any],
+    override: Optional[Mapping[str, Any]],
+) -> bool:
+    if override is not None and override_action(override) == REPLACE:
+        if clone.find_replacement([candidate], str(override["replacement"])) is not None:
+            return True
+    return clone.reaches(candidate, original)
 
 
 def _check_link(
@@ -208,55 +267,129 @@ def _check_link(
     screen: str,
     clone: _CloneLinks,
     override: Optional[Mapping[str, Any]],
-) -> Tuple[str, str]:
-    """Return ``(status, detail)`` for one link observed on the original."""
-    if _is_dead(link):
-        return NO_TARGET, "the original link has no working target"
+    kept: Sequence[Tuple[Mapping[str, Any], Optional[Mapping[str, Any]]]] = (),
+) -> Tuple[str, str, Optional[Mapping[str, Any]]]:
+    """Return ``(status, detail, clone_link)`` for one link observed on the original.
 
+    *kept* are the screen's other links that stay, so a removal is not blamed on them.
+    """
     here = clone.by_screen.get(screen, [])
     label = _label_key(link)
     same_label = [c for c in here if label and _label_key(c) == label]
+    shown = same_label[0] if same_label else None
 
-    if override is not None:
+    if override is not None and override_action(override) == REMOVE:
+        left = next(
+            (
+                c
+                for c in here
+                if (c in same_label or clone.reaches(c, link))
+                and not any(_stands_for(clone, c, other, decision) for other, decision in kept)
+            ),
+            None,
+        )
+        if left is None:
+            return REPLACED, f"removed, approved by {override['approved_by']}: {override['reason']}", None
+        return MISSING, f"{override['approved_by']} asked to remove this link, but the clone still has it", left
+
+    if _is_dead(link):
+        return NO_TARGET, "the original link has no working target", shown
+
+    if override is not None and override_action(override) == REPLACE:
         replacement = str(override["replacement"])
-        if clone.has_replacement(same_label or here, replacement):
-            return REPLACED, (
-                f"replaced with `{replacement}`, approved by {override['approved_by']}: {override['reason']}"
+        found = clone.find_replacement(same_label or here, replacement)
+        if found is not None:
+            return (
+                REPLACED,
+                f"replaced with `{replacement}`, approved by {override['approved_by']}: {override['reason']}",
+                found,
             )
 
     kind = _kind(link)
-    if any(clone.reaches(c, link) for c in here):
-        return COVERED, ""
+    matches = [c for c in here if clone.reaches(c, link)]
+    if matches:
+        return COVERED, "", next((c for c in matches if _label_key(c) == label), matches[0])
 
     for candidate in same_label:
         reason = clone.broken_reason(candidate)
         if reason:
-            return DEAD, reason
+            return DEAD, reason, candidate
         if kind != LINK_FRAGMENT and _kind(candidate) == LINK_FRAGMENT:
-            return DEAD, f"in-page anchor `{candidate.get('path')}` is substituted for the real target"
+            return (
+                DEAD,
+                f"in-page anchor `{candidate.get('path')}` is substituted for the real target",
+                candidate,
+            )
 
     route = strip_clone_prefix(str(link.get("path") or "/"), None)
     if kind == LINK_SAME_ORIGIN:
         if app_path(str(link.get("path") or "/"), None) in clone.error_paths:
-            return DEAD, f"clone route `{route}` returns an error"
+            return DEAD, f"clone route `{route}` returns an error", shown
         if route in clone.served_routes and not same_label:
-            return COVERED, ""
-    if screen not in clone.by_screen and any(clone.reaches(c, link) for c in clone.all):
-        return COVERED, "this screen was not captured; the link is present on another screen"
-    if kind == LINK_FRAGMENT and same_label:
-        return COVERED, f"clone link goes to `{_shown_target(same_label[0])}`"
-    if override is not None:
-        return MISSING, f"approved replacement `{override['replacement']}` is not a working link in the clone"
-    if kind == LINK_UNKNOWN and same_label:
-        return UNVERIFIED, (
+            return COVERED, "", None
+    if screen not in clone.by_screen:
+        elsewhere = next((c for c in clone.all if clone.reaches(c, link)), None)
+        if elsewhere is not None:
+            return COVERED, "this screen was not captured; the link is present on another screen", elsewhere
+    if kind == LINK_FRAGMENT and shown:
+        return COVERED, f"clone link goes to `{_shown_target(shown)}`", shown
+    if override is not None and override_action(override) == REPLACE:
+        return MISSING, f"approved replacement `{override['replacement']}` is not a working link in the clone", shown
+    if kind == LINK_UNKNOWN and shown:
+        return (
+            UNVERIFIED,
             "the spec does not say whether this link is same-site or external; "
-            "re-run `hermes app clone spec` to check it"
+            "re-run `hermes app clone spec` to check it",
+            shown,
         )
-    if any(c.get("target_exists") is False for c in same_label):
-        return DEAD, f"the section in `{_shown_target(same_label[0])}` does not exist in the clone"
-    if same_label:
-        return MISSING, f"clone link goes to `{_shown_target(same_label[0])}` instead"
-    return MISSING, "no working link or route in the clone"
+    if shown and any(c.get("target_exists") is False for c in same_label):
+        return DEAD, f"the section in `{_shown_target(shown)}` does not exist in the clone", shown
+    if shown:
+        return MISSING, f"clone link goes to `{_shown_target(shown)}` instead", shown
+    return MISSING, "no working link or route in the clone", None
+
+
+def _click_problem(
+    clone_link: Mapping[str, Any],
+    screen: str,
+    clicks: Sequence[Mapping[str, Any]],
+    slug: str,
+) -> Optional[Tuple[str, str]]:
+    """Why clicking *clone_link* in a real browser failed, or ``None`` when it visibly worked."""
+    target, shown = _shown_target(clone_link), _clone_target(clone_link, slug)
+    same = [c for c in clicks if c.get("url") == target]
+    same = [c for c in same if strip_clone_prefix(str(c.get("page")), slug) == screen] or same
+    same = [c for c in same if _label_key(c)[:60] == _label_key(clone_link)[:60]] or same
+    if not same:
+        return UNVERIFIED, "the click test did not find this link in the preview"
+    for click in same:
+        effect, opened = click.get("effect"), str(click.get("opened") or "")
+        if effect in (NO_EFFECT, NOT_CLICKABLE, INCONCLUSIVE):
+            continue
+        if effect == NAVIGATED and opened.startswith("http") and _url_key(opened) != _url_key(target):
+            continue
+        return None
+    effects = {c.get("effect") for c in same}
+    if INCONCLUSIVE in effects:
+        return UNVERIFIED, "the click test could not tell whether clicking this link does anything"
+    if NAVIGATED in effects:
+        opened = next(str(c.get("opened")) for c in same if c.get("effect") == NAVIGATED)
+        return DEAD, f"clicking it opens `{opened}` instead of `{shown}`"
+    if effects == {NOT_CLICKABLE}:
+        return NO_VISIBLE_EFFECT, f"`{shown}` is hidden or covered in the clone, so it cannot be clicked"
+    return NO_VISIBLE_EFFECT, (
+        f"clicking `{shown}` does nothing visible: no navigation, scroll, change in view, or focus/highlight"
+    )
+
+
+def _clone_target(link: Mapping[str, Any], slug: str) -> str:
+    if _kind(link) == LINK_SAME_ORIGIN:
+        parsed = urlparse(_shown_target(link))
+        tail = (f"?{parsed.query}" if parsed.query else "") + (f"#{parsed.fragment}" if parsed.fragment else "")
+        return app_path(parsed.path, slug) + tail
+    if _kind(link) in (LINK_FRAGMENT, LINK_PLACEHOLDER):
+        return str(link.get("path") or "")
+    return _shown_target(link)
 
 
 def build_link_parity(
@@ -267,22 +400,43 @@ def build_link_parity(
     served_routes: Set[str],
     error_paths: Set[str],
     overrides: Optional[Sequence[Mapping[str, Any]]] = None,
+    clicks: Optional[Sequence[Mapping[str, Any]]] = None,
 ) -> Dict[str, Any]:
-    """Check that every link observed on the original has a working counterpart in the clone."""
+    """Check that every link observed on the original has a working counterpart in the clone.
+
+    *clicks* are the preview's click-test results; ``None`` means links were not clicked.
+    """
     clone = _CloneLinks(clone_spec, slug=slug, served_routes=served_routes, error_paths=error_paths)
     items: List[Dict[str, Any]] = []
     original_labels: Set[Tuple[str, str]] = set()
     for screen in orig_spec.get("screens") or []:
         screen_path = strip_clone_prefix(str(screen.get("path") or "/"), None)
-        for link in screen.get("nav_links") or []:
+        decided = [
+            (link, _matching_override(link, screen_path, overrides or [])) for link in screen.get("nav_links") or []
+        ]
+        kept = [(link, o) for link, o in decided if o is None or override_action(o) != REMOVE]
+        for link, override in decided:
             original_labels.add((screen_path, _label_key(link)))
-            override = _matching_override(link, screen_path, overrides or [])
-            status, detail = _check_link(link, screen_path, clone, override)
+            status, detail, found = _check_link(link, screen_path, clone, override, kept)
+            if clicks is not None and found is not None and status in (COVERED, REPLACED):
+                problem = _click_problem(found, screen_path, clicks, slug)
+                if problem:
+                    status, detail = problem
+            approval = None
+            if status == REPLACED and override is not None:
+                approval = {
+                    "action": override_action(override),
+                    "approved_by": str(override["approved_by"]),
+                    "reason": str(override["reason"]),
+                    "approved_at": override.get("approved_at"),
+                }
             items.append(
                 {
                     "screen": screen_path,
                     "label": str(link.get("label") or ""),
                     "target": _shown_target(link),
+                    "clone_target": _clone_target(found, slug) if found is not None else None,
+                    "approval": approval,
                     "kind": _kind(link),
                     "status": status,
                     "detail": detail,
@@ -301,7 +455,7 @@ def build_link_parity(
     covered = [i for i in counted if i["status"] in (COVERED, REPLACED)]
     failed = [i for i in items if i["status"] in _FAILED]
     warnings = [
-        f"[PARITY] {i['status'].capitalize()} link {i['label']!r} -> {i['target']} on {i['screen']}: {i['detail']}"
+        f"[PARITY] {_STATUS_WORDS.get(i['status'], i['status'].capitalize())} link {i['label']!r} -> {i['target']} on {i['screen']}: {i['detail']}"
         for i in items
         if i["status"] in (*_FAILED, UNVERIFIED)
     ]
@@ -321,6 +475,7 @@ def build_link_parity(
         "coverage_ratio": round(len(covered) / len(counted), 4) if counted else 1.0,
         "items": items,
         "extra_dead": extra_dead,
+        "click_tested": clicks is not None,
         "review_warnings": warnings,
     }
 
@@ -332,12 +487,13 @@ def render_link_parity_markdown(links: Mapping[str, Any]) -> List[str]:
     lines = [
         "## Links",
         "",
-        "| Screen | Label | Original target | Kind | Status | Detail |",
-        "| --- | --- | --- | --- | --- | --- |",
+        "| Screen | Label | Original target | Clone target | Kind | Status | Detail |",
+        "| --- | --- | --- | --- | --- | --- | --- |",
     ]
     for i in items:
         lines.append(
-            f"| `{_md_cell(i['screen'])}` | {_md_cell(i['label'])} | `{_md_cell(i['target'])}` | {i['kind']} "
+            f"| `{_md_cell(i['screen'])}` | {_md_cell(i['label'])} | `{_md_cell(i['target'])}` "
+            f"| `{_md_cell(i.get('clone_target') or '-')}` | {i['kind']} "
             f"| **{i['status']}** | {_md_cell(i['detail'])} |"
         )
     lines.append("")
@@ -345,8 +501,132 @@ def render_link_parity_markdown(links: Mapping[str, Any]) -> List[str]:
 
 
 # ---------------------------------------------------------------------------
-# Person-approved replacements (`hermes app clone link-override`)
+# Person-approved link decisions (agent-home Needs you, `link-override`)
 # ---------------------------------------------------------------------------
+
+
+def _is_owner_site(host: str, source_hosts: Iterable[str]) -> bool:
+    host = host.lower().removeprefix("www.")
+    return any(
+        host == s or host.endswith("." + s) or s.endswith("." + host)
+        for s in (h.lower().removeprefix("www.") for h in source_hosts if h)
+    )
+
+
+def link_decisions(
+    spec: Mapping[str, Any],
+    overrides: Optional[Sequence[Mapping[str, Any]]] = None,
+    *,
+    source_urls: Sequence[str] = (),
+    pending_only: bool = True,
+) -> List[Dict[str, Any]]:
+    """Links a person must decide on before the build: off-site ones and ones with a redacted target.
+
+    One row per target, links back to the original owner's site first.
+    """
+    source_hosts = [urlparse(u).hostname or "" for u in source_urls]
+    rows: Dict[str, Dict[str, Any]] = {}
+    for screen in spec.get("screens") or []:
+        path = strip_clone_prefix(str(screen.get("path") or "/"), None)
+        for link in screen.get("nav_links") or []:
+            url = str(link.get("url") or "")
+            off_site = _kind(link) == LINK_EXTERNAL and url.startswith(("http://", "https://"))
+            redacted = "[REDACTED]" in url
+            if not (off_site or redacted):
+                continue
+            decided = _matching_override(link, path, overrides or [])
+            if pending_only and decided is not None and decided["target"] == url:
+                continue
+            row = rows.setdefault(
+                url,
+                {
+                    "target": url,
+                    "labels": [],
+                    "screens": [],
+                    "owner_site": off_site and _is_owner_site(urlparse(url).hostname or "", source_hosts),
+                    "redacted": redacted,
+                },
+            )
+            label = str(link.get("label") or "").strip()
+            if label and label not in row["labels"]:
+                row["labels"].append(label)
+            if path not in row["screens"]:
+                row["screens"].append(path)
+    return sorted(rows.values(), key=lambda r: not r["owner_site"])
+
+
+def pending_link_decisions(record: Any, evidence_store: Optional[EvidenceStore] = None) -> List[Dict[str, Any]]:
+    """Undecided links of clone *record*; empty until its spec exists."""
+    try:
+        spec = (evidence_store or EvidenceStore()).read_artifact_json(record.id, "spec", "clone-spec.json")
+    except FileNotFoundError:
+        return []
+    return link_decisions(spec, (record.metadata or {}).get("link_overrides"), source_urls=record.source_urls)
+
+
+def section_suggestions(spec: Mapping[str, Any]) -> List[str]:
+    """``#section`` names a replacement can jump to, taken from the original's headings."""
+    out: List[str] = []
+    for screen in spec.get("screens") or []:
+        for heading in screen.get("headings") or []:
+            slug = re.sub(r"[^a-z0-9]+", "-", str(heading).lower()).strip("-")[:60]
+            if slug and f"#{slug}" not in out:
+                out.append(f"#{slug}")
+    return out[:20]
+
+
+def record_link_decisions(
+    clone_id: str,
+    decisions: Sequence[Mapping[str, Any]],
+    *,
+    approved_by: str,
+    approved_by_id: Optional[str] = None,
+    store: AppCloneStore,
+    evidence_store: EvidenceStore,
+) -> List[Dict[str, Any]]:
+    """Validate and store a person's answers. Nothing is stored when one of them is invalid."""
+    record = store.get(clone_id)
+    if record is None:
+        raise KeyError(f"Clone {clone_id!r} not found")
+    try:
+        spec = evidence_store.read_artifact_json(clone_id, "spec", "clone-spec.json")
+    except FileNotFoundError:
+        raise ValueError("This clone has no spec yet.") from None
+    known = {row["target"] for row in link_decisions(spec, pending_only=False)}
+    approved_at = datetime.now(timezone.utc).isoformat()
+    overrides: List[Dict[str, Any]] = []
+    for decision in decisions:
+        target = str(decision.get("target") or "")
+        action = str(decision.get("action") or "")
+        if target not in known:
+            raise ValueError(f"No link in the spec goes to {target!r}.")
+        if action not in LINK_ACTIONS:
+            raise ValueError(f"Unknown link action {action!r}.")
+        reason = redact_text(str(decision.get("reason") or "")).strip()
+        if not reason and action != KEEP:
+            raise ValueError(f"Say why {target} is changed.")
+        replacement = None
+        if action == REPLACE:
+            replacement = str(decision.get("replacement") or "").strip()
+            if not re.fullmatch(r"#[A-Za-z0-9_][\w.:-]{0,99}", replacement):
+                raise ValueError(f"The section to jump to must look like #about, got {replacement!r}.")
+        overrides.append(
+            {
+                "target": target,
+                "action": action,
+                "replacement": replacement,
+                "screen": None,
+                "reason": reason or "Keep the original target",
+                "approved_by": approved_by,
+                "approved_by_id": approved_by_id or approved_by,
+                "approved_at": approved_at,
+            }
+        )
+    if not overrides:
+        raise ValueError("No link decisions were given.")
+    for override in overrides:
+        store.add_link_override(clone_id, override)
+    return overrides
 
 
 def _sanitized_target(raw: str) -> str:
@@ -428,6 +708,7 @@ def cmd_clone_link_override(
 
     override = {
         "target": target,
+        "action": REPLACE,
         "replacement": replacement,
         "screen": screen,
         "reason": reason,

@@ -17,6 +17,7 @@ import type { NeedsYouAction, NeedsYouEntry } from "@/types/landing";
 import { AlertIcon, BellIcon, CheckIcon } from "@/components/ui/icons";
 import { OwnerBadge, TeamBadge } from "@/components/access/ViewingChip";
 import { CloneApprovalCard } from "./CloneApprovalCard";
+import { CloneLinkDecisionCard } from "./CloneLinkDecisionCard";
 import { SEVERITY_TONE } from "./tone";
 import { sourceRoutingHref, WhyThisProfile } from "@/components/sources/WhyThisProfile";
 
@@ -163,6 +164,8 @@ export function NeedsYouItem({
   const isAppReview = entry.source === "app_review" && Boolean(entry.context.tool_name);
   const isCloneApproval =
     entry.source === "clone_approval" && Boolean(entry.context.clone_id);
+  const isCloneLinkDecision =
+    entry.source === "clone_link_decision" && Boolean(entry.context.clone_id);
   const appReviewSlug = entry.context.tool_name ?? "";
   const appReviewDisplayName =
     entry.context.display_name?.trim() ||
@@ -236,7 +239,21 @@ export function NeedsYouItem({
           align="end"
           recentRoutingHref={sourceRoutingHref}
         />
-        {isCloneApproval ? (
+        {isCloneLinkDecision ? (
+          <div className="w-full pt-1" data-testid="needs-you-clone-links">
+            <CloneLinkDecisionCard
+              data={{
+                clone_id: entry.context.clone_id ?? "",
+                site_host: entry.context.site_host ?? entry.title,
+                links: entry.context.clone_links ?? [],
+                sections: entry.context.clone_sections ?? [],
+                project: entry.context.project_slug ?? null,
+              }}
+              canDecide={entry.context.viewer_can_approve === true && !entry.foreign}
+              onResolved={() => onActed?.(entry)}
+            />
+          </div>
+        ) : isCloneApproval ? (
           <div className="w-full pt-1" data-testid="needs-you-clone-approval">
             <CloneApprovalCard
               data={{

@@ -378,7 +378,26 @@
       "copiedChunks": "{count} copied JS/CSS chunks",
       "copiedAssets": "{count} copied images/fonts",
       "secretsInSpec": "{count} secrets in spec",
-      "requestChanges": "Request changes…"
+      "requestChanges": "Request changes…",
+      "links": {
+        "heading": "Original → Clone links",
+        "label": "Label",
+        "original": "Original target",
+        "clone": "Clone target",
+        "status": "Status",
+        "matched": "Matched",
+        "replaced": "Approved replacement",
+        "removed": "Approved removal",
+        "missing": "Missing",
+        "dead": "Dead",
+        "no_effect": "No visible effect",
+        "unverified": "Not verified",
+        "no_target": "No target in the original",
+        "none": "None",
+        "noLabel": "(no text)",
+        "approvedBy": "{who}: {reason}",
+        "notClicked": "Links were compared by address only; they were not clicked in a browser."
+      }
     },
     "error": {
       "refusedBadge": "CAPTURE · REFUSED ORIGIN",
@@ -403,6 +422,8 @@
       "harSelected": "Selected {name}",
       "showDetails": "Show technical details",
       "hideDetails": "Hide technical details"
-    }
+    },
+    "linksUndecided": "Link choices still open: {count}. An owner or admin must answer them in Needs you before the build can start.",
+    "linksUndecidedOpen": "Open Needs you"
   }
 }

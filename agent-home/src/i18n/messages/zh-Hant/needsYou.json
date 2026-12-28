@@ -59,7 +59,8 @@
     "upload_approval": "上載批准",
     "schedule_resume": "已暫停排程",
     "app_review": "應用程式審閱",
-    "clone_approval": "複製核准"
+    "clone_approval": "複製核准",
+    "clone_link_decision": "複製版連結"
   },
   "suggestedOrigin": {
     "analysis": "系統洞察",
@@ -148,7 +149,8 @@
     "uploadApproval": "{who} 想上載 {count} 個檔案（{size}）",
     "uploadApprovalOne": "{who} 想上載 1 個檔案（{size}）",
     "scheduleResume": "第 {run} 次執行已完成。要恢復「{schedule}」排程嗎？",
-    "scheduleResumeGeneric": "第 {run} 次執行已完成。要恢復排程嗎？"
+    "scheduleResumeGeneric": "第 {run} 次執行已完成。要恢復排程嗎？",
+    "cloneLinks": "選擇 {site} 複製版中的連結行為"
   },
   "details": {
     "changesOne": "1 項修改",
@@ -272,5 +274,24 @@
     "declinedStatus": "已拒絕",
     "ownerAdminOnly": "僅限擁有者或管理員可批准或拒絕網頁應用程式擷取。",
     "actionFailed": "無法完成此操作。"
+  },
+  "cloneLinks": {
+    "badge": "連結選擇 · 擁有者 / 管理員",
+    "title": "選擇 {site} 複製版中的連結行為",
+    "intro": "這些連結會離開網站，或無法完全複製。儲存選擇後才會開始建置。",
+    "foundOn": "出現於：{screens}",
+    "ownerSite": "前往原擁有者自己的網站。",
+    "redacted": "此網址含有已移除的私密代碼，因此無法完全保留。",
+    "keep": "保留原目標",
+    "replace": "跳至頁內區段",
+    "remove": "移除連結",
+    "sectionLabel": "要跳至的區段",
+    "reasonLabel": "原因",
+    "save": "儲存選擇",
+    "saving": "儲存中…",
+    "saved": "已儲存 — 可以繼續建置",
+    "incomplete": "請完成每個連結：選擇做法，並為有變更的連結填寫區段與原因。",
+    "ownerAdminOnly": "僅限擁有者或管理員可選擇這些連結的行為。",
+    "keepRedacted": "保留但不含私密代碼"
   }
 }

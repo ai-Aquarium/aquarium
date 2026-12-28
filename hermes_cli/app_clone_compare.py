@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 from urllib.parse import urlparse
 
+from hermes_cli.app_clone_clicks import click_test_preview
 from hermes_cli.app_clone_links import app_path, build_link_parity, render_link_parity_markdown, strip_clone_prefix
 from hermes_cli.app_clone_spec import (
     LINK_SAME_ORIGIN,
@@ -506,6 +507,7 @@ def build_parity_report(
     original_logo_filenames: Optional[Sequence[str]] = None,
     owns_original: bool = False,
     link_overrides: Optional[Sequence[Mapping[str, Any]]] = None,
+    link_clicks: Optional[Sequence[Mapping[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """Build a parity report comparing original Evidence/spec against a clone capture."""
     orig_spec = _coerce_spec(original_sources, clone_id=clone_id)
@@ -536,6 +538,7 @@ def build_parity_report(
         served_routes=clone_route_set,
         error_paths=_error_paths(clone_spec, slug) - _error_paths(orig_spec, None),
         overrides=link_overrides,
+        clicks=link_clicks,
     )
 
     # Endpoint coverage (normalize method + path; ANY matches any method on same path)
@@ -783,12 +786,14 @@ def capture_local_dev_preview(
     config: Optional[Mapping[str, Any]] = None,
     helper: Any = None,
     requester: str = "owner",
+    link_clicks: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """Capture an Aquarium-owned ``/apps-dev/<slug>/`` preview on its loopback dev port.
 
     The loopback port is obtained exclusively from Aquarium's local app runtime
     helper (``status --slug <slug> --mode dev``), never from caller input, so
-    third-party SSRF protections remain intact.
+    third-party SSRF protections remain intact. When *link_clicks* is a list,
+    every link on the captured pages is also clicked and the results are added to it.
     """
     import os
     import shutil
@@ -922,6 +927,16 @@ def capture_local_dev_preview(
             ev_store.write_artifact(
                 clone_id, "compare", f"{clean_slug}-dev-capture.evidence.json", raw_bytes
             )
+            if link_clicks is not None:
+                if not chromium:
+                    raise ValueError("Chrome was not found, so the preview's links could not be clicked.")
+                try:
+                    link_clicks.extend(click_test_preview(chromium, target_urls))
+                except Exception as exc:
+                    raise ValueError(f"Clicking the preview's links failed: {exc}") from exc
+                ev_store.write_artifact(
+                    clone_id, "compare", f"{clean_slug}-link-clicks.json", json.dumps(link_clicks, indent=2)
+                )
             return parsed_bundle
         finally:
             shutil.rmtree(work_dir, ignore_errors=True)
@@ -982,7 +997,9 @@ def compare_clone_to_app(
         original_source = payloads
 
     link_overrides = (record.metadata or {}).get("link_overrides")
+    link_clicks: Optional[List[Dict[str, Any]]] = None
     if clone_capture is None:
+        link_clicks = []
         clone_capture = capture_local_dev_preview(
             slug,
             clone_id,
@@ -991,6 +1008,7 @@ def compare_clone_to_app(
             config=config,
             helper=helper,
             requester=requester,
+            link_clicks=link_clicks,
         )
 
     report = build_parity_report(
@@ -1007,6 +1025,7 @@ def compare_clone_to_app(
         original_logo_filenames=original_logo_filenames,
         owns_original=owns_original,
         link_overrides=link_overrides,
+        link_clicks=link_clicks,
     )
     report_json_text = json.dumps(report, indent=2, sort_keys=True) + "\n"
     report_md_text = render_parity_report_markdown(report)

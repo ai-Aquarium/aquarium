@@ -675,6 +675,13 @@ async def list_tools(request: Request, mode: Optional[str] = None, include: str 
         merged_health = {**extra_health, **primary_health}
         for row in rows:
             row["health"] = merged_health.get(row["name"], {"state": "unknown"})
+
+    from hermes_cli.app_clone_review import clone_reviews_by_app
+
+    reviews = await asyncio.to_thread(clone_reviews_by_app, [row["name"] for row in rows], viewer=viewer)
+    for row in rows:
+        if row["name"] in reviews:
+            row["clone_review"] = reviews[row["name"]]
     return {"configured": True, "mode": resolved_mode, "tools": rows}
 
 

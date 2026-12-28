@@ -378,7 +378,26 @@
       "copiedChunks": "{count} 個複製的 JS/CSS 片段",
       "copiedAssets": "{count} 個複製的圖片/字型",
       "secretsInSpec": "規格中 {count} 個機密資訊",
-      "requestChanges": "要求修改…"
+      "requestChanges": "要求修改…",
+      "links": {
+        "heading": "原版 → 複製版連結",
+        "label": "標籤",
+        "original": "原目標",
+        "clone": "複製版目標",
+        "status": "狀態",
+        "matched": "相符",
+        "replaced": "已核准的替換",
+        "removed": "已核准移除",
+        "missing": "缺少",
+        "dead": "失效",
+        "no_effect": "無可見效果",
+        "unverified": "未驗證",
+        "no_target": "原版沒有目標",
+        "none": "無",
+        "noLabel": "（無文字）",
+        "approvedBy": "{who}：{reason}",
+        "notClicked": "只比對了連結網址，未在瀏覽器中實際點擊。"
+      }
     },
     "error": {
       "refusedBadge": "擷取 · 來源遭拒",
@@ -403,6 +422,8 @@
       "harSelected": "已選擇 {name}",
       "showDetails": "顯示技術詳情",
       "hideDetails": "隱藏技術詳情"
-    }
+    },
+    "linksUndecided": "原網站還有 {count} 個連結需要擁有者或管理員決定，之後才能開始建置。",
+    "linksUndecidedOpen": "開啟「需要你」"
   }
 }

@@ -244,6 +244,53 @@ describe("RunView on a supervised checkpoint hold", () => {
     ).toBe(true);
   });
 
+  it("blocks Continue and points to Needs you while clone links are undecided", () => {
+    const { getByText, getByRole } = render(
+      <RunView
+        slug="clone-example"
+        run={RUN({
+          status: "running",
+          awaiting_continue: true,
+          checkpoint_wait: {
+            checkpoint_task_id: "t_review",
+            checkpoint_title: "Review spec",
+            comment: null,
+            held_task_ids: ["t_create"],
+            undecided_links: 2,
+          },
+        })}
+      />,
+    );
+    expect(getByText(/Link choices still open: 2\./)).toBeTruthy();
+    expect(getByRole("link", { name: "Open Needs you" }).getAttribute("href")).toBe("/");
+    expect((getByRole("button", { name: "Continue" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("shows the parity report and links table at Review & Make it live", () => {
+    const { getByText, getByTestId } = render(
+      <RunView
+        slug="clone-example"
+        run={RUN({
+          status: "running",
+          clone_review: {
+            source_site: "example.com",
+            screens: [],
+            routes_implemented: 1,
+            routes_total: 1,
+            endpoints_implemented: 0,
+            endpoints_total: 0,
+            copy_warnings: [],
+            links: [
+              { label: "Learn more", screen: "/", original_target: "https://iana.org/", clone_target: "#about", status: "no_effect" },
+            ],
+          },
+        })}
+      />,
+    );
+    expect(getByText("Parity report")).toBeTruthy();
+    expect(getByTestId("clone-links").textContent).toContain("No visible effect");
+  });
+
   it("displays named phase gate metadata (gate_name and gate_criteria) when present", () => {
     const { getByText } = render(
       <RunView

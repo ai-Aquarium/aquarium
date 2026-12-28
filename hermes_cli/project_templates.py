@@ -763,11 +763,16 @@ BUILTIN_TEMPLATES: List[dict] = [
                     },
                     {
                         "key": "review-spec",
-                        "title": "Review spec (optional Needs You)",
+                        "title": "Review spec (Needs You for link choices)",
                         "body": (
                             "Review CLONE_SPEC.md unknowns (auth, roles, external "
                             "integrations, branding ownership) with the person if "
-                            "any open questions affect implementation."
+                            "any open questions affect implementation. When the spec "
+                            "has off-site links, an owner or admin chooses in Needs you "
+                            "whether each keeps its target, jumps to a section, or is "
+                            "removed. The build does not start until every link is "
+                            "answered. Never answer or guess these choices yourself; "
+                            "say in your summary that the link card is waiting."
                         ),
                         "depends_on": ["capture-and-analyze"],
                         "checkpoint": True,
@@ -804,8 +809,9 @@ BUILTIN_TEMPLATES: List[dict] = [
                             "external links go to the listed off-site target, "
                             "same-origin links open a route the app serves. Never "
                             "substitute placeholder anchors (`#`, `javascript:`, or an "
-                            "in-page section) unless the spec lists an approved link "
-                            "replacement. Run `npm run check` and `hermes tool build {target_slug}`."
+                            "in-page section) unless the spec's Link decisions table says so. "
+                            "Build each decision exactly; a jump to a section must "
+                            "visibly scroll to it and highlight or focus it. Run `npm run check` and `hermes tool build {target_slug}`."
                         ),
                         "depends_on": ["create-app"],
                         "checkpoint": False,
@@ -822,11 +828,11 @@ BUILTIN_TEMPLATES: List[dict] = [
                             "--app-dir <repo>` (which captures `/apps-dev/{target_slug}/` "
                             "automatically and runs route/endpoint/link parity and "
                             "clean-room copy checks). Resolve any missing "
-                            "routes/endpoints, every missing or dead link, and all "
+                            "routes/endpoints, every missing or dead link, every link "
+                            "with no visible effect when clicked, and all "
                             "copy-check blockers. Fix links by restoring their real "
-                            "target. If the person wants a different behaviour, ask "
-                            "them to approve it and to have an operator record the "
-                            "link replacement; never approve one yourself."
+                            "target. Only an owner or admin can approve a different "
+                            "behaviour; never approve one yourself."
                         ),
                         "depends_on": ["build-from-spec"],
                         "checkpoint": False,

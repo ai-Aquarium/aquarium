@@ -439,7 +439,7 @@ def test_approved_replacement_passes_with_note_end_to_end(tmp_path: Path, monkey
     assert compare(ORIGINAL_HTML)["summary"]["passed"] is True
 
     spec = generate_spec_for_clone(clone_id, store=store, evidence_store=ev_store)["spec"]
-    assert "Approved link replacements" in render_clone_spec_markdown(spec)
+    assert "| link to `#about` | Keep visitors on the page | yan |" in render_clone_spec_markdown(spec)
 
 
 def test_replacement_declared_only_in_spec_is_not_an_approval():

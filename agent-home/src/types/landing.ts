@@ -5,6 +5,8 @@
  * (route not deployed yet, upstream down) by keeping the last good data.
  */
 
+import type { CloneLinkQuestion } from "./clone";
+
 export type NeedsYouSeverity = "blocking" | "approval" | "review" | "fyi";
 
 export type NeedsYouSource =
@@ -33,6 +35,8 @@ export type NeedsYouSource =
   | "app_review"
   /** Owner/admin approval before capturing a web app for cloning. */
   | "clone_approval"
+  /** Owner/admin choice of what the original's off-site links do in the clone. */
+  | "clone_link_decision"
   /** A pending notification that maps to no source above (e.g. a proactive ask). */
   | "notification";
 
@@ -115,6 +119,9 @@ export interface NeedsYouEntry {
     allowed_origins?: string[] | null;
     retention_days?: number | null;
     viewer_can_approve?: boolean | null;
+    /** `clone_link_decision`: undecided links and suggested `#sections`. */
+    clone_links?: CloneLinkQuestion[] | null;
+    clone_sections?: string[] | null;
   };
   created_at: number;
   href: string;

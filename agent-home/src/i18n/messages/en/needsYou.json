@@ -59,7 +59,8 @@
     "upload_approval": "Upload approval",
     "schedule_resume": "Paused schedule",
     "app_review": "App review",
-    "clone_approval": "Clone approval"
+    "clone_approval": "Clone approval",
+    "clone_link_decision": "Clone links"
   },
   "suggestedOrigin": {
     "analysis": "System insight",
@@ -148,7 +149,8 @@
     "uploadApproval": "{who} wants to upload {count} files ({size})",
     "uploadApprovalOne": "{who} wants to upload 1 file ({size})",
     "scheduleResume": "Run {run} finished. Resume the {schedule} schedule?",
-    "scheduleResumeGeneric": "Run {run} finished. Resume the schedule?"
+    "scheduleResumeGeneric": "Run {run} finished. Resume the schedule?",
+    "cloneLinks": "Choose what links do in the copy of {site}"
   },
   "details": {
     "changesOne": "1 change",
@@ -272,5 +274,24 @@
     "declinedStatus": "Declined",
     "ownerAdminOnly": "Only an owner or admin can approve or decline web-app captures.",
     "actionFailed": "Couldn't complete that action."
+  },
+  "cloneLinks": {
+    "badge": "LINK CHOICES · OWNER / ADMIN",
+    "title": "Choose what links do in the copy of {site}",
+    "intro": "These links leave the site or can't be copied exactly. The build starts after you save your choices.",
+    "foundOn": "Found on: {screens}",
+    "ownerSite": "Goes to the original owner's own site.",
+    "redacted": "The address held a private code that was removed, so it can't be kept exactly.",
+    "keep": "Keep original target",
+    "replace": "Jump to a section",
+    "remove": "Remove link",
+    "sectionLabel": "Section to jump to",
+    "reasonLabel": "Reason",
+    "save": "Save choices",
+    "saving": "Saving…",
+    "saved": "Saved — the build can continue",
+    "incomplete": "Finish each link: pick an option, and add a section and a reason where the link changes.",
+    "ownerAdminOnly": "Only an owner or admin can choose what these links do.",
+    "keepRedacted": "Keep without the private code"
   }
 }

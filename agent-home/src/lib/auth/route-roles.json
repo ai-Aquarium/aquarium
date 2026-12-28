@@ -93,6 +93,7 @@
   "GET /api/clones/[id]": "signed-in",
   "POST /api/clones/[id]/approve": "admin",
   "POST /api/clones/[id]/decline": "admin",
+  "POST /api/clones/[id]/link-decisions": "admin",
   "POST /api/clones/[id]/retry": "signed-in",
   "PATCH /api/clones/[id]/origins": "signed-in",
   "GET /api/comms/changes": "signed-in",

@@ -491,6 +491,65 @@ def held_step_keys(steps: Sequence[dict]) -> set:
     }
 
 
+_CLONE_REVIEW_RE = re.compile(r"\breview\b.*\bspec\b", re.IGNORECASE)
+_CLONE_BUILD_KEYS = ("create-app", "build-from-spec")
+
+
+def _clone_review_keys(steps: Sequence[dict]) -> set:
+    return {
+        s["key"] for s in steps
+        if s["key"] == "review-spec" or _CLONE_REVIEW_RE.search(str(s.get("title") or ""))
+    }
+
+
+def clone_link_holds(
+    project: projects_db.Project, steps: Sequence[dict], status_by_key: Dict[str, str]
+) -> tuple:
+    """``(held step keys, undecided links)`` for a project that clones a web app.
+
+    The build must not start before an owner or admin has decided what the
+    original's off-site links do (Needs you). No autonomy level or Continue
+    waives this. While "Review spec" is unfinished its successors are held
+    too, because the spec, and so the open questions, may not exist yet.
+    """
+    review = _clone_review_keys(steps)
+    held = {s["key"] for s in steps if set(s.get("depends_on") or []) & review}
+    if not review:
+        held = {s["key"] for s in steps if s["key"] in _CLONE_BUILD_KEYS}
+    if not held:
+        return set(), []
+    from hermes_cli.app_clone_links import pending_link_decisions
+    from hermes_cli.app_clone_store import AppCloneStore, app_clones_db_path
+
+    if not app_clones_db_path().exists():
+        return set(), []
+    store = AppCloneStore()
+    clones = [
+        c
+        for ref in (project.slug, project.id)
+        for c in store.list(project=ref, limit=500)
+        if c.status not in ("declined", "failed", "expired")
+    ]
+    if not clones:
+        return set(), []
+    pending = [link for c in clones for link in pending_link_decisions(c)]
+    if pending or any(status_by_key.get(k) not in (None, "done", "archived") for k in review):
+        return held, pending
+    return set(), []
+
+
+def undecided_clone_links(
+    project: projects_db.Project, steps: Sequence[dict], status_by_key: Dict[str, str]
+) -> List[dict]:
+    """Links that stop a Continue: undecided ones, once "Review spec" is up for review
+    and its successors have not started."""
+    review = _clone_review_keys(steps)
+    if not any(status_by_key.get(k) in ("done", "blocked") for k in review):
+        return []
+    held, pending = clone_link_holds(project, steps, status_by_key)
+    return pending if any(status_by_key.get(k) == "triage" for k in held) else []
+
+
 def checkpoint_wait_info(
     conn, project: projects_db.Project, run: dict, cards: List[dict]
 ) -> Optional[dict]:
@@ -1172,12 +1231,18 @@ def promote_run_cards(
         deps = (step.get("depends_on") if step else None) or []
         return all(status_by_key.get(dep) == "done" for dep in deps)
 
+    link_held, undecided_links = clone_link_holds(project, steps, status_by_key)
+    if force_held and not undecided_links:
+        link_held = set()  # Continue releases a blocked review card right after this
+
     eligible: List[tuple] = []
     for rc in run_cards:
         key = key_of.get(rc["task_id"]) or rc.get("step_key")
         if key is None or key not in by_key:
             continue
         if key in held and (not force_held or key in keep_held):
+            continue
+        if key in link_held:
             continue
         if status_by_task.get(rc["task_id"]) != "triage":
             continue
@@ -2009,6 +2074,14 @@ def continue_run(
     steps = (playbook or {}).get("steps") or []
     autonomy = project.autonomy or "supervised"
     held = set() if autonomy == "autonomous" else held_step_keys(steps)
+    undecided_links = undecided_clone_links(
+        project, steps, {c.get("step_key"): c.get("status") for c in run_cards_brief(pconn, bconn, run)}
+    )
+    if undecided_links:
+        raise ValueError(
+            f"{len(undecided_links)} link(s) of the original site still need a decision. An owner or "
+            "admin must answer the link card in Needs you before the build can start."
+        )
     keep_held: frozenset = frozenset()
     awaiting_approval: List[str] = []
     if held:

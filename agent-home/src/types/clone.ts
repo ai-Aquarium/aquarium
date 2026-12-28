@@ -120,6 +120,43 @@ export interface CloneCopyWarning {
   line?: number | null;
 }
 
+export type CloneLinkAction = "keep" | "replace" | "remove";
+
+/** One link of the original an owner/admin decides on before the build. */
+export interface CloneLinkQuestion {
+  target: string;
+  labels: string[];
+  screens: string[];
+  /** Goes to the original owner's own site. */
+  owner_site: boolean;
+  /** The target carried a secret, so it cannot be reproduced as is. */
+  redacted: boolean;
+}
+
+export type CloneLinkStatus =
+  | "matched"
+  | "replaced"
+  | "missing"
+  | "dead"
+  | "no_effect"
+  | "unverified"
+  | "no_target";
+
+export interface CloneReviewLink {
+  label: string;
+  screen: string;
+  original_target: string;
+  clone_target?: string | null;
+  status: CloneLinkStatus;
+  detail?: string | null;
+  approval?: {
+    action: CloneLinkAction;
+    approved_by: string;
+    reason: string;
+    approved_at?: string | null;
+  } | null;
+}
+
 export interface CloneReviewData {
   clone_id?: string | null;
   source_site: string;
@@ -134,6 +171,11 @@ export interface CloneReviewData {
   copied_js_css_chunks?: number;
   copied_images_fonts?: number;
   secrets_in_spec?: number;
+  /** False when the comparison ran without the app's source, so nothing was checked. */
+  copy_checked?: boolean;
+  links?: CloneReviewLink[];
+  /** Whether every link was clicked in a real browser. */
+  links_clicked?: boolean;
 }
 
 export interface AppCloneRecord {

@@ -18,6 +18,7 @@ import {
 import { parkedText } from "@/components/projects/live/liveState";
 import { unwrapRunEnvelope } from "@/components/projects/envelopes";
 import { useRunLive } from "@/components/projects/useRunLive";
+import { CloneReviewPanel } from "@/components/tools/CloneReviewPanel";
 import { RunReport } from "@/components/projects/execution/RunReport";
 import { useRunActivity } from "@/components/projects/useRunActivity";
 import { LiveActivity } from "@/components/chat/LiveActivity";
@@ -245,6 +246,7 @@ export function RunView({
 }) {
   const { ask, dialog } = useConfirm();
   const tExec = useT("execution");
+  const tTools = useT("tools");
   const timeLabel = useTimeLabel();
   const router = useRouter();
   const [run, setRun] = useServerState(initial);
@@ -396,6 +398,7 @@ export function RunView({
   // to "the automatic recovery gave up but the work already done is still
   // good," as distinct from Repeat (a brand-new run, same method, redoes
   // every step from scratch).
+  const undecidedLinks = run.checkpoint_wait?.undecided_links ?? 0;
   const canResume =
     !archived && (run.status === "failed" || run.status === "cancelled");
   const activity = useRunActivity(slug, run.run_no, live);
@@ -431,6 +434,14 @@ export function RunView({
   } | null => {
     if (canContinue) {
       const wait = run.checkpoint_wait;
+      if (undecidedLinks > 0) {
+        return {
+          tone: "action",
+          text: tTools("clone.linksUndecided", { count: undecidedLinks }),
+          href: "/",
+          hrefLabel: tTools("clone.linksUndecidedOpen"),
+        };
+      }
       const text = wait?.gate_name
         ? wait.checkpoint_title && wait.checkpoint_title !== wait.gate_name
           ? `Phase gate "${wait.gate_name}" ("${wait.checkpoint_title}") is done and waiting on your review before its next step(s) proceed.`
@@ -705,7 +716,7 @@ export function RunView({
                   busy={controlPending("continue")}
                   pendingLabel="Continuing…"
                   onClick={() => steer("continue")}
-                  disabled={busy}
+                  disabled={busy || undecidedLinks > 0}
                   className="rounded-xl bg-[var(--color-accent)] px-4 py-2 text-sm font-medium text-[var(--color-accent-fg)] disabled:opacity-50"
                 >
                   Continue
@@ -862,6 +873,8 @@ export function RunView({
               </p>
             ) : null}
           </header>
+
+          {run.clone_review ? <CloneReviewPanel review={run.clone_review} /> : null}
 
           {/* ── Cards ─────────────────────────────────────────────── */}
           <section
