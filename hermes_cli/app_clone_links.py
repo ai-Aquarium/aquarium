@@ -218,7 +218,21 @@ def _matching_override(
         and o.get("screen") in (None, screen)
         and _is_target(link, str(o["target"]))
     ]
-    return next((o for o in matches if o.get("screen")), matches[0] if matches else None)
+    # URLs that differ only by a trailing slash or scheme can carry different decisions.
+    shown = _shown_target(link)
+    return max(matches, key=lambda o: (o["target"] == shown, bool(o.get("screen"))), default=None)
+
+
+def _stands_for(
+    clone: _CloneLinks,
+    candidate: Mapping[str, Any],
+    original: Mapping[str, Any],
+    override: Optional[Mapping[str, Any]],
+) -> bool:
+    if override is not None and override_action(override) == REPLACE:
+        if clone.find_replacement([candidate], str(override["replacement"])) is not None:
+            return True
+    return clone.reaches(candidate, original)
 
 
 def _check_link(
@@ -226,15 +240,27 @@ def _check_link(
     screen: str,
     clone: _CloneLinks,
     override: Optional[Mapping[str, Any]],
+    kept: Sequence[Tuple[Mapping[str, Any], Optional[Mapping[str, Any]]]] = (),
 ) -> Tuple[str, str, Optional[Mapping[str, Any]]]:
-    """Return ``(status, detail, clone_link)`` for one link observed on the original."""
+    """Return ``(status, detail, clone_link)`` for one link observed on the original.
+
+    *kept* are the screen's other links that stay, so a removal is not blamed on them.
+    """
     here = clone.by_screen.get(screen, [])
     label = _label_key(link)
     same_label = [c for c in here if label and _label_key(c) == label]
     shown = same_label[0] if same_label else None
 
     if override is not None and override_action(override) == REMOVE:
-        left = shown or next((c for c in here if clone.reaches(c, link)), None)
+        left = next(
+            (
+                c
+                for c in here
+                if (c in same_label or clone.reaches(c, link))
+                and not any(_stands_for(clone, c, other, decision) for other, decision in kept)
+            ),
+            None,
+        )
         if left is None:
             return REPLACED, f"removed, approved by {override['approved_by']}: {override['reason']}", None
         return MISSING, f"{override['approved_by']} asked to remove this link, but the clone still has it", left
@@ -358,10 +384,13 @@ def build_link_parity(
     original_labels: Set[Tuple[str, str]] = set()
     for screen in orig_spec.get("screens") or []:
         screen_path = strip_clone_prefix(str(screen.get("path") or "/"), None)
-        for link in screen.get("nav_links") or []:
+        decided = [
+            (link, _matching_override(link, screen_path, overrides or [])) for link in screen.get("nav_links") or []
+        ]
+        kept = [(link, o) for link, o in decided if o is None or override_action(o) != REMOVE]
+        for link, override in decided:
             original_labels.add((screen_path, _label_key(link)))
-            override = _matching_override(link, screen_path, overrides or [])
-            status, detail, found = _check_link(link, screen_path, clone, override)
+            status, detail, found = _check_link(link, screen_path, clone, override, kept)
             if clicks is not None and found is not None and status in (COVERED, REPLACED):
                 problem = _click_problem(found, screen_path, clicks, slug)
                 if problem:
@@ -478,7 +507,8 @@ def link_decisions(
             redacted = "[REDACTED]" in url
             if not (off_site or redacted):
                 continue
-            if pending_only and _matching_override(link, path, overrides or []) is not None:
+            decided = _matching_override(link, path, overrides or [])
+            if pending_only and decided is not None and decided["target"] == url:
                 continue
             row = rows.setdefault(
                 url,

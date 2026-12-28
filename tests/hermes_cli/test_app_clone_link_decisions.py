@@ -95,6 +95,16 @@ def test_decisions_cover_off_site_and_redacted_links_owner_site_first():
     ]
 
 
+def test_urls_that_differ_by_a_slash_are_decided_separately():
+    html = f'<a href="{IANA}">Learn more</a><a href="{IANA}/">Read on</a>'
+    keep = _override(action="keep", replacement=None)
+    (row,) = link_decisions(build_clone_spec([_capture(SOURCE, html)]), [keep])
+    assert row["target"] == f"{IANA}/"
+    removal = _override(target=f"{IANA}/", action="remove", replacement=None)
+    report = _report(f'<a href="{IANA}">Learn more</a>', original=html, link_overrides=[removal, keep])
+    assert [i["status"] for i in report["links"]["items"]] == ["covered", "replaced"]
+
+
 def test_needs_you_entry_until_every_link_is_decided(seeded):
     store, ev_store, clone_id = seeded
 
@@ -224,6 +234,14 @@ def test_approved_removal_passes_only_when_the_link_is_gone():
     assert gone["links"]["items"][0]["approval"]["approved_by"] == "Yan"
     assert gone["summary"]["passed"] is True
     assert _report(f'<a href="{IANA}">Learn more</a>', link_overrides=[removal])["summary"]["passed"] is False
+
+
+def test_removal_is_not_blamed_on_a_kept_link_with_the_same_label():
+    html = f'<a href="{IANA}">Learn more</a><a href="{DOCS}">Learn more</a>'
+    removal = _override(action="remove", replacement=None)
+    report = _report(f'<a href="{DOCS}">Learn more</a>', original=html, link_overrides=[removal])
+    assert [i["status"] for i in report["links"]["items"]] == ["replaced", "covered"]
+    assert _report(html, original=html, link_overrides=[removal])["summary"]["passed"] is False
 
 
 # ── Real browser ────────────────────────────────────────────────────────────
