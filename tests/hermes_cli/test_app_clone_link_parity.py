@@ -195,6 +195,15 @@ def test_served_route_does_not_stand_in_for_an_approved_replacement():
     assert _statuses(_report(ABOUT_LINK, pages, link_overrides=[override])) == {"About": "missing"}
 
 
+def test_replacing_a_private_same_site_link_leaves_its_public_counterpart():
+    original = '<a href="/join?token=abc123">Invite</a><a href="/join">Join</a>'
+    private = next(link["url"] for link in _links(original) if "REDACTED" in link["url"])
+    override = {"target": private, "replacement": "#about", "reason": "r", "approved_by": "yan"}
+    home = '<a href="#about">Invite</a><h2 id="about">About</h2><a href="/apps-dev/example-clone/join">Join</a>'
+    report = _report(original, {"/": home, "/join": "ok"}, link_overrides=[override])
+    assert _statuses(report) == {"Invite": "replaced", "Join": "covered"}
+
+
 def test_link_queries_never_leak_invitations_or_signed_grants():
     [link] = _links(
         '<a href="https://app.other.com/join?code=Xy7Qp&invite_id=Zz9&t=a1B2c3D4e5F6g7H8i9J0k1L2m3&lang=en">Join</a>'
