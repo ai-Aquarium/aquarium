@@ -523,8 +523,11 @@ def clone_link_holds(
 
     if not app_clones_db_path().exists():
         return set(), []
+    store = AppCloneStore()
     clones = [
-        c for c in AppCloneStore().list(project=project.slug, limit=500)
+        c
+        for ref in (project.slug, project.id)
+        for c in store.list(project=ref, limit=500)
         if c.status not in ("declined", "failed", "expired")
     ]
     if not clones:

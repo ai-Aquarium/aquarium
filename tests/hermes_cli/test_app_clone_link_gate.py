@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from hermes_cli import kanban_db, projects_db, projects_run
+from hermes_cli.app_clone_cmd import cmd_clone_start
 from hermes_cli.app_clone_compare import compare_clone_to_app
 from hermes_cli.app_clone_links import record_link_decisions
 from hermes_cli.app_clone_review import clone_reviews_by_app
@@ -106,6 +107,16 @@ def test_autonomous_run_waits_too(stores):  # noqa: F811
 
     _decide(store, ev_store, clone_id)
     assert _sweep(project, started["run"]) == [build]
+
+
+def test_clone_started_by_a_project_card_belongs_to_that_project(tmp_path, monkeypatch):
+    monkeypatch.setattr("hermes_cli.app_clone_cmd._agent_requester", lambda: None)
+    monkeypatch.setattr("hermes_cli.app_clone_cmd._raise_approval_notification", lambda _record: None)
+    monkeypatch.setattr("hermes_cli.app_clone_cmd._card_project_context", lambda: {"project_slug": "clone-example"})
+    store = AppCloneStore(tmp_path / "clones.db")
+    args = SimpleNamespace(url=[SOURCE], permission_statement="Mine.", as_user="leo", json=True)
+    assert cmd_clone_start(args, store=store) == 0
+    assert store.list()[0].project == "clone-example"
 
 
 def test_review_payload_carries_link_rows_and_approval(stores):  # noqa: F811

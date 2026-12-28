@@ -496,7 +496,7 @@ def cmd_clone_start(
         source_urls=urls,
         allowed_origins=origins,
         permission_statement=permission,
-        project=getattr(args, "project", None),
+        project=getattr(args, "project", None) or (_card_project_context() or {}).get("project_slug"),
         login_method=getattr(args, "login_method", "none") or "none",
         target_app_slug=getattr(args, "target_slug", None),
         target_hosting=getattr(args, "hosting", None),
