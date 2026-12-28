@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -109,7 +110,8 @@ def test_autonomous_run_waits_too(stores):  # noqa: F811
 
 def test_review_payload_carries_link_rows_and_approval(stores):  # noqa: F811
     project, _started, store, ev_store, clone_id = _start_clone_run("supervised")
-    assert clone_reviews_by_app(["example-clone"]) == {}
+    requester = SimpleNamespace(user_id="leo", role="member")
+    assert clone_reviews_by_app(["example-clone"], viewer=requester) == {}
     _decide(store, ev_store, clone_id)
     compare_clone_to_app(
         "example-clone",
@@ -126,4 +128,9 @@ def test_review_payload_carries_link_rows_and_approval(stores):  # noqa: F811
     assert rows["Learn more"]["approval"]["approved_by"] == "Yan"
     assert rows["Learn more"]["approval"]["reason"] == "Stay here"
     assert rows["Docs"]["status"] == "missing" and rows["Docs"]["clone_target"] is None
-    assert clone_reviews_by_app(["other-app"]) == {}
+    assert clone_reviews_by_app(["other-app"], viewer=requester) == {}
+    # A member who can only see the shared app does not see the source site or approver notes.
+    assert clone_reviews_by_app(["example-clone"], viewer=SimpleNamespace(user_id="mo", role="member")) == {}
+    assert clone_reviews_by_app(["example-clone"], project="other", viewer=None) == {}
+    for allowed in ({"viewer": requester}, {"viewer": SimpleNamespace(user_id="x", role="admin")}, {"project": project.slug}):
+        assert "example-clone" in clone_reviews_by_app(["example-clone"], **allowed)

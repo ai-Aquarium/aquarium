@@ -2461,7 +2461,9 @@ async def _linked_apps_for_project(
 
     from hermes_cli.app_clone_review import clone_reviews_by_app
 
-    clone_reviews = await asyncio.to_thread(clone_reviews_by_app, sorted(all_tool_slugs))
+    clone_reviews = await asyncio.to_thread(
+        clone_reviews_by_app, sorted(all_tool_slugs), project=project.slug, viewer=principal
+    )
 
     def _serialize_registry_app(slug: str) -> Optional[dict[str, Any]]:
         dt = dev_tools.get(slug)

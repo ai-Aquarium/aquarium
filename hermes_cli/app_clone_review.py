@@ -77,22 +77,38 @@ def clone_review_payload(record: AppCloneRecord, report: Mapping[str, Any]) -> D
     }
 
 
+def _may_view(record: AppCloneRecord, viewer: Any) -> bool:
+    from hermes_cli.app_clone_api import _can_view, _principal_identity
+
+    return viewer is not None and _can_view(record, *_principal_identity(viewer))
+
+
 def clone_reviews_by_app(
     slugs: Optional[List[str]] = None,
     *,
     project: Optional[str] = None,
+    viewer: Any = None,
     store: Optional[AppCloneStore] = None,
     evidence_store: Optional[EvidenceStore] = None,
 ) -> Dict[str, Dict[str, Any]]:
-    """Latest review payload per target app slug, for clones that have a parity report."""
+    """Latest review payload per target app slug, for clones that have a parity report.
+
+    Seeing an app is not enough to see its clone review. With *slugs*, only clones
+    of *project* (whose readers the caller has already checked) or clones *viewer*
+    requested or administers are returned.
+    """
     if store is None and not app_clones_db_path().exists():
         return {}
     out: Dict[str, Dict[str, Any]] = {}
     try:
         ev_store = evidence_store or EvidenceStore()
-        for record in (store or AppCloneStore()).list(project=project, limit=500):
+        for record in (store or AppCloneStore()).list(project=project if slugs is None else None, limit=500):
             slug = record.target_app_slug
             if not slug or slug in out or (slugs is not None and slug not in slugs):
+                continue
+            if slugs is not None and not (
+                (project and record.project == project) or _may_view(record, viewer)
+            ):
                 continue
             try:
                 report = ev_store.read_artifact_json(record.id, "compare", f"{slug}-parity-report.json")
