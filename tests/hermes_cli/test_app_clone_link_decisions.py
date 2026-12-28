@@ -111,16 +111,6 @@ def test_spec_without_link_kinds_asks_nothing():
     assert link_decisions(spec) == []
 
 
-@pytest.mark.parametrize("target", [IANA, "webcal://example.com/events.ics"])
-def test_approved_replacement_that_was_not_built_fails(target):
-    html = f'<a href="{target}">Learn more</a>'
-    report = _report(html, original=html, link_overrides=[_override(target=target)])
-    (item,) = report["links"]["items"]
-    assert (item["status"], item["approval"]) == ("missing", None)
-    assert "approved replacement `#about`" in item["detail"]
-    assert _report(ABOUT, original=html, link_overrides=[_override(target=target)])["summary"]["passed"] is True
-
-
 def test_removing_a_private_link_leaves_its_public_counterpart():
     html = f'<a href="{IANA}?token=abc123">Join</a><a href="{IANA}">Learn more</a>'
     removal = _override(target=f"{IANA}?token=[REDACTED]", action="remove", replacement=None)

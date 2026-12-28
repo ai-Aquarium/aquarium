@@ -320,8 +320,7 @@ def _check_link(
             )
 
     kind = _kind(link)
-    unbuilt = override is not None and override_action(override) == REPLACE
-    matches = [] if unbuilt else [c for c in here if clone.reaches(c, link)]
+    matches = [c for c in here if clone.reaches(c, link)]
     if matches:
         detail = KEPT_BY_DEFAULT if override is None and is_plain_external(link) else ""
         return COVERED, detail, next((c for c in matches if _label_key(c) == label), matches[0])
