@@ -69,6 +69,10 @@ _SECRET_KEY_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Link queries can carry one-time grants under names that are harmless in API queries.
+_GRANT_KEY_RE = re.compile(r"invit|signature|^(code|sig|key|otp|pin|ticket|nonce|hash)$", re.IGNORECASE)
+_OPAQUE_VALUE_RE = re.compile(r"^(?=[^\d]*\d)(?=[^A-Za-z]*[A-Za-z])[A-Za-z0-9_\-.~+/=]{24,}$")
+
 _SECRET_VALUE_PATTERNS: Tuple[Tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bBearer\s+[A-Za-z0-9\-._~+/]+=*", re.IGNORECASE), "Bearer [REDACTED]"),
     (re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"), "[REDACTED_JWT]"),
@@ -297,10 +301,16 @@ class _LinkParser(HTMLParser):
         self._close_link()
 
 
+def _redact_link_value(key: str, value: str) -> str:
+    if _SECRET_KEY_RE.search(key) or _GRANT_KEY_RE.search(key) or _OPAQUE_VALUE_RE.match(value):
+        return "[REDACTED]"
+    return redact_text(value)
+
+
 def _redact_query(query: str) -> str:
     return urlencode(
         [
-            (k, "[REDACTED]" if _SECRET_KEY_RE.search(k) else redact_text(v))
+            (k, _redact_link_value(k, v))
             for k, v in parse_qsl(query, keep_blank_values=True)
         ],
         safe="[]/:,",

@@ -188,6 +188,15 @@ def test_same_origin_link_needs_a_served_route(pages, statuses, passed):
     assert _report(ABOUT_LINK, pages, statuses=statuses)["summary"]["passed"] is passed
 
 
+def test_link_queries_never_leak_invitations_or_signed_grants():
+    [link] = _links(
+        '<a href="https://app.other.com/join?code=Xy7Qp&invite_id=Zz9&t=a1B2c3D4e5F6g7H8i9J0k1L2m3&lang=en">Join</a>'
+    )
+    for grant in ("Xy7Qp", "Zz9", "a1B2c3D4e5F6g7H8i9J0k1L2m3"):
+        assert grant not in json.dumps(link)
+    assert "lang=en" in link["url"]
+
+
 def test_fragment_and_placeholder_originals():
     original = '<a href="#s">Jump</a><a href="#">Menu</a><h2 id="s">S</h2>'
     kept = _report(original, {"/": '<a href="#s">Jump</a><h2 id="s">S</h2>'})
