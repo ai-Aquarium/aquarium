@@ -197,6 +197,15 @@ def test_link_queries_never_leak_invitations_or_signed_grants():
     assert "lang=en" in link["url"]
 
 
+def test_link_to_the_wrong_route_fails_even_when_the_right_route_is_served():
+    report = _report(
+        ABOUT_LINK,
+        {"/": '<a href="/apps-dev/example-clone/contact">About</a>', "/about": "ok", "/contact": "ok"},
+    )
+    assert _statuses(report) == {"About": "missing"}
+    assert "/contact" in report["links"]["items"][0]["detail"]
+
+
 def test_fragment_and_placeholder_originals():
     original = '<a href="#s">Jump</a><a href="#">Menu</a><h2 id="s">S</h2>'
     kept = _report(original, {"/": '<a href="#s">Jump</a><h2 id="s">S</h2>'})

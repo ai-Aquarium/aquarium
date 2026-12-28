@@ -222,7 +222,7 @@ def _check_link(
     if kind == LINK_SAME_ORIGIN:
         if route in clone.error_routes:
             return DEAD, f"clone route `{route}` returns an error"
-        if route in clone.served_routes:
+        if route in clone.served_routes and not same_label:
             return COVERED, ""
     if any(clone.reaches(c, link) for c in clone.all):
         return COVERED, "present on another screen"
