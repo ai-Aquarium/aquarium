@@ -151,7 +151,11 @@ class _CloneLinks:
         if kind == LINK_EXTERNAL:
             return _kind(link) == LINK_EXTERNAL and _is_target(link, str(original["url"]))
         if kind == LINK_SAME_ORIGIN:
-            return _kind(link) == LINK_SAME_ORIGIN and _destination(link, self.slug) == _destination(original, None)
+            return (
+                _kind(link) == LINK_SAME_ORIGIN
+                and _destination(link, self.slug) == _destination(original, None)
+                and (link.get("target_exists") is not False or original.get("target_exists") is False)
+            )
         if kind == LINK_FRAGMENT:
             return _kind(link) == LINK_FRAGMENT and link.get("path") == original.get("path")
         path = str(original.get("path") or "")
@@ -171,6 +175,7 @@ class _CloneLinks:
                     _kind(link) == LINK_SAME_ORIGIN
                     and _destination(link, self.slug) == _destination({"path": replacement}, None)
                     and self.route(link) in self.served_routes
+                    and link.get("target_exists") is not False
                 ):
                     return True
             elif _is_target(link, replacement):
@@ -243,6 +248,8 @@ def _check_link(
             "the spec does not say whether this link is same-site or external; "
             "re-run `hermes app clone spec` to check it"
         )
+    if any(c.get("target_exists") is False for c in same_label):
+        return DEAD, f"the section in `{_shown_target(same_label[0])}` does not exist in the clone"
     if same_label:
         return MISSING, f"clone link goes to `{_shown_target(same_label[0])}` instead"
     return MISSING, "no working link or route in the clone"

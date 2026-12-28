@@ -217,9 +217,10 @@ def test_link_to_the_wrong_route_fails_even_when_the_right_route_is_served():
     ],
 )
 def test_same_origin_query_and_fragment_must_match(original: str, clone: str, passed: bool):
+    sections = '<h2 id="team">Team</h2><h2 id="jobs">Jobs</h2>'
     report = _report(
         f'<a href="{original}">Find</a>',
-        {"/": f'<a href="/apps-dev/example-clone{clone}">Find</a>', "/search": "ok"},
+        {"/": f'<a href="/apps-dev/example-clone{clone}">Find</a>', "/search": sections},
     )
     assert report["summary"]["passed"] is passed
 
@@ -230,9 +231,10 @@ def test_in_app_replacement_must_be_opened_and_served():
     assert _static_preview_routes(spec, link_overrides=overrides) == ["/info"]
 
     home = {"/": '<a href="/apps-dev/example-clone/info#more">Learn more</a>'}
-    served = _report(ORIGINAL_HTML, {**home, "/info": "ok"}, link_overrides=overrides)
+    info = '<h2 id="more">More</h2>'
+    served = _report(ORIGINAL_HTML, {**home, "/info": info}, link_overrides=overrides)
     assert _statuses(served) == {"Learn more": "replaced"}
-    for pages, statuses in ((home, None), ({**home, "/info": "404"}, {f"{DEV}/info": 404})):
+    for pages, statuses in ((home, None), ({**home, "/info": "no section"}, None), ({**home, "/info": "404"}, {f"{DEV}/info": 404})):
         report = _report(ORIGINAL_HTML, pages, statuses=statuses, link_overrides=overrides)
         assert report["summary"]["passed"] is False
 
@@ -261,6 +263,13 @@ def test_redirect_does_not_hide_the_final_error():
     capture["normalized_result"]["events"]["items"].append({**redirect, "kind": "response", "status": 307})
     [route] = build_clone_spec([capture])["routes"]
     assert route["http_status"] == 404
+
+
+def test_section_link_to_another_page_needs_the_section():
+    home = {"/": '<a href="/apps-dev/example-clone/about#team">Team</a>'}
+    original = '<a href="/about#team">Team</a>'
+    assert _report(original, {**home, "/about": '<h2 id="team">T</h2>'})["summary"]["passed"] is True
+    assert _statuses(_report(original, {**home, "/about": "no section"})) == {"Team": "dead"}
 
 
 def test_fragment_and_placeholder_originals():

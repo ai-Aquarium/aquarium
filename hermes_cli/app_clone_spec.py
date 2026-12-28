@@ -364,10 +364,28 @@ def classify_link(href: str, *, page_url: str, base_href: str = "") -> Optional[
     }
 
 
-def _extract_links(dom_text: str, page_url: str) -> List[Dict[str, Any]]:
+def _parse_links(dom_text: str) -> _LinkParser:
     parser = _LinkParser()
     parser.feed(dom_text)
     parser.close()
+    return parser
+
+
+def _mark_cross_page_anchors(
+    screens: Iterable[Mapping[str, Any]], anchors_by_page: Mapping[str, set[str]]
+) -> None:
+    """Record whether ``/page#section`` links point at a section that page has, when it was captured."""
+    for screen in screens:
+        for link in screen["nav_links"]:
+            fragment = urlparse(link["url"]).fragment if link["kind"] == LINK_SAME_ORIGIN else ""
+            anchors = anchors_by_page.get(link["path"].rstrip("/"))
+            if not fragment or fragment.startswith(("/", "!")) or "[REDACTED" in fragment or anchors is None:
+                continue
+            link["target_exists"] = fragment.lower() == "top" or bool({fragment, unquote(fragment)} & anchors)
+
+
+def _extract_links(dom_text: str, page_url: str) -> List[Dict[str, Any]]:
+    parser = _parse_links(dom_text)
     links: List[Dict[str, Any]] = []
     seen: set[Tuple[str, str]] = set()
     for href, raw_label in parser.links:
@@ -478,6 +496,7 @@ def _extract_from_browser_scenario(
     entities_by_name: Dict[str, Dict[str, Any]],
     unknowns: List[Dict[str, Any]],
     source_urls: List[str],
+    anchors_by_page: Dict[str, set[str]],
 ) -> None:
     ev_id = str(record.get("evidence_id") or "ev_unknown")
     nr = record.get("normalized_result") or {}
@@ -645,6 +664,8 @@ def _extract_from_browser_scenario(
                 if isinstance(dom_art, Mapping) and isinstance(dom_art.get("value"), Mapping):
                     dom_text = str(dom_art["value"].get("text") or "")
             summary = _summarize_dom(dom_text, page_url=after_safe) if dom_text else {}
+            if dom_text:
+                anchors_by_page.setdefault(after_path.rstrip("/"), set()).update(_parse_links(dom_text).anchor_ids)
             shot_sha = None
             if isinstance(arts, Mapping):
                 shot_art = arts.get("screenshot")
@@ -1090,6 +1111,7 @@ def build_clone_spec(
     bundle_chunks: List[Dict[str, Any]] = []
     unknowns: List[Dict[str, Any]] = []
     collected_urls: List[str] = []
+    anchors_by_page: Dict[str, set[str]] = {}
     for u in source_urls or []:
         safe, _, _ = sanitize_url(u)
         if safe and safe not in collected_urls:
@@ -1126,6 +1148,7 @@ def build_clone_spec(
                 entities_by_name=entities_by_name,
                 unknowns=unknowns,
                 source_urls=collected_urls,
+                anchors_by_page=anchors_by_page,
             )
         elif kind == "environment_manifest":
             _extract_from_environment_manifest(
@@ -1147,6 +1170,8 @@ def build_clone_spec(
                 endpoints_by_key=endpoints_by_key,
                 bundle_chunks=bundle_chunks,
             )
+
+    _mark_cross_page_anchors(screens_by_path.values(), anchors_by_page)
 
     # Synthesize CRUD rules for observed/inferred write endpoints not already in crud_rules
     existing_crud_keys = {(r["method"], r["path"]) for r in crud_rules}
