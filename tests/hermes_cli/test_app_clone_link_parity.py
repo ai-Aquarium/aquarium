@@ -272,6 +272,12 @@ def test_section_link_to_another_page_needs_the_section():
     assert _statuses(_report(original, {**home, "/about": "no section"})) == {"Team": "dead"}
 
 
+def test_country_selector_is_compared_not_redacted():
+    original = '<a href="https://shop.other.com/?code=US">Shop</a>'
+    assert _report(original, {"/": original})["summary"]["passed"] is True
+    assert _report(original, {"/": original.replace("US", "CA")})["summary"]["passed"] is False
+
+
 def test_fragment_and_placeholder_originals():
     original = '<a href="#s">Jump</a><a href="#">Menu</a><h2 id="s">S</h2>'
     kept = _report(original, {"/": '<a href="#s">Jump</a><h2 id="s">S</h2>'})
