@@ -232,8 +232,8 @@ def _check_link(
             return DEAD, f"clone route `{route}` returns an error"
         if route in clone.served_routes and not same_label:
             return COVERED, ""
-    if any(clone.reaches(c, link) for c in clone.all):
-        return COVERED, "present on another screen"
+    if screen not in clone.by_screen and any(clone.reaches(c, link) for c in clone.all):
+        return COVERED, "this screen was not captured; the link is present on another screen"
     if kind == LINK_FRAGMENT and same_label:
         return COVERED, f"clone link goes to `{_shown_target(same_label[0])}`"
     if override is not None:

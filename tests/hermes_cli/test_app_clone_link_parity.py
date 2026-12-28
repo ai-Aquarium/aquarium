@@ -249,6 +249,12 @@ def test_preview_does_not_open_the_originals_record_ids():
     assert _static_preview_routes(spec) == ["/about"]
 
 
+def test_external_link_on_another_screen_does_not_cover_a_captured_screen():
+    report = _report(ORIGINAL_HTML, {"/": "<p>none</p>", "/more": ORIGINAL_HTML})
+    assert _statuses(report) == {"Learn more": "missing"}
+    assert _report(ORIGINAL_HTML, {"/more": ORIGINAL_HTML})["links"]["failed_count"] == 0
+
+
 def test_fragment_and_placeholder_originals():
     original = '<a href="#s">Jump</a><a href="#">Menu</a><h2 id="s">S</h2>'
     kept = _report(original, {"/": '<a href="#s">Jump</a><h2 id="s">S</h2>'})
