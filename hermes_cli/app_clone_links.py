@@ -320,7 +320,8 @@ def _check_link(
             )
 
     kind = _kind(link)
-    matches = [c for c in here if clone.reaches(c, link)]
+    unbuilt = override is not None and override_action(override) == REPLACE
+    matches = [] if unbuilt else [c for c in here if clone.reaches(c, link)]
     if matches:
         detail = KEPT_BY_DEFAULT if override is None and is_plain_external(link) else ""
         return COVERED, detail, next((c for c in matches if _label_key(c) == label), matches[0])
@@ -336,6 +337,9 @@ def _check_link(
                 candidate,
             )
 
+    if override is not None and override_action(override) == REPLACE:
+        return MISSING, f"approved replacement `{override['replacement']}` is not a working link in the clone", shown
+
     route = strip_clone_prefix(str(link.get("path") or "/"), None)
     if kind == LINK_SAME_ORIGIN:
         if app_path(str(link.get("path") or "/"), None) in clone.error_paths:
@@ -348,8 +352,6 @@ def _check_link(
             return COVERED, "this screen was not captured; the link is present on another screen", elsewhere
     if kind == LINK_FRAGMENT and shown:
         return COVERED, f"clone link goes to `{_shown_target(shown)}`", shown
-    if override is not None and override_action(override) == REPLACE:
-        return MISSING, f"approved replacement `{override['replacement']}` is not a working link in the clone", shown
     if kind == LINK_UNKNOWN and shown:
         return (
             UNVERIFIED,
