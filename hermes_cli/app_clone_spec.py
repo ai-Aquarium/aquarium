@@ -372,6 +372,18 @@ def classify_link(href: str, *, page_url: str, base_href: str = "") -> Optional[
     }
 
 
+def is_plain_external(link: Mapping[str, Any]) -> bool:
+    """An ordinary link to another website with nothing redacted, so the clone can link to it as-is."""
+    url = str(link.get("url") or "")
+    if link.get("kind") != LINK_EXTERNAL or "[REDACTED" in url:
+        return False
+    try:
+        parsed = urlparse(url)
+        return parsed.scheme in ("http", "https") and bool(parsed.hostname)
+    except ValueError:
+        return False
+
+
 def _parse_links(dom_text: str) -> _LinkParser:
     parser = _LinkParser()
     parser.feed(dom_text)
@@ -1305,6 +1317,9 @@ def _render_links_markdown(spec: Mapping[str, Any]) -> List[str]:
         "links scroll to a section that exists. Never substitute a placeholder (`#`, "
         "`javascript:`) or an in-page anchor for a real target.",
         "",
+        "External links without a row under Link decisions keep their original target by default; "
+        "no person was asked about them.",
+        "",
     ]
     screens = [s for s in spec.get("screens") or [] if s.get("nav_links")]
     for screen in screens:
@@ -1339,7 +1354,7 @@ def _render_links_markdown(spec: Mapping[str, Any]) -> List[str]:
             build = {"keep": "keep the original target", "remove": "remove the link"}.get(
                 str(o.get("action")), f"link to `{_md_cell(o.get('replacement'))}`"
             )
-            if o.get("action") == "keep" and "[REDACTED]" in str(o.get("target")):
+            if o.get("action") == "keep" and "[REDACTED" in str(o.get("target")):
                 build = "keep the link, without the redacted value"
             lines.append(
                 f"| `{_md_cell(o.get('target'))}` | `{_md_cell(o.get('screen') or 'all')}` | "

@@ -24,8 +24,10 @@ from hermes_cli.app_clone_store import AppCloneStore, EvidenceStore
 SOURCE = "https://example.com/"
 IANA = "https://iana.org/help/example-domains"
 DOCS = "https://docs.example.com/start"
+INVITE = "https://partner.test/join?token=[REDACTED]"
 DEV = "http://127.0.0.1:39123/apps-dev/example-clone"
 ORIGINAL = f'<h1>About us</h1><a href="{IANA}">Learn more</a><a href="{DOCS}">Docs</a><a href="/">Home</a>'
+ASKED = ORIGINAL + '<a href="https://partner.test/join?token=abc123">Join</a>'
 ABOUT = '<a href="#about">Learn more</a><section id="about">About</section>'
 OWNER = SimpleNamespace(user_id="u1", role="owner", is_owner=True, display="Yan")
 MEMBER = SimpleNamespace(user_id="u2", role="member", is_owner=False, display="Mo")
@@ -72,11 +74,12 @@ def _click(url: str, effect: str, **changes) -> dict:
 
 @pytest.fixture()
 def seeded(tmp_path: Path):
+    """A clone with two plain external links and one redacted link."""
     store, ev_store = AppCloneStore(tmp_path / "clones.db"), EvidenceStore(tmp_path / "evidence")
     rec = store.create(
         requester="u2", source_urls=[SOURCE], allowed_origins=["https://example.com"], permission_statement="Mine."
     )
-    ev_store.write_raw(rec.id, "scenario.evidence.json", json.dumps(_capture(SOURCE, ORIGINAL)))
+    ev_store.write_raw(rec.id, "scenario.evidence.json", json.dumps(_capture(SOURCE, ASKED)))
     generate_spec_for_clone(rec.id, store=store, evidence_store=ev_store)
     store.update_status(rec.id, "analyzed")
     return store, ev_store, rec.id
@@ -85,21 +88,69 @@ def seeded(tmp_path: Path):
 # ── Decisions ───────────────────────────────────────────────────────────────
 
 
-def test_decisions_cover_off_site_and_redacted_links_owner_site_first():
-    html = ORIGINAL + '<a href="/join?token=abc">Join</a><a href="mailto:a@b.co">Mail</a><a href="#x">Jump</a>'
-    rows = link_decisions(build_clone_spec([_capture(SOURCE, html)]), source_urls=[SOURCE])
+def test_only_links_that_cannot_be_copied_as_is_need_a_decision():
+    html = ORIGINAL + (
+        '<a href="/join?token=abc">Join</a><a href="mailto:a@b.co">Mail</a><a href="#x">Jump</a>'
+        '<a href="https://docs.example.com/u/a@b.co">Profile</a><a href="file:///etc/hosts">File</a>'
+        '<a href="http://[broken">Broken</a>'
+    )
+    spec = build_clone_spec([_capture(SOURCE, html)])
+    rows = link_decisions(spec, source_urls=[SOURCE])
     assert [(r["labels"], r["owner_site"], r["redacted"]) for r in rows] == [
-        (["Docs"], True, False),
-        (["Learn more"], False, False),
+        (["Profile"], True, True),
         (["Join"], False, True),
+        (["File"], False, False),
+        (["Broken"], False, False),
     ]
+    every = {r["target"] for r in link_decisions(spec, source_urls=[SOURCE], pending_only=False)}
+    assert {IANA, DOCS} < every
+
+
+def test_spec_without_link_kinds_asks_nothing():
+    spec = {"screens": [{"path": "/", "nav_links": [{"label": "Learn more", "path": "/help/example-domains"}]}]}
+    assert link_decisions(spec) == []
+
+
+def test_decision_on_an_unparseable_address_does_not_break_parity():
+    html = f'<a href="http://[broken">Broken</a><a href="{IANA}">Learn more</a>'
+    removal = _override(target="http://[broken", action="remove", replacement=None)
+    assert link_decisions(build_clone_spec([_capture(SOURCE, html)]), [removal]) == []
+    report = _report(f'<a href="{IANA}">Learn more</a>', original=html, link_overrides=[removal])
+    assert [i["status"] for i in report["links"]["items"]] == ["replaced", "covered"]
+
+
+def test_external_link_is_kept_by_default_and_not_recorded_as_approved(tmp_path):
+    store, ev_store = AppCloneStore(tmp_path / "clones.db"), EvidenceStore(tmp_path / "evidence")
+    rec = store.create(
+        requester="u2", source_urls=[SOURCE], allowed_origins=["https://example.com"], permission_statement="Mine."
+    )
+    ev_store.write_raw(rec.id, "scenario.evidence.json", json.dumps(_capture(SOURCE, ORIGINAL)))
+    spec = generate_spec_for_clone(rec.id, store=store, evidence_store=ev_store)["spec"]
+    store.update_status(rec.id, "analyzed")
+    assert needs_you.pending_clone_link_decisions(OWNER, store=store, evidence_store=ev_store) == []
+    assert not (store.get(rec.id).metadata or {}).get("link_overrides")
+    assert "keep their original target by default" in render_clone_spec_markdown(spec)
+
+    (kept,) = _report(f'<a href="{IANA}">Learn more</a>')["links"]["items"]
+    assert (kept["status"], kept["detail"], kept["approval"]) == ("covered", "kept original target by default", None)
+    assert _report(ABOUT)["summary"]["passed"] is False
+
+    # A person can still decide on it, and that wins over the default.
+    record_link_decisions(
+        rec.id,
+        [{"target": IANA, "action": "replace", "replacement": "#about", "reason": "Stay here"}],
+        approved_by="Yan",
+        store=store,
+        evidence_store=ev_store,
+    )
+    saved = store.get(rec.id).metadata["link_overrides"]
+    (item,) = _report(ABOUT, link_overrides=saved)["links"]["items"]
+    assert (item["status"], item["approval"]["approved_by"]) == ("replaced", "Yan")
 
 
 def test_urls_that_differ_by_a_slash_are_decided_separately():
     html = f'<a href="{IANA}">Learn more</a><a href="{IANA}/">Read on</a>'
     keep = _override(action="keep", replacement=None)
-    (row,) = link_decisions(build_clone_spec([_capture(SOURCE, html)]), [keep])
-    assert row["target"] == f"{IANA}/"
     removal = _override(target=f"{IANA}/", action="remove", replacement=None)
     report = _report(f'<a href="{IANA}">Learn more</a>', original=html, link_overrides=[removal, keep])
     assert [i["status"] for i in report["links"]["items"]] == ["covered", "replaced"]
@@ -114,16 +165,16 @@ def test_needs_you_entry_until_every_link_is_decided(seeded):
     assert entries(MEMBER) == []
     (item,) = entries()
     assert item["source"] == "clone_link_decision" and item["severity"] == "approval"
-    assert [link["target"] for link in item["context"]["clone_links"]] == [DOCS, IANA]
+    assert [link["target"] for link in item["context"]["clone_links"]] == [INVITE]
     assert item["context"]["clone_sections"] == ["#about-us"]
 
     record_link_decisions(
         clone_id, [{"target": DOCS, "action": "keep"}], approved_by="Yan", store=store, evidence_store=ev_store
     )
-    assert [link["target"] for link in entries()[0]["context"]["clone_links"]] == [IANA]
+    assert [link["target"] for link in entries()[0]["context"]["clone_links"]] == [INVITE]
     record_link_decisions(
         clone_id,
-        [{"target": IANA, "action": "remove", "reason": "Not ours"}],
+        [{"target": INVITE, "action": "remove", "reason": "Not ours"}],
         approved_by="Yan",
         store=store,
         evidence_store=ev_store,
@@ -153,7 +204,8 @@ def test_invalid_answer_stores_nothing(seeded, bad):
         record_link_decisions(
             clone_id, [{"target": DOCS, "action": "keep"}, bad], approved_by="Yan", store=store, evidence_store=ev_store
         )
-    assert len(pending_link_decisions(store.get(clone_id), ev_store)) == 2
+    assert not store.get(clone_id).metadata.get("link_overrides")
+    assert len(pending_link_decisions(store.get(clone_id), ev_store)) == 1
 
 
 def test_api_records_who_reason_and_time(seeded, monkeypatch):
@@ -174,7 +226,7 @@ def test_api_records_who_reason_and_time(seeded, monkeypatch):
     body = {"decisions": [{"target": IANA, "action": "replace", "replacement": "#about", "reason": "Stay here"}]}
     res = client.post(url, json=body)
     assert res.status_code == 200
-    assert [p["target"] for p in res.json()["pending"]] == [DOCS]
+    assert [p["target"] for p in res.json()["pending"]] == [INVITE]
     (saved,) = store.get(clone_id).metadata["link_overrides"]
     assert (saved["approved_by"], saved["approved_by_id"], saved["reason"]) == ("Yan", "u1", "Stay here")
     assert saved["approved_at"]

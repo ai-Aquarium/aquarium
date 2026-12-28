@@ -1244,7 +1244,7 @@ def pending_clone_approvals(
 
 
 def pending_clone_link_decisions(principal: Any, *, store: Any = None, evidence_store: Any = None) -> list[dict]:
-    """One entry per clone whose spec has links an owner/admin has not decided on."""
+    """One entry per clone whose spec has links that cannot be copied as-is and are undecided."""
     if not is_clone_approver(principal):
         return []
     from urllib.parse import urlparse

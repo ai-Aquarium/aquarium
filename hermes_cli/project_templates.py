@@ -763,16 +763,18 @@ BUILTIN_TEMPLATES: List[dict] = [
                     },
                     {
                         "key": "review-spec",
-                        "title": "Review spec (Needs You for link choices)",
+                        "title": "Review spec (optional Needs You)",
                         "body": (
                             "Review CLONE_SPEC.md unknowns (auth, roles, external "
                             "integrations, branding ownership) with the person if "
-                            "any open questions affect implementation. When the spec "
-                            "has off-site links, an owner or admin chooses in Needs you "
-                            "whether each keeps its target, jumps to a section, or is "
-                            "removed. The build does not start until every link is "
-                            "answered. Never answer or guess these choices yourself; "
-                            "say in your summary that the link card is waiting."
+                            "any open questions affect implementation. Plain "
+                            "external links keep their original target by default and "
+                            "need no answer. Only when a link cannot be copied as-is "
+                            "(redacted, unresolvable or non-web target) does an owner or "
+                            "admin choose in Needs you whether it is kept, jumps to a "
+                            "section, or is removed; the build waits for those answers. "
+                            "Never answer or guess these choices yourself; say in your "
+                            "summary if the link card is waiting."
                         ),
                         "depends_on": ["capture-and-analyze"],
                         "checkpoint": True,

@@ -44,7 +44,7 @@ function isComplete(answer: Answer): boolean {
 }
 
 /**
- * Needs You → what each off-site link of the original does in the clone.
+ * Needs You → what each link that can't be copied as-is does in the clone.
  * Follows the "Approve copying <site>" card; owner/admin only (`canDecide`).
  */
 export function CloneLinkDecisionCard({
