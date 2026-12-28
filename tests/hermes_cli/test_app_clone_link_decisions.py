@@ -111,6 +111,14 @@ def test_spec_without_link_kinds_asks_nothing():
     assert link_decisions(spec) == []
 
 
+def test_removing_a_private_link_leaves_its_public_counterpart():
+    html = f'<a href="{IANA}?token=abc123">Join</a><a href="{IANA}">Learn more</a>'
+    removal = _override(target=f"{IANA}?token=[REDACTED]", action="remove", replacement=None)
+    report = _report(f'<a href="{IANA}">Learn more</a>', original=html, link_overrides=[removal])
+    assert [i["status"] for i in report["links"]["items"]] == ["replaced", "covered"]
+    assert report["summary"]["passed"] is True
+
+
 def test_decision_on_an_unparseable_address_does_not_break_parity():
     html = f'<a href="http://[broken">Broken</a><a href="{IANA}">Learn more</a>'
     removal = _override(target="http://[broken", action="remove", replacement=None)

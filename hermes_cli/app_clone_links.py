@@ -256,6 +256,8 @@ def _matching_override(
         and o.get("approved_by")
         and o.get("screen") in (None, screen)
         and _is_target(link, str(o["target"]))
+        # A decision about a private link does not cover its public counterpart.
+        and not (is_plain_external(link) and _REDACTED_RE.search(str(o["target"])))
     ]
     # URLs that differ only by a trailing slash or scheme can carry different decisions.
     shown = _shown_target(link)
