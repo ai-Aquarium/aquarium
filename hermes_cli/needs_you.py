@@ -1258,7 +1258,7 @@ def pending_clone_link_decisions(principal: Any, *, store: Any = None, evidence_
         store = AppCloneStore()
     evidence_store = evidence_store or EvidenceStore()
     out: list[dict] = []
-    records = [r for status in ("captured", "analyzed") for r in store.list(status=status, limit=_PER_SOURCE_LIMIT)]
+    records = [r for status in ("captured", "analyzed") for r in store.list(status=status, limit=500)]
     for r in records:
         links = pending_link_decisions(r, evidence_store)
         if not links:
