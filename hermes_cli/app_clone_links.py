@@ -167,7 +167,11 @@ class _CloneLinks:
                 if _kind(link) == LINK_FRAGMENT and link.get("path") == replacement:
                     return True
             elif replacement.startswith("/"):
-                if _kind(link) == LINK_SAME_ORIGIN and self.route(link) == strip_clone_prefix(replacement, None):
+                if (
+                    _kind(link) == LINK_SAME_ORIGIN
+                    and _destination(link, self.slug) == _destination({"path": replacement}, None)
+                    and self.route(link) in self.served_routes
+                ):
                     return True
             elif _is_target(link, replacement):
                 return True

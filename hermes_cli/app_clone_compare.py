@@ -26,6 +26,7 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
+from urllib.parse import urlparse
 
 from hermes_cli.app_clone_links import build_link_parity, render_link_parity_markdown, strip_clone_prefix
 from hermes_cli.app_clone_spec import (
@@ -720,18 +721,31 @@ def render_parity_report_markdown(report: Mapping[str, Any]) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _static_preview_routes(spec_or_sources: Any, *, limit: int = 25) -> List[str]:
-    """Extract up to *limit* static non-API paths (routes, then same-origin links) for preview capture."""
+def _static_preview_routes(
+    spec_or_sources: Any,
+    *,
+    link_overrides: Optional[Sequence[Mapping[str, Any]]] = None,
+    limit: int = 25,
+) -> List[str]:
+    """Extract up to *limit* static non-API paths for preview capture.
+
+    Approved in-app link replacements come first, then routes, then same-origin links.
+    """
     spec = _coerce_spec(spec_or_sources) if spec_or_sources is not None else {}
     routes: List[str] = []
     seen: set[str] = {"/"}
+    replacements = [
+        {"path": urlparse(str(o.get("replacement") or "")).path}
+        for o in link_overrides or []
+        if str(o.get("replacement") or "").startswith("/")
+    ]
     link_targets = [
         link
         for screen in spec.get("screens") or []
         for link in screen.get("nav_links") or []
         if link.get("kind") == LINK_SAME_ORIGIN
     ]
-    for item in [*(spec.get("routes") or []), *link_targets]:
+    for item in [*replacements, *(spec.get("routes") or []), *link_targets]:
         raw = str(item.get("path") or "").strip() if isinstance(item, Mapping) else str(item or "").strip()
         if not raw or not raw.startswith("/"):
             continue
@@ -956,11 +970,12 @@ def compare_clone_to_app(
                     payloads.append(dict(data))
         original_source = payloads
 
+    link_overrides = (record.metadata or {}).get("link_overrides")
     if clone_capture is None:
         clone_capture = capture_local_dev_preview(
             slug,
             clone_id,
-            routes=_static_preview_routes(original_source),
+            routes=_static_preview_routes(original_source, link_overrides=link_overrides),
             evidence_store=ev_store,
             config=config,
             helper=helper,
@@ -980,7 +995,7 @@ def compare_clone_to_app(
         original_brand_names=original_brand_names,
         original_logo_filenames=original_logo_filenames,
         owns_original=owns_original,
-        link_overrides=(record.metadata or {}).get("link_overrides"),
+        link_overrides=link_overrides,
     )
     report_json_text = json.dumps(report, indent=2, sort_keys=True) + "\n"
     report_md_text = render_parity_report_markdown(report)

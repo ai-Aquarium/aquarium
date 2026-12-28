@@ -224,6 +224,19 @@ def test_same_origin_query_and_fragment_must_match(original: str, clone: str, pa
     assert report["summary"]["passed"] is passed
 
 
+def test_in_app_replacement_must_be_opened_and_served():
+    overrides = [{"target": IANA, "replacement": "/info#more", "reason": "r", "approved_by": "yan"}]
+    spec = build_clone_spec([_capture({SOURCE: ORIGINAL_HTML})])
+    assert _static_preview_routes(spec, link_overrides=overrides) == ["/info"]
+
+    home = {"/": '<a href="/apps-dev/example-clone/info#more">Learn more</a>'}
+    served = _report(ORIGINAL_HTML, {**home, "/info": "ok"}, link_overrides=overrides)
+    assert _statuses(served) == {"Learn more": "replaced"}
+    for pages, statuses in ((home, None), ({**home, "/info": "404"}, {f"{DEV}/info": 404})):
+        report = _report(ORIGINAL_HTML, pages, statuses=statuses, link_overrides=overrides)
+        assert report["summary"]["passed"] is False
+
+
 def test_fragment_and_placeholder_originals():
     original = '<a href="#s">Jump</a><a href="#">Menu</a><h2 id="s">S</h2>'
     kept = _report(original, {"/": '<a href="#s">Jump</a><h2 id="s">S</h2>'})
