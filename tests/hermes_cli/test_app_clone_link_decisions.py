@@ -242,6 +242,9 @@ _PAGE = f"""
 """
 
 
+_BASE_PAGE = '<base href="/app/"><a href="three">Three</a>'
+
+
 @pytest.mark.skipif(_CHROME is None, reason="needs Chrome")
 def test_clicks_in_a_real_browser():
     seen: list[str] = []
@@ -252,7 +255,7 @@ def test_clicks_in_a_real_browser():
             self.send_response(200)
             self.send_header("content-type", "text/html")
             self.end_headers()
-            self.wfile.write(_PAGE.encode())
+            self.wfile.write((_BASE_PAGE if self.path == "/based" else _PAGE).encode())
 
         def log_message(self, *_args):
             pass
@@ -261,6 +264,7 @@ def test_clicks_in_a_real_browser():
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         results = click_test_preview(_CHROME, [f"http://127.0.0.1:{server.server_port}/"])
+        based = click_test_preview(_CHROME, [f"http://127.0.0.1:{server.server_port}/based"])
     finally:
         server.shutdown()
         server.server_close()
@@ -276,3 +280,4 @@ def test_clicks_in_a_real_browser():
     }
     assert [r["opened"] for r in results[:2]] == [IANA, IANA]
     assert "/two" not in seen
+    assert based[0]["url"].endswith("/app/three") and based[0]["opened"] == based[0]["url"]

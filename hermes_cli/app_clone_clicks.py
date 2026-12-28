@@ -33,6 +33,7 @@ _LIST_LINKS_JS = """
   index,
   href: a.getAttribute('href').trim(),
   url: a.href,
+  base: document.baseURI,
   label: (a.textContent.replace(/\\s+/g, ' ').trim()
     || a.getAttribute('aria-label') || a.title
     || (a.querySelector('img') || {}).alt || ''),
@@ -236,7 +237,7 @@ def click_links(cdp_url: str, page_urls: Sequence[str], *, max_seconds: float = 
             cdp.open(page_url)
             landed = str(cdp.evaluate("location.href") or page_url)
             for link in cdp.evaluate(_LIST_LINKS_JS) or []:
-                target = classify_link(str(link["href"]), page_url=landed)
+                target = classify_link(str(link["href"]), page_url=landed, base_href=str(link["base"]))
                 if target is None:
                     continue
                 if len(results) >= _MAX_CLICKS or time.monotonic() > deadline:
