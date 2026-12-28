@@ -247,6 +247,7 @@ def override_action(override: Mapping[str, Any]) -> str:
 def _matching_override(
     link: Mapping[str, Any], screen: str, overrides: Sequence[Mapping[str, Any]]
 ) -> Optional[Mapping[str, Any]]:
+    public = bool(link.get("url")) and not _REDACTED_RE.search(str(link["url"]))
     matches = [
         o
         for o in overrides
@@ -257,7 +258,7 @@ def _matching_override(
         and o.get("screen") in (None, screen)
         and _is_target(link, str(o["target"]))
         # A decision about a private link does not cover its public counterpart.
-        and not (is_plain_external(link) and _REDACTED_RE.search(str(o["target"])))
+        and not (public and _REDACTED_RE.search(str(o["target"])))
     ]
     # URLs that differ only by a trailing slash or scheme can carry different decisions.
     shown = _shown_target(link)
