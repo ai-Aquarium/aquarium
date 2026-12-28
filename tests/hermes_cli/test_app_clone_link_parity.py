@@ -332,6 +332,16 @@ def test_text_directive_is_not_part_of_the_section_id(page: str):
     assert home["nav_links"][0]["url"].endswith("#install:~:text=Quick%20start")
 
 
+def test_encoded_page_query_still_identifies_the_page():
+    page = f"{SOURCE}search?q=C%2B%2B"
+    [link] = _links('<a href="#s">Jump</a>', page)
+    assert (link["kind"], link["target_exists"]) == ("fragment", False)
+
+    spec = build_clone_spec([_capture({SOURCE: '<a href="/search?q=C%2B%2B#s">C++</a>', page: "no section"})])
+    [home] = [s for s in spec["screens"] if s["path"] == "/"]
+    assert home["nav_links"][0]["target_exists"] is False
+
+
 def test_fragment_and_placeholder_originals():
     original = '<a href="#s">Jump</a><a href="#">Menu</a><h2 id="s">S</h2>'
     kept = _report(original, {"/": '<a href="#s">Jump</a><h2 id="s">S</h2>'})

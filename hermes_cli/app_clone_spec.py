@@ -160,6 +160,10 @@ def sanitize_url(raw_url: Any) -> Tuple[str, str, List[str]]:
     return safe_url, path, qp_names
 
 
+def _raw_url(value: Any) -> str:
+    return str((value.get("url") if isinstance(value, Mapping) else value) or "")
+
+
 def redact_headers(headers: Any) -> List[str]:
     """Return only non-secret header names (never values)."""
     names: List[str] = []
@@ -636,6 +640,7 @@ def _extract_from_browser_scenario(
         action = str(step.get("action") or "navigate")
         before_safe, before_path, _ = sanitize_url(step.get("before_url"))
         after_safe, after_path, _ = sanitize_url(step.get("after_url"))
+        page_url = _raw_url(step.get("after_url"))
         arts = step.get("artifacts") or {}
         if isinstance(arts, Mapping):
             url_art = (arts.get("url") or {}).get("value") if isinstance(arts.get("url"), Mapping) else None
@@ -646,6 +651,7 @@ def _extract_from_browser_scenario(
                 if not after_path:
                     after_path = art_path
                     after_safe = art_safe
+                    page_url = _raw_url(url_art)
 
         if after_path:
             r_tmpl = _templatize_path(after_path)
@@ -673,9 +679,9 @@ def _extract_from_browser_scenario(
                 dom_art = arts.get("dom")
                 if isinstance(dom_art, Mapping) and isinstance(dom_art.get("value"), Mapping):
                     dom_text = str(dom_art["value"].get("text") or "")
-            summary = _summarize_dom(dom_text, page_url=after_safe) if dom_text else {}
+            summary = _summarize_dom(dom_text, page_url=page_url) if dom_text else {}
             if dom_text:
-                anchors_by_page.setdefault(_page_key(after_safe), set()).update(_parse_links(dom_text).anchor_ids)
+                anchors_by_page.setdefault(_page_key(page_url), set()).update(_parse_links(dom_text).anchor_ids)
             shot_sha = None
             if isinstance(arts, Mapping):
                 shot_art = arts.get("screenshot")
