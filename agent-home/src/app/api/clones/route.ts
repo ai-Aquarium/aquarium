@@ -42,7 +42,7 @@ export async function POST(request: Request): Promise<NextResponse> {
   return forwardClone(() =>
     client.request("/api/app-clones", {
       method: "POST",
-      body: JSON.stringify({
+      json: {
         source_urls: rawUrls.map((u) => u.trim()),
         pages_or_flows:
           typeof body.pages_or_flows === "string" ? body.pages_or_flows.trim() : "",
@@ -53,7 +53,7 @@ export async function POST(request: Request): Promise<NextResponse> {
             ? body.permission_statement.trim()
             : "I own this app or have permission to copy it",
         project: typeof body.project === "string" ? body.project.trim() : undefined,
-      }),
+      },
     }),
   );
 }

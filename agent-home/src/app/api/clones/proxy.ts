@@ -28,7 +28,9 @@ export async function forwardClone<T>(call: () => Promise<T>): Promise<NextRespo
       const detail =
         typeof body?.detail === "string" && body.detail.trim() !== ""
           ? body.detail
-          : err.message;
+          : err.status >= 500
+            ? `The AI layer hit an error (HTTP ${err.status}). Try again shortly.`
+            : err.message;
       return NextResponse.json({ error: code, detail }, { status: err.status });
     }
     return NextResponse.json(
