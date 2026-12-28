@@ -297,6 +297,17 @@ def test_short_grants_are_redacted(query: str):
     assert link["url"] == f"https://other.com/x?{query.split('=')[0]}=[REDACTED]"
 
 
+def test_section_is_checked_on_the_page_with_the_same_query():
+    def exists(pages: dict[str, str]) -> bool | None:
+        spec = build_clone_spec([_capture({SOURCE: '<a href="/docs?tab=api#keys">Keys</a>', **pages})])
+        [home] = [s for s in spec["screens"] if s["path"] == "/"]
+        return home["nav_links"][0].get("target_exists")
+
+    assert exists({f"{SOURCE}docs": "default tab"}) is None
+    assert exists({f"{SOURCE}docs?tab=api": '<h2 id="keys">Keys</h2>'}) is True
+    assert exists({f"{SOURCE}docs?tab=api": "none", f"{SOURCE}docs": '<h2 id="keys">Keys</h2>'}) is False
+
+
 def test_fragment_and_placeholder_originals():
     original = '<a href="#s">Jump</a><a href="#">Menu</a><h2 id="s">S</h2>'
     kept = _report(original, {"/": '<a href="#s">Jump</a><h2 id="s">S</h2>'})
