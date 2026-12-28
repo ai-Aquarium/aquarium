@@ -85,7 +85,8 @@ Every item in the spec carries a **provenance label** and cites its REA
 `CLONE_SPEC.md` has a **Links** section per screen (label, target, kind).
 Reproduce every observed link's behavior:
 
-- `external` — keep a real link to the listed off-site target.
+- `external` — link to the listed off-site target. This is the default and needs
+  no approval; do not clone the other website.
 - `same-origin` — link to a route your app serves (use Next.js `<Link>` so the
   app's base path is applied).
 - `fragment` — scroll to a section that exists on the page.
@@ -96,8 +97,8 @@ Reproduce every observed link's behavior:
 **Never substitute a placeholder anchor** (`#`, `javascript:`, or an in-page
 section such as `#about`) for a real target: the parity check fails it. The
 only exception is an entry under **Link decisions**. Owners and admins make
-those decisions in agent-home (**Needs you**): keep the original target, jump
-to a section, or remove the link. Build exactly what each row says. Never
+those decisions; agent-home (**Needs you**) asks them only about links that
+cannot be copied as-is (redacted, unresolvable or non-web targets). Build exactly what each row says. Never
 answer for them, and never guess.
 
 A link must also visibly do something when clicked. The parity check clicks
@@ -116,10 +117,11 @@ section may already be on screen.
    - `hermes app clone capture <clone_id>`
    - `hermes app clone analyze <clone_id>`
    - `hermes app clone spec <clone_id> --app-dir <app-repo-dir>`
-3. **Review spec (Needs You for link choices).** If the spec has off-site
-   links, an owner or admin gets a card in Needs you to decide each one, and
-   the build steps stay held until all are answered. Then re-run
-   `hermes app clone spec` so the spec lists the decisions. If the spec lists significant
+3. **Review spec (optional Needs You).** Plain external links keep
+   their original target by default: no card, no wait. If a link cannot be
+   copied as-is, an owner or admin gets a card in Needs you to decide it, and
+   the build steps stay held until it is answered. Then re-run
+   `hermes app clone spec` so the spec lists the decision. If the spec lists significant
    `unknown` items (auth model, roles, billing, external integrations), pause
    for the person to confirm scope before building.
 4. **Create the app.** Use `hermes tool new <slug> --template nextjs-supabase`

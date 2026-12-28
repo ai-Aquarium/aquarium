@@ -14,7 +14,7 @@ from hermes_cli.app_clone_links import record_link_decisions
 from hermes_cli.app_clone_review import clone_reviews_by_app
 from hermes_cli.app_clone_spec import generate_spec_for_clone
 from hermes_cli.app_clone_store import AppCloneStore, EvidenceStore
-from tests.hermes_cli.test_app_clone_link_decisions import ABOUT, DEV, DOCS, IANA, ORIGINAL, SOURCE, _capture
+from tests.hermes_cli.test_app_clone_link_decisions import ABOUT, ASKED, DEV, IANA, INVITE, ORIGINAL, SOURCE, _capture
 from tests.hermes_cli.test_projects_run import _make_project, _save_playbook, _start, stores  # noqa: F401
 
 STEPS = [
@@ -23,7 +23,7 @@ STEPS = [
 ]
 
 
-def _start_clone_run(autonomy: str, *, with_spec: bool = True):
+def _start_clone_run(autonomy: str, *, with_spec: bool = True, html: str = ASKED):
     project, _ = _make_project(max_in_progress=4, autonomy=autonomy)
     _save_playbook(project.id, steps=STEPS)
     with projects_db.connect_closing() as conn:
@@ -39,12 +39,12 @@ def _start_clone_run(autonomy: str, *, with_spec: bool = True):
         target_app_slug="example-clone",
     )
     if with_spec:
-        _write_spec(store, ev_store, rec.id)
+        _write_spec(store, ev_store, rec.id, html)
     return project, _start(project.id), store, ev_store, rec.id
 
 
-def _write_spec(store, ev_store, clone_id):
-    ev_store.write_raw(clone_id, "scenario.evidence.json", json.dumps(_capture(SOURCE, ORIGINAL)))
+def _write_spec(store, ev_store, clone_id, html=ASKED):
+    ev_store.write_raw(clone_id, "scenario.evidence.json", json.dumps(_capture(SOURCE, html)))
     generate_spec_for_clone(clone_id, store=store, evidence_store=ev_store)
 
 
@@ -75,7 +75,7 @@ def _decide(store, ev_store, clone_id):
     record_link_decisions(
         clone_id,
         [
-            {"target": DOCS, "action": "keep"},
+            {"target": INVITE, "action": "keep"},
             {"target": IANA, "action": "replace", "replacement": "#about", "reason": "Stay here"},
         ],
         approved_by="Yan",
@@ -88,7 +88,7 @@ def _decide(store, ev_store, clone_id):
 def test_continue_is_refused_until_links_are_decided(stores, review_status):  # noqa: F811
     project, started, store, ev_store, clone_id = _start_clone_run("supervised")
     _set_status(started["cards"]["review-spec"], review_status)
-    with pytest.raises(ValueError, match="2 link.*Needs you"):
+    with pytest.raises(ValueError, match="1 link.*Needs you"):
         _continue(project, started["run"])
     assert _status(started["cards"]["create-app"]) == "triage"
 
@@ -107,6 +107,18 @@ def test_autonomous_run_waits_too(stores):  # noqa: F811
 
     _decide(store, ev_store, clone_id)
     assert _sweep(project, started["run"]) == [build]
+
+
+def test_plain_external_links_do_not_hold_the_build(stores):  # noqa: F811
+    project, started, *_ = _start_clone_run("supervised", html=ORIGINAL)
+    _set_status(started["cards"]["review-spec"], "done")
+    assert started["cards"]["create-app"] in _continue(project, started["run"])["promoted"]
+
+
+def test_plain_external_links_do_not_hold_an_autonomous_run(stores):  # noqa: F811
+    project, started, *_ = _start_clone_run("autonomous", html=ORIGINAL)
+    _set_status(started["cards"]["review-spec"], "done")
+    assert _sweep(project, started["run"]) == [started["cards"]["create-app"]]
 
 
 def test_clone_started_by_a_project_card_belongs_to_that_project(tmp_path, monkeypatch):

@@ -188,6 +188,13 @@ def test_same_origin_link_needs_a_served_route(pages, statuses, passed):
     assert _report(ABOUT_LINK, pages, statuses=statuses)["summary"]["passed"] is passed
 
 
+def test_served_route_does_not_stand_in_for_an_approved_replacement():
+    override = {"target": f"{SOURCE}about", "replacement": "#team", "reason": "r", "approved_by": "yan"}
+    pages = {"/": "<p>menu not in DOM</p>", "/about": "ok"}
+    assert _statuses(_report(ABOUT_LINK, pages)) == {"About": "covered"}
+    assert _statuses(_report(ABOUT_LINK, pages, link_overrides=[override])) == {"About": "missing"}
+
+
 def test_link_queries_never_leak_invitations_or_signed_grants():
     [link] = _links(
         '<a href="https://app.other.com/join?code=Xy7Qp&invite_id=Zz9&t=a1B2c3D4e5F6g7H8i9J0k1L2m3&lang=en">Join</a>'
@@ -433,10 +440,10 @@ def test_approved_replacement_passes_with_note_end_to_end(tmp_path: Path, monkey
     assert approved["summary"]["passed"] is True
     assert any(w.startswith("[NOTE]") and "yan" in w and "Keep visitors" in w for w in approved["review_warnings"])
 
-    # The approval covers a working #about link only, and keeping the original stays fine.
+    # The approval covers a working #about link only, and leaving the original link ignores it.
     assert compare('<a href="#about">Learn more</a>')["summary"]["passed"] is False
     assert compare('<a href="#top">Learn more</a>')["summary"]["passed"] is False
-    assert compare(ORIGINAL_HTML)["summary"]["passed"] is True
+    assert compare(ORIGINAL_HTML)["summary"]["passed"] is False
 
     spec = generate_spec_for_clone(clone_id, store=store, evidence_store=ev_store)["spec"]
     assert "| link to `#about` | Keep visitors on the page | yan |" in render_clone_spec_markdown(spec)

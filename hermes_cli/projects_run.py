@@ -507,8 +507,8 @@ def clone_link_holds(
 ) -> tuple:
     """``(held step keys, undecided links)`` for a project that clones a web app.
 
-    The build must not start before an owner or admin has decided what the
-    original's off-site links do (Needs you). No autonomy level or Continue
+    The build must not start before an owner or admin has decided what
+    links that cannot be copied as-is do (Needs you). No autonomy level or Continue
     waives this. While "Review spec" is unfinished its successors are held
     too, because the spec, and so the open questions, may not exist yet.
     """

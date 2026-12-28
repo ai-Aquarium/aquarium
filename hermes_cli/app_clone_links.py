@@ -14,7 +14,7 @@ import re
 import string
 from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
-from urllib.parse import parse_qsl, quote, urlparse
+from urllib.parse import ParseResult, parse_qsl, quote, urlparse
 
 from hermes_cli.app_clone_clicks import INCONCLUSIVE, NAVIGATED, NO_EFFECT, NOT_CLICKABLE
 from hermes_cli.app_clone_spec import (
@@ -25,6 +25,7 @@ from hermes_cli.app_clone_spec import (
     LINK_UNKNOWN,
     _md_cell,
     classify_link,
+    is_plain_external,
     redact_text,
 )
 from hermes_cli.app_clone_store import AppCloneStore, EvidenceStore
@@ -42,6 +43,9 @@ KEEP = "keep"
 REPLACE = "replace"
 REMOVE = "remove"
 LINK_ACTIONS = (KEEP, REPLACE, REMOVE)
+KEPT_BY_DEFAULT = "kept original target by default"
+# Contact links open an app rather than a site, and are copied without asking.
+_CONTACT_SCHEMES = ("mailto", "tel", "sms")
 
 _NUMERIC_SEG_RE = re.compile(r"/\d+(?=/|$)")
 _UUID_SEG_RE = re.compile(
@@ -106,9 +110,17 @@ def _fragment_key(fragment: str) -> Tuple[str, Tuple[str, ...]]:
     return _REDACTED_RE.sub("", _encoded(route)), pairs
 
 
+def _parse_url(url: str) -> ParseResult:
+    """``urlparse`` that keeps an unparseable address (``http://[broken``) as an opaque path."""
+    try:
+        return urlparse(url)
+    except ValueError:
+        return ParseResult("", "", url, "", "", "")
+
+
 def _url_key(url: str) -> Tuple[Any, ...]:
     """Compare URLs ignoring http/https, a trailing slash, how non-ASCII is written, and redacted values."""
-    parsed = urlparse(url)
+    parsed = _parse_url(url)
     scheme = "http" if parsed.scheme in ("http", "https") else parsed.scheme
     pairs = [
         (k, v) for k, v in parse_qsl(parsed.query, keep_blank_values=True) if not _REDACTED_RE.search(v)
@@ -126,13 +138,13 @@ def _is_target(link: Mapping[str, Any], target: str) -> bool:
     if link.get("url"):
         return _url_key(str(link["url"])) == _url_key(target)
     path = str(link.get("path") or "")
-    return path == target or path.rstrip("/") == urlparse(target).path.rstrip("/")
+    return path == target or path.rstrip("/") == _parse_url(target).path.rstrip("/")
 
 
 def _destination(link: Mapping[str, Any], slug: Optional[str]) -> Tuple[Any, ...]:
     """In-app route, query and fragment a same-origin link opens."""
     key = _url_key(_shown_target(link))
-    return (strip_clone_prefix(urlparse(_shown_target(link)).path, slug), *key[3:])
+    return (strip_clone_prefix(_parse_url(_shown_target(link)).path, slug), *key[3:])
 
 
 def _is_dead(link: Mapping[str, Any]) -> bool:
@@ -244,6 +256,8 @@ def _matching_override(
         and o.get("approved_by")
         and o.get("screen") in (None, screen)
         and _is_target(link, str(o["target"]))
+        # A decision about a private link does not cover its public counterpart.
+        and not (is_plain_external(link) and _REDACTED_RE.search(str(o["target"])))
     ]
     # URLs that differ only by a trailing slash or scheme can carry different decisions.
     shown = _shown_target(link)
@@ -306,9 +320,11 @@ def _check_link(
             )
 
     kind = _kind(link)
-    matches = [c for c in here if clone.reaches(c, link)]
+    unbuilt = override is not None and override_action(override) == REPLACE
+    matches = [] if unbuilt else [c for c in here if clone.reaches(c, link)]
     if matches:
-        return COVERED, "", next((c for c in matches if _label_key(c) == label), matches[0])
+        detail = KEPT_BY_DEFAULT if override is None and is_plain_external(link) else ""
+        return COVERED, detail, next((c for c in matches if _label_key(c) == label), matches[0])
 
     for candidate in same_label:
         reason = clone.broken_reason(candidate)
@@ -320,6 +336,9 @@ def _check_link(
                 f"in-page anchor `{candidate.get('path')}` is substituted for the real target",
                 candidate,
             )
+
+    if override is not None and override_action(override) == REPLACE:
+        return MISSING, f"approved replacement `{override['replacement']}` is not a working link in the clone", shown
 
     route = strip_clone_prefix(str(link.get("path") or "/"), None)
     if kind == LINK_SAME_ORIGIN:
@@ -333,8 +352,6 @@ def _check_link(
             return COVERED, "this screen was not captured; the link is present on another screen", elsewhere
     if kind == LINK_FRAGMENT and shown:
         return COVERED, f"clone link goes to `{_shown_target(shown)}`", shown
-    if override is not None and override_action(override) == REPLACE:
-        return MISSING, f"approved replacement `{override['replacement']}` is not a working link in the clone", shown
     if kind == LINK_UNKNOWN and shown:
         return (
             UNVERIFIED,
@@ -384,7 +401,7 @@ def _click_problem(
 
 def _clone_target(link: Mapping[str, Any], slug: str) -> str:
     if _kind(link) == LINK_SAME_ORIGIN:
-        parsed = urlparse(_shown_target(link))
+        parsed = _parse_url(_shown_target(link))
         tail = (f"?{parsed.query}" if parsed.query else "") + (f"#{parsed.fragment}" if parsed.fragment else "")
         return app_path(parsed.path, slug) + tail
     if _kind(link) in (LINK_FRAGMENT, LINK_PLACEHOLDER):
@@ -520,20 +537,32 @@ def link_decisions(
     source_urls: Sequence[str] = (),
     pending_only: bool = True,
 ) -> List[Dict[str, Any]]:
-    """Links a person must decide on before the build: off-site ones and ones with a redacted target.
+    """Links a person must decide on before the build, one row per target.
 
-    One row per target, links back to the original owner's site first.
+    Those are links that cannot be copied as they are: a redacted, unresolvable or
+    non-web target. Plain external links, the original owner's other sites included,
+    keep their target by default and are only listed with ``pending_only=False``,
+    so that a person can still decide on them. Specs without link kinds ask nothing.
     """
-    source_hosts = [urlparse(u).hostname or "" for u in source_urls]
+    source_hosts = [_parse_url(u).hostname or "" for u in source_urls]
     rows: Dict[str, Dict[str, Any]] = {}
     for screen in spec.get("screens") or []:
         path = strip_clone_prefix(str(screen.get("path") or "/"), None)
         for link in screen.get("nav_links") or []:
-            url = str(link.get("url") or "")
-            off_site = _kind(link) == LINK_EXTERNAL and url.startswith(("http://", "https://"))
-            redacted = "[REDACTED]" in url
-            if not (off_site or redacted):
+            url = _shown_target(link)
+            plain = is_plain_external(link)
+            if plain and pending_only:
                 continue
+            scheme = _parse_url(url).scheme
+            if not url or scheme in _CONTACT_SCHEMES:
+                continue
+            redacted = bool(link.get("url") and _REDACTED_RE.search(url))
+            unsafe = link.get("kind") == LINK_UNKNOWN or (
+                _kind(link) == LINK_EXTERNAL and scheme not in ("http", "https")
+            )
+            if not (plain or redacted or unsafe):
+                continue
+            off_site = _kind(link) == LINK_EXTERNAL
             decided = _matching_override(link, path, overrides or [])
             if pending_only and decided is not None and decided["target"] == url:
                 continue
@@ -543,7 +572,7 @@ def link_decisions(
                     "target": url,
                     "labels": [],
                     "screens": [],
-                    "owner_site": off_site and _is_owner_site(urlparse(url).hostname or "", source_hosts),
+                    "owner_site": off_site and _is_owner_site(_parse_url(url).hostname or "", source_hosts),
                     "redacted": redacted,
                 },
             )

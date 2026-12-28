@@ -278,7 +278,7 @@
   "cloneLinks": {
     "badge": "LINK CHOICES · OWNER / ADMIN",
     "title": "Choose what links do in the copy of {site}",
-    "intro": "These links leave the site or can't be copied exactly. The build starts after you save your choices.",
+    "intro": "These links can't be copied exactly. The build starts after you save your choices.",
     "foundOn": "Found on: {screens}",
     "ownerSite": "Goes to the original owner's own site.",
     "redacted": "The address held a private code that was removed, so it can't be kept exactly.",

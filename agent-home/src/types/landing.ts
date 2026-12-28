@@ -35,7 +35,7 @@ export type NeedsYouSource =
   | "app_review"
   /** Owner/admin approval before capturing a web app for cloning. */
   | "clone_approval"
-  /** Owner/admin choice of what the original's off-site links do in the clone. */
+  /** Owner/admin choice of what links that can't be copied as-is do in the clone. */
   | "clone_link_decision"
   /** A pending notification that maps to no source above (e.g. a proactive ask). */
   | "notification";

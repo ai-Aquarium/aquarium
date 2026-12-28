@@ -56,7 +56,7 @@ afterEach(() => {
 });
 
 describe("Needs you link choices", () => {
-  it("defaults to keep, requires a section and reason, and saves once", async () => {
+  it("preselects nothing, requires a section and reason, and saves once", async () => {
     let resolve: (r: Response) => void = () => {};
     const fetchMock = vi.fn(() => new Promise<Response>((r) => (resolve = r)));
     vi.stubGlobal("fetch", fetchMock);
@@ -66,9 +66,10 @@ describe("Needs you link choices", () => {
     expect(screen.getByRole("heading", { name: "Choose what links do in the copy of example.com" })).toBeTruthy();
     expect(screen.getAllByText("Goes to the original owner's own site.")).toHaveLength(1);
     const learnMore = screen.getByRole("radiogroup", { name: "Learn more" });
-    expect((within(learnMore).getByLabelText("Keep original target") as HTMLInputElement).checked).toBe(true);
+    expect((within(learnMore).getByLabelText("Keep original target") as HTMLInputElement).checked).toBe(false);
     const save = screen.getByRole("button", { name: "Save choices" }) as HTMLButtonElement;
-    expect(save.disabled).toBe(false);
+    expect(save.disabled).toBe(true);
+    fireEvent.click(within(screen.getByRole("radiogroup", { name: "Docs" })).getByLabelText("Keep original target"));
 
     fireEvent.click(within(learnMore).getByLabelText("Jump to a section"));
     expect(save.disabled).toBe(true);
@@ -110,6 +111,7 @@ describe("Needs you link choices", () => {
   it("shows the server's refusal and keeps the answers", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ detail: "No link in the spec goes there." }), { status: 400 })));
     render(<NeedsYouItem entry={ENTRY} now={Date.now()} />);
+    for (const keep of screen.getAllByLabelText("Keep original target")) fireEvent.click(keep);
     fireEvent.click(screen.getByRole("button", { name: "Save choices" }));
     await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
     expect((screen.getByRole("button", { name: "Save choices" }) as HTMLButtonElement).disabled).toBe(false);

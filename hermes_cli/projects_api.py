@@ -4764,7 +4764,7 @@ _PLAN_DRAFT_SYSTEM = (
     "(\"clone <url>\"), plan the clean-room clone workflow in order: "
     "(1) Confirm source & permission (person, agent-home; checkpoint=true), "
     "(2) Capture & analyse (`hermes app clone capture/analyze/spec`), "
-    "(3) Review spec (Needs You for link choices; checkpoint=true), "
+    "(3) Review spec (optional Needs You; checkpoint=true), "
     "(4) Create the app (added automatically before in_app steps), "
     "(5) Build features from spec (in_app=true, clean-room, no copied code/assets), "
     "(6) Parity check (`hermes app clone compare`, in_app=true), "
@@ -4948,7 +4948,7 @@ def _plan_draft_prompt(
             "Clone workflow guidance (clean-room rebuild via `hermes app clone`):",
             "1. Confirm source & permission (person, agent-home; checkpoint=true).",
             "2. Capture & analyse (`hermes app clone capture`, `analyze`, `spec`).",
-            "3. Review spec (Needs You for link choices; checkpoint=true).",
+            "3. Review spec (optional Needs You; checkpoint=true).",
             "4. Create the app (set `app` with `slug`, `hosting`: `local` or `external`, and `provider` when external).",
             "5. Build features from spec (`in_app: true`, clean-room — no copied code/assets/branding; reproduce every observed link, never placeholder anchors).",
             "6. Parity check (`hermes app clone compare`, `in_app: true`).",
