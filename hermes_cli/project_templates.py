@@ -704,7 +704,7 @@ BUILTIN_TEMPLATES: List[dict] = [
                 "behaviour via `hermes app clone`, generates CLONE_SPEC.md + "
                 "clone-spec.json, builds fresh Next.js + Supabase code with new "
                 "branding unless the requester owns the original, and verifies "
-                "route/endpoint parity and clean-room copy checks before launch."
+                "route/endpoint/link parity and clean-room copy checks before launch."
             ),
             "outputs": [
                 {
@@ -799,8 +799,13 @@ BUILTIN_TEMPLATES: List[dict] = [
                         "body": (
                             "Implement migrations, API routes, UI screens, and "
                             "`/api/mcp` tools from docs/clone-spec/ following the "
-                            "`clone-web-app` clean-room rules. Run `npm run check` "
-                            "and `hermes tool build {target_slug}`."
+                            "`clone-web-app` clean-room rules. Reproduce every link "
+                            "in the spec's Links section with its real behaviour: "
+                            "external links go to the listed off-site target, "
+                            "same-origin links open a route the app serves. Never "
+                            "substitute placeholder anchors (`#`, `javascript:`, or an "
+                            "in-page section) unless the spec lists an approved link "
+                            "replacement. Run `npm run check` and `hermes tool build {target_slug}`."
                         ),
                         "depends_on": ["create-app"],
                         "checkpoint": False,
@@ -815,9 +820,13 @@ BUILTIN_TEMPLATES: List[dict] = [
                             "start {target_slug}`) and run `hermes app clone "
                             "compare {target_slug} --clone-id <clone_id> "
                             "--app-dir <repo>` (which captures `/apps-dev/{target_slug}/` "
-                            "automatically and runs route/endpoint parity and "
+                            "automatically and runs route/endpoint/link parity and "
                             "clean-room copy checks). Resolve any missing "
-                            "routes/endpoints and all copy-check blockers."
+                            "routes/endpoints, every missing or dead link, and all "
+                            "copy-check blockers. Fix links by restoring their real "
+                            "target. If the person wants a different behaviour, ask "
+                            "them to approve it and to have an operator record the "
+                            "link replacement; never approve one yourself."
                         ),
                         "depends_on": ["build-from-spec"],
                         "checkpoint": False,

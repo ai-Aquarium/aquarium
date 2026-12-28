@@ -28,9 +28,10 @@ import base64
 import json
 import re
 from datetime import datetime, timezone
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
-from urllib.parse import parse_qsl, urlparse, urlunparse
+from urllib.parse import parse_qsl, quote, unquote, urlencode, urljoin, urlparse, urlunparse
 
 from hermes_cli.app_clone_store import (
     AppCloneStore,
@@ -43,6 +44,15 @@ from hermes_cli.app_clone_store import (
 PROVENANCE_LABELS = ("observed", "derived", "inferred", "unknown")
 
 SPEC_SCHEMA_VERSION = "1.0"
+
+LINK_SAME_ORIGIN = "same-origin"
+LINK_EXTERNAL = "external"
+LINK_FRAGMENT = "fragment"
+LINK_PLACEHOLDER = "placeholder"
+LINK_UNKNOWN = "unknown"
+LINK_KINDS = (LINK_SAME_ORIGIN, LINK_EXTERNAL, LINK_FRAGMENT, LINK_PLACEHOLDER, LINK_UNKNOWN)
+
+_MAX_SCREEN_LINKS = 200
 
 _SECRET_HEADER_RE = re.compile(
     r"^(authorization|proxy-authorization|cookie|set-cookie|"
@@ -59,6 +69,11 @@ _SECRET_KEY_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Link queries can carry one-time grants under names that are harmless in API queries.
+_GRANT_KEY_RE = re.compile(r"invit|signature|^(code|sig|key|otp|pin|ticket|nonce|hash)$", re.IGNORECASE)
+_SELECTOR_CODE_RE = re.compile(r"^([A-Z]{2,3}|[a-z]{2}([-_][A-Z]{2})?)$")  # ?code=US, USD, en, en-GB
+_OPAQUE_VALUE_RE = re.compile(r"^(?=[^\d]*\d)(?=[^A-Za-z]*[A-Za-z])[A-Za-z0-9_\-.~+/=]{24,}$")
+
 _SECRET_VALUE_PATTERNS: Tuple[Tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bBearer\s+[A-Za-z0-9\-._~+/]+=*", re.IGNORECASE), "Bearer [REDACTED]"),
     (re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"), "[REDACTED_JWT]"),
@@ -69,7 +84,6 @@ _SECRET_VALUE_PATTERNS: Tuple[Tuple[re.Pattern[str], str], ...] = (
 _TITLE_RE = re.compile(r"<title[^>]*>(.*?)</title>", re.IGNORECASE | re.DOTALL)
 _HEADING_RE = re.compile(r"<h([1-3])[^>]*>(.*?)</h\1>", re.IGNORECASE | re.DOTALL)
 _INPUT_RE = re.compile(r"<(?:input|textarea|select)\b([^>]*)>", re.IGNORECASE)
-_LINK_RE = re.compile(r"<a\b[^>]*href=[\"']([^\"']+)[\"'][^>]*>(.*?)</a>", re.IGNORECASE | re.DOTALL)
 _TAG_STRIP_RE = re.compile(r"<[^>]+>")
 _ATTR_RE = re.compile(r'([a-zA-Z0-9_-]+)\s*=\s*["\']([^"\']*)["\']')
 _DYNAMIC_CONCAT_RE = re.compile(r'["\']([^"\']+)["\']\s*\+\s*([A-Za-z0-9_$.]+)')
@@ -144,6 +158,10 @@ def sanitize_url(raw_url: Any) -> Tuple[str, str, List[str]]:
     safe_url = urlunparse((parsed.scheme, netloc, parsed.path or "/", "", safe_query, ""))
     path = parsed.path or "/"
     return safe_url, path, qp_names
+
+
+def _raw_url(value: Any) -> str:
+    return str((value.get("url") if isinstance(value, Mapping) else value) or "")
 
 
 def redact_headers(headers: Any) -> List[str]:
@@ -235,7 +253,174 @@ def _clean_html_text(raw: str) -> str:
     return redact_text(" ".join(_TAG_STRIP_RE.sub(" ", raw or "").split()))
 
 
-def _summarize_dom(dom_text: str) -> Dict[str, Any]:
+class _LinkParser(HTMLParser):
+    """Collect anchors, ``<base href>`` and fragment targets from captured DOM."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.base_href = ""
+        self.anchor_ids: set[str] = set()
+        self.links: List[Tuple[str, str]] = []
+        self._href: Optional[str] = None
+        self._text: List[str] = []
+        self._fallback = ""
+
+    def _close_link(self) -> None:
+        if self._href is not None:
+            label = " ".join("".join(self._text).split()) or self._fallback
+            self.links.append((self._href, label))
+        self._href = None
+
+    def handle_starttag(self, tag: str, attrs: List[Tuple[str, Optional[str]]]) -> None:
+        values = {k: v or "" for k, v in attrs}
+        if values.get("id"):
+            self.anchor_ids.add(values["id"])
+        if tag == "base" and not self.base_href:
+            self.base_href = values.get("href", "").strip()
+        elif tag == "a":
+            self._close_link()
+            if values.get("name"):
+                self.anchor_ids.add(values["name"])
+            href = values.get("href", "").strip()
+            if href:
+                self._href = href
+                self._text = []
+                self._fallback = values.get("aria-label") or values.get("title") or ""
+        elif self._href is not None:
+            self._text.append(" ")
+            if tag == "img" and not self._fallback:
+                self._fallback = values.get("alt", "")
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "a":
+            self._close_link()
+        elif self._href is not None:
+            self._text.append(" ")
+
+    def handle_data(self, data: str) -> None:
+        if self._href is not None:
+            self._text.append(data)
+
+    def close(self) -> None:
+        super().close()
+        self._close_link()
+
+
+def _redact_link_value(key: str, value: str) -> str:
+    is_selector = key.lower() == "code" and _SELECTOR_CODE_RE.match(value)
+    is_grant = _GRANT_KEY_RE.search(key) and not is_selector
+    if _SECRET_KEY_RE.search(key) or is_grant or _OPAQUE_VALUE_RE.match(value):
+        return "[REDACTED]"
+    return redact_text(value)
+
+
+def _redact_query(query: str) -> str:
+    return urlencode(
+        [
+            (k, _redact_link_value(k, v))
+            for k, v in parse_qsl(query, keep_blank_values=True)
+        ],
+        safe="[]/:,",
+        quote_via=quote,
+    )
+
+
+def _origin_key(parsed: Any) -> Tuple[str, Any]:
+    default_port = {"http": 80, "https": 443}.get(parsed.scheme)
+    port = parsed.port if parsed.port != default_port else None
+    return (parsed.hostname or "", port)
+
+
+def classify_link(href: str, *, page_url: str, base_href: str = "") -> Optional[Dict[str, str]]:
+    """Resolve *href* against its page and return its redacted ``url``, ``path`` and ``kind``.
+
+    ``http`` and ``https`` on the same host count as the same origin. Returns
+    ``None`` for inline-content schemes that do not navigate anywhere.
+    """
+    if href == "#" or href.lower().startswith(("javascript:", "vbscript:")):
+        shown = "#" if href == "#" else "javascript:"
+        return {"url": shown, "path": shown, "kind": LINK_PLACEHOLDER}
+    try:
+        page = urlparse(page_url)
+        target = urlparse(urljoin(urljoin(page_url, base_href), href))
+        scheme = target.scheme.lower()
+        if scheme in ("data", "blob", "about"):
+            return None
+        if scheme and scheme not in ("http", "https"):
+            opaque = redact_text(f"{scheme}:{target.netloc and '//' + target.netloc.rsplit('@', 1)[-1]}{target.path}")
+            return {"url": opaque, "path": opaque, "kind": LINK_EXTERNAL}
+        fragment = _redact_query(target.fragment) if "=" in target.fragment else redact_text(target.fragment)
+        path = redact_text(target.path or "/")
+        query = _redact_query(target.query)
+        if not target.hostname or not page.hostname:
+            kind = LINK_EXTERNAL if target.hostname else LINK_UNKNOWN
+        elif _origin_key(target) != _origin_key(page):
+            kind = LINK_EXTERNAL
+        elif fragment and path == redact_text(page.path or "/") and query == _redact_query(page.query):
+            kind = LINK_FRAGMENT
+        else:
+            kind = LINK_SAME_ORIGIN
+        netloc = target.hostname or ""
+        if target.port:
+            netloc = f"{netloc}:{target.port}"
+    except ValueError:
+        return {"url": "", "path": redact_text(href.split("?", 1)[0].rsplit("@", 1)[-1]), "kind": LINK_UNKNOWN}
+    return {
+        "url": urlunparse((scheme, netloc, path, "", query, fragment)),
+        "path": f"#{fragment}" if kind == LINK_FRAGMENT else path,
+        "kind": kind,
+    }
+
+
+def _parse_links(dom_text: str) -> _LinkParser:
+    parser = _LinkParser()
+    parser.feed(dom_text)
+    parser.close()
+    return parser
+
+
+def _has_section(fragment: str, anchor_ids: set[str]) -> bool:
+    section = fragment.split(":~:", 1)[0]  # drop a text directive (#section:~:text=...)
+    return not section or section.lower() == "top" or bool({section, unquote(section)} & anchor_ids)
+
+
+def _page_key(url: str) -> Tuple[str, str]:
+    parsed = urlparse(url)
+    return parsed.path.rstrip("/"), _redact_query(parsed.query)
+
+
+def _mark_cross_page_anchors(
+    screens: Iterable[Mapping[str, Any]], anchors_by_page: Mapping[Tuple[str, str], set[str]]
+) -> None:
+    """Record whether ``/page#section`` links point at a section that page has, when it was captured."""
+    for screen in screens:
+        for link in screen["nav_links"]:
+            fragment = urlparse(link["url"]).fragment if link["kind"] == LINK_SAME_ORIGIN else ""
+            anchors = anchors_by_page.get(_page_key(link["url"]))
+            if not fragment or fragment.startswith(("/", "!")) or "[REDACTED" in fragment or anchors is None:
+                continue
+            link["target_exists"] = _has_section(fragment, anchors)
+
+
+def _extract_links(dom_text: str, page_url: str) -> List[Dict[str, Any]]:
+    parser = _parse_links(dom_text)
+    links: List[Dict[str, Any]] = []
+    seen: set[Tuple[str, str]] = set()
+    for href, raw_label in parser.links:
+        link: Optional[Dict[str, Any]] = classify_link(href, page_url=page_url, base_href=parser.base_href)
+        if link is None:
+            continue
+        link["label"] = redact_text(raw_label)[:80]
+        if link["kind"] == LINK_FRAGMENT:
+            link["target_exists"] = _has_section(href.split("#", 1)[1], parser.anchor_ids)
+        key = (link["url"] or link["path"], link["label"])
+        if key not in seen:
+            seen.add(key)
+            links.append(link)
+    return links
+
+
+def _summarize_dom(dom_text: str, *, page_url: str) -> Dict[str, Any]:
     """Extract structural UI signals from DOM without copying raw HTML/CSS/JS."""
     title_m = _TITLE_RE.search(dom_text)
     title = _clean_html_text(title_m.group(1)) if title_m else ""
@@ -244,16 +429,6 @@ def _summarize_dom(dom_text: str) -> Dict[str, Any]:
         cleaned = _clean_html_text(text)
         if cleaned and cleaned not in headings:
             headings.append(cleaned[:120])
-    links: List[Dict[str, str]] = []
-    seen_links: set[str] = set()
-    for href, text in _LINK_RE.findall(dom_text):
-        href_clean = href.strip()
-        if not href_clean or href_clean.startswith("javascript:"):
-            continue
-        _, path, _ = sanitize_url(href_clean) if "://" in href_clean else ("", href_clean, [])
-        if path not in seen_links:
-            seen_links.add(path)
-            links.append({"path": path, "label": _clean_html_text(text)[:80]})
     fields: List[Dict[str, str]] = []
     seen_fields: set[str] = set()
     for attrs_raw in _INPUT_RE.findall(dom_text):
@@ -266,7 +441,7 @@ def _summarize_dom(dom_text: str) -> Dict[str, Any]:
     return {
         "title": title[:120],
         "headings": headings[:10],
-        "links": links[:20],
+        "links": _extract_links(dom_text, page_url),
         "form_fields": fields[:20],
     }
 
@@ -334,6 +509,7 @@ def _extract_from_browser_scenario(
     entities_by_name: Dict[str, Dict[str, Any]],
     unknowns: List[Dict[str, Any]],
     source_urls: List[str],
+    anchors_by_page: Dict[Tuple[str, str], set[str]],
 ) -> None:
     ev_id = str(record.get("evidence_id") or "ev_unknown")
     nr = record.get("normalized_result") or {}
@@ -371,6 +547,13 @@ def _extract_from_browser_scenario(
                 meta.setdefault("step_index", int(ev["step_index"]))
             if ev.get("header_names"):
                 meta["header_names"] = redact_headers(ev["header_names"])
+
+    document_status: Dict[str, int] = {}
+    for meta in tx_meta.values():
+        status = meta.get("status")
+        if meta.get("resource_type") == "document" and status is not None and not 300 <= status < 400:
+            doc_path = sanitize_url(meta.get("url"))[1]
+            document_status[doc_path] = min(status, document_status.get(doc_path, status))
 
     # 2. Extract API endpoints & entity field shapes from observed transactions
     endpoints_by_step: Dict[int, List[str]] = {}
@@ -457,6 +640,7 @@ def _extract_from_browser_scenario(
         action = str(step.get("action") or "navigate")
         before_safe, before_path, _ = sanitize_url(step.get("before_url"))
         after_safe, after_path, _ = sanitize_url(step.get("after_url"))
+        page_url = _raw_url(step.get("after_url"))
         arts = step.get("artifacts") or {}
         if isinstance(arts, Mapping):
             url_art = (arts.get("url") or {}).get("value") if isinstance(arts.get("url"), Mapping) else None
@@ -467,6 +651,7 @@ def _extract_from_browser_scenario(
                 if not after_path:
                     after_path = art_path
                     after_safe = art_safe
+                    page_url = _raw_url(url_art)
 
         if after_path:
             r_tmpl = _templatize_path(after_path)
@@ -480,6 +665,11 @@ def _extract_from_browser_scenario(
                 },
             )
             rt["visited"] = True
+            if after_path in document_status:
+                # Keep the best status per page, whatever order captures and pages come in.
+                status = document_status[after_path]
+                page_status = rt.setdefault("page_status", {})
+                page_status[after_path] = min(status, page_status.get(after_path, status))
             rt["provenance"] = _merge_provenance(rt["provenance"], "observed")
             _add_ev(rt["evidence_ids"], ev_id)
 
@@ -489,7 +679,9 @@ def _extract_from_browser_scenario(
                 dom_art = arts.get("dom")
                 if isinstance(dom_art, Mapping) and isinstance(dom_art.get("value"), Mapping):
                     dom_text = str(dom_art["value"].get("text") or "")
-            summary = _summarize_dom(dom_text) if dom_text else {}
+            summary = _summarize_dom(dom_text, page_url=page_url) if dom_text else {}
+            if dom_text:
+                anchors_by_page.setdefault(_page_key(page_url), set()).update(_parse_links(dom_text).anchor_ids)
             shot_sha = None
             if isinstance(arts, Mapping):
                 shot_art = arts.get("screenshot")
@@ -515,11 +707,30 @@ def _extract_from_browser_scenario(
             for h in summary.get("headings") or []:
                 if h not in screen["headings"]:
                     screen["headings"].append(h)
-            existing_links = {l["path"] for l in screen["nav_links"]}
-            for l in summary.get("links") or []:
-                if l["path"] not in existing_links:
-                    existing_links.add(l["path"])
-                    screen["nav_links"].append(l)
+            existing_links = {(l["url"] or l["path"], l["label"]): l for l in screen["nav_links"]}
+            for link in summary.get("links") or []:
+                key = (link["url"] or link["path"], link["label"])
+                known = existing_links.get(key)
+                if known is None:
+                    if len(screen["nav_links"]) >= _MAX_SCREEN_LINKS:
+                        unknowns.append(
+                            {
+                                "area": "links_truncated",
+                                "description": (
+                                    f"Screen {r_tmpl} has more than {_MAX_SCREEN_LINKS} links; "
+                                    "the rest are not listed or checked for parity."
+                                ),
+                                "provenance": "unknown",
+                                "evidence_ids": [ev_id],
+                            }
+                        )
+                        break
+                    known = {**link, "provenance": "observed", "evidence_ids": []}
+                    existing_links[key] = known
+                    screen["nav_links"].append(known)
+                elif link.get("target_exists"):
+                    known["target_exists"] = True
+                _add_ev(known["evidence_ids"], ev_id)
             existing_fields = {f["name"] for f in screen["form_fields"]}
             for f in summary.get("form_fields") or []:
                 if f["name"] not in existing_fields:
@@ -899,6 +1110,7 @@ def build_clone_spec(
     clone_id: Optional[str] = None,
     rea_version: Optional[str] = None,
     blocked_third_party_origins: Optional[Sequence[Mapping[str, Any]]] = None,
+    link_overrides: Optional[Sequence[Mapping[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """Convert one or more REA Evidence files/payloads into ``clone-spec.json``."""
     payloads = load_evidence_payloads(sources)
@@ -915,6 +1127,7 @@ def build_clone_spec(
     bundle_chunks: List[Dict[str, Any]] = []
     unknowns: List[Dict[str, Any]] = []
     collected_urls: List[str] = []
+    anchors_by_page: Dict[Tuple[str, str], set[str]] = {}
     for u in source_urls or []:
         safe, _, _ = sanitize_url(u)
         if safe and safe not in collected_urls:
@@ -951,6 +1164,7 @@ def build_clone_spec(
                 entities_by_name=entities_by_name,
                 unknowns=unknowns,
                 source_urls=collected_urls,
+                anchors_by_page=anchors_by_page,
             )
         elif kind == "environment_manifest":
             _extract_from_environment_manifest(
@@ -972,6 +1186,8 @@ def build_clone_spec(
                 endpoints_by_key=endpoints_by_key,
                 bundle_chunks=bundle_chunks,
             )
+
+    _mark_cross_page_anchors(screens_by_path.values(), anchors_by_page)
 
     # Synthesize CRUD rules for observed/inferred write endpoints not already in crud_rules
     existing_crud_keys = {(r["method"], r["path"]) for r in crud_rules}
@@ -1065,6 +1281,7 @@ def build_clone_spec(
         "entities": entities,
         "crud_rules": crud_rules,
         "bundle_chunks": bundle_chunks,
+        "link_overrides": [dict(o) for o in link_overrides or []],
         "unknowns": final_unknowns,
     }
 
@@ -1073,6 +1290,57 @@ def _short_ev(ev_ids: Sequence[str]) -> str:
     if not ev_ids:
         return "-"
     return ", ".join(f"`{e[:14]}`" for e in ev_ids)
+
+
+def _md_cell(text: Any) -> str:
+    return str(text or "").replace("|", "\\|").replace("`", "'").replace("\n", " ") or "-"
+
+
+def _render_links_markdown(spec: Mapping[str, Any]) -> List[str]:
+    lines = [
+        "## Links",
+        "",
+        "Reproduce the behaviour of every link below. **external** links stay off-site links to "
+        "the listed target, **same-origin** links open a route the clone serves, and **fragment** "
+        "links scroll to a section that exists. Never substitute a placeholder (`#`, "
+        "`javascript:`) or an in-page anchor for a real target.",
+        "",
+    ]
+    screens = [s for s in spec.get("screens") or [] if s.get("nav_links")]
+    for screen in screens:
+        lines += [
+            f"### Links on `{screen['path']}`",
+            "",
+            "| Label | Target | Kind | Provenance | Evidence |",
+            "|---|---|---|---|---|",
+        ]
+        for link in screen["nav_links"]:
+            lines.append(
+                f"| {_md_cell(link.get('label'))} | `{_md_cell(link.get('url') or link.get('path'))}` | "
+                f"{link.get('kind') or LINK_UNKNOWN} | "
+                f"**{link.get('provenance') or screen.get('provenance') or 'unknown'}** | "
+                f"{_short_ev(link.get('evidence_ids') or screen.get('evidence_ids') or [])} |"
+            )
+        lines.append("")
+    if not screens:
+        lines += ["_No links captured._", ""]
+    overrides = spec.get("link_overrides") or []
+    if overrides:
+        lines += [
+            "### Approved link replacements",
+            "",
+            "A person approved these replacements; build them instead of the original target.",
+            "",
+            "| Original target | Screen | Replacement | Reason | Approved by |",
+            "|---|---|---|---|---|",
+        ]
+        for o in overrides:
+            lines.append(
+                f"| `{_md_cell(o.get('target'))}` | `{_md_cell(o.get('screen') or 'all')}` | "
+                f"`{_md_cell(o.get('replacement'))}` | {_md_cell(o.get('reason'))} | {_md_cell(o.get('approved_by'))} |"
+            )
+        lines.append("")
+    return lines
 
 
 def render_clone_spec_markdown(spec: Mapping[str, Any]) -> str:
@@ -1117,6 +1385,8 @@ def render_clone_spec_markdown(spec: Mapping[str, Any]) -> str:
     else:
         lines.append("_No screens captured._")
     lines.append("")
+
+    lines += _render_links_markdown(spec)
 
     # Routes
     lines += ["## Routes", ""]
@@ -1297,6 +1567,7 @@ def generate_spec_for_clone(
         clone_id=record.id,
         rea_version=record.rea_version,
         blocked_third_party_origins=(record.metadata or {}).get("blocked_third_party_origins"),
+        link_overrides=(record.metadata or {}).get("link_overrides"),
     )
     spec_json_text = json.dumps(spec, indent=2, sort_keys=True) + "\n"
     spec_md_text = render_clone_spec_markdown(spec)
@@ -1428,9 +1699,11 @@ def cmd_clone_spec(
 
 
 __all__ = [
+    "LINK_KINDS",
     "PROVENANCE_LABELS",
     "SPEC_SCHEMA_VERSION",
     "build_clone_spec",
+    "classify_link",
     "classify_record",
     "cmd_clone_spec",
     "extract_routes_and_endpoints",
