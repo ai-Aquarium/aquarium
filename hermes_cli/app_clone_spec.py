@@ -518,9 +518,10 @@ def _extract_from_browser_scenario(
 
     document_status: Dict[str, int] = {}
     for meta in tx_meta.values():
-        if meta.get("resource_type") == "document" and meta.get("status") is not None:
+        status = meta.get("status")
+        if meta.get("resource_type") == "document" and status is not None and not 300 <= status < 400:
             doc_path = sanitize_url(meta.get("url"))[1]
-            document_status[doc_path] = min(meta["status"], document_status.get(doc_path, meta["status"]))
+            document_status[doc_path] = min(status, document_status.get(doc_path, status))
 
     # 2. Extract API endpoints & entity field shapes from observed transactions
     endpoints_by_step: Dict[int, List[str]] = {}

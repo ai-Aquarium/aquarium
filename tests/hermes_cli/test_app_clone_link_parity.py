@@ -255,6 +255,14 @@ def test_external_link_on_another_screen_does_not_cover_a_captured_screen():
     assert _report(ORIGINAL_HTML, {"/more": ORIGINAL_HTML})["links"]["failed_count"] == 0
 
 
+def test_redirect_does_not_hide_the_final_error():
+    capture = _capture({f"{DEV}/about": "404"}, statuses={f"{DEV}/about": 404})
+    redirect = {"transaction_id": "r", "resource_type": "document", "url": {"url": f"{DEV}/about?x=1"}}
+    capture["normalized_result"]["events"]["items"].append({**redirect, "kind": "response", "status": 307})
+    [route] = build_clone_spec([capture])["routes"]
+    assert route["http_status"] == 404
+
+
 def test_fragment_and_placeholder_originals():
     original = '<a href="#s">Jump</a><a href="#">Menu</a><h2 id="s">S</h2>'
     kept = _report(original, {"/": '<a href="#s">Jump</a><h2 id="s">S</h2>'})
