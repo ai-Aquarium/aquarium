@@ -222,6 +222,25 @@ def test_in_app_link_that_opens_another_route_is_dead():
     assert status(f"{DEV}/about") == "dead"
 
 
+def test_percent_encoding_does_not_make_a_working_link_dead():
+    target = f"{IANA}#使用條款"
+    click = _click(target, "navigated", opened=f"{IANA}#%E4%BD%BF%E7%94%A8%E6%A2%9D%E6%AC%BE")
+    html = f'<a href="{target}">Learn more</a>'
+    assert _report(html, original=html, link_clicks=[click])["summary"]["passed"] is True
+
+
+@pytest.mark.parametrize("suffix", ["?token=abc123", "#token=abc123", "#a=1&token=abc123"])
+def test_link_kept_without_its_private_code_passes(suffix):
+    original = f'<a href="{IANA}{suffix}">Learn more</a>'
+    (row,) = link_decisions(build_clone_spec([_capture(SOURCE, original)]))
+    assert row["redacted"]
+    keep = _override(target=row["target"], action="keep", replacement=None)
+    clean = IANA + suffix.replace("token=abc123", "").rstrip("?#&")
+    assert _report(f'<a href="{clean}">Learn more</a>', original=original, link_overrides=[keep])["summary"]["passed"]
+    wrong = f'<a href="{IANA}/other">Learn more</a>'
+    assert not _report(wrong, original=original, link_overrides=[keep])["summary"]["passed"]
+
+
 def test_one_working_copy_of_a_hidden_link_is_enough():
     html = f'<a href="{IANA}">Learn more</a>' * 2
     clicks = [_click(IANA, "not_clickable"), _click(IANA, "navigated", opened=IANA)]

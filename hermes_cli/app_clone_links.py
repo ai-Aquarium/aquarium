@@ -13,7 +13,7 @@ import argparse
 import re
 from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
-from urllib.parse import parse_qsl, urlparse
+from urllib.parse import parse_qsl, unquote, urlparse
 
 from hermes_cli.app_clone_clicks import INCONCLUSIVE, NAVIGATED, NO_EFFECT, NOT_CLICKABLE
 from hermes_cli.app_clone_spec import (
@@ -87,12 +87,21 @@ def _shown_target(link: Mapping[str, Any]) -> str:
     return str(link.get("url") or link.get("path") or "")
 
 
+def _query_key(query: str) -> Tuple[Tuple[str, str], ...]:
+    return tuple(sorted((k, v) for k, v in parse_qsl(query, keep_blank_values=True) if "[REDACTED" not in v))
+
+
 def _url_key(url: str) -> Tuple[Any, ...]:
-    """Compare URLs ignoring http/https, a trailing slash, and redacted query values."""
+    """Compare URLs ignoring http/https, a trailing slash, percent-encoding, and redacted values."""
     parsed = urlparse(url)
     scheme = "http" if parsed.scheme in ("http", "https") else parsed.scheme
-    query = sorted((k, v) for k, v in parse_qsl(parsed.query, keep_blank_values=True) if v != "[REDACTED]")
-    return (scheme, parsed.netloc.lower(), parsed.path.rstrip("/"), tuple(query), parsed.fragment)
+    path = "/".join(p for p in unquote(parsed.path).split("/") if "[REDACTED" not in p).rstrip("/")
+    fragment: Any = unquote(parsed.fragment)
+    if "[REDACTED" in fragment:
+        fragment = _query_key(parsed.fragment) or ""
+    elif "=" in fragment:
+        fragment = _query_key(parsed.fragment)
+    return (scheme, parsed.netloc.lower(), path, _query_key(parsed.query), fragment)
 
 
 def _is_target(link: Mapping[str, Any], target: str) -> bool:
