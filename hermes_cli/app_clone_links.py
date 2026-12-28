@@ -11,9 +11,10 @@ from __future__ import annotations
 
 import argparse
 import re
+import string
 from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
-from urllib.parse import parse_qsl, unquote, urlparse
+from urllib.parse import parse_qsl, quote, urlparse
 
 from hermes_cli.app_clone_clicks import INCONCLUSIVE, NAVIGATED, NO_EFFECT, NOT_CLICKABLE
 from hermes_cli.app_clone_spec import (
@@ -87,21 +88,38 @@ def _shown_target(link: Mapping[str, Any]) -> str:
     return str(link.get("url") or link.get("path") or "")
 
 
-def _query_key(query: str) -> Tuple[Tuple[str, str], ...]:
-    return tuple(sorted((k, v) for k, v in parse_qsl(query, keep_blank_values=True) if "[REDACTED" not in v))
+_REDACTED_RE = re.compile(r"\[REDACTED[^\]]*\]")
+_ESCAPE_RE = re.compile(r"%[0-9a-fA-F]{2}")
+
+
+def _encoded(text: str) -> str:
+    """Percent-encode as a browser does, leaving existing escapes: ``%2F`` is not ``/``."""
+    return _ESCAPE_RE.sub(lambda m: m.group().upper(), quote(text, safe=string.punctuation))
+
+
+def _fragment_key(fragment: str) -> Tuple[str, Tuple[str, ...]]:
+    """``(section or hash route, its parameters in order)`` without redacted values."""
+    route, sep, query = fragment.partition("?")
+    if not sep and "=" in route:
+        route, query = "", route
+    pairs = tuple(p for p in _encoded(query).split("&") if p and not _REDACTED_RE.search(p))
+    return _REDACTED_RE.sub("", _encoded(route)), pairs
 
 
 def _url_key(url: str) -> Tuple[Any, ...]:
-    """Compare URLs ignoring http/https, a trailing slash, percent-encoding, and redacted values."""
+    """Compare URLs ignoring http/https, a trailing slash, how non-ASCII is written, and redacted values."""
     parsed = urlparse(url)
     scheme = "http" if parsed.scheme in ("http", "https") else parsed.scheme
-    path = "/".join(p for p in unquote(parsed.path).split("/") if "[REDACTED" not in p).rstrip("/")
-    fragment: Any = unquote(parsed.fragment)
-    if "[REDACTED" in fragment:
-        fragment = _query_key(parsed.fragment) or ""
-    elif "=" in fragment:
-        fragment = _query_key(parsed.fragment)
-    return (scheme, parsed.netloc.lower(), path, _query_key(parsed.query), fragment)
+    pairs = [
+        (k, v) for k, v in parse_qsl(parsed.query, keep_blank_values=True) if not _REDACTED_RE.search(v)
+    ]
+    return (
+        scheme,
+        parsed.netloc.lower(),
+        _REDACTED_RE.sub("", _encoded(parsed.path)).rstrip("/"),
+        tuple(sorted(pairs, key=lambda kv: kv[0])),
+        _fragment_key(parsed.fragment),
+    )
 
 
 def _is_target(link: Mapping[str, Any], target: str) -> bool:

@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 from hermes_cli import app_clone_api, needs_you
 from hermes_cli.app_clone_clicks import click_test_preview
 from hermes_cli.app_clone_compare import build_parity_report
-from hermes_cli.app_clone_links import link_decisions, pending_link_decisions, record_link_decisions
+from hermes_cli.app_clone_links import _url_key, link_decisions, pending_link_decisions, record_link_decisions
 from hermes_cli.app_clone_spec import build_clone_spec, generate_spec_for_clone, render_clone_spec_markdown
 from hermes_cli.app_clone_store import AppCloneStore, EvidenceStore
 
@@ -227,6 +227,25 @@ def test_percent_encoding_does_not_make_a_working_link_dead():
     click = _click(target, "navigated", opened=f"{IANA}#%E4%BD%BF%E7%94%A8%E6%A2%9D%E6%AC%BE")
     html = f'<a href="{target}">Learn more</a>'
     assert _report(html, original=html, link_clicks=[click])["summary"]["passed"] is True
+
+
+@pytest.mark.parametrize(
+    "one,other,same",
+    [
+        ("https://x.test/a%2fb", "https://x.test/a%2Fb/", True),
+        ("https://x.test/a%2Fb", "https://x.test/a/b", False),
+        ("https://x.test/報告", "https://x.test/%E5%A0%B1%E5%91%8A", True),
+        ("https://x.test/#/invite?token=[REDACTED]", "https://x.test/#/invite", True),
+        ("https://x.test/#/invite?token=[REDACTED]", "https://x.test/", False),
+        ("https://x.test/#/s?a=1&a=2", "https://x.test/#/s?a=2&a=1", False),
+        ("https://x.test/?a=1&a=2", "https://x.test/?a=2&a=1", False),
+        ("https://x.test/?a=1&b=2", "https://x.test/?b=2&a=1", True),
+        ("https://x.test/join/[REDACTED]", "https://x.test/join", True),
+        ("https://x.test/docs/report-[REDACTED]", "https://x.test/docs", False),
+    ],
+)
+def test_which_targets_count_as_the_same(one, other, same):
+    assert (_url_key(one) == _url_key(other)) is same
 
 
 @pytest.mark.parametrize("suffix", ["?token=abc123", "#token=abc123", "#a=1&token=abc123"])
