@@ -206,6 +206,24 @@ def test_link_to_the_wrong_route_fails_even_when_the_right_route_is_served():
     assert "/contact" in report["links"]["items"][0]["detail"]
 
 
+@pytest.mark.parametrize(
+    ("original", "clone", "passed"),
+    [
+        ("/search?q=cats&p=1", "/search?p=1&q=cats", True),
+        ("/search?q=cats", "/search?q=dogs", False),
+        ("/search?q=cats", "/search", False),
+        ("/search#team", "/search#team", True),
+        ("/search#team", "/search#jobs", False),
+    ],
+)
+def test_same_origin_query_and_fragment_must_match(original: str, clone: str, passed: bool):
+    report = _report(
+        f'<a href="{original}">Find</a>',
+        {"/": f'<a href="/apps-dev/example-clone{clone}">Find</a>', "/search": "ok"},
+    )
+    assert report["summary"]["passed"] is passed
+
+
 def test_fragment_and_placeholder_originals():
     original = '<a href="#s">Jump</a><a href="#">Menu</a><h2 id="s">S</h2>'
     kept = _report(original, {"/": '<a href="#s">Jump</a><h2 id="s">S</h2>'})

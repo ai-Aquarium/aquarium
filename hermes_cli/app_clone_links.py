@@ -88,6 +88,12 @@ def _is_target(link: Mapping[str, Any], target: str) -> bool:
     return path == target or path.rstrip("/") == urlparse(target).path.rstrip("/")
 
 
+def _destination(link: Mapping[str, Any], slug: Optional[str]) -> Tuple[Any, ...]:
+    """In-app route, query and fragment a same-origin link opens."""
+    key = _url_key(_shown_target(link))
+    return (strip_clone_prefix(urlparse(_shown_target(link)).path, slug), *key[3:])
+
+
 def _is_dead(link: Mapping[str, Any]) -> bool:
     return _kind(link) == LINK_PLACEHOLDER or (
         _kind(link) == LINK_FRAGMENT and link.get("target_exists") is False
@@ -145,14 +151,12 @@ class _CloneLinks:
         if kind == LINK_EXTERNAL:
             return _kind(link) == LINK_EXTERNAL and _is_target(link, str(original["url"]))
         if kind == LINK_SAME_ORIGIN:
-            return _kind(link) == LINK_SAME_ORIGIN and self.route(link) == strip_clone_prefix(
-                str(original.get("path") or "/"), None
-            )
+            return _kind(link) == LINK_SAME_ORIGIN and _destination(link, self.slug) == _destination(original, None)
         if kind == LINK_FRAGMENT:
             return _kind(link) == LINK_FRAGMENT and link.get("path") == original.get("path")
         path = str(original.get("path") or "")
         if _kind(link) == LINK_SAME_ORIGIN:
-            return self.route(link) == strip_clone_prefix(path, None)
+            return _destination(link, self.slug) == _destination(original, None)
         return path.rstrip("/") == str(link.get("path") or "").rstrip("/")
 
     def has_replacement(self, links: Sequence[Mapping[str, Any]], replacement: str) -> bool:
