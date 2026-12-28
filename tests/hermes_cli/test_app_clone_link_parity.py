@@ -237,6 +237,18 @@ def test_in_app_replacement_must_be_opened_and_served():
         assert report["summary"]["passed"] is False
 
 
+@pytest.mark.parametrize("order", [("/issues/1", "/issues/2"), ("/issues/2", "/issues/1")])
+def test_route_health_does_not_depend_on_visit_order(order: tuple[str, str]):
+    pages = {f"{DEV}{path}": "page" for path in order}
+    spec = build_clone_spec([_capture(pages, statuses={f"{DEV}/issues/2": 404})])
+    assert [r["http_status"] for r in spec["routes"]] == [200]
+
+
+def test_preview_does_not_open_the_originals_record_ids():
+    spec = build_clone_spec([_capture({SOURCE: '<a href="/issues/7">Bug</a>' + ABOUT_LINK})])
+    assert _static_preview_routes(spec) == ["/about"]
+
+
 def test_fragment_and_placeholder_originals():
     original = '<a href="#s">Jump</a><a href="#">Menu</a><h2 id="s">S</h2>'
     kept = _report(original, {"/": '<a href="#s">Jump</a><h2 id="s">S</h2>'})

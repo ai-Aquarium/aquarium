@@ -743,7 +743,8 @@ def _static_preview_routes(
         link
         for screen in spec.get("screens") or []
         for link in screen.get("nav_links") or []
-        if link.get("kind") == LINK_SAME_ORIGIN
+        # Record pages are skipped: the clone's records have their own ids.
+        if link.get("kind") == LINK_SAME_ORIGIN and "{id}" not in strip_clone_prefix(str(link.get("path")), None)
     ]
     for item in [*replacements, *(spec.get("routes") or []), *link_targets]:
         raw = str(item.get("path") or "").strip() if isinstance(item, Mapping) else str(item or "").strip()

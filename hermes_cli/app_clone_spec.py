@@ -519,7 +519,8 @@ def _extract_from_browser_scenario(
     document_status: Dict[str, int] = {}
     for meta in tx_meta.values():
         if meta.get("resource_type") == "document" and meta.get("status") is not None:
-            document_status[sanitize_url(meta.get("url"))[1]] = meta["status"]
+            doc_path = sanitize_url(meta.get("url"))[1]
+            document_status[doc_path] = min(meta["status"], document_status.get(doc_path, meta["status"]))
 
     # 2. Extract API endpoints & entity field shapes from observed transactions
     endpoints_by_step: Dict[int, List[str]] = {}
@@ -630,7 +631,9 @@ def _extract_from_browser_scenario(
             )
             rt["visited"] = True
             if after_path in document_status:
-                rt["http_status"] = document_status[after_path]
+                # One working page proves the route exists, whatever order pages were visited in.
+                status = document_status[after_path]
+                rt["http_status"] = min(status, rt.get("http_status", status))
             rt["provenance"] = _merge_provenance(rt["provenance"], "observed")
             _add_ev(rt["evidence_ids"], ev_id)
 
