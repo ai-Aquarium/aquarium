@@ -322,6 +322,16 @@ def test_section_is_checked_on_the_page_with_the_same_query():
     assert exists({f"{SOURCE}docs?tab=api": "none", f"{SOURCE}docs": '<h2 id="keys">Keys</h2>'}) is False
 
 
+@pytest.mark.parametrize("page", ["", "/guide"])
+def test_text_directive_is_not_part_of_the_section_id(page: str):
+    section = '<h2 id="install">Install</h2>'
+    link = f'<a href="{page}#install:~:text=Quick%20start">Install</a>'
+    spec = build_clone_spec([_capture({SOURCE: link + ("" if page else section), f"{SOURCE}guide": section})])
+    [home] = [s for s in spec["screens"] if s["path"] == "/"]
+    assert home["nav_links"][0]["target_exists"] is True
+    assert home["nav_links"][0]["url"].endswith("#install:~:text=Quick%20start")
+
+
 def test_fragment_and_placeholder_originals():
     original = '<a href="#s">Jump</a><a href="#">Menu</a><h2 id="s">S</h2>'
     kept = _report(original, {"/": '<a href="#s">Jump</a><h2 id="s">S</h2>'})

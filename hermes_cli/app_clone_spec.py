@@ -31,7 +31,7 @@ from datetime import datetime, timezone
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
-from urllib.parse import parse_qsl, unquote, urlencode, urljoin, urlparse, urlunparse
+from urllib.parse import parse_qsl, quote, unquote, urlencode, urljoin, urlparse, urlunparse
 
 from hermes_cli.app_clone_store import (
     AppCloneStore,
@@ -317,6 +317,7 @@ def _redact_query(query: str) -> str:
             for k, v in parse_qsl(query, keep_blank_values=True)
         ],
         safe="[]/:,",
+        quote_via=quote,
     )
 
 
@@ -374,6 +375,11 @@ def _parse_links(dom_text: str) -> _LinkParser:
     return parser
 
 
+def _has_section(fragment: str, anchor_ids: set[str]) -> bool:
+    section = fragment.split(":~:", 1)[0]  # drop a text directive (#section:~:text=...)
+    return not section or section.lower() == "top" or bool({section, unquote(section)} & anchor_ids)
+
+
 def _page_key(url: str) -> Tuple[str, str]:
     parsed = urlparse(url)
     return parsed.path.rstrip("/"), _redact_query(parsed.query)
@@ -389,7 +395,7 @@ def _mark_cross_page_anchors(
             anchors = anchors_by_page.get(_page_key(link["url"]))
             if not fragment or fragment.startswith(("/", "!")) or "[REDACTED" in fragment or anchors is None:
                 continue
-            link["target_exists"] = fragment.lower() == "top" or bool({fragment, unquote(fragment)} & anchors)
+            link["target_exists"] = _has_section(fragment, anchors)
 
 
 def _extract_links(dom_text: str, page_url: str) -> List[Dict[str, Any]]:
@@ -402,12 +408,7 @@ def _extract_links(dom_text: str, page_url: str) -> List[Dict[str, Any]]:
             continue
         link["label"] = redact_text(raw_label)[:80]
         if link["kind"] == LINK_FRAGMENT:
-            raw_fragment = href.split("#", 1)[1]
-            link["target_exists"] = (
-                raw_fragment.lower() == "top"
-                or raw_fragment in parser.anchor_ids
-                or unquote(raw_fragment) in parser.anchor_ids
-            )
+            link["target_exists"] = _has_section(href.split("#", 1)[1], parser.anchor_ids)
         key = (link["url"] or link["path"], link["label"])
         if key not in seen:
             seen.add(key)
