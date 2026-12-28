@@ -95,11 +95,16 @@ Reproduce every observed link's behavior:
 
 **Never substitute a placeholder anchor** (`#`, `javascript:`, or an in-page
 section such as `#about`) for a real target: the parity check fails it. The
-only exception is an entry under **Approved link replacements**. If the person
-wants different behavior, ask them. An operator then records their decision
-from an operator shell (this is refused from the agent's terminal):
+only exception is an entry under **Link decisions**. Owners and admins make
+those decisions in agent-home (**Needs you**): keep the original target, jump
+to a section, or remove the link. Build exactly what each row says. Never
+answer for them, and never guess.
 
-`hermes app clone link-override <clone_id> --target <original-url> --replacement '#about' --reason "..." --as <person>`
+A link must also visibly do something when clicked. The parity check clicks
+every link in a real browser and fails one that causes no navigation, no
+scroll, no change in view, and no focus or highlight. For a jump to a section,
+scroll to it and highlight it (for example a `:target` style), because the
+section may already be on screen.
 
 ## Workflow (`hermes app clone`)
 
@@ -111,7 +116,10 @@ from an operator shell (this is refused from the agent's terminal):
    - `hermes app clone capture <clone_id>`
    - `hermes app clone analyze <clone_id>`
    - `hermes app clone spec <clone_id> --app-dir <app-repo-dir>`
-3. **Review spec (optional Needs You).** If the spec lists significant
+3. **Review spec (Needs You for link choices).** If the spec has off-site
+   links, an owner or admin gets a card in Needs you to decide each one, and
+   the build steps stay held until all are answered. Then re-run
+   `hermes app clone spec` so the spec lists the decisions. If the spec lists significant
    `unknown` items (auth model, roles, billing, external integrations), pause
    for the person to confirm scope before building.
 4. **Create the app.** Use `hermes tool new <slug> --template nextjs-supabase`
@@ -129,7 +137,8 @@ from an operator shell (this is refused from the agent's terminal):
    - `hermes app clone compare <slug> --clone-id <clone_id> --app-dir <app-repo-dir>`
    (which captures `/apps-dev/<slug>/` automatically; from an operator shell
    you may also pass `--clone-capture <capture.json>`).
-   Fix any missing routes/endpoints, every missing or dead link, and **every** copy-check blocker
+   Fix any missing routes/endpoints, every missing or dead link, every link
+   with no visible effect, and **every** copy-check blocker
    (copied bundle code, identical image/font hashes, raw evidence leaks, or
    unintended original brand/logo references) before handing off for review.
 7. **Review & Make it live.** Follow **vibe-code-app** and **promote-artifact**

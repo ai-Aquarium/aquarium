@@ -2459,6 +2459,10 @@ async def _linked_apps_for_project(
         else {}
     )
 
+    from hermes_cli.app_clone_review import clone_reviews_by_app
+
+    clone_reviews = await asyncio.to_thread(clone_reviews_by_app, sorted(all_tool_slugs))
+
     def _serialize_registry_app(slug: str) -> Optional[dict[str, Any]]:
         dt = dev_tools.get(slug)
         pt = prod_tools.get(slug)
@@ -2502,6 +2506,7 @@ async def _linked_apps_for_project(
                 and (d_rt or {}).get("lifecycle_state") != "archived"
             ),
             "preview_opened_at": _iso_or_none((d_rt or {}).get("preview_opened_at")),
+            "clone_review": clone_reviews.get(slug),
         }
 
     apps: list[dict[str, Any]] = []
@@ -4757,7 +4762,7 @@ _PLAN_DRAFT_SYSTEM = (
     "(\"clone <url>\"), plan the clean-room clone workflow in order: "
     "(1) Confirm source & permission (person, agent-home; checkpoint=true), "
     "(2) Capture & analyse (`hermes app clone capture/analyze/spec`), "
-    "(3) Review spec (optional Needs You; checkpoint=true), "
+    "(3) Review spec (Needs You for link choices; checkpoint=true), "
     "(4) Create the app (added automatically before in_app steps), "
     "(5) Build features from spec (in_app=true, clean-room, no copied code/assets), "
     "(6) Parity check (`hermes app clone compare`, in_app=true), "
@@ -4941,7 +4946,7 @@ def _plan_draft_prompt(
             "Clone workflow guidance (clean-room rebuild via `hermes app clone`):",
             "1. Confirm source & permission (person, agent-home; checkpoint=true).",
             "2. Capture & analyse (`hermes app clone capture`, `analyze`, `spec`).",
-            "3. Review spec (optional Needs You; checkpoint=true).",
+            "3. Review spec (Needs You for link choices; checkpoint=true).",
             "4. Create the app (set `app` with `slug`, `hosting`: `local` or `external`, and `provider` when external).",
             "5. Build features from spec (`in_app: true`, clean-room — no copied code/assets/branding; reproduce every observed link, never placeholder anchors).",
             "6. Parity check (`hermes app clone compare`, `in_app: true`).",
@@ -6459,7 +6464,15 @@ def _checkpoint_wait_payload(conn, bconn, project, run: dict, cards: list[dict])
         "gate_criteria": info.get("gate_criteria"),
         "comment": comment,
         "held_task_ids": info.get("held_task_ids") or [],
+        "undecided_links": _undecided_clone_links(conn, project, run, cards),
     }
+
+
+def _undecided_clone_links(conn, project, run: dict, cards: list[dict]) -> int:
+    """How many link choices in Needs you still block Continue (clone projects)."""
+    playbook = projects_db.get_playbook(conn, project.id, rev=run.get("playbook_rev"))
+    status_by_key = {c["step_key"]: c["status"] for c in cards if c.get("step_key")}
+    return len(projects_run.undecided_clone_links(project, (playbook or {}).get("steps") or [], status_by_key))
 
 
 def _run_reports(conn, bconn, runs: list[dict], deliveries: list[dict]) -> dict:
@@ -6562,6 +6575,9 @@ def _run_payload(
     checkpoint_wait = _checkpoint_wait_payload(conn, bconn, project, run, cards)
     payload["awaiting_continue"] = checkpoint_wait is not None
     payload["checkpoint_wait"] = checkpoint_wait
+    from hermes_cli.app_clone_review import clone_reviews_by_app
+
+    payload["clone_review"] = next(iter(clone_reviews_by_app(project=project.slug).values()), None)
     payload["cost"] = projects_run.run_cost(
         run.get("trace_id"), principal=principal
     )
