@@ -7,6 +7,7 @@ Provides:
 * ``POST  /api/app-clones/{clone_id}/approve`` — owner/admin approval gate
 * ``POST  /api/app-clones/{clone_id}/decline`` — owner/admin decline gate
 * ``POST  /api/app-clones/{clone_id}/retry`` — requester/admin retry from ``failed``
+* ``POST  /api/app-clones/{clone_id}/link-decisions`` — owner/admin answers for links the clone may change
 * ``PATCH /api/app-clones/{clone_id}/origins`` — requester/admin edit origins (resets approval)
 
 Raw Evidence files are NEVER served through this API.
@@ -59,6 +60,17 @@ class StartCloneRequest(BaseModel):
 
 class DeclineCloneRequest(BaseModel):
     reason: Optional[str] = None
+
+
+class LinkDecision(BaseModel):
+    target: str
+    action: str
+    replacement: Optional[str] = None
+    reason: Optional[str] = None
+
+
+class LinkDecisionsRequest(BaseModel):
+    decisions: List[LinkDecision]
 
 
 class UpdateOriginsRequest(BaseModel):
@@ -731,6 +743,40 @@ async def decline_clone(
     await _expire_clone_approval(record.id)
     queue_map = _queue_info_for_clones()
     return _serialize_clone(record, queue_map=queue_map, ev_store=_get_evidence_store())
+
+
+@router.post("/{clone_id}/link-decisions", dependencies=ADMIN)
+async def decide_clone_links(request: Request, clone_id: str, body: LinkDecisionsRequest) -> Dict[str, Any]:
+    from hermes_cli.app_clone_links import pending_link_decisions, record_link_decisions
+
+    principal = await _principal(request)
+    user_id, _role = _principal_identity(principal)
+    display = getattr(principal, "display", None)
+    store, ev_store = _get_store(), _get_evidence_store()
+
+    def _record() -> Dict[str, Any]:
+        saved = record_link_decisions(
+            clone_id,
+            [d.model_dump() for d in body.decisions],
+            approved_by=display.strip() if isinstance(display, str) and display.strip() else user_id,
+            approved_by_id=user_id,
+            store=store,
+            evidence_store=ev_store,
+        )
+        record = store.get(clone_id)
+        return {
+            "clone_id": clone_id,
+            "project": record.project if record else None,
+            "link_overrides": saved,
+            "pending": pending_link_decisions(record, ev_store) if record else [],
+        }
+
+    try:
+        return await asyncio.to_thread(_record)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Clone not found")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 @router.post("/{clone_id}/retry")

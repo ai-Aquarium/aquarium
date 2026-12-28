@@ -14235,6 +14235,11 @@ async def needs_you(request: Request):
         _log.warning("needs-you: clone approvals failed", exc_info=True)
 
     try:
+        items.extend(ny.mark_team(await asyncio.to_thread(ny.pending_clone_link_decisions, principal)))
+    except Exception:
+        _log.warning("needs-you: clone link decisions failed", exc_info=True)
+
+    try:
         own_enrolled = await _enrolled_profiles(me)
         enrolled = set() if admin else own_enrolled
         if not interactive:

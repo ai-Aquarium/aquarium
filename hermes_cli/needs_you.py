@@ -69,6 +69,7 @@ SEVERITY_BY_SOURCE = {
     "source_claim": "approval",
     "upload_approval": "approval",
     "clone_approval": "approval",
+    "clone_link_decision": "approval",
     "goal_atlas": "review",
     "app_review": "review",
 }
@@ -1240,6 +1241,47 @@ def pending_clone_approvals(
         retention_days=retention_days,
         requester_info=requester_info,
     )
+
+
+def pending_clone_link_decisions(principal: Any, *, store: Any = None, evidence_store: Any = None) -> list[dict]:
+    """One entry per clone whose spec has links an owner/admin has not decided on."""
+    if not is_clone_approver(principal):
+        return []
+    from urllib.parse import urlparse
+
+    from hermes_cli.app_clone_links import pending_link_decisions, section_suggestions
+    from hermes_cli.app_clone_store import AppCloneStore, EvidenceStore, app_clones_db_path
+
+    if store is None:
+        if not app_clones_db_path().exists():
+            return []
+        store = AppCloneStore()
+    evidence_store = evidence_store or EvidenceStore()
+    out: list[dict] = []
+    records = [r for status in ("captured", "analyzed") for r in store.list(status=status, limit=_PER_SOURCE_LIMIT)]
+    for r in records:
+        links = pending_link_decisions(r, evidence_store)
+        if not links:
+            continue
+        spec = evidence_store.read_artifact_json(r.id, "spec", "clone-spec.json")
+        site = (r.source_urls or r.allowed_origins or [r.id])[0]
+        site_host = urlparse(site).hostname or site
+        out.append(entry(
+            id=f"clone_link_decision:{r.id}",
+            source="clone_link_decision",
+            title=f"Choose what links do in the copy of {site_host}",
+            context={
+                "clone_id": r.id,
+                "project_slug": r.project or None,
+                "site_host": site_host,
+                "clone_links": links,
+                "clone_sections": section_suggestions(spec),
+                "viewer_can_approve": True,
+            },
+            href=f"/projects/{quote(r.project, safe='')}" if r.project else CLONES_HREF,
+            created_at=r.updated_at,
+        ))
+    return out
 
 
 async def source_claims_for(user_id: str) -> list[dict]:

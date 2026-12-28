@@ -1,0 +1,264 @@
+"""Owner/admin link decisions, the preview click test, and how both reach the parity verdict."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from hermes_cli import app_clone_api, needs_you
+from hermes_cli.app_clone_clicks import click_test_preview
+from hermes_cli.app_clone_compare import build_parity_report
+from hermes_cli.app_clone_links import link_decisions, pending_link_decisions, record_link_decisions
+from hermes_cli.app_clone_spec import build_clone_spec, generate_spec_for_clone, render_clone_spec_markdown
+from hermes_cli.app_clone_store import AppCloneStore, EvidenceStore
+
+SOURCE = "https://example.com/"
+IANA = "https://iana.org/help/example-domains"
+DOCS = "https://docs.example.com/start"
+DEV = "http://127.0.0.1:39123/apps-dev/example-clone"
+ORIGINAL = f'<h1>About us</h1><a href="{IANA}">Learn more</a><a href="{DOCS}">Docs</a><a href="/">Home</a>'
+ABOUT = '<a href="#about">Learn more</a><section id="about">About</section>'
+OWNER = SimpleNamespace(user_id="u1", role="owner", is_owner=True, display="Yan")
+MEMBER = SimpleNamespace(user_id="u2", role="member", is_owner=False, display="Mo")
+
+
+def _capture(url: str, html: str) -> dict:
+    meta = {"transaction_id": "tx", "url": {"url": url}, "resource_type": "document"}
+    return {
+        "evidence_id": "ev_1",
+        "predicate_type": "rea.browser-scenario-capture",
+        "normalized_result": {
+            "events": {
+                "items": [{**meta, "kind": "request", "method": "GET"}, {**meta, "kind": "response", "status": 200}]
+            },
+            "steps": [
+                {
+                    "step_index": 0,
+                    "step_id": "goto-0",
+                    "action": "goto",
+                    "after_url": {"url": url},
+                    "artifacts": {"dom": {"value": {"text": html}}},
+                }
+            ],
+        },
+    }
+
+
+def _override(**changes) -> dict:
+    return {"target": IANA, "action": "replace", "replacement": "#about", "reason": "Stay here", "approved_by": "Yan", **changes}
+
+
+def _report(clone_html: str, *, original: str = f'<a href="{IANA}">Learn more</a>', **kwargs) -> dict:
+    return build_parity_report(
+        build_clone_spec([_capture(SOURCE, original)]),
+        [_capture(f"{DEV}/", clone_html)],
+        slug="example-clone",
+        **kwargs,
+    )
+
+
+def _click(url: str, effect: str, **changes) -> dict:
+    return {"page": "/apps-dev/example-clone/", "label": "Learn more", "url": url, "effect": effect, "opened": "", **changes}
+
+
+@pytest.fixture()
+def seeded(tmp_path: Path):
+    store, ev_store = AppCloneStore(tmp_path / "clones.db"), EvidenceStore(tmp_path / "evidence")
+    rec = store.create(
+        requester="u2", source_urls=[SOURCE], allowed_origins=["https://example.com"], permission_statement="Mine."
+    )
+    ev_store.write_raw(rec.id, "scenario.evidence.json", json.dumps(_capture(SOURCE, ORIGINAL)))
+    generate_spec_for_clone(rec.id, store=store, evidence_store=ev_store)
+    store.update_status(rec.id, "analyzed")
+    return store, ev_store, rec.id
+
+
+# ── Decisions ───────────────────────────────────────────────────────────────
+
+
+def test_decisions_cover_off_site_and_redacted_links_owner_site_first():
+    html = ORIGINAL + '<a href="/join?token=abc">Join</a><a href="mailto:a@b.co">Mail</a><a href="#x">Jump</a>'
+    rows = link_decisions(build_clone_spec([_capture(SOURCE, html)]), source_urls=[SOURCE])
+    assert [(r["labels"], r["owner_site"], r["redacted"]) for r in rows] == [
+        (["Docs"], True, False),
+        (["Learn more"], False, False),
+        (["Join"], False, True),
+    ]
+
+
+def test_needs_you_entry_until_every_link_is_decided(seeded):
+    store, ev_store, clone_id = seeded
+
+    def entries(principal=OWNER):
+        return needs_you.pending_clone_link_decisions(principal, store=store, evidence_store=ev_store)
+
+    assert entries(MEMBER) == []
+    (item,) = entries()
+    assert item["source"] == "clone_link_decision" and item["severity"] == "approval"
+    assert [link["target"] for link in item["context"]["clone_links"]] == [DOCS, IANA]
+    assert item["context"]["clone_sections"] == ["#about-us"]
+
+    record_link_decisions(
+        clone_id, [{"target": DOCS, "action": "keep"}], approved_by="Yan", store=store, evidence_store=ev_store
+    )
+    assert [link["target"] for link in entries()[0]["context"]["clone_links"]] == [IANA]
+    record_link_decisions(
+        clone_id,
+        [{"target": IANA, "action": "remove", "reason": "Not ours"}],
+        approved_by="Yan",
+        store=store,
+        evidence_store=ev_store,
+    )
+    assert entries() == []
+
+    spec = generate_spec_for_clone(clone_id, store=store, evidence_store=ev_store)["spec"]
+    markdown = render_clone_spec_markdown(spec)
+    assert "| keep the original target | Keep the original target | Yan |" in markdown
+    assert "| remove the link | Not ours | Yan |" in markdown
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"target": "https://other.example/", "action": "keep"},
+        {"target": IANA, "action": "explode"},
+        {"target": IANA, "action": "remove"},
+        {"target": IANA, "action": "replace", "reason": "r"},
+        {"target": IANA, "action": "replace", "replacement": "#", "reason": "r"},
+        {"target": IANA, "action": "replace", "replacement": "javascript:x", "reason": "r"},
+    ],
+)
+def test_invalid_answer_stores_nothing(seeded, bad):
+    store, ev_store, clone_id = seeded
+    with pytest.raises(ValueError):
+        record_link_decisions(
+            clone_id, [{"target": DOCS, "action": "keep"}, bad], approved_by="Yan", store=store, evidence_store=ev_store
+        )
+    assert len(pending_link_decisions(store.get(clone_id), ev_store)) == 2
+
+
+def test_api_records_who_reason_and_time(seeded, monkeypatch):
+    store, ev_store, clone_id = seeded
+
+    async def principal(_request):
+        return OWNER
+
+    monkeypatch.setattr(app_clone_api, "_principal", principal)
+    monkeypatch.setattr(app_clone_api, "_get_store", lambda: store)
+    monkeypatch.setattr(app_clone_api, "_get_evidence_store", lambda: ev_store)
+    app = FastAPI()
+    app.include_router(app_clone_api.router)
+    for dep in next(r for r in app_clone_api.router.routes if r.path.endswith("/link-decisions")).dependencies:
+        app.dependency_overrides[dep.dependency] = lambda: None
+    client = TestClient(app)
+    url = f"/api/app-clones/{clone_id}/link-decisions"
+    body = {"decisions": [{"target": IANA, "action": "replace", "replacement": "#about", "reason": "Stay here"}]}
+    res = client.post(url, json=body)
+    assert res.status_code == 200
+    assert [p["target"] for p in res.json()["pending"]] == [DOCS]
+    (saved,) = store.get(clone_id).metadata["link_overrides"]
+    assert (saved["approved_by"], saved["approved_by_id"], saved["reason"]) == ("Yan", "u1", "Stay here")
+    assert saved["approved_at"]
+    assert client.post(url, json={"decisions": [{"target": IANA, "action": "remove"}]}).status_code == 400
+    assert client.post("/api/app-clones/clone_x/link-decisions", json=body).status_code == 404
+
+
+# ── Parity with click results ───────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "html,target,click,override,status",
+    [
+        (ABOUT, "#about", {"effect": "none"}, _override(), "no_effect"),
+        (ABOUT, "#about", {"effect": "scrolled"}, _override(), "replaced"),
+        (ABOUT, "#about", {"effect": "changed"}, _override(), "replaced"),
+        (ABOUT, "#about", {"effect": "inconclusive"}, _override(), "unverified"),
+        (f'<a href="{IANA}">Learn more</a>', IANA, {"effect": "navigated", "opened": IANA}, None, "covered"),
+        (f'<a href="{IANA}">Learn more</a>', IANA, {"effect": "navigated", "opened": "https://x.test/"}, None, "dead"),
+        (f'<a href="{IANA}">Learn more</a>', IANA, {"effect": "none"}, None, "no_effect"),
+        (f'<a href="{IANA}">Learn more</a>', IANA, {"effect": "not_clickable"}, None, "no_effect"),
+    ],
+)
+def test_click_effect_decides_the_status(html, target, click, override, status):
+    url = f"{DEV}/{target}" if target.startswith("#") else target
+    report = _report(html, link_overrides=[override] if override else None, link_clicks=[_click(url, **click)])
+    (item,) = report["links"]["items"]
+    assert item["status"] == status
+    assert item["clone_target"] == target
+    assert report["summary"]["passed"] is (status not in ("no_effect", "dead"))
+    assert bool(item["approval"]) is (status == "replaced")
+
+
+def test_one_working_copy_of_a_hidden_link_is_enough():
+    html = f'<a href="{IANA}">Learn more</a>' * 2
+    clicks = [_click(IANA, "not_clickable"), _click(IANA, "navigated", opened=IANA)]
+    assert _report(html, link_clicks=clicks)["summary"]["passed"] is True
+
+
+def test_approved_removal_passes_only_when_the_link_is_gone():
+    removal = _override(action="remove", replacement=None)
+    gone = _report("<p>Hi</p>", link_overrides=[removal])
+    assert gone["links"]["items"][0]["approval"]["approved_by"] == "Yan"
+    assert gone["summary"]["passed"] is True
+    assert _report(f'<a href="{IANA}">Learn more</a>', link_overrides=[removal])["summary"]["passed"] is False
+
+
+# ── Real browser ────────────────────────────────────────────────────────────
+
+_CHROME = os.environ.get("AQUARIUM_TEST_CHROME") or next(
+    (p for p in map(shutil.which, ("google-chrome-stable", "chromium", "chromium-browser")) if p), None
+)
+
+_PAGE = f"""
+<style>#lit:target{{background:gold}}</style>
+<a href="{IANA}">Off-site</a> <a href="{IANA}" target="_blank">New tab</a> <a href="/two">Two</a>
+<a href="#about">Dead jump</a> <a href="#lit">Lit jump</a> <a href="#">Hash</a>
+<a href="#menu" onclick="document.getElementById('m').textContent='open'">Menu</a>
+<a href="/hidden" style="display:none">Hidden</a>
+<section id="about">About</section><section id="lit">Lit</section><p id="m">.</p>
+"""
+
+
+@pytest.mark.skipif(_CHROME is None, reason="needs Chrome")
+def test_clicks_in_a_real_browser():
+    seen: list[str] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            seen.append(self.path)
+            self.send_response(200)
+            self.send_header("content-type", "text/html")
+            self.end_headers()
+            self.wfile.write(_PAGE.encode())
+
+        def log_message(self, *_args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        results = click_test_preview(_CHROME, [f"http://127.0.0.1:{server.server_port}/"])
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert {r["label"]: r["effect"] for r in results} == {
+        "Off-site": "navigated",
+        "New tab": "navigated",
+        "Two": "navigated",
+        "Dead jump": "none",
+        "Lit jump": "changed",
+        "Hash": "none",
+        "Menu": "changed",
+        "Hidden": "not_clickable",
+    }
+    assert [r["opened"] for r in results[:2]] == [IANA, IANA]
+    assert "/two" not in seen
