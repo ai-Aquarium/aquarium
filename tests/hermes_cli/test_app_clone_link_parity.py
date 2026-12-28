@@ -299,10 +299,11 @@ def test_section_link_to_another_page_needs_the_section():
     assert _statuses(_report(original, {**home, "/about": "no section"})) == {"Team": "dead"}
 
 
-def test_country_selector_is_compared_not_redacted():
-    original = '<a href="https://shop.other.com/?code=US">Shop</a>'
+@pytest.mark.parametrize(("code", "other"), [("US", "CA"), ("en", "fr"), ("en-GB", "en-US")])
+def test_country_and_language_selectors_are_compared_not_redacted(code: str, other: str):
+    original = f'<a href="https://shop.other.com/?code={code}">Shop</a>'
     assert _report(original, {"/": original})["summary"]["passed"] is True
-    assert _report(original, {"/": original.replace("US", "CA")})["summary"]["passed"] is False
+    assert _report(original, {"/": original.replace(code, other)})["summary"]["passed"] is False
 
 
 @pytest.mark.parametrize("query", ["invite=abc", "signature=xyz", "sig=ABC", "key=en-GB", "otp=abc", "code=abc"])

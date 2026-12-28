@@ -71,7 +71,7 @@ _SECRET_KEY_RE = re.compile(
 
 # Link queries can carry one-time grants under names that are harmless in API queries.
 _GRANT_KEY_RE = re.compile(r"invit|signature|^(code|sig|key|otp|pin|ticket|nonce|hash)$", re.IGNORECASE)
-_SELECTOR_CODE_RE = re.compile(r"^([A-Z]{2,3}|[a-z]{2}[-_][A-Z]{2})$")  # ?code=US, USD, en-GB
+_SELECTOR_CODE_RE = re.compile(r"^([A-Z]{2,3}|[a-z]{2}([-_][A-Z]{2})?)$")  # ?code=US, USD, en, en-GB
 _OPAQUE_VALUE_RE = re.compile(r"^(?=[^\d]*\d)(?=[^A-Za-z]*[A-Za-z])[A-Za-z0-9_\-.~+/=]{24,}$")
 
 _SECRET_VALUE_PATTERNS: Tuple[Tuple[re.Pattern[str], str], ...] = (
