@@ -41,8 +41,8 @@ _UUID_SEG_RE = re.compile(
 )
 
 
-def strip_clone_prefix(path: str, slug: Optional[str]) -> str:
-    """Normalize ``/apps-dev/<slug>/foo`` or ``/apps/<slug>/foo`` back to ``/foo``."""
+def app_path(path: str, slug: Optional[str]) -> str:
+    """Strip ``/apps-dev/<slug>`` or ``/apps/<slug>`` from *path*, keeping record ids."""
     p = (path or "/").strip()
     if not p.startswith("/"):
         p = "/" + p
@@ -53,12 +53,15 @@ def strip_clone_prefix(path: str, slug: Optional[str]) -> str:
             if p.startswith(prefix + "/"):
                 p = p[len(prefix) :]
                 break
+    return p.rstrip("/") or "/"
+
+
+def strip_clone_prefix(path: str, slug: Optional[str]) -> str:
+    """Normalize ``/apps-dev/<slug>/foo/1`` or ``/apps/<slug>/foo/1`` to ``/foo/{id}``."""
+    p = app_path(path, slug)
     p = _UUID_SEG_RE.sub("/{id}", p)
     p = _NUMERIC_SEG_RE.sub("/{id}", p)
-    p = re.sub(r"/:[A-Za-z_][A-Za-z0-9_]*", "/{id}", p)
-    if len(p) > 1 and p.endswith("/"):
-        p = p.rstrip("/")
-    return p or "/"
+    return re.sub(r"/:[A-Za-z_][A-Za-z0-9_]*", "/{id}", p)
 
 
 def _label_key(link: Mapping[str, Any]) -> str:
@@ -109,11 +112,11 @@ class _CloneLinks:
         *,
         slug: str,
         served_routes: Set[str],
-        error_routes: Set[str],
+        error_paths: Set[str],
     ) -> None:
         self.slug = slug
         self.served_routes = served_routes
-        self.error_routes = error_routes
+        self.error_paths = error_paths
         self.by_screen: Dict[str, List[Dict[str, Any]]] = {}
         prefixes = (f"/apps-dev/{slug}", f"/apps/{slug}")
         for screen in clone_spec.get("screens") or []:
@@ -139,8 +142,9 @@ class _CloneLinks:
             return f"clone link goes nowhere (`{link.get('path')}`)"
         if link.get("leaves_app"):
             return f"clone link `{link.get('path')}` leaves the app's base path"
-        if _kind(link) == LINK_SAME_ORIGIN and self.route(link) in self.error_routes:
-            return f"clone route `{self.route(link)}` returns an error"
+        path = app_path(str(link.get("path") or "/"), self.slug)
+        if _kind(link) == LINK_SAME_ORIGIN and path in self.error_paths:
+            return f"clone page `{path}` returns an error"
         return None
 
     def reaches(self, link: Mapping[str, Any], original: Mapping[str, Any]) -> bool:
@@ -233,7 +237,7 @@ def _check_link(
 
     route = strip_clone_prefix(str(link.get("path") or "/"), None)
     if kind == LINK_SAME_ORIGIN:
-        if route in clone.error_routes:
+        if app_path(str(link.get("path") or "/"), None) in clone.error_paths:
             return DEAD, f"clone route `{route}` returns an error"
         if route in clone.served_routes and not same_label:
             return COVERED, ""
@@ -261,11 +265,11 @@ def build_link_parity(
     *,
     slug: str,
     served_routes: Set[str],
-    error_routes: Set[str],
+    error_paths: Set[str],
     overrides: Optional[Sequence[Mapping[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """Check that every link observed on the original has a working counterpart in the clone."""
-    clone = _CloneLinks(clone_spec, slug=slug, served_routes=served_routes, error_routes=error_routes)
+    clone = _CloneLinks(clone_spec, slug=slug, served_routes=served_routes, error_paths=error_paths)
     items: List[Dict[str, Any]] = []
     original_labels: Set[Tuple[str, str]] = set()
     for screen in orig_spec.get("screens") or []:

@@ -246,9 +246,22 @@ def test_route_health_does_not_depend_on_visit_order(order: tuple[str, str]):
     assert [r["http_status"] for r in spec["routes"]] == [200]
 
 
-def test_preview_does_not_open_the_originals_record_ids():
-    spec = build_clone_spec([_capture({SOURCE: '<a href="/issues/7">Bug</a>' + ABOUT_LINK})])
-    assert _static_preview_routes(spec) == ["/about"]
+def test_numbered_pages_are_opened_after_fixed_pages_and_judged_by_exact_path():
+    original = '<a href="/archive/2024">Archive</a>' + ABOUT_LINK
+    assert _static_preview_routes(build_clone_spec([_capture({SOURCE: original})])) == ["/about", "/archive/2024"]
+
+    def check(clone_path: str) -> bool:
+        home = f'<a href="/apps-dev/example-clone{clone_path}">Archive</a>'
+        report = _report(
+            '<a href="/archive/2024">Archive</a>',
+            {"/": home, "/archive/2024": "404"},
+            statuses={f"{DEV}/archive/2024": 404},
+        )
+        return report["summary"]["passed"]
+
+    assert check("/archive/2024") is False
+    # The clone's own record has another id; the original's id failing says nothing about it.
+    assert check("/archive/9") is True
 
 
 def test_external_link_on_another_screen_does_not_cover_a_captured_screen():

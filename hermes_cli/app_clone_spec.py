@@ -656,6 +656,8 @@ def _extract_from_browser_scenario(
                 # One working page proves the route exists, whatever order pages were visited in.
                 status = document_status[after_path]
                 rt["http_status"] = min(status, rt.get("http_status", status))
+                if status >= 400:
+                    rt["error_paths"] = sorted({*rt.get("error_paths", []), after_path})
             rt["provenance"] = _merge_provenance(rt["provenance"], "observed")
             _add_ev(rt["evidence_ids"], ev_id)
 

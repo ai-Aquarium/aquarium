@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 from urllib.parse import urlparse
 
-from hermes_cli.app_clone_links import build_link_parity, render_link_parity_markdown, strip_clone_prefix
+from hermes_cli.app_clone_links import app_path, build_link_parity, render_link_parity_markdown, strip_clone_prefix
 from hermes_cli.app_clone_spec import (
     LINK_SAME_ORIGIN,
     build_clone_spec,
@@ -481,6 +481,10 @@ def _error_routes(spec: Mapping[str, Any], slug: Optional[str]) -> Set[str]:
     }
 
 
+def _error_paths(spec: Mapping[str, Any], slug: Optional[str]) -> Set[str]:
+    return {app_path(str(p), slug) for r in spec.get("routes") or [] for p in r.get("error_paths") or []}
+
+
 def build_parity_report(
     original_sources: Any,
     clone_sources: Any,
@@ -525,7 +529,7 @@ def build_parity_report(
         clone_spec,
         slug=slug,
         served_routes=clone_route_set,
-        error_routes=clone_error_routes,
+        error_paths=_error_paths(clone_spec, slug) - _error_paths(orig_spec, None),
         overrides=link_overrides,
     )
 
@@ -743,9 +747,10 @@ def _static_preview_routes(
         link
         for screen in spec.get("screens") or []
         for link in screen.get("nav_links") or []
-        # Record pages are skipped: the clone's records have their own ids.
-        if link.get("kind") == LINK_SAME_ORIGIN and "{id}" not in strip_clone_prefix(str(link.get("path")), None)
+        if link.get("kind") == LINK_SAME_ORIGIN
     ]
+    # Numbered paths are often records the clone does not share, so fixed pages get the limit first.
+    link_targets.sort(key=lambda link: "{id}" in strip_clone_prefix(str(link.get("path")), None))
     for item in [*replacements, *(spec.get("routes") or []), *link_targets]:
         raw = str(item.get("path") or "").strip() if isinstance(item, Mapping) else str(item or "").strip()
         if not raw or not raw.startswith("/"):
