@@ -291,6 +291,12 @@ def test_country_selector_is_compared_not_redacted():
     assert _report(original, {"/": original.replace("US", "CA")})["summary"]["passed"] is False
 
 
+@pytest.mark.parametrize("query", ["invite=abc", "signature=xyz", "sig=ABC", "key=en-GB", "otp=abc", "code=abc"])
+def test_short_grants_are_redacted(query: str):
+    [link] = _links(f'<a href="https://other.com/x?{query}">x</a>')
+    assert link["url"] == f"https://other.com/x?{query.split('=')[0]}=[REDACTED]"
+
+
 def test_fragment_and_placeholder_originals():
     original = '<a href="#s">Jump</a><a href="#">Menu</a><h2 id="s">S</h2>'
     kept = _report(original, {"/": '<a href="#s">Jump</a><h2 id="s">S</h2>'})
