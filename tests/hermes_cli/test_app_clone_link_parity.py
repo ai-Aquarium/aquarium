@@ -241,9 +241,23 @@ def test_in_app_replacement_must_be_opened_and_served():
 
 @pytest.mark.parametrize("order", [("/issues/1", "/issues/2"), ("/issues/2", "/issues/1")])
 def test_route_health_does_not_depend_on_visit_order(order: tuple[str, str]):
-    pages = {f"{DEV}{path}": "page" for path in order}
-    spec = build_clone_spec([_capture(pages, statuses={f"{DEV}/issues/2": 404})])
-    assert [r["http_status"] for r in spec["routes"]] == [200]
+    report = _report(
+        '<a href="/issues/1">Bug</a>',
+        {"/": '<a href="/apps-dev/example-clone/issues/1">Bug</a>', **{path: "page" for path in order}},
+        statuses={f"{DEV}/issues/2": 404},
+    )
+    assert report["summary"]["passed"] is True
+
+
+@pytest.mark.parametrize("statuses", [(500, 200), (200, 500)])
+def test_a_later_successful_capture_clears_a_failed_page(statuses: tuple[int, int]):
+    pages = {f"{DEV}/": '<a href="/apps-dev/example-clone/about">About</a>', f"{DEV}/about": "ok"}
+    report = build_parity_report(
+        build_clone_spec([_capture({SOURCE: ABOUT_LINK})]),
+        [_capture(pages, statuses={f"{DEV}/about": status}) for status in statuses],
+        slug="example-clone",
+    )
+    assert report["summary"]["passed"] is True
 
 
 def test_numbered_pages_are_opened_after_fixed_pages_and_judged_by_exact_path():
@@ -275,7 +289,7 @@ def test_redirect_does_not_hide_the_final_error():
     redirect = {"transaction_id": "r", "resource_type": "document", "url": {"url": f"{DEV}/about?x=1"}}
     capture["normalized_result"]["events"]["items"].append({**redirect, "kind": "response", "status": 307})
     [route] = build_clone_spec([capture])["routes"]
-    assert route["http_status"] == 404
+    assert list(route["page_status"].values()) == [404]
 
 
 def test_section_link_to_another_page_needs_the_section():

@@ -477,12 +477,17 @@ def _error_routes(spec: Mapping[str, Any], slug: Optional[str]) -> Set[str]:
     return {
         strip_clone_prefix(str(r.get("path") or "/"), slug)
         for r in spec.get("routes") or []
-        if int(r.get("http_status") or 0) >= 400
+        if r.get("page_status") and min(r["page_status"].values()) >= 400
     }
 
 
 def _error_paths(spec: Mapping[str, Any], slug: Optional[str]) -> Set[str]:
-    return {app_path(str(p), slug) for r in spec.get("routes") or [] for p in r.get("error_paths") or []}
+    return {
+        app_path(path, slug)
+        for r in spec.get("routes") or []
+        for path, status in (r.get("page_status") or {}).items()
+        if status >= 400
+    }
 
 
 def build_parity_report(
