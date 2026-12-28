@@ -1339,6 +1339,8 @@ def _render_links_markdown(spec: Mapping[str, Any]) -> List[str]:
             build = {"keep": "keep the original target", "remove": "remove the link"}.get(
                 str(o.get("action")), f"link to `{_md_cell(o.get('replacement'))}`"
             )
+            if o.get("action") == "keep" and "[REDACTED]" in str(o.get("target")):
+                build = "keep the link, without the redacted value"
             lines.append(
                 f"| `{_md_cell(o.get('target'))}` | `{_md_cell(o.get('screen') or 'all')}` | "
                 f"{build} | {_md_cell(o.get('reason'))} | {_md_cell(o.get('approved_by'))} |"

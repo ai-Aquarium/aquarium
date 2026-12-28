@@ -91,6 +91,15 @@ describe("Needs you link choices", () => {
     expect(onActed).toHaveBeenCalledTimes(1);
   });
 
+  it("has no default for a link whose address was redacted", () => {
+    const link = { target: "https://example.com/join?token=[REDACTED]", labels: ["Join"], screens: ["/"], owner_site: false, redacted: true };
+    render(<NeedsYouItem entry={{ ...ENTRY, context: { ...ENTRY.context, clone_links: [link] } } as NeedsYouEntry} now={Date.now()} />);
+    const save = screen.getByRole("button", { name: "Save choices" }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    fireEvent.click(screen.getByLabelText("Keep without the private code"));
+    expect(save.disabled).toBe(false);
+  });
+
   it("shows members no save button", () => {
     const entry = { ...ENTRY, context: { ...ENTRY.context, viewer_can_approve: false } };
     render(<NeedsYouItem entry={entry} now={Date.now()} />);

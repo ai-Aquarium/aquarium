@@ -290,7 +290,8 @@
     "save": "Save choices",
     "saving": "Saving…",
     "saved": "Saved — the build can continue",
-    "incomplete": "Add a section and a reason for each changed link.",
-    "ownerAdminOnly": "Only an owner or admin can choose what these links do."
+    "incomplete": "Finish each link: pick an option, and add a section and a reason where the link changes.",
+    "ownerAdminOnly": "Only an owner or admin can choose what these links do.",
+    "keepRedacted": "Keep without the private code"
   }
 }
