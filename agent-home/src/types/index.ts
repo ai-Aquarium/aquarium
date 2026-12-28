@@ -3076,6 +3076,8 @@ export interface ProjectRunCheckpointWait {
   comment: string | null;
   /** The successor card(s) still held in triage until Continue. */
   held_task_ids: string[];
+  /** Clone projects: links still waiting for an owner/admin in Needs you; Continue is refused until 0. */
+  undecided_links?: number;
 }
 
 /** The full run row (§6) as the detail/list reads return it. */
@@ -3169,6 +3171,8 @@ export interface ProjectRun {
   awaiting_continue?: boolean;
   /** `null` while `awaiting_continue` is false; the detail when it's true. */
   checkpoint_wait?: ProjectRunCheckpointWait | null;
+  /** Clone projects: the latest parity report, once the parity check has run. */
+  clone_review?: CloneReviewData | null;
 }
 
 /** The method, one revision (§7). `steps` is parsed JSON on the detail read. */

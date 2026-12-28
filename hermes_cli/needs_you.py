@@ -1280,6 +1280,7 @@ def pending_clone_link_decisions(principal: Any, *, store: Any = None, evidence_
             },
             href=f"/projects/{quote(r.project, safe='')}" if r.project else CLONES_HREF,
             created_at=r.updated_at,
+            i18n=_title("titles.cloneLinks", site=site_host),
         ))
     return out
 
