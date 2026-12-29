@@ -419,3 +419,21 @@ def test_a_rebuild_that_breaks_halfway_keeps_the_new_decision_and_can_be_retried
     monkeypatch.setattr(kanban_db, "requeue_task", real)
     assert built.save(TO_ABOUT).json()["rebuilding"] is True
     assert (_status(built.cards["parity-check"]), built.row()["rebuild"]) == ("todo", "queued")
+
+
+def test_an_icon_only_link_can_be_replaced():
+    spec = build_clone_spec([_capture(SOURCE, f'<a href="{IANA}"><svg></svg></a>')])
+    clone = _capture(f"{DEV}/", '<a href="#about"><svg></svg></a><div id="about"></div>')
+    overrides = [{**TO_ABOUT, "approved_by": "Yan"}]
+    report = build_parity_report(spec, clone, slug="example-clone", link_overrides=overrides)
+    assert [i["status"] for i in report["links"]["items"]] == ["replaced"]
+
+
+def test_a_run_requeued_while_its_outputs_are_delivered_is_not_closed(built, monkeypatch):
+    for task_id in built.cards.values():
+        _set_status(task_id, "done")
+    monkeypatch.setattr(projects_run, "auto_deliver_run_apps", lambda *_a, **_k: built.save(TO_ABOUT))
+    with projects_db.connect_closing() as conn, kanban_db.connect_closing() as bconn:
+        assert projects_run.maybe_close_completed_run(conn, bconn, project=built.project, run=_run_row(built)) is None
+    assert _run_row(built)["status"] == "running"
+    assert _status(built.cards["build-from-spec"]) == "ready"

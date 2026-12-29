@@ -2669,6 +2669,9 @@ def maybe_close_completed_run(
         return None
     auto_deliver_run_files(pconn, bconn, project=project, run=run)
     auto_deliver_run_apps(pconn, bconn, project=project, run=run)
+    # Delivery takes a while, and a clone's link change can requeue cards meanwhile.
+    if not run_cards_all_settled(run_cards_brief(pconn, bconn, run)):
+        return None
     return close_run(pconn, run=run)
 
 

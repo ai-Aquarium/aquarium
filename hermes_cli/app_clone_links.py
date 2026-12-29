@@ -312,7 +312,7 @@ def _check_link(
 
     if override is not None and override_action(override) == REPLACE:
         replacement = str(override["replacement"])
-        others = {_label_key(other) for other, _ in kept}
+        others = {_label_key(other) for other, _ in kept} - {""}
         unclaimed = [c for c in here if _label_key(c) not in others]
         found = clone.find_replacement(same_label or unclaimed, replacement)
         if found is not None:
