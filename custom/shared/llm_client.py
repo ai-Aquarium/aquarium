@@ -55,6 +55,17 @@ def _post_completion(
     return data["choices"][0]["message"]["content"]
 
 
+def _validate_content(
+    content: Any,
+    response_format: Optional[Dict[str, Any]],
+) -> str:
+    if not isinstance(content, str) or not content.strip():
+        raise ValueError("Empty completion content")
+    if isinstance(response_format, dict) and response_format.get("type") == "json_object":
+        json.loads(content)
+    return content
+
+
 def chat_completion(
     messages: List[Dict[str, Any]],
     *,
@@ -88,13 +99,14 @@ def chat_completion(
         if response_format is not None:
             payload["response_format"] = response_format
         try:
-            return _post_completion(
+            content = _post_completion(
                 _resolve_opencode_url(),
                 opencode_key,
                 payload,
                 timeout=timeout,
                 extra_headers={"x-opencode-session": session_id or f"custom-{uuid.uuid4().hex[:12]}"},
             )
+            return _validate_content(content, response_format)
         except Exception as exc:
             print(f"{log_prefix} OpenCode Go API error (falling back to DeepSeek): {exc}")
 

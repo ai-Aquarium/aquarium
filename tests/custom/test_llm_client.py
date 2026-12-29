@@ -110,3 +110,46 @@ def test_remote_http_opencode_override_is_rejected_and_falls_back(monkeypatch):
 
     assert out == "from-deepseek"
     assert calls == [llm_client.DEFAULT_DEEPSEEK_URL]
+
+
+def test_opencode_empty_content_falls_back_to_deepseek(monkeypatch):
+    monkeypatch.setenv("OPENCODE_GO_API_KEY", "oc-key")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "ds-key")
+    monkeypatch.delenv("OPENCODE_GO_BASE_URL", raising=False)
+
+    calls = []
+
+    def fake_urlopen(req, timeout=30):
+        calls.append(req.full_url)
+        if len(calls) == 1:
+            return _mock_response("   ")
+        return _mock_response("summary from deepseek")
+
+    with patch.object(llm_client, "urlopen", side_effect=fake_urlopen):
+        out = llm_client.chat_completion([{"role": "user", "content": "hi"}])
+
+    assert out == "summary from deepseek"
+    assert calls == [llm_client.DEFAULT_OPENCODE_GO_URL, llm_client.DEFAULT_DEEPSEEK_URL]
+
+
+def test_opencode_invalid_json_falls_back_to_deepseek(monkeypatch):
+    monkeypatch.setenv("OPENCODE_GO_API_KEY", "oc-key")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "ds-key")
+    monkeypatch.delenv("OPENCODE_GO_BASE_URL", raising=False)
+
+    calls = []
+
+    def fake_urlopen(req, timeout=30):
+        calls.append(req.full_url)
+        if len(calls) == 1:
+            return _mock_response("not valid json")
+        return _mock_response('{"ok": true}')
+
+    with patch.object(llm_client, "urlopen", side_effect=fake_urlopen):
+        out = llm_client.chat_completion(
+            [{"role": "user", "content": "hi"}],
+            response_format={"type": "json_object"},
+        )
+
+    assert out == '{"ok": true}'
+    assert calls == [llm_client.DEFAULT_OPENCODE_GO_URL, llm_client.DEFAULT_DEEPSEEK_URL]
