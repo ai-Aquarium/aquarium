@@ -229,8 +229,10 @@ def test_network_guard_allows_third_party_challenge_iframe_with_forbidden_path_w
     assert guard(turnstile_url, "subdocument", "GET") == "looks like a data-changing action"
     guard.signing_in = True
     assert guard(turnstile_url, "subdocument", "GET") is None
-    assert guard(turnstile_url, "xhr", "POST") is None
-    # Top-level off-site navigation, private IPs, and same-site/login-host mutations stay blocked.
+    # Third-party XHR/fetch/POST, top-level off-site navigation, private IPs, and same-site/login-host mutations stay blocked.
+    assert guard(turnstile_url, "subdocument", "POST") == "looks like a data-changing action"
+    assert guard(turnstile_url, "xhr", "POST") == "looks like a data-changing action"
+    assert guard(turnstile_url, "fetch", "GET") == "looks like a data-changing action"
     assert guard(turnstile_url, "document", "GET") is not None
     assert guard("https://challenges.cloudflare.com/other", "document", "GET") == "navigation off the source site"
     assert guard("http://10.0.0.5/new/normal", "subdocument", "GET") == "private/internal address"

@@ -2751,7 +2751,8 @@ class _NetworkGuard:
         same_site = (parsed.scheme, parsed.netloc) == (self.origin.scheme, self.origin.netloc)
         third_party_sign_in_frame = (
             self.signing_in
-            and resource_type in ("subdocument", "xhr", "fetch")
+            and resource_type == "subdocument"
+            and method.upper() in ("GET", "HEAD")
             and not same_site
             and not self.sign_in_host(parsed)
         )
