@@ -536,6 +536,13 @@ systemctl daemon-reload
 systemctl enable -q hermes-embed hermes-dashboard hermes-gateway app-mcp agent-home
 systemctl restart hermes-embed hermes-dashboard hermes-gateway app-mcp agent-home
 if [ $APPMCP_SWEEP = 1 ]; then systemctl enable -q --now hermes-appmcp-hint-sweep.timer; fi
+# Local apps (FG-33): start both prod & dev Postgres clusters on fresh installs so
+# local apps and web-app cloning work out of the box without a manual root step.
+if [ "${AQUARIUM_SKIP_APPS_CLUSTER:-0}" != 1 ] && [ -f "$APP/deploy/install/apps-db/docker-compose.yml" ]; then
+  log "Local-apps database clusters (prod + dev)"
+  /usr/local/sbin/aquarium apps cluster up all \
+    || aq_warn "could not start local-apps database clusters; run: sudo aquarium apps cluster up all"
+fi
 
 # ---------------------------------------------------------------- 10. Caddy
 if [ -n "$HOME_DOMAIN$DASH_DOMAIN" ]; then
