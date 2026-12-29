@@ -55,6 +55,8 @@ def chat_completion(
     max_tokens: int = 2000,
     response_format: Optional[Dict[str, Any]] = None,
     deepseek_model: str = DEFAULT_DEEPSEEK_MODEL,
+    deepseek_url: Optional[str] = None,
+    deepseek_api_key: Optional[str] = None,
     opencode_model: Optional[str] = None,
     timeout: int = 30,
     log_prefix: str = "[llm]",
@@ -62,7 +64,11 @@ def chat_completion(
 ) -> Optional[str]:
     """Send a chat completion using OpenCode Go primary with DeepSeek fallback."""
     opencode_key = (os.environ.get("OPENCODE_GO_API_KEY") or "").strip()
-    deepseek_key = (os.environ.get("DEEPSEEK_API_KEY") or "").strip()
+    deepseek_key = (
+        deepseek_api_key
+        if deepseek_api_key is not None
+        else os.environ.get("DEEPSEEK_API_KEY", "")
+    ).strip()
 
     if opencode_key:
         oc_model = opencode_model or DEFAULT_OPENCODE_GO_MODEL
@@ -85,10 +91,7 @@ def chat_completion(
         except Exception as exc:
             print(f"{log_prefix} OpenCode Go API error (falling back to DeepSeek): {exc}")
 
-    if not deepseek_key:
-        print(f"{log_prefix} DeepSeek fallback unavailable: DEEPSEEK_API_KEY not set")
-        return None
-
+    ds_url = deepseek_url or DEFAULT_DEEPSEEK_URL
     ds_payload: Dict[str, Any] = {
         "model": deepseek_model or DEFAULT_DEEPSEEK_MODEL,
         "messages": messages,
@@ -100,7 +103,7 @@ def chat_completion(
 
     try:
         return _post_completion(
-            DEFAULT_DEEPSEEK_URL,
+            ds_url,
             deepseek_key,
             ds_payload,
             timeout=timeout,

@@ -112,6 +112,8 @@ def call_deepseek(messages, temperature=0.3, max_tokens=2000):
             max_tokens=max_tokens,
             response_format={'type': 'json_object'},
             deepseek_model=DEEPSEEK_MODEL,
+            deepseek_url=DEEPSEEK_BASE_URL,
+            deepseek_api_key=DEEPSEEK_API_KEY or None,
             opencode_model=opencode_model,
             timeout=30,
             log_prefix='[triage]',
