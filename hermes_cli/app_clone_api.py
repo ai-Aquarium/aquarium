@@ -747,28 +747,32 @@ async def decline_clone(
 
 @router.post("/{clone_id}/link-decisions", dependencies=ADMIN)
 async def decide_clone_links(request: Request, clone_id: str, body: LinkDecisionsRequest) -> Dict[str, Any]:
-    from hermes_cli.app_clone_links import pending_link_decisions, record_link_decisions
+    from hermes_cli.app_clone_links import pending_link_decisions, prepare_link_decisions
 
     principal = await _principal(request)
     user_id, _role = _principal_identity(principal)
     display = getattr(principal, "display", None)
+    approved_by = display.strip() if isinstance(display, str) and display.strip() else user_id
     store, ev_store = _get_store(), _get_evidence_store()
 
     def _record() -> Dict[str, Any]:
-        saved = record_link_decisions(
-            clone_id,
+        record = store.get(clone_id)
+        if record is None:
+            raise KeyError(clone_id)
+        saved = prepare_link_decisions(
+            record,
             [d.model_dump() for d in body.decisions],
-            approved_by=display.strip() if isinstance(display, str) and display.strip() else user_id,
+            approved_by=approved_by,
             approved_by_id=user_id,
-            store=store,
             evidence_store=ev_store,
         )
-        record = store.get(clone_id)
+        record, rebuilding = _save_and_rebuild(store, record, saved, approved_by=approved_by)
         return {
             "clone_id": clone_id,
-            "project": record.project if record else None,
+            "project": record.project,
             "link_overrides": saved,
-            "pending": pending_link_decisions(record, ev_store) if record else [],
+            "pending": pending_link_decisions(record, ev_store),
+            "rebuilding": rebuilding,
         }
 
     try:
@@ -777,6 +781,58 @@ async def decide_clone_links(request: Request, clone_id: str, body: LinkDecision
         raise HTTPException(status_code=404, detail="Clone not found")
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+def _save_and_rebuild(
+    store: AppCloneStore, record: AppCloneRecord, saved: List[Dict[str, Any]], *, approved_by: str
+) -> tuple[AppCloneRecord, bool]:
+    """Store *saved* and send the clone's project run back to its build step when they change the clone."""
+    from hermes_cli import kanban_db, projects_db, projects_run
+
+    changed = [o for o in saved if o["changed_at"] == o["approved_at"]]
+    if not changed or not record.project:
+        return store.replace_link_overrides(record.id, saved), False
+    with projects_db.connect_closing() as pconn:
+        project = projects_db.get_project(pconn, record.project)
+        if project is None:
+            return store.replace_link_overrides(record.id, saved), False
+        with kanban_db.connect_closing(board=project.board_slug or None) as bconn:
+            build = projects_run.clone_build_run(pconn, bconn, project)
+            if build is not None:
+                projects_run.check_clone_rebuild_room(pconn, build)
+            earlier = (record.metadata or {}).get("link_overrides") or []
+            record = store.replace_link_overrides(record.id, saved)
+            if build is None:
+                return record, False
+            try:
+                rebuilding = projects_run.rebuild_clone(
+                    pconn,
+                    bconn,
+                    project=project,
+                    build=build,
+                    note=_rebuild_note(record, changed),
+                    author=approved_by,
+                )
+            except Exception:
+                store.update_metadata(record.id, {"link_overrides": earlier})
+                raise
+            for override in changed:
+                override["rebuild_queued"] = rebuilding
+            return store.replace_link_overrides(record.id, saved), rebuilding
+
+
+def _rebuild_note(record: AppCloneRecord, changed: List[Dict[str, Any]]) -> str:
+    lines = ["An owner or admin changed what these links of the original do in the clone:"]
+    for o in changed:
+        act = {"keep": "keep the original target", "remove": "remove the link"}.get(
+            o["action"], f"link to `{o['replacement']}`, visibly scrolling to it and highlighting or focusing it"
+        )
+        lines.append(f"- `{o['target']}`: {act}. Reason: {o['reason']}")
+    lines.append(
+        f"Run `hermes app clone spec {record.id} --app-dir <repo>` to refresh docs/clone-spec/, build exactly "
+        "these choices, keep the rest of the app as it is, and rebuild it. The parity check runs again after this step."
+    )
+    return "\n".join(lines)
 
 
 @router.post("/{clone_id}/retry")

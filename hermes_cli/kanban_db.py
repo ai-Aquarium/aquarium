@@ -6427,6 +6427,28 @@ def archive_task(conn: sqlite3.Connection, task_id: str) -> bool:
     return True
 
 
+def requeue_task(conn: sqlite3.Connection, task_id: str, *, reason: str) -> bool:
+    """Send a started, blocked or finished task back to ``todo`` so its work runs again.
+
+    A live worker is stopped first. The caller runs :func:`recompute_ready` once
+    every task it requeues is back in ``todo``.
+    """
+    reclaim_task(conn, task_id, reason=reason)
+    with write_txn(conn):
+        cur = conn.execute(
+            "UPDATE tasks SET status = 'todo', completed_at = NULL, current_run_id = NULL, "
+            "    claim_lock = NULL, claim_expires = NULL, worker_pid = NULL, "
+            "    block_kind = NULL, block_recurrences = 0, retry_at = NULL, "
+            "    consecutive_failures = 0, last_failure_error = NULL "
+            "WHERE id = ? AND status IN ('done', 'ready', 'blocked', 'scheduled')",
+            (task_id,),
+        )
+        if cur.rowcount != 1:
+            return False
+        _append_event(conn, task_id, "status", {"status": "todo", "reason": reason})
+    return True
+
+
 def restore_archived_task(conn: sqlite3.Connection, task_id: str) -> bool:
     """Return an archived task to ``triage`` so a resumed run can promote it."""
     with write_txn(conn):

@@ -28,7 +28,7 @@ from hermes_cli.app_clone_spec import (
     is_plain_external,
     redact_text,
 )
-from hermes_cli.app_clone_store import AppCloneStore, EvidenceStore
+from hermes_cli.app_clone_store import AppCloneRecord, AppCloneStore, EvidenceStore
 
 COVERED = "covered"
 REPLACED = "replaced"
@@ -307,7 +307,7 @@ def _check_link(
             return REPLACED, f"removed, approved by {override['approved_by']}: {override['reason']}", None
         return MISSING, f"{override['approved_by']} asked to remove this link, but the clone still has it", left
 
-    if _is_dead(link):
+    if _is_dead(link) and (override is None or override_action(override) == KEEP):
         return NO_TARGET, "the original link has no working target", shown
 
     if override is not None and override_action(override) == REPLACE:
@@ -605,26 +605,28 @@ def section_suggestions(spec: Mapping[str, Any]) -> List[str]:
     return out[:20]
 
 
-def record_link_decisions(
-    clone_id: str,
+def prepare_link_decisions(
+    record: AppCloneRecord,
     decisions: Sequence[Mapping[str, Any]],
     *,
     approved_by: str,
     approved_by_id: Optional[str] = None,
-    store: AppCloneStore,
     evidence_store: EvidenceStore,
 ) -> List[Dict[str, Any]]:
-    """Validate and store a person's answers. Nothing is stored when one of them is invalid."""
-    record = store.get(clone_id)
-    if record is None:
-        raise KeyError(f"Clone {clone_id!r} not found")
+    """Validate a person's answers for any link in the spec; raises when one is invalid.
+
+    ``changed_at`` is when the clone's required behaviour last changed: saving the
+    same choice again, or keeping a link that was kept by default, carries it over.
+    """
     try:
-        spec = evidence_store.read_artifact_json(clone_id, "spec", "clone-spec.json")
+        spec = evidence_store.read_artifact_json(record.id, "spec", "clone-spec.json")
     except FileNotFoundError:
         raise ValueError("This clone has no spec yet.") from None
-    known = {row["target"] for row in link_decisions(spec, pending_only=False)}
+    known = {_shown_target(link) for s in spec.get("screens") or [] for link in s.get("nav_links") or []} - {""}
+    needs_answer = {row["target"] for row in link_decisions(spec)}
+    earlier = (record.metadata or {}).get("link_overrides") or []
     approved_at = datetime.now(timezone.utc).isoformat()
-    overrides: List[Dict[str, Any]] = []
+    overrides: Dict[str, Dict[str, Any]] = {}
     for decision in decisions:
         target = str(decision.get("target") or "")
         action = str(decision.get("action") or "")
@@ -640,23 +642,68 @@ def record_link_decisions(
             replacement = str(decision.get("replacement") or "").strip()
             if not re.fullmatch(r"#[A-Za-z0-9_][\w.:-]{0,99}", replacement):
                 raise ValueError(f"The section to jump to must look like #about, got {replacement!r}.")
-        overrides.append(
-            {
-                "target": target,
-                "action": action,
-                "replacement": replacement,
-                "screen": None,
-                "reason": reason or "Keep the original target",
-                "approved_by": approved_by,
-                "approved_by_id": approved_by_id or approved_by,
-                "approved_at": approved_at,
-            }
-        )
+        before = [o for o in earlier if o.get("target") == target]
+        required = {(override_action(o), o.get("replacement"), o.get("screen")) for o in before}
+        if not before and target not in needs_answer:
+            required = {(KEEP, None, None)}
+        same = required == {(action, replacement, None)}
+        overrides[target] = {
+            "target": target,
+            "action": action,
+            "replacement": replacement,
+            "screen": None,
+            "reason": reason or "Keep the original target",
+            "approved_by": approved_by,
+            "approved_by_id": approved_by_id or approved_by,
+            "approved_at": approved_at,
+            "changed_at": link_changed_at(before) if same else approved_at,
+            "rebuild_queued": same and any(o.get("rebuild_queued") for o in before),
+        }
     if not overrides:
         raise ValueError("No link decisions were given.")
-    for override in overrides:
-        store.add_link_override(clone_id, override)
+    return list(overrides.values())
+
+
+def record_link_decisions(
+    clone_id: str,
+    decisions: Sequence[Mapping[str, Any]],
+    *,
+    approved_by: str,
+    approved_by_id: Optional[str] = None,
+    store: AppCloneStore,
+    evidence_store: EvidenceStore,
+) -> List[Dict[str, Any]]:
+    """Validate and store a person's answers. Nothing is stored when one of them is invalid."""
+    record = store.get(clone_id)
+    if record is None:
+        raise KeyError(f"Clone {clone_id!r} not found")
+    overrides = prepare_link_decisions(
+        record,
+        decisions,
+        approved_by=approved_by,
+        approved_by_id=approved_by_id,
+        evidence_store=evidence_store,
+    )
+    store.replace_link_overrides(clone_id, overrides)
     return overrides
+
+
+def link_changed_at(overrides: Optional[Sequence[Mapping[str, Any]]]) -> Optional[str]:
+    """When a person last changed what the clone's links must do."""
+    return max((str(o["changed_at"]) for o in overrides or [] if o.get("changed_at")), default=None)
+
+
+def decision_for(record: AppCloneRecord, item: Mapping[str, Any]) -> Optional[Mapping[str, Any]]:
+    """The person's current decision about a parity report's link *item*, if any."""
+    return _matching_override(
+        {"url": item.get("target")}, str(item.get("screen") or "/"), (record.metadata or {}).get("link_overrides") or []
+    )
+
+
+def awaits_rebuild(override: Optional[Mapping[str, Any]], report: Mapping[str, Any]) -> bool:
+    """True when *override* changed the link after the decisions parity *report* was checked against."""
+    changed = str((override or {}).get("changed_at") or "")
+    return changed > str(report.get("link_changed_at") or report.get("generated_at") or "")
 
 
 def _sanitized_target(raw: str) -> str:

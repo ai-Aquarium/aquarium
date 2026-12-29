@@ -791,6 +791,27 @@ class AppCloneStore:
         finally:
             conn.close()
 
+    def replace_link_overrides(self, clone_id: str, overrides: Sequence[Mapping[str, Any]]) -> AppCloneRecord:
+        """Record decisions that apply on every screen, superseding all earlier ones for the same targets."""
+        targets = {o["target"] for o in overrides}
+        conn = self._connect()
+        try:
+            with write_txn(conn):
+                row = conn.execute("SELECT metadata_json FROM app_clones WHERE id = ?", (clone_id,)).fetchone()
+                if row is None:
+                    raise KeyError(f"Clone {clone_id!r} not found")
+                meta = json.loads(row["metadata_json"] or "{}")
+                kept = [o for o in meta.get("link_overrides") or [] if o.get("target") not in targets]
+                meta["link_overrides"] = [*kept, *(dict(o) for o in overrides)]
+                conn.execute(
+                    "UPDATE app_clones SET metadata_json = ?, updated_at = ? WHERE id = ?",
+                    (json.dumps(meta, sort_keys=True), _utc_now_iso(), clone_id),
+                )
+            row = conn.execute("SELECT * FROM app_clones WHERE id = ?", (clone_id,)).fetchone()
+            return self._row_to_record(row)
+        finally:
+            conn.close()
+
 
 # ── Evidence format helpers (REA spike gotchas) ──────────────────────────────
 

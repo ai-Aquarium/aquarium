@@ -6579,7 +6579,7 @@ def _run_payload(
     payload["checkpoint_wait"] = checkpoint_wait
     from hermes_cli.app_clone_review import clone_reviews_by_app
 
-    payload["clone_review"] = next(iter(clone_reviews_by_app(project=project.slug).values()), None)
+    payload["clone_review"] = next(iter(clone_reviews_by_app(project=project.slug, viewer=principal).values()), None)
     payload["cost"] = projects_run.run_cost(
         run.get("trace_id"), principal=principal
     )

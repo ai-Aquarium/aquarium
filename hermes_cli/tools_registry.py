@@ -907,6 +907,13 @@ async def promote_tool(
     _validate_tool_name(name)
     if prod_store.mode != "prod":
         raise ValueError("Tool promotion requires a prod Supabase app store")
+    import asyncio
+
+    from hermes_cli.app_clone_review import clone_launch_block
+
+    blocked = await asyncio.to_thread(clone_launch_block, name)
+    if blocked:
+        raise ValueError(blocked)
 
     connection = await prod_store.connect()
     try:
