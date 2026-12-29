@@ -49,7 +49,7 @@ class LiveBrowser:
 
     def __init__(self, site_id: str, start_url: str, base_url: str, login_hosts: Sequence[str], *,
                  headless: bool = True, driver_factory: Optional[Callable[..., Any]] = None,
-                 login: Optional[str] = None):
+                 login: Optional[str] = None, proxy: Optional[str] = None):
         self.site_id = site_id
         #: The site's named login this sign-in is for (None = the one site login).
         self.login = login
@@ -57,6 +57,7 @@ class LiveBrowser:
         self.base_url = base_url
         self.login_hosts = list(login_hosts)
         self.headless = headless
+        self.proxy = proxy
         self.blocked: list = []
         self.last_input = time.monotonic()
         self.closed = False
@@ -72,8 +73,9 @@ class LiveBrowser:
         guard = srr._network_guard(self.base_url, False, self.login_hosts)
         guard.signing_in = True
         factory = self._driver_factory or srr.PlaywrightDriver
+        extra = {"proxy": self.proxy} if self.proxy else {}
         driver = factory(timeout_ms=30_000, guard=guard, on_blocked=self.blocked.append,
-                         headless=self.headless, viewport=VIEWPORT)
+                         headless=self.headless, viewport=VIEWPORT, **extra)
         try:
             driver.goto(self.start_url)
         except Exception:  # noqa: BLE001 - the page may still show (a bot check, a slow page)
@@ -182,18 +184,19 @@ def get(site_id: str) -> Optional[LiveBrowser]:
 
 
 async def start(site: Any, recipe: Optional[Mapping[str, Any]], *, headless: bool = True,
-                driver_factory: Optional[Callable[..., Any]] = None, login: Optional[str] = None) -> LiveBrowser:
+                driver_factory: Optional[Callable[..., Any]] = None, login: Optional[str] = None,
+                proxy: Optional[str] = None) -> LiveBrowser:
     """Open (or reopen) the live browser of ``site`` on its login page."""
     from hermes_cli import site_recipe_runner as srr
 
     stop(site.id)
     if sum(1 for k in list(_LIVE) if get(k) is not None) >= MAX_LIVE:
         raise LiveSignInError("too many live browsers are open on this server; try again in a few minutes", 429)
-    login = dict((recipe or {}).get("login") or {})
+    login_cfg = dict((recipe or {}).get("login") or {})
     start_url = site.login_url or site.base_url
-    hosts = srr._login_hosts({"login": {**login, "url": start_url}})
+    hosts = srr._login_hosts({"login": {**login_cfg, "url": start_url}})
     live = LiveBrowser(site.id, start_url, site.base_url, hosts, headless=headless,
-                       driver_factory=driver_factory, login=login)
+                       driver_factory=driver_factory, login=login, proxy=proxy)
     _LIVE[site.id] = live
     try:
         await live.ready()

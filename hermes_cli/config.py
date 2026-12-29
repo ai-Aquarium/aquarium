@@ -2746,10 +2746,14 @@ DEFAULT_CONFIG = {
     # Sites (site-to-schema). live_sign_in.headless: the server browser that
     # "Sign in with live browser" shows runs without a window; set false on a
     # box with a display (or xvfb) if a site's bot check refuses headless.
+    # proxies: optional per-site outbound proxy URL (e.g.
+    # {"my_site": "socks5://127.0.0.1:10801"} via an SSH reverse tunnel or
+    # residential proxy) used by both live sign-in and scheduled browser runs.
     "sites": {
         "live_sign_in": {
             "headless": True,
         },
+        "proxies": {},
     },
     "approvals": {
         "mode": "manual",

@@ -259,6 +259,40 @@ def test_browser_user_agent_does_not_announce_headless_chrome():
     assert "Chrome/151.0.0.0" in ua and "Headless" not in ua
 
 
+def test_resolve_site_proxy_reads_per_slug_wildcard_and_normalizes_socks5h():
+    cfg = {
+        "sites": {
+            "proxies": {
+                "backmarket_portal": "socks5h://127.0.0.1:10801",
+                "*": "http://127.0.0.1:8080",
+            }
+        }
+    }
+    assert srr.resolve_site_proxy("backmarket_portal", cfg) == "socks5://127.0.0.1:10801"
+    assert srr.resolve_site_proxy("other_site", cfg) == "http://127.0.0.1:8080"
+    assert srr.resolve_site_proxy("backmarket_portal", {}) is None
+    with pytest.raises(srr.RecipeError, match="invalid site proxy"):
+        srr.resolve_site_proxy("bad", {"sites": {"proxies": {"bad": "ftp://127.0.0.1:21"}}})
+
+
+def test_playwright_driver_launch_forwards_proxy_server():
+    from types import SimpleNamespace
+
+    calls = []
+
+    class FakeChromium:
+        def launch(self, **kwargs):
+            calls.append(kwargs)
+            return object()
+
+    driver = object.__new__(srr.PlaywrightDriver)
+    driver._pw = SimpleNamespace(chromium=FakeChromium())
+    driver._launch(True, proxy="socks5://127.0.0.1:10801")
+    assert calls[0]["proxy"] == {"server": "socks5://127.0.0.1:10801"}
+    driver._launch(True)
+    assert "proxy" not in calls[1]
+
+
 def test_login_runs_inside_the_drivers_signing_in_window():
     seen = []
 
