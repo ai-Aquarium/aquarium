@@ -312,7 +312,9 @@ def _check_link(
 
     if override is not None and override_action(override) == REPLACE:
         replacement = str(override["replacement"])
-        found = clone.find_replacement(same_label or here, replacement)
+        others = {_label_key(other) for other, _ in kept}
+        unclaimed = [c for c in here if _label_key(c) not in others]
+        found = clone.find_replacement(same_label or unclaimed, replacement)
         if found is not None:
             return (
                 REPLACED,
@@ -622,7 +624,11 @@ def prepare_link_decisions(
         spec = evidence_store.read_artifact_json(record.id, "spec", "clone-spec.json")
     except FileNotFoundError:
         raise ValueError("This clone has no spec yet.") from None
-    known = {_shown_target(link) for s in spec.get("screens") or [] for link in s.get("nav_links") or []} - {""}
+    links: Dict[str, List[Tuple[Mapping[str, Any], str]]] = {}
+    for screen in spec.get("screens") or []:
+        for link in screen.get("nav_links") or []:
+            path = strip_clone_prefix(str(screen.get("path") or "/"), None)
+            links.setdefault(_shown_target(link), []).append((link, path))
     needs_answer = {row["target"] for row in link_decisions(spec)}
     earlier = (record.metadata or {}).get("link_overrides") or []
     approved_at = datetime.now(timezone.utc).isoformat()
@@ -630,7 +636,7 @@ def prepare_link_decisions(
     for decision in decisions:
         target = str(decision.get("target") or "")
         action = str(decision.get("action") or "")
-        if target not in known:
+        if not target or target not in links:
             raise ValueError(f"No link in the spec goes to {target!r}.")
         if action not in LINK_ACTIONS:
             raise ValueError(f"Unknown link action {action!r}.")
@@ -642,11 +648,10 @@ def prepare_link_decisions(
             replacement = str(decision.get("replacement") or "").strip()
             if not re.fullmatch(r"#[A-Za-z0-9_][\w.:-]{0,99}", replacement):
                 raise ValueError(f"The section to jump to must look like #about, got {replacement!r}.")
-        before = [o for o in earlier if o.get("target") == target]
-        required = {(override_action(o), o.get("replacement"), o.get("screen")) for o in before}
-        if not before and target not in needs_answer:
-            required = {(KEEP, None, None)}
-        same = required == {(action, replacement, None)}
+        before = [_matching_override(link, path, earlier) for link, path in links[target]]
+        required = {(override_action(o), o.get("replacement")) if o else (KEEP, None) for o in before}
+        same = required == {(action, replacement)} and not (None in before and target in needs_answer)
+        decided = [o for o in before if o]
         overrides[target] = {
             "target": target,
             "action": action,
@@ -656,8 +661,8 @@ def prepare_link_decisions(
             "approved_by": approved_by,
             "approved_by_id": approved_by_id or approved_by,
             "approved_at": approved_at,
-            "changed_at": link_changed_at(before) if same else approved_at,
-            "rebuild_queued": same and any(o.get("rebuild_queued") for o in before),
+            "changed_at": link_changed_at(decided) if same else approved_at,
+            "rebuild_queued": same and any(o.get("rebuild_queued") for o in decided),
         }
     if not overrides:
         raise ValueError("No link decisions were given.")
@@ -703,7 +708,8 @@ def decision_for(record: AppCloneRecord, item: Mapping[str, Any]) -> Optional[Ma
 def awaits_rebuild(override: Optional[Mapping[str, Any]], report: Mapping[str, Any]) -> bool:
     """True when *override* changed the link after the decisions parity *report* was checked against."""
     changed = str((override or {}).get("changed_at") or "")
-    return changed > str(report.get("link_changed_at") or report.get("generated_at") or "")
+    checked = report["link_changed_at"] if "link_changed_at" in report else report.get("generated_at")
+    return changed > str(checked or "")
 
 
 def _sanitized_target(raw: str) -> str:

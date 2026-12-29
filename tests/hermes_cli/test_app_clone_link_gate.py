@@ -10,12 +10,12 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from hermes_cli import app_clone_api, kanban_db, projects_db, projects_run
+from hermes_cli import app_clone_api, app_clone_compare, kanban_db, projects_db, projects_run
 from hermes_cli.app_clone_cmd import cmd_clone_start
 from hermes_cli.app_clone_compare import build_parity_report, compare_clone_to_app
 from hermes_cli.app_clone_links import record_link_decisions
 from hermes_cli.app_clone_review import clone_launch_block, clone_reviews_by_app
-from hermes_cli.app_clone_spec import generate_spec_for_clone
+from hermes_cli.app_clone_spec import build_clone_spec, generate_spec_for_clone
 from hermes_cli.app_clone_store import AppCloneStore, EvidenceStore
 from hermes_cli.tools_registry import promote_tool
 from tests.hermes_cli.test_app_clone_link_decisions import ABOUT, ASKED, DEV, IANA, INVITE, ORIGINAL, SOURCE, _capture
@@ -344,3 +344,34 @@ def test_any_link_in_the_spec_can_be_changed(tmp_path, href):
     clone = ABOUT.replace("Learn more", "Link")
     report = build_parity_report(spec, _capture(f"{DEV}/", clone), slug="example-clone", link_overrides=saved)
     assert report["links"]["items"][0]["status"] == "replaced"
+
+
+def test_restoring_a_link_that_inherited_a_replacement_rebuilds(built):
+    override = {"action": "replace", "replacement": "#about", "screen": None, "reason": "r", "approved_by": "op"}
+    built.store.add_link_override(built.clone_id, {"target": f"{IANA}/", **override})
+    assert built.save({"target": IANA, "action": "keep"}).json()["rebuilding"] is True
+
+
+def test_parity_started_before_the_change_does_not_release_the_app(built, monkeypatch):
+    real = app_clone_compare.build_parity_report
+
+    def change_midway(*args, **kwargs):
+        built.save(TO_ABOUT)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(app_clone_compare, "build_parity_report", change_midway)
+    built.compare(KEPT)
+    assert "can go live after" in clone_launch_block("example-clone")
+
+
+def test_another_link_to_the_section_does_not_stand_in_for_the_changed_one():
+    nav = '<a href="#about">About</a><div id="about"></div>'
+    spec = build_clone_spec([_capture(SOURCE, KEPT + nav)])
+    overrides = [{**TO_ABOUT, "approved_by": "Yan"}]
+
+    def status(html):
+        report = build_parity_report(spec, _capture(f"{DEV}/", html), slug="example-clone", link_overrides=overrides)
+        return next(i["status"] for i in report["links"]["items"] if i["label"] == "Learn more")
+
+    assert status(nav) == "missing"
+    assert status(nav + '<a href="#about">Learn more</a>') == "replaced"
