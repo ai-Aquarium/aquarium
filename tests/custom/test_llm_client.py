@@ -45,6 +45,7 @@ def test_opencode_primary_succeeds_without_calling_deepseek(monkeypatch):
     url, headers, payload = calls[0]
     assert url == llm_client.DEFAULT_OPENCODE_GO_URL
     assert headers["Authorization"] == "Bearer oc-key"
+    assert headers["User-agent"] == "hermes-agent/1.0"
     assert headers["X-opencode-session"].startswith("custom-")
     assert payload["model"] == llm_client.DEFAULT_OPENCODE_GO_MODEL
     assert payload["response_format"] == {"type": "json_object"}
