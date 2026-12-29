@@ -38,6 +38,7 @@ EMAIL_PROCESSED_DIR = '/opt/data/email-messages/batches/processed'
 
 os.makedirs(EMAIL_PROCESSED_DIR, exist_ok=True)
 
+from shared.llm_client import chat_completion
 from shared.profile_triage import triage_routed
 
 # Add contact_manager to path
@@ -104,33 +105,23 @@ def load_skills(channel='email', config=None):
 
 
 def call_deepseek(messages, temperature=0.3, max_tokens=2000):
-    """Call DeepSeek Chat API."""
-    payload = {
-        'model': DEEPSEEK_MODEL,
-        'messages': messages,
-        'temperature': temperature,
-        'max_tokens': max_tokens,
-        'response_format': {'type': 'json_object'},
-    }
+    """Call OpenCode Go (primary when OPENCODE_GO_API_KEY is set) with DeepSeek fallback."""
+    triage_cfg = (_email_config or {}).get('triage', {})
+    opencode_model = triage_cfg.get('opencode_model')
 
-    req = Request(
-        DEEPSEEK_BASE_URL,
-        data=json.dumps(payload).encode(),
-        headers={
-            'Content-Type': 'application/json',
-            'Authorization': f'Bearer {DEEPSEEK_API_KEY}',
-        }
-    )
+    def _do_api_call():
+        return chat_completion(
+            messages,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            response_format={'type': 'json_object'},
+            deepseek_model=DEEPSEEK_MODEL,
+            opencode_model=opencode_model,
+            timeout=60,
+            log_prefix='[email-triage]',
+        )
 
-    try:
-        def _do_api_call():
-            resp = urlopen(req, timeout=60)
-            data = json.loads(resp.read().decode())
-            return data['choices'][0]['message']['content']
-        return track_inference("Email processing", _do_api_call)
-    except Exception as e:
-        print(f"[email-triage] DeepSeek API error: {e}")
-        return None
+    return track_inference("Email processing", _do_api_call)
 
 
 def triage_email_batch(batch):
