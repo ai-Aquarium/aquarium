@@ -100,6 +100,14 @@ export interface SiteGrant {
   created_at: string | null;
 }
 
+export interface SiteRunProgress {
+  completed: number;
+  total: number;
+  percent: number;
+  login?: string | null;
+  entity?: string | null;
+}
+
 export interface SiteRun {
   id: string;
   mode: SiteRefreshMode;
@@ -113,7 +121,7 @@ export interface SiteRun {
   removed: number;
   versions: number;
   error?: string | null;
-  detail?: Record<string, unknown> | null;
+  detail?: (Record<string, unknown> & { progress?: SiteRunProgress }) | null;
 }
 
 export interface SiteTable {

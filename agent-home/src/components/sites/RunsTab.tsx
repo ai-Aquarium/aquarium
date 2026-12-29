@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { ActionButton } from "@/components/ui/ActionButton";
 import { InlineAlert } from "@/components/ui/InlineAlert";
@@ -8,9 +8,26 @@ import { Pill } from "@/components/ui/Pill";
 import { Sheet, secondaryButtonClass } from "@/components/ui/Sheet";
 import { useRefresh, useServerState } from "@/components/ui/useRefresh";
 import { useLocale, useT } from "@/i18n";
-import type { SiteRefreshMode, SiteRun, SiteTable } from "@/types/sites";
+import type { SiteRefreshMode, SiteRun, SiteRunProgress, SiteTable } from "@/types/sites";
 
 import { JSON_HEADERS, formatWhen, readJson, runTone, sitePath } from "./format";
+
+const RUN_POLL_MS = 5000;
+
+export function readRunProgress(run: SiteRun): SiteRunProgress | null {
+  if (run.status !== "running") return null;
+  const raw = run.detail?.progress;
+  if (!raw || typeof raw !== "object") return null;
+  const p = raw as Partial<SiteRunProgress>;
+  if (typeof p.percent !== "number" || !Number.isFinite(p.percent)) return null;
+  return {
+    completed: typeof p.completed === "number" ? p.completed : 0,
+    total: typeof p.total === "number" ? p.total : 0,
+    percent: Math.max(0, Math.min(100, Math.round(p.percent))),
+    login: typeof p.login === "string" && p.login ? p.login : null,
+    entity: typeof p.entity === "string" && p.entity ? p.entity : null,
+  };
+}
 
 /** Runs: what each refresh did, and Refresh now (incremental or full) for admins. */
 export function RunsTab({
@@ -34,6 +51,30 @@ export function RunsTab({
   const [runs, setRuns] = useServerState(initialRuns);
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const hasRunning = runs.some((r) => r.status === "running");
+
+  useEffect(() => {
+    if (!hasRunning) return;
+    let active = true;
+    const poll = async () => {
+      if (!active || (typeof document !== "undefined" && document.visibilityState === "hidden")) return;
+      try {
+        const res = await fetch(sitePath(siteId, "runs"), { cache: "no-store" });
+        if (!res.ok) return;
+        const data = (await res.json()) as { runs?: SiteRun[] };
+        if (active && Array.isArray(data.runs)) setRuns(data.runs);
+      } catch {
+        // Ignore transient poll errors; next tick or Reload will recover.
+      }
+    };
+    const timer = setInterval(() => {
+      void poll();
+    }, RUN_POLL_MS);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [hasRunning, siteId, setRuns]);
 
   return (
     <div data-component="RunsTab" className="space-y-3">
@@ -70,22 +111,39 @@ export function RunsTab({
               </tr>
             </thead>
             <tbody>
-              {runs.map((r) => (
-                <tr key={r.id} className="border-t border-[var(--color-border)] align-top">
-                  <td className="whitespace-nowrap px-3 py-1.5">{formatWhen(r.started_at, locale)}</td>
-                  <td className="px-3 py-1.5">{t(`mode.${r.mode}`)}</td>
-                  <td className="px-3 py-1.5">{t(`trigger.${r.trigger}`)}</td>
-                  <td className="px-3 py-1.5">
-                    <Pill tone={runTone(r.status)}>{t(`runStatus.${r.status}`)}</Pill>
-                    {r.error ? <div className="mt-1 max-w-xs text-red-400">{r.error}</div> : null}
-                  </td>
-                  <td className="px-3 py-1.5">{r.pages}</td>
-                  <td className="px-3 py-1.5">{r.inserted}</td>
-                  <td className="px-3 py-1.5">{r.updated}</td>
-                  <td className="px-3 py-1.5">{r.removed}</td>
-                  <td className="px-3 py-1.5">{r.versions}</td>
-                </tr>
-              ))}
+              {runs.map((r) => {
+                const progress = readRunProgress(r);
+                const statusLabel = progress
+                  ? t("runStatus.runningPct", { pct: progress.percent })
+                  : t(`runStatus.${r.status}`);
+                const progressHint = progress
+                  ? [
+                      [progress.login, progress.entity].filter(Boolean).join(" · "),
+                      progress.total > 0 ? `(${progress.completed}/${progress.total})` : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" ")
+                  : null;
+                return (
+                  <tr key={r.id} className="border-t border-[var(--color-border)] align-top">
+                    <td className="whitespace-nowrap px-3 py-1.5">{formatWhen(r.started_at, locale)}</td>
+                    <td className="px-3 py-1.5">{t(`mode.${r.mode}`)}</td>
+                    <td className="px-3 py-1.5">{t(`trigger.${r.trigger}`)}</td>
+                    <td className="px-3 py-1.5">
+                      <Pill tone={runTone(r.status)}>{statusLabel}</Pill>
+                      {progressHint ? (
+                        <div className="mt-1 max-w-xs text-[11px] text-[var(--color-muted)]">{progressHint}</div>
+                      ) : null}
+                      {r.error ? <div className="mt-1 max-w-xs text-red-400">{r.error}</div> : null}
+                    </td>
+                    <td className="px-3 py-1.5">{r.pages}</td>
+                    <td className="px-3 py-1.5">{r.inserted}</td>
+                    <td className="px-3 py-1.5">{r.updated}</td>
+                    <td className="px-3 py-1.5">{r.removed}</td>
+                    <td className="px-3 py-1.5">{r.versions}</td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
