@@ -251,3 +251,13 @@ def test_deploy_installs_the_service_gated_driver_extras():
     extras = set(match.group(1).split(","))
     assert {"mssql", "winrm"} <= extras
     assert extras <= set(py_extras.group(1).split(","))
+
+
+def test_installer_starts_local_apps_database_clusters_after_cli_install():
+    text = (REPO / "install-aquarium.sh").read_text()
+    cli_pos = text.find("deploy/aquarium.py /usr/local/sbin/aquarium")
+    daemon_pos = text.find("systemctl daemon-reload")
+    cluster_pos = text.find("/usr/local/sbin/aquarium apps cluster up all")
+    assert cli_pos > 0 and daemon_pos > cli_pos
+    assert cluster_pos > daemon_pos, "apps cluster up all must run after aquarium CLI + systemd slices are installed"
+    assert "AQUARIUM_SKIP_APPS_CLUSTER" in text
