@@ -217,6 +217,29 @@ def test_network_guard_lets_an_iframe_load_from_another_public_host():
     assert guard("https://www.shop.test/logout", "subdocument", "GET") == "looks like a data-changing action"
 
 
+def test_network_guard_allows_third_party_challenge_iframe_with_forbidden_path_while_signing_in():
+    # Cloudflare Turnstile embeds /light/fbE/new/normal as a third-party subdocument.
+    guard = srr._network_guard("https://www.backmarket.ie/", allow_private=False)
+    guard._host_ok["challenges.cloudflare.com"] = True
+    guard._host_ok["10.0.0.5"] = False
+    turnstile_url = (
+        "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/"
+        "turnstile/f/av0/rch/vfjt5/0x4AAAAAAADnPIDROrmt1Wwj/light/fbE/new/normal?lang=auto"
+    )
+    assert guard(turnstile_url, "subdocument", "GET") == "looks like a data-changing action"
+    guard.signing_in = True
+    assert guard(turnstile_url, "subdocument", "GET") is None
+    # Third-party XHR/fetch/POST, top-level off-site navigation, private IPs, and same-site/login-host mutations stay blocked.
+    assert guard(turnstile_url, "subdocument", "POST") == "looks like a data-changing action"
+    assert guard(turnstile_url, "xhr", "POST") == "looks like a data-changing action"
+    assert guard(turnstile_url, "fetch", "GET") == "looks like a data-changing action"
+    assert guard(turnstile_url, "document", "GET") is not None
+    assert guard("https://challenges.cloudflare.com/other", "document", "GET") == "navigation off the source site"
+    assert guard("http://10.0.0.5/new/normal", "subdocument", "GET") == "private/internal address"
+    assert guard("https://www.backmarket.ie/new", "subdocument", "GET") == "looks like a data-changing action"
+    assert guard("https://accounts.backmarket.ie/logout", "document", "GET") == "looks like a data-changing action"
+
+
 def test_login_hosts_come_from_the_recipe_and_its_login_url():
     recipe = {"login": {"url": "https://id.shop.test/login", "hosts": ["sso.partner.test"]}}
     assert srr._login_hosts(recipe) == ["sso.partner.test", "id.shop.test"]
