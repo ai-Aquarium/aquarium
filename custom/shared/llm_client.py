@@ -46,6 +46,7 @@ def _post_completion(
     headers = {
         "Content-Type": "application/json",
         "Authorization": f"Bearer {api_key}",
+        "User-Agent": "hermes-agent/1.0",
     }
     if extra_headers:
         headers.update(extra_headers)
