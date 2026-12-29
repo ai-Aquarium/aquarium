@@ -334,13 +334,22 @@ async def start_live_sign_in(site_id: str, request: Request):
     except ss.SiteError:
         current = None
     recipe = current[2] if current else None
-    headless = ((_config().get("sites") or {}).get("live_sign_in") or {}).get("headless", True)
+    cfg = _config()
+    headless = ((cfg.get("sites") or {}).get("live_sign_in") or {}).get("headless", True)
+    from hermes_cli import site_recipe_runner as srr
+
+    proxy = srr.resolve_site_proxy(site.slug, cfg)
     try:
         login = ss.resolve_login(site, request.query_params.get("login") or None)
     except ss.SiteError as exc:
         raise _fail(exc) from exc
     try:
-        browser = await live.start(site, recipe, headless=bool(headless), **({"login": login} if login else {}))
+        extra: Dict[str, Any] = {}
+        if login:
+            extra["login"] = login
+        if proxy:
+            extra["proxy"] = proxy
+        browser = await live.start(site, recipe, headless=bool(headless), **extra)
         return await browser.status()
     except live.LiveSignInError as exc:
         raise _live_fail(exc) from exc

@@ -1570,6 +1570,49 @@ def _import_playwright() -> Tuple[Any, Any]:
 
 
 _LAUNCH_ARGS = ("--disable-blink-features=AutomationControlled",)
+_ALLOWED_PROXY_SCHEMES = frozenset({"http", "https", "socks4", "socks5", "socks5h"})
+
+
+def normalize_proxy_url(raw: Optional[str]) -> Optional[str]:
+    """Validate and normalize a proxy URL for Playwright Chromium."""
+    if not raw or not isinstance(raw, str):
+        return None
+    text = raw.strip()
+    if not text:
+        return None
+    parsed = urlparse(text)
+    scheme = (parsed.scheme or "").lower()
+    if scheme not in _ALLOWED_PROXY_SCHEMES or not parsed.hostname:
+        raise RecipeError(
+            f"invalid site proxy {raw!r}; expected http(s):// or socks5://host:port"
+        )
+    if scheme == "socks5h":
+        text = "socks5" + text[len("socks5h"):]
+    return text
+
+
+def resolve_site_proxy(
+    site_slug: Optional[str],
+    config: Optional[Mapping[str, Any]] = None,
+) -> Optional[str]:
+    """Return the configured outbound proxy URL for ``site_slug``, if any."""
+    if config is None:
+        try:
+            from hermes_cli.config import load_config_readonly
+
+            config = load_config_readonly() or {}
+        except Exception:  # noqa: BLE001
+            config = {}
+    sites_cfg = config.get("sites") if isinstance(config, Mapping) else None
+    if not isinstance(sites_cfg, Mapping):
+        return None
+    proxies = sites_cfg.get("proxies")
+    if isinstance(proxies, Mapping):
+        if site_slug and site_slug in proxies:
+            return normalize_proxy_url(proxies.get(site_slug))
+        if "*" in proxies:
+            return normalize_proxy_url(proxies.get("*"))
+    return normalize_proxy_url(sites_cfg.get("proxy"))
 
 
 def _browser_user_agent(version: str) -> str:
@@ -1595,14 +1638,14 @@ class PlaywrightDriver(Driver):
     def __init__(self, *, timeout_ms: int = DEFAULT_TIMEOUT_MS, guard: Optional[Callable[..., Optional[str]]] = None,
                  on_blocked: Optional[Callable[[str], None]] = None, headless: bool = True,
                  call_max_bytes: Optional[int] = None, storage_state: Optional[Mapping[str, Any]] = None,
-                 viewport: Optional[Tuple[int, int]] = None):
+                 viewport: Optional[Tuple[int, int]] = None, proxy: Optional[str] = None):
         sync_playwright, PlaywrightTimeout = _import_playwright()
 
         self._timeout_error = PlaywrightTimeout
         self._timeout_ms = timeout_ms
         self._pw = sync_playwright().start()
         try:
-            self._browser = self._launch(headless)
+            self._browser = self._launch(headless, proxy=normalize_proxy_url(proxy))
             self._guard = guard
             extra: Dict[str, Any] = {}
             if storage_state:
@@ -1689,17 +1732,18 @@ class PlaywrightDriver(Driver):
         finally:
             guard.signing_in = False
 
-    def _launch(self, headless: bool) -> Any:
+    def _launch(self, headless: bool, *, proxy: Optional[str] = None) -> Any:
         """Start Chromium without the automation marker (``navigator.webdriver``)
         that bot checks such as Cloudflare hold on forever. Headless prefers the
         full Chromium build (new headless) over the stripped headless shell."""
         attempts: List[Dict[str, Any]] = [{"channel": "chromium"}] if headless else []
         attempts.append({})
         attempts += [{"executable_path": exe} for exe in _chromium_candidates()]
+        proxy_kw: Dict[str, Any] = {"proxy": {"server": proxy}} if proxy else {}
         first: Optional[Exception] = None
         for extra in attempts:
             try:
-                return self._pw.chromium.launch(headless=headless, args=list(_LAUNCH_ARGS), **extra)
+                return self._pw.chromium.launch(headless=headless, args=list(_LAUNCH_ARGS), **proxy_kw, **extra)
             except Exception as exc:
                 first = first or exc
         line = next((ln.strip() for ln in str(first).splitlines() if ln.strip()), "")
@@ -2785,7 +2829,7 @@ def _login_hosts(recipe: Mapping[str, Any]) -> List[str]:
 @contextmanager
 def _session(recipe: Mapping[str, Any], credential: Any, *, report: RunReport, driver: Optional[Driver],
              allow_private: bool, today: Optional[dt.date] = None,
-             call_max_bytes: Optional[int] = None) -> Iterator["_Run"]:
+             call_max_bytes: Optional[int] = None, proxy: Optional[str] = None) -> Iterator["_Run"]:
     """A logged-in :class:`_Run` on a guarded browser, closed afterwards."""
     base_url = str(recipe["base_url"])
     if not allow_private:
@@ -2797,12 +2841,14 @@ def _session(recipe: Mapping[str, Any], credential: Any, *, report: RunReport, d
     session_state = _session_state(credential)
     own_driver = driver is None
     if driver is None:
+        resolved_proxy = normalize_proxy_url(proxy) if proxy is not None else resolve_site_proxy(recipe.get("site"))
         driver = PlaywrightDriver(
             timeout_ms=int(recipe.get("timeout_ms") or DEFAULT_TIMEOUT_MS),
             guard=_network_guard(base_url, allow_private, _login_hosts(recipe)),
             on_blocked=report.blocked_requests.append,
             call_max_bytes=call_max_bytes,
             storage_state=session_state,
+            proxy=resolved_proxy,
         )
     run = _Run(recipe, driver, username, password, report, today=today, session=session_state is not None)
     try:
