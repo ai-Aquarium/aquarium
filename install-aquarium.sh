@@ -188,6 +188,7 @@ PG_PASSWORD=$(secret POSTGRES_PASSWORD)
 JWT_SECRET=$(secret JWT_SECRET "$(rand 32)")
 SESSION_SECRET=$(secret AGENT_HOME_SESSION_SECRET "$(rand 32)")
 APP_MCP_SECRET=$(secret APP_MCP_TICKET_SECRET "$(rand 32)")
+APPS_TICKET_SECRET=$(secret AGENT_HOME_APPS_TICKET_SECRET "$(rand 32)")
 READ_DB_PASSWORD=$(secret HERMES_APP_READ_DB_PASSWORD)
 APP_DB_PASSWORD=$(secret HERMES_APP_DB_PASSWORD)
 SITE_ADMIN_DB_PASSWORD=$(secret HERMES_SITE_ADMIN_DB_PASSWORD)
@@ -440,6 +441,7 @@ SUPABASE_URL=http://127.0.0.1:8000
 SUPABASE_ANON_KEY=$ANON_KEY
 SUPABASE_SERVICE_ROLE_KEY=$SERVICE_KEY
 AGENT_HOME_APP_MCP_SECRET=$APP_MCP_SECRET
+AGENT_HOME_APPS_TICKET_SECRET=$APPS_TICKET_SECRET
 AGENT_HOME_API_URL=http://127.0.0.1:9119
 AGENT_HOME_DATASTORE_MODE=prod
 PORT=3100
@@ -536,6 +538,25 @@ systemctl daemon-reload
 systemctl enable -q hermes-embed hermes-dashboard hermes-gateway app-mcp agent-home
 systemctl restart hermes-embed hermes-dashboard hermes-gateway app-mcp agent-home
 if [ $APPMCP_SWEEP = 1 ]; then systemctl enable -q --now hermes-appmcp-hint-sweep.timer; fi
+# Local apps (FG-33): point the watcher at this box's checkout, HERMES_HOME, and
+# DB credentials via a drop-in (keeping the base unit byte-equal for deploy checks),
+# then enable the health/idle watcher and daily DB copy pruner timers.
+if [ -f "$UNIT_DIR/aquarium-apps-watch.service" ]; then
+  install -d -m 755 "$UNIT_DIR/aquarium-apps-watch.service.d"
+  cat > "$UNIT_DIR/aquarium-apps-watch.service.d/50-install.conf" <<UNIT
+[Service]
+WorkingDirectory=$APP
+Environment=HERMES_HOME=$HERMES_HOME_DIR
+EnvironmentFile=$APP_ENV
+EnvironmentFile=-$HERMES_HOME_DIR/.env
+ExecStart=
+ExecStart=$APP/.venv/bin/python -I -m hermes_cli.app_watch
+UNIT
+  systemctl daemon-reload
+fi
+for t in aquarium-apps-watch.timer aquarium-apps-copies-prune.timer; do
+  if [ -f "$UNIT_DIR/$t" ]; then systemctl enable -q --now "$t"; fi
+done
 # Local apps (FG-33): start both prod & dev Postgres clusters on fresh installs so
 # local apps and web-app cloning work out of the box without a manual root step.
 if [ "${AQUARIUM_SKIP_APPS_CLUSTER:-0}" != 1 ] && [ -f "$APP/deploy/install/apps-db/docker-compose.yml" ]; then

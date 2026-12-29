@@ -273,3 +273,14 @@ def test_installer_caddyfile_imports_local_apps_routes_inside_home_domain():
     assert home_pos > 0
     assert home_pos < auth_pos < import_pos < fallback_pos < dash_pos
     assert "install -d -m 755 /etc/caddy/apps.d" in text
+
+
+def test_installer_provisions_apps_ticket_secret_and_enables_timers():
+    text = (REPO / "install-aquarium.sh").read_text()
+    assert 'APPS_TICKET_SECRET=$(secret AGENT_HOME_APPS_TICKET_SECRET' in text
+    assert "AGENT_HOME_APPS_TICKET_SECRET=$APPS_TICKET_SECRET" in text
+    assert "aquarium-apps-watch.service.d/50-install.conf" in text
+    assert "Environment=HERMES_HOME=$HERMES_HOME_DIR" in text
+    assert "EnvironmentFile=$APP_ENV" in text
+    assert "aquarium-apps-watch.timer" in text
+    assert "aquarium-apps-copies-prune.timer" in text
