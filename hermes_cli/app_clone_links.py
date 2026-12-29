@@ -317,7 +317,10 @@ def _check_link(
         # Links without a label can only be told apart by where they go.
         unlabeled = [c for c in here if not label and not _label_key(c)]
         unchanged = any(
-            clone.reaches(c, link) and clone.find_replacement([c], replacement) is None for c in unlabeled
+            clone.reaches(c, link)
+            and clone.find_replacement([c], replacement) is None
+            and not any(other is not link and _stands_for(clone, c, other, decision) for other, decision in kept)
+            for c in unlabeled
         )
         found = None if unchanged else clone.find_replacement(same_label or unclaimed, replacement)
         if found is not None:

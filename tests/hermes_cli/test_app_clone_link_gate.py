@@ -437,6 +437,16 @@ def test_an_icon_only_link_can_be_replaced():
     assert status(icon.format(IANA) + about, about) == "replaced"
 
 
+def test_changing_one_record_icon_ignores_the_kept_one():
+    icon = '<a href="{}"><svg></svg></a>'
+    spec = build_clone_spec([_capture(SOURCE, icon.format("/orders/1") + icon.format("/orders/2"))])
+    target = next(x["url"] for x in spec["screens"][0]["nav_links"] if x["path"] == "/orders/1")
+    clone = _capture(f"{DEV}/", icon.format("#about") + '<div id="about"></div>' + icon.format(f"{DEV}/orders/2"))
+    overrides = [{**TO_ABOUT, "target": target, "approved_by": "Yan"}]
+    report = build_parity_report(spec, clone, slug="example-clone", link_overrides=overrides)
+    assert next(i["status"] for i in report["links"]["items"] if i["target"] == target) == "replaced"
+
+
 def test_a_run_requeued_while_its_outputs_are_delivered_is_not_closed(built, monkeypatch):
     for task_id in built.cards.values():
         _set_status(task_id, "done")
