@@ -38,7 +38,8 @@ export function CloneLinkEditor({
   const [answer, setAnswer] = useState(initial);
   const label = link.label || link.original_target;
   const body = linkDecision(link.original_target, answer);
-  const unchanged = JSON.stringify(body) === JSON.stringify(linkDecision(link.original_target, initial));
+  // Saving the same choice again retries a rebuild that never started.
+  const unchanged = link.rebuild !== "waiting" && JSON.stringify(body) === JSON.stringify(linkDecision(link.original_target, initial));
 
   const save = async () => {
     const res = await action.run(`/api/clones/${encodeURIComponent(cloneId)}/link-decisions`, {

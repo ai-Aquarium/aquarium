@@ -652,6 +652,7 @@ def prepare_link_decisions(
         required = {(override_action(o), o.get("replacement")) if o else (KEEP, None) for o in before}
         same = required == {(action, replacement)} and not (None in before and target in needs_answer)
         decided = [o for o in before if o]
+        same = same and not any(o.get("rebuild_failed") for o in decided)
         overrides[target] = {
             "target": target,
             "action": action,

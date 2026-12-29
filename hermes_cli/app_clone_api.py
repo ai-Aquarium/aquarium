@@ -805,6 +805,13 @@ def _save_and_rebuild(
             if build is None:
                 return record, False
             try:
+                projects_run.reopen_clone_build(pconn, bconn, project=project, build=build)
+            except Exception:
+                store.update_metadata(record.id, {"link_overrides": earlier})
+                raise
+            # Cards move from here on, so the decision stays: rolling it back could rebuild the old choice.
+            rebuilding = failed = False
+            try:
                 rebuilding = projects_run.rebuild_clone(
                     pconn,
                     bconn,
@@ -814,10 +821,10 @@ def _save_and_rebuild(
                     author=approved_by,
                 )
             except Exception:
-                store.update_metadata(record.id, {"link_overrides": earlier})
-                raise
+                logger.exception("clone %s: rebuild after a link change could not be started", record.id)
+                failed = True
             for override in changed:
-                override["rebuild_queued"] = rebuilding
+                override.update(rebuild_queued=rebuilding, rebuild_failed=failed)
             return store.replace_link_overrides(record.id, saved), rebuilding
 
 

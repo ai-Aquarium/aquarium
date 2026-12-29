@@ -375,3 +375,47 @@ def test_another_link_to_the_section_does_not_stand_in_for_the_changed_one():
 
     assert status(nav) == "missing"
     assert status(nav + '<a href="#about">Learn more</a>') == "replaced"
+
+
+@pytest.mark.parametrize("closed,step", [("done", "check_active_run_room"), ("failed", "resume_run")])
+def test_a_refused_reopen_changes_neither_the_cards_nor_the_decision(built, monkeypatch, closed, step):
+    built.save(TO_ABOUT)
+    for task_id in built.cards.values():
+        _set_status(task_id, "done")
+    _close(built, closed)
+    before = built.store.get(built.clone_id).metadata["link_overrides"]
+    calls = []
+
+    def refuse(*_args, **_kwargs):
+        calls.append(step)
+        # The room check also runs before saving; the slot is taken between the two.
+        if step == "resume_run" or len(calls) > 1:
+            raise projects_db.RunAlreadyOpen(9, "running")
+
+    monkeypatch.setattr(projects_db if step == "check_active_run_room" else projects_run, step, refuse)
+    assert built.save({"target": IANA, "action": "remove", "reason": "Not needed"}).status_code == 400
+    assert {_status(t) for t in built.cards.values()} == {"done"}
+    assert built.store.get(built.clone_id).metadata["link_overrides"] == before
+    assert _run_row(built)["status"] == closed
+    with kanban_db.connect_closing() as bconn:
+        assert "Not needed" not in kanban_db.build_worker_context(bconn, built.cards["build-from-spec"])
+
+
+def test_a_rebuild_that_breaks_halfway_keeps_the_new_decision_and_can_be_retried(built, monkeypatch):
+    real = kanban_db.requeue_task
+
+    def broken(conn, task_id, **kwargs):
+        if task_id == built.cards["parity-check"]:
+            raise RuntimeError("database is locked")
+        return real(conn, task_id, **kwargs)
+
+    monkeypatch.setattr(kanban_db, "requeue_task", broken)
+    res = built.save(TO_ABOUT)
+    assert res.status_code == 200 and res.json()["rebuilding"] is False
+    assert _status(built.cards["build-from-spec"]) == "todo"
+    assert (built.row()["decision"]["replacement"], built.row()["rebuild"]) == ("#about", "waiting")
+    assert clone_launch_block("example-clone")
+
+    monkeypatch.setattr(kanban_db, "requeue_task", real)
+    assert built.save(TO_ABOUT).json()["rebuilding"] is True
+    assert (_status(built.cards["parity-check"]), built.row()["rebuild"]) == ("todo", "queued")

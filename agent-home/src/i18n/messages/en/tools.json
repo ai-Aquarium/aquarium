@@ -420,7 +420,7 @@
         "notSaved": "Not saved. {error}",
         "saved": "Saved.",
         "savedRebuilding": "Saved. The clone is being rebuilt, then the parity check runs again.",
-        "savedWaiting": "Saved. No project run is rebuilding this clone, so it can't go live until someone rebuilds it and runs the parity check."
+        "savedWaiting": "Saved, but no rebuild has started. The clone can't go live until it is rebuilt and the parity check runs again."
       }
     },
     "error": {

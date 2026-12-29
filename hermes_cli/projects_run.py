@@ -2325,41 +2325,55 @@ def clone_build_run(pconn, bconn, project: projects_db.Project) -> Optional[Dict
     return None
 
 
-_NOT_STARTED = ("triage", "todo", "ready")
+def _clone_build_started(build: Dict[str, Any]) -> bool:
+    """Any card counts: a rebuild that broke halfway leaves the build queued and later cards done."""
+    return any(c["status"] not in ("triage", "todo", "ready") for c in build["cards"])
 
 
 def check_clone_rebuild_room(pconn, build: Dict[str, Any]) -> None:
     """Refuse before anything is saved when the finished run could not be reopened."""
-    if build["run"]["status"] in ("done", "failed", "cancelled") and build["cards"][0]["status"] not in _NOT_STARTED:
+    if build["run"]["status"] in ("done", "failed", "cancelled") and _clone_build_started(build):
         try:
             projects_db.check_active_run_room(pconn, build["run"]["project_id"])
         except projects_db.RunAlreadyOpen as exc:
             raise ValueError(f"The clone can't be rebuilt right now: {exc}") from exc
 
 
+def reopen_clone_build(pconn, bconn, *, project: projects_db.Project, build: Dict[str, Any]) -> None:
+    """Reopen the finished run of a started build. This can be refused, so it comes before any card moves."""
+    run = build["run"]
+    if not _clone_build_started(build):
+        return
+    if run["status"] in ("failed", "cancelled"):
+        resume_run(pconn, bconn, project=project, run=run)
+    elif run["status"] == "done":
+        projects_db.check_active_run_room(pconn, project.id)
+        _set_run_running(pconn, run["id"])
+
+
+def _set_run_running(pconn, run_id: str) -> None:
+    projects_db.update_project_run(
+        pconn, run_id, status="running", outcome=None, error=None, ended_at=None, stopped_by=None,
+    )
+
+
 def rebuild_clone(
     pconn, bconn, *, project: projects_db.Project, build: Dict[str, Any], note: str, author: str
 ) -> bool:
     """Run the clone's build step and everything after it again; False when that run is over
-    and its build never started.
+    and its build never started. Call :func:`reopen_clone_build` first.
 
     *note* tells the builder what changed. A build that has not started only gets the note.
     """
     run, cards = build["run"], build["cards"]
-    first = cards[0]
-    closed = run["status"] in ("done", "failed", "cancelled")
-    kanban_db.add_comment(bconn, first["task_id"], author, note)
-    if first["status"] in _NOT_STARTED:
-        return not closed
+    kanban_db.add_comment(bconn, cards[0]["task_id"], author, note)
+    if not _clone_build_started(build):
+        return run["status"] not in ("done", "failed", "cancelled")
     for card in cards:
         kanban_db.requeue_task(bconn, card["task_id"], reason="clone link decision changed")
-    if run["status"] in ("failed", "cancelled"):
-        resume_run(pconn, bconn, project=project, run=run)
-    elif closed:
-        projects_db.check_active_run_room(pconn, project.id)
-        projects_db.update_project_run(
-            pconn, run["id"], status="running", outcome=None, error=None, ended_at=None, stopped_by=None,
-        )
+    # A sweep may have closed the reopened run while all its cards still read done.
+    if projects_db.get_project_run_by_id(pconn, run["id"])["status"] == "done":
+        _set_run_running(pconn, run["id"])
     kanban_db.recompute_ready(bconn)
     expire_stale_run_approvals(pconn, project=project, run_no=run["run_no"], bconn=bconn)
     return True
