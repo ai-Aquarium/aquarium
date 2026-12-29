@@ -91,35 +91,28 @@ def load_skills(config=None):
 
 
 def call_deepseek(messages, temperature=0.3, max_tokens=2000):
-    """Call DeepSeek Chat API."""
-    model = config.get('triage', {}).get('model', 'deepseek-chat')
+    """Call OpenCode Go (primary when OPENCODE_GO_API_KEY is set) with DeepSeek fallback."""
+    from shared.llm_client import chat_completion
 
-    payload = {
-        'model': model,
-        'messages': messages,
-        'temperature': temperature,
-        'max_tokens': max_tokens,
-        'response_format': {'type': 'json_object'},
-    }
+    triage_cfg = (config or {}).get('triage', {})
+    model = triage_cfg.get('model', 'deepseek-chat')
+    opencode_model = triage_cfg.get('opencode_model')
 
-    req = Request(
-        DEEPSEEK_BASE_URL,
-        data=json.dumps(payload).encode(),
-        headers={
-            'Content-Type': 'application/json',
-            'Authorization': f'Bearer {DEEPSEEK_API_KEY}',
-        }
-    )
+    def _do_api_call():
+        return chat_completion(
+            messages,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            response_format={'type': 'json_object'},
+            deepseek_model=model,
+            deepseek_url=DEEPSEEK_BASE_URL,
+            deepseek_api_key=DEEPSEEK_API_KEY or None,
+            opencode_model=opencode_model,
+            timeout=30,
+            log_prefix='[calendar-triage]',
+        )
 
-    try:
-        def _do_api_call():
-            resp = urlopen(req, timeout=30)
-            data = json.loads(resp.read().decode())
-            return data['choices'][0]['message']['content']
-        return track_inference("Calendar processing", _do_api_call)
-    except Exception as e:
-        print(f"[calendar-triage] DeepSeek API error: {e}")
-        return None
+    return track_inference("Calendar processing", _do_api_call)
 
 
 def get_untriaged_events(db, limit=10):

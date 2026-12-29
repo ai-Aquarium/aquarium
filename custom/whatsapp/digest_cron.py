@@ -78,27 +78,20 @@ def send_telegram(text, parse_mode='HTML', chat_id=None):
 
 
 def call_deepseek(prompt):
-    url = 'https://api.deepseek.com/v1/chat/completions'
-    payload = {
-        'model': 'deepseek-chat',
-        'messages': [
-            {'role': 'system', 'content': 'You are a concise personal assistant summarizing communication activity across WhatsApp and Email. Be brief but informative. Use bullet points. Group by channel when relevant.'},
-            {'role': 'user', 'content': prompt}
-        ],
-        'temperature': 0.3,
-        'max_tokens': 1200,
-    }
+    from shared.llm_client import chat_completion
 
-    req = Request(url, data=json.dumps(payload).encode(),
-                  headers={'Content-Type': 'application/json',
-                          'Authorization': f'Bearer {DEEPSEEK_API_KEY}'})
-    try:
-        resp = urlopen(req, timeout=30)
-        data = json.loads(resp.read().decode())
-        return data['choices'][0]['message']['content']
-    except Exception as e:
-        print(f"[digest] DeepSeek error: {e}")
-        return None
+    return chat_completion(
+        [
+            {'role': 'system', 'content': 'You are a concise personal assistant summarizing communication activity across WhatsApp and Email. Be brief but informative. Use bullet points. Group by channel when relevant.'},
+            {'role': 'user', 'content': prompt},
+        ],
+        temperature=0.3,
+        max_tokens=1200,
+        deepseek_model='deepseek-chat',
+        opencode_model=(config or {}).get('digest', {}).get('opencode_model'),
+        timeout=30,
+        log_prefix='[digest]',
+    )
 
 
 def _collect(db, since):
