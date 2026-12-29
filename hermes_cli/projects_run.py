@@ -2293,6 +2293,92 @@ def resume_run(
     }
 
 
+_CLONE_BUILD_RE = re.compile(r"\bbuild\b", re.IGNORECASE)
+
+
+def _clone_rebuild_keys(steps: Sequence[dict]) -> List[str]:
+    """The clone's build step and every step after it, in dependency order; empty without one."""
+    build = next((s for s in steps if s["key"] == "build-from-spec"), None) or next(
+        (s for s in steps if _CLONE_BUILD_RE.search(str(s.get("title") or ""))), None
+    )
+    if build is None:
+        return []
+    keys = [build["key"]]
+    for key in keys:
+        keys += [s["key"] for s in steps if key in (s.get("depends_on") or []) and s["key"] not in keys]
+    return keys
+
+
+def clone_build_run(pconn, bconn, project: projects_db.Project) -> Optional[Dict[str, Any]]:
+    """The newest run that built this project's clone: its ``run`` and the live ``cards``
+    of the build step and everything after it, build first."""
+    for run in projects_db.list_project_runs(pconn, project.id):
+        playbook = projects_db.get_playbook(pconn, project.id, rev=run.get("playbook_rev"))
+        keys = _clone_rebuild_keys((playbook or {}).get("steps") or [])
+        live = {
+            c["step_key"]: c
+            for c in run_cards_brief(pconn, bconn, run)
+            if c.get("step_key") in keys and c.get("status") != "archived"
+        }
+        if keys and keys[0] in live:
+            return {"run": run, "cards": [live[k] for k in keys if k in live]}
+    return None
+
+
+def _clone_build_started(build: Dict[str, Any]) -> bool:
+    """Any card counts: a rebuild that broke halfway leaves the build queued and later cards done."""
+    return any(c["status"] not in ("triage", "todo", "ready") for c in build["cards"])
+
+
+def check_clone_rebuild_room(pconn, build: Dict[str, Any]) -> None:
+    """Refuse before anything is saved when the finished run could not be reopened."""
+    if build["run"]["status"] in ("done", "failed", "cancelled") and _clone_build_started(build):
+        try:
+            projects_db.check_active_run_room(pconn, build["run"]["project_id"])
+        except projects_db.RunAlreadyOpen as exc:
+            raise ValueError(f"The clone can't be rebuilt right now: {exc}") from exc
+
+
+def reopen_clone_build(pconn, bconn, *, project: projects_db.Project, build: Dict[str, Any]) -> None:
+    """Reopen the finished run of a started build. This can be refused, so it comes before any card moves."""
+    run = build["run"]
+    if not _clone_build_started(build):
+        return
+    if run["status"] in ("failed", "cancelled"):
+        resume_run(pconn, bconn, project=project, run=run)
+    elif run["status"] == "done":
+        projects_db.check_active_run_room(pconn, project.id)
+        _set_run_running(pconn, run["id"])
+
+
+def _set_run_running(pconn, run_id: str) -> None:
+    projects_db.update_project_run(
+        pconn, run_id, status="running", outcome=None, error=None, ended_at=None, stopped_by=None,
+    )
+
+
+def rebuild_clone(
+    pconn, bconn, *, project: projects_db.Project, build: Dict[str, Any], note: str, author: str
+) -> bool:
+    """Run the clone's build step and everything after it again; False when that run is over
+    and its build never started. Call :func:`reopen_clone_build` first.
+
+    *note* tells the builder what changed. A build that has not started only gets the note.
+    """
+    run, cards = build["run"], build["cards"]
+    kanban_db.add_comment(bconn, cards[0]["task_id"], author, note)
+    if not _clone_build_started(build):
+        return run["status"] not in ("done", "failed", "cancelled")
+    for card in cards:
+        kanban_db.requeue_task(bconn, card["task_id"], reason="clone link decision changed")
+    # A sweep may have closed the reopened run while all its cards still read done.
+    if projects_db.get_project_run_by_id(pconn, run["id"])["status"] == "done":
+        _set_run_running(pconn, run["id"])
+    kanban_db.recompute_ready(bconn)
+    expire_stale_run_approvals(pconn, project=project, run_no=run["run_no"], bconn=bconn)
+    return True
+
+
 def refill_run_cards(
     pconn, bconn, *, project: projects_db.Project, run: dict
 ) -> List[str]:
@@ -2583,6 +2669,9 @@ def maybe_close_completed_run(
         return None
     auto_deliver_run_files(pconn, bconn, project=project, run=run)
     auto_deliver_run_apps(pconn, bconn, project=project, run=run)
+    # Delivery takes a while, and a clone's link change can requeue cards meanwhile.
+    if not run_cards_all_settled(run_cards_brief(pconn, bconn, run)):
+        return None
     return close_run(pconn, run=run)
 
 

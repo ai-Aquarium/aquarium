@@ -155,6 +155,26 @@ export interface CloneReviewLink {
     reason: string;
     approved_at?: string | null;
   } | null;
+  /** True when nobody decided and the original target was kept. */
+  kept_by_default?: boolean;
+  /** The current choice, which the clone may not do yet (see `rebuild`). */
+  decision?: CloneLinkDecision | null;
+  /** Set while the last build predates `decision`: its rebuild is queued, or nothing has started one. */
+  rebuild?: "queued" | "waiting" | null;
+}
+
+export interface CloneLinkDecision {
+  action: CloneLinkAction;
+  replacement?: string | null;
+  approved_by: string;
+  reason: string;
+  approved_at?: string | null;
+}
+
+/** Answer of `POST /api/clones/[id]/link-decisions`. */
+export interface CloneLinkSaveResult {
+  link_overrides: (CloneLinkDecision & { target: string; approved_at: string; changed_at?: string | null })[];
+  rebuilding: boolean;
 }
 
 export interface CloneReviewData {
@@ -176,6 +196,8 @@ export interface CloneReviewData {
   links?: CloneReviewLink[];
   /** Whether every link was clicked in a real browser. */
   links_clicked?: boolean;
+  /** The viewer is an owner or admin. */
+  can_change_links?: boolean;
 }
 
 export interface AppCloneRecord {

@@ -101,6 +101,12 @@ those decisions; agent-home (**Needs you**) asks them only about links that
 cannot be copied as-is (redacted, unresolvable or non-web targets). Build exactly what each row says. Never
 answer for them, and never guess.
 
+They can also change any link later, from the Original → Clone links table. That
+sends the build step back to you with a comment naming the links. Re-run
+`hermes app clone spec <clone_id> --app-dir <repo>`, build exactly those choices,
+leave the rest of the app alone, then run the parity check again. The app cannot
+go live until it passes for those links.
+
 A link must also visibly do something when clicked. The parity check clicks
 every link in a real browser and fails one that causes no navigation, no
 scroll, no change in view, and no focus or highlight. For a jump to a section,

@@ -29,7 +29,13 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Set, 
 from urllib.parse import urlparse
 
 from hermes_cli.app_clone_clicks import click_test_preview
-from hermes_cli.app_clone_links import app_path, build_link_parity, render_link_parity_markdown, strip_clone_prefix
+from hermes_cli.app_clone_links import (
+    app_path,
+    build_link_parity,
+    link_changed_at,
+    render_link_parity_markdown,
+    strip_clone_prefix,
+)
 from hermes_cli.app_clone_spec import (
     LINK_SAME_ORIGIN,
     build_clone_spec,
@@ -1027,6 +1033,7 @@ def compare_clone_to_app(
         link_overrides=link_overrides,
         link_clicks=link_clicks,
     )
+    report["link_changed_at"] = link_changed_at(link_overrides)
     report_json_text = json.dumps(report, indent=2, sort_keys=True) + "\n"
     report_md_text = render_parity_report_markdown(report)
 

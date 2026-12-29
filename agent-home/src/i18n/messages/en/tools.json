@@ -396,7 +396,31 @@
         "none": "None",
         "noLabel": "(no text)",
         "approvedBy": "{who}: {reason}",
-        "notClicked": "Links were compared by address only; they were not clicked in a browser."
+        "notClicked": "Links were compared by address only; they were not clicked in a browser.",
+        "change": "Change",
+        "changeHint": "Choose what this link does in the clone",
+        "keptByDefault": "Kept original target by default",
+        "decidedBy": "Decided by {who}",
+        "reason": "Reason: {reason}",
+        "rebuild": {
+          "queued": "Rebuilding",
+          "waiting": "Needs a rebuild"
+        },
+        "willChange": {
+          "keep": "Will change to: Keep original target",
+          "replace": "Will change to: Jump to {section}",
+          "remove": "Will change to: Remove link"
+        },
+        "editTitle": "What should “{label}” do in the clone?",
+        "foundOn": "Found on: {screens}",
+        "rebuildNote": "Saving rebuilds the clone and runs the parity check again. It can't go live until both finish.",
+        "saveChange": "Save change",
+        "saving": "Saving…",
+        "cancel": "Cancel",
+        "notSaved": "Not saved. {error}",
+        "saved": "Saved.",
+        "savedRebuilding": "Saved. The clone is being rebuilt, then the parity check runs again.",
+        "savedWaiting": "Saved, but no rebuild has started. The clone can't go live until it is rebuilt and the parity check runs again."
       }
     },
     "error": {

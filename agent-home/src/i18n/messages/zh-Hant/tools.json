@@ -396,7 +396,31 @@
         "none": "無",
         "noLabel": "（無文字）",
         "approvedBy": "{who}：{reason}",
-        "notClicked": "只比對了連結網址，未在瀏覽器中實際點擊。"
+        "notClicked": "只比對了連結網址，未在瀏覽器中實際點擊。",
+        "change": "變更",
+        "changeHint": "選擇此連結在複製版中的行為",
+        "keptByDefault": "預設保留原目標",
+        "decidedBy": "由 {who} 決定",
+        "reason": "原因：{reason}",
+        "rebuild": {
+          "queued": "重新建置中",
+          "waiting": "需要重新建置"
+        },
+        "willChange": {
+          "keep": "將變更為：保留原目標",
+          "replace": "將變更為：跳至 {section}",
+          "remove": "將變更為：移除連結"
+        },
+        "editTitle": "「{label}」在複製版中應該做什麼？",
+        "foundOn": "出現於：{screens}",
+        "rebuildNote": "儲存後會重新建置複製版並再次執行一致度檢查。兩者完成前無法上線。",
+        "saveChange": "儲存變更",
+        "saving": "儲存中…",
+        "cancel": "取消",
+        "notSaved": "未儲存。{error}",
+        "saved": "已儲存。",
+        "savedRebuilding": "已儲存。正在重新建置複製版，之後會再次執行一致度檢查。",
+        "savedWaiting": "已儲存，但尚未開始重新建置。複製版需重新建置並再次執行一致度檢查後才能上線。"
       }
     },
     "error": {

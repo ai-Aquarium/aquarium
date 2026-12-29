@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { NeedsYouItem } from "@/components/landing/work/NeedsYouItem";
 import { AppCard, itemFromLinkedApp } from "@/components/tools/AppCard";
+import { CloneReviewPanel } from "@/components/tools/CloneReviewPanel";
 import { I18nProvider } from "@/i18n/client";
 import { loadMessages } from "@/i18n/load";
 import type { CloneReviewData, ProjectLinkedApp } from "@/types";
@@ -186,5 +187,97 @@ describe("Original → Clone links table", () => {
     render(<AppCard item={itemFromLinkedApp(app)} variant="full" />, "zh-Hant");
     expect(screen.getByText("原版 → 複製版連結")).toBeTruthy();
     expect(screen.getByText("無可見效果")).toBeTruthy();
+  });
+});
+
+describe("Change action on the links table", () => {
+  const row = (label: string, target: string, extra: object = {}) => ({
+    label,
+    screen: "/",
+    original_target: target,
+    clone_target: target,
+    status: "matched",
+    kept_by_default: true,
+    ...extra,
+  });
+  const review = {
+    clone_id: "clone_1234567890ab",
+    source_site: "example.com",
+    screens: [],
+    routes_implemented: 1,
+    routes_total: 1,
+    endpoints_implemented: 0,
+    endpoints_total: 0,
+    copy_warnings: [],
+    links_clicked: true,
+    can_change_links: true,
+    links: [row("Learn more", IANA), row("Docs", DOCS)],
+  } as CloneReviewData;
+  const button = (name: string) => screen.getByRole("button", { name }) as HTMLButtonElement;
+  const openAndFill = () => {
+    fireEvent.click(screen.getAllByRole("button", { name: "Change" })[0]);
+    expect((screen.getByLabelText("Keep original target") as HTMLInputElement).checked).toBe(true);
+    expect(button("Save change").disabled).toBe(true);
+    fireEvent.click(screen.getByLabelText("Jump to a section"));
+    fireEvent.change(screen.getByLabelText("Section to jump to"), { target: { value: "#about" } });
+    expect(button("Save change").disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "Stay here" } });
+  };
+
+  it("is hidden from members", () => {
+    render(<CloneReviewPanel review={{ ...review, can_change_links: false }} />);
+    expect(screen.getAllByText("Kept original target by default")).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: "Change" })).toBeNull();
+  });
+
+  it("saves once, locks while saving, then shows who, why and that the clone rebuilds", async () => {
+    let resolve: (r: Response) => void = () => {};
+    const fetchMock = vi.fn(() => new Promise<Response>((r) => (resolve = r)));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<CloneReviewPanel review={review} />);
+    openAndFill();
+    const save = button("Save change");
+    fireEvent.click(save);
+    fireEvent.click(save);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("/api/clones/clone_1234567890ab/link-decisions");
+    expect(JSON.parse(String(init.body))).toEqual({
+      decisions: [{ target: IANA, action: "replace", replacement: "#about", reason: "Stay here" }],
+    });
+    expect(button("Saving…").disabled).toBe(true);
+    expect(button("Cancel").disabled).toBe(true);
+    expect((screen.getByLabelText("Reason") as HTMLInputElement).disabled).toBe(true);
+
+    const at = "2026-12-29T06:00:00+00:00";
+    const saved = {
+      target: IANA, action: "replace", replacement: "#about", reason: "Stay here", approved_by: "Leo", approved_at: at, changed_at: at,
+    };
+    resolve(Response.json({ link_overrides: [saved], rebuilding: true }));
+    await waitFor(() => expect(screen.getByRole("status").textContent).toContain("being rebuilt"));
+    const table = screen.getByTestId("clone-links");
+    expect(within(table).getByText("Rebuilding")).toBeTruthy();
+    expect(within(table).getByText("Will change to: Jump to #about")).toBeTruthy();
+    expect(within(table).getByText(/Decided by Leo/)).toBeTruthy();
+    expect(within(table).getByText("Reason: Stay here")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Save change" })).toBeNull();
+  });
+
+  it("shows the server's reason and keeps the answer when saving fails", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ detail: "No link in the spec goes to 'x'." }, { status: 400 })));
+    render(<CloneReviewPanel review={review} />);
+    openAndFill();
+    fireEvent.click(button("Save change"));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Not saved. No link in the spec goes to 'x'."));
+    expect((screen.getByLabelText("Reason") as HTMLTextAreaElement).value).toBe("Stay here");
+    expect(button("Save change").disabled).toBe(false);
+  });
+
+  it("starts from the earlier choice", () => {
+    const decision = { action: "replace", replacement: "#faq", reason: "Earlier", approved_by: "Leo", approved_at: "2026-12-28T00:00:00Z" };
+    render(<CloneReviewPanel review={{ ...review, links: [row("Learn more", IANA, { decision, kept_by_default: false })] } as CloneReviewData} />);
+    fireEvent.click(button("Change"));
+    expect((screen.getByLabelText("Section to jump to") as HTMLInputElement).value).toBe("#faq");
+    expect((screen.getByLabelText("Reason") as HTMLInputElement).value).toBe("Earlier");
   });
 });

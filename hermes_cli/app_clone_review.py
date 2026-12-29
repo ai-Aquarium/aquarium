@@ -6,7 +6,19 @@ import logging
 from typing import Any, Dict, List, Mapping, Optional
 from urllib.parse import urlparse
 
-from hermes_cli.app_clone_links import COVERED, DEAD, MISSING, NO_TARGET, NO_VISIBLE_EFFECT, REPLACED, UNVERIFIED
+from hermes_cli.app_clone_links import (
+    COVERED,
+    DEAD,
+    KEPT_BY_DEFAULT,
+    MISSING,
+    NO_TARGET,
+    NO_VISIBLE_EFFECT,
+    REPLACED,
+    UNVERIFIED,
+    awaits_rebuild,
+    decision_for,
+    override_action,
+)
 from hermes_cli.app_clone_store import AppCloneRecord, AppCloneStore, EvidenceStore, app_clones_db_path
 
 logger = logging.getLogger(__name__)
@@ -32,22 +44,38 @@ _COPY_TITLES = {
 }
 
 
-def clone_review_payload(record: AppCloneRecord, report: Mapping[str, Any]) -> Dict[str, Any]:
+def _link_payload(record: AppCloneRecord, report: Mapping[str, Any], item: Mapping[str, Any]) -> Dict[str, Any]:
+    decision = decision_for(record, item)
+    waiting = awaits_rebuild(decision, report)
+    return {
+        "label": item.get("label") or "",
+        "screen": item.get("screen") or "/",
+        "original_target": item.get("target") or "",
+        "clone_target": item.get("clone_target"),
+        "status": _LINK_STATUS.get(str(item.get("status")), "unverified"),
+        "detail": item.get("detail") or None,
+        "approval": item.get("approval"),
+        "kept_by_default": decision is None and item.get("detail") == KEPT_BY_DEFAULT,
+        "decision": {
+            "action": override_action(decision),
+            "replacement": decision.get("replacement"),
+            "approved_by": str(decision["approved_by"]),
+            "reason": str(decision["reason"]),
+            "approved_at": decision.get("approved_at"),
+        }
+        if decision is not None
+        else None,
+        "rebuild": ("queued" if decision.get("rebuild_queued") else "waiting") if waiting else None,
+    }
+
+
+def clone_review_payload(record: AppCloneRecord, report: Mapping[str, Any], viewer: Any = None) -> Dict[str, Any]:
+    from hermes_cli.needs_you import is_clone_approver
+
     routes, endpoints = report.get("routes") or {}, report.get("endpoints") or {}
     findings = (report.get("copy_check") or {}).get("findings") or []
     kinds = [str(f.get("kind")) for f in findings]
-    links: List[Dict[str, Any]] = [
-        {
-            "label": i.get("label") or "",
-            "screen": i.get("screen") or "/",
-            "original_target": i.get("target") or "",
-            "clone_target": i.get("clone_target"),
-            "status": _LINK_STATUS.get(str(i.get("status")), "unverified"),
-            "detail": i.get("detail") or None,
-            "approval": i.get("approval"),
-        }
-        for i in (report.get("links") or {}).get("items") or []
-    ]
+    links = [_link_payload(record, report, i) for i in (report.get("links") or {}).get("items") or []]
     source = record.source_urls[0] if record.source_urls else ""
     return {
         "clone_id": record.id,
@@ -73,6 +101,7 @@ def clone_review_payload(record: AppCloneRecord, report: Mapping[str, Any]) -> D
         "copied_js_css_chunks": kinds.count("copied_bundle_code"),
         "copied_images_fonts": sum(k.startswith("copied_") and k.endswith("_asset") for k in kinds),
         "links": links,
+        "can_change_links": is_clone_approver(viewer),
         "links_clicked": bool((report.get("links") or {}).get("click_tested")),
     }
 
@@ -114,7 +143,37 @@ def clone_reviews_by_app(
                 report = ev_store.read_artifact_json(record.id, "compare", f"{slug}-parity-report.json")
             except (FileNotFoundError, ValueError):
                 continue
-            out[slug] = clone_review_payload(record, report)
+            out[slug] = clone_review_payload(record, report, viewer)
     except Exception:
         logger.warning("clone reviews unavailable", exc_info=True)
     return out
+
+
+def clone_launch_block(slug: str) -> Optional[str]:
+    """Why app *slug* cannot go live yet: a person changed a link and the clone does not do that yet."""
+    if not app_clones_db_path().exists():
+        return None
+    ev_store = EvidenceStore()
+    for record in AppCloneStore().list(limit=500):
+        if record.target_app_slug != slug:
+            continue
+        try:
+            report = ev_store.read_artifact_json(record.id, "compare", f"{slug}-parity-report.json")
+        except FileNotFoundError:
+            continue
+        overrides = (record.metadata or {}).get("link_overrides") or []
+        if any(awaits_rebuild(o, report) for o in overrides):
+            return (
+                "A link in this clone was changed. It can go live after the clone is rebuilt "
+                "and the parity check has run again."
+            )
+        for item in (report.get("links") or {}).get("items") or []:
+            decision = decision_for(record, item)
+            if decision and decision.get("changed_at") and item.get("status") in (MISSING, DEAD, NO_VISIBLE_EFFECT):
+                return (
+                    f"The link {item.get('label') or item.get('target')!r} does not do what "
+                    f"{decision['approved_by']} chose yet: {item.get('detail')}. Rebuild the clone and run "
+                    "the parity check again."
+                )
+        return None
+    return None

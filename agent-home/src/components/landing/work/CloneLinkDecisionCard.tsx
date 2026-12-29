@@ -4,8 +4,15 @@ import Link from "next/link";
 import { useId, useState } from "react";
 
 import { useProjectAction } from "@/components/projects/useProjectAction";
+import {
+  CloneLinkChoiceFields,
+  isAnswered,
+  linkDecision,
+  UNANSWERED,
+  type CloneLinkAnswer,
+} from "@/components/tools/CloneLinkChoiceFields";
 import { useT } from "@/i18n/client";
-import type { CloneLinkAction, CloneLinkQuestion } from "@/types";
+import type { CloneLinkQuestion } from "@/types";
 
 export interface CloneLinkDecisionData {
   clone_id: string;
@@ -15,36 +22,6 @@ export interface CloneLinkDecisionData {
   project?: string | null;
 }
 
-interface Answer {
-  action: CloneLinkAction | null;
-  replacement: string;
-  reason: string;
-}
-
-const ACTIONS: CloneLinkAction[] = ["keep", "replace", "remove"];
-const SECTION_RE = /^#[A-Za-z0-9_][\w.:-]{0,99}$/;
-const INPUT =
-  "min-h-[40px] w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-3 text-sm text-[var(--color-fg)] disabled:opacity-60";
-
-function sectionTarget(raw: string): string {
-  const text = raw.trim();
-  return text === "" || text.startsWith("#") ? text : `#${text}`;
-}
-
-/** Only links that can't be copied as-is reach this card, so none has a preselected choice. */
-const UNANSWERED: Answer = { action: null, replacement: "", reason: "" };
-
-function isComplete(answer: Answer): boolean {
-  if (answer.action === null) return false;
-  if (answer.action === "keep") return true;
-  if (answer.reason.trim() === "") return false;
-  return answer.action === "remove" || SECTION_RE.test(sectionTarget(answer.replacement));
-}
-
-/**
- * Needs You → what each link that can't be copied as-is does in the clone.
- * Follows the "Approve copying <site>" card; owner/admin only (`canDecide`).
- */
 export function CloneLinkDecisionCard({
   data,
   canDecide,
@@ -59,27 +36,19 @@ export function CloneLinkDecisionCard({
   const t = useT("needsYou");
   const id = useId();
   const action = useProjectAction(fetchImpl);
-  const [answers, setAnswers] = useState<Record<string, Answer>>({});
+  const [answers, setAnswers] = useState<Record<string, CloneLinkAnswer>>({});
   const [saved, setSaved] = useState(false);
 
   const answerFor = (link: CloneLinkQuestion) => answers[link.target] ?? UNANSWERED;
-  const update = (link: CloneLinkQuestion, change: Partial<Answer>) =>
+  const update = (link: CloneLinkQuestion, change: Partial<CloneLinkAnswer>) =>
     setAnswers((prev) => ({ ...prev, [link.target]: { ...(prev[link.target] ?? UNANSWERED), ...change } }));
-  const incomplete = data.links.some((link) => !isComplete(answerFor(link)));
+  const incomplete = data.links.some((link) => !isAnswered(answerFor(link)));
 
   const save = async () => {
     const res = await action.run(`/api/clones/${encodeURIComponent(data.clone_id)}/link-decisions`, {
       method: "POST",
       body: {
-        decisions: data.links.map((link) => {
-          const answer = answerFor(link);
-          return {
-            target: link.target,
-            action: answer.action,
-            ...(answer.action === "replace" ? { replacement: sectionTarget(answer.replacement) } : {}),
-            ...(answer.action !== "keep" ? { reason: answer.reason.trim() } : {}),
-          };
-        }),
+        decisions: data.links.map((link) => linkDecision(link.target, answerFor(link))),
       },
       skipRefresh: true,
     });
@@ -113,7 +82,7 @@ export function CloneLinkDecisionCard({
       </datalist>
 
       <ul className="flex flex-col gap-2.5">
-        {data.links.map((link, index) => {
+        {data.links.map((link) => {
           const answer = answerFor(link);
           const label = link.labels.join(" / ") || link.target;
           const locked = action.busy || saved || !canDecide;
@@ -138,58 +107,14 @@ export function CloneLinkDecisionCard({
                   <p className="text-[11px] font-medium text-[var(--color-warn-text)]">{t("cloneLinks.redacted")}</p>
                 ) : null}
               </div>
-              <div role="radiogroup" aria-label={label} className="flex flex-wrap gap-1.5">
-                {ACTIONS.map((value) => (
-                  <label
-                    key={value}
-                    className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border px-3 text-xs font-medium ${
-                      answer.action === value
-                        ? "border-[var(--color-accent)] bg-[var(--color-accent)]/15 text-[var(--color-accent)]"
-                        : "border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-muted)]"
-                    } ${locked ? "opacity-60" : "cursor-pointer"}`}
-                  >
-                    <input
-                      type="radio"
-                      name={`${id}-${index}`}
-                      value={value}
-                      checked={answer.action === value}
-                      disabled={locked}
-                      data-appmcp-hint={`Link ${label}: ${value}`}
-                      onChange={() => update(link, { action: value })}
-                    />
-                    {t(value === "keep" && link.redacted ? "cloneLinks.keepRedacted" : `cloneLinks.${value}`)}
-                  </label>
-                ))}
-              </div>
-              {answer.action === "replace" ? (
-                <label className="flex flex-col gap-1 text-xs font-medium text-[var(--color-muted)]">
-                  {t("cloneLinks.sectionLabel")}
-                  <input
-                    type="text"
-                    list={`${id}-sections`}
-                    value={answer.replacement}
-                    disabled={locked}
-                    placeholder="#about"
-                    data-appmcp-hint={`Section ${label} jumps to`}
-                    onChange={(e) => update(link, { replacement: e.target.value })}
-                    className={`${INPUT} font-mono`}
-                  />
-                </label>
-              ) : null}
-              {answer.action === "replace" || answer.action === "remove" ? (
-                <label className="flex flex-col gap-1 text-xs font-medium text-[var(--color-muted)]">
-                  {t("cloneLinks.reasonLabel")}
-                  <input
-                    type="text"
-                    value={answer.reason}
-                    disabled={locked}
-                    maxLength={300}
-                    data-appmcp-hint={`Why ${label} changes`}
-                    onChange={(e) => update(link, { reason: e.target.value })}
-                    className={INPUT}
-                  />
-                </label>
-              ) : null}
+              <CloneLinkChoiceFields
+                label={label}
+                answer={answer}
+                redacted={link.redacted}
+                disabled={locked}
+                sectionsId={`${id}-sections`}
+                onChange={(change) => update(link, change)}
+              />
             </li>
           );
         })}

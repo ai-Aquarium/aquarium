@@ -198,7 +198,11 @@ export function CloneReviewPanel({ review }: { review: CloneReviewData }) {
       </section>
 
       {review.links?.length ? (
-        <CloneLinksTable links={review.links} clicked={review.links_clicked} />
+        <CloneLinksTable
+          links={review.links}
+          clicked={review.links_clicked}
+          cloneId={review.can_change_links ? review.clone_id : null}
+        />
       ) : null}
 
       {/* Copy-check warnings */}
