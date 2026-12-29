@@ -11,18 +11,25 @@ import json
 import os
 import uuid
 from typing import Any, Dict, List, Optional
+from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
 DEFAULT_OPENCODE_GO_URL = "https://opencode.ai/zen/go/v1/chat/completions"
 DEFAULT_OPENCODE_GO_MODEL = "deepseek-v4.1-flash"
 DEFAULT_DEEPSEEK_URL = "https://api.deepseek.com/v1/chat/completions"
 DEFAULT_DEEPSEEK_MODEL = "deepseek-chat"
+_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
 
 def _resolve_opencode_url() -> str:
     base = (os.environ.get("OPENCODE_GO_BASE_URL") or "").strip().rstrip("/")
     if not base:
         return DEFAULT_OPENCODE_GO_URL
+    parsed = urlparse(base)
+    if parsed.scheme != "https" and not (
+        parsed.scheme == "http" and parsed.hostname in _LOOPBACK_HOSTS
+    ):
+        raise ValueError("OPENCODE_GO_BASE_URL must use https:// for remote hosts")
     if base.endswith("/chat/completions"):
         return base
     return f"{base}/chat/completions"

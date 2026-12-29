@@ -92,3 +92,21 @@ def test_without_opencode_key_uses_deepseek_directly(monkeypatch):
 
     assert out == "direct-deepseek"
     assert calls == [llm_client.DEFAULT_DEEPSEEK_URL]
+
+
+def test_remote_http_opencode_override_is_rejected_and_falls_back(monkeypatch):
+    monkeypatch.setenv("OPENCODE_GO_API_KEY", "oc-key")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "ds-key")
+    monkeypatch.setenv("OPENCODE_GO_BASE_URL", "http://example.com/v1")
+
+    calls = []
+
+    def fake_urlopen(req, timeout=30):
+        calls.append(req.full_url)
+        return _mock_response("from-deepseek")
+
+    with patch.object(llm_client, "urlopen", side_effect=fake_urlopen):
+        out = llm_client.chat_completion([{"role": "user", "content": "hi"}])
+
+    assert out == "from-deepseek"
+    assert calls == [llm_client.DEFAULT_DEEPSEEK_URL]
