@@ -2749,7 +2749,17 @@ class _NetworkGuard:
         if parsed.scheme in ("data", "blob", "about"):
             return None
         same_site = (parsed.scheme, parsed.netloc) == (self.origin.scheme, self.origin.netloc)
-        if resource_type in ("document", "subdocument", "xhr", "fetch") and is_forbidden_url(url):
+        third_party_sign_in_frame = (
+            self.signing_in
+            and resource_type in ("subdocument", "xhr", "fetch")
+            and not same_site
+            and not self.sign_in_host(parsed)
+        )
+        if (
+            resource_type in ("document", "subdocument", "xhr", "fetch")
+            and not third_party_sign_in_frame
+            and is_forbidden_url(url)
+        ):
             return "looks like a data-changing action"
         if resource_type == "document" and not same_site and not (self.signing_in and self.sign_in_host(parsed)):
             return "navigation off the source site"
