@@ -538,7 +538,22 @@ systemctl daemon-reload
 systemctl enable -q hermes-embed hermes-dashboard hermes-gateway app-mcp agent-home
 systemctl restart hermes-embed hermes-dashboard hermes-gateway app-mcp agent-home
 if [ $APPMCP_SWEEP = 1 ]; then systemctl enable -q --now hermes-appmcp-hint-sweep.timer; fi
-# Local apps (FG-33): enable the health/idle watcher and daily DB copy pruner timers.
+# Local apps (FG-33): point the watcher at this box's checkout, HERMES_HOME, and
+# DB credentials via a drop-in (keeping the base unit byte-equal for deploy checks),
+# then enable the health/idle watcher and daily DB copy pruner timers.
+if [ -f "$UNIT_DIR/aquarium-apps-watch.service" ]; then
+  install -d -m 755 "$UNIT_DIR/aquarium-apps-watch.service.d"
+  cat > "$UNIT_DIR/aquarium-apps-watch.service.d/50-install.conf" <<UNIT
+[Service]
+WorkingDirectory=$APP
+Environment=HERMES_HOME=$HERMES_HOME_DIR
+EnvironmentFile=$APP_ENV
+EnvironmentFile=-$HERMES_HOME_DIR/.env
+ExecStart=
+ExecStart=$APP/.venv/bin/python -I -m hermes_cli.app_watch
+UNIT
+  systemctl daemon-reload
+fi
 for t in aquarium-apps-watch.timer aquarium-apps-copies-prune.timer; do
   if [ -f "$UNIT_DIR/$t" ]; then systemctl enable -q --now "$t"; fi
 done
