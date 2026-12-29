@@ -314,7 +314,12 @@ def _check_link(
         replacement = str(override["replacement"])
         others = {_label_key(other) for other, _ in kept} - {""}
         unclaimed = [c for c in here if _label_key(c) not in others]
-        found = clone.find_replacement(same_label or unclaimed, replacement)
+        # Links without a label can only be told apart by where they go.
+        unlabeled = [c for c in here if not label and not _label_key(c)]
+        unchanged = any(
+            clone.reaches(c, link) and clone.find_replacement([c], replacement) is None for c in unlabeled
+        )
+        found = None if unchanged else clone.find_replacement(same_label or unclaimed, replacement)
         if found is not None:
             return (
                 REPLACED,

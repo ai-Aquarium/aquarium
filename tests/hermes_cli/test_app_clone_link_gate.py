@@ -422,11 +422,19 @@ def test_a_rebuild_that_breaks_halfway_keeps_the_new_decision_and_can_be_retried
 
 
 def test_an_icon_only_link_can_be_replaced():
-    spec = build_clone_spec([_capture(SOURCE, f'<a href="{IANA}"><svg></svg></a>')])
-    clone = _capture(f"{DEV}/", '<a href="#about"><svg></svg></a><div id="about"></div>')
-    overrides = [{**TO_ABOUT, "approved_by": "Yan"}]
-    report = build_parity_report(spec, clone, slug="example-clone", link_overrides=overrides)
-    assert [i["status"] for i in report["links"]["items"]] == ["replaced"]
+    icon = '<a href="{}"><svg></svg></a>'
+    about = icon.format("#about") + '<div id="about"></div>'
+
+    def status(original, clone):
+        spec = build_clone_spec([_capture(SOURCE, original)])
+        overrides = [{**TO_ABOUT, "approved_by": "Yan"}]
+        report = build_parity_report(spec, _capture(f"{DEV}/", clone), slug="example-clone", link_overrides=overrides)
+        return next(i["status"] for i in report["links"]["items"] if i["target"] == IANA)
+
+    assert status(icon.format(IANA), about) == "replaced"
+    # Another icon already went to the section: only the changed one leaving its old target counts.
+    assert status(icon.format(IANA) + about, icon.format(IANA) + about) == "missing"
+    assert status(icon.format(IANA) + about, about) == "replaced"
 
 
 def test_a_run_requeued_while_its_outputs_are_delivered_is_not_closed(built, monkeypatch):
