@@ -261,3 +261,15 @@ def test_installer_starts_local_apps_database_clusters_after_cli_install():
     assert cli_pos > 0 and daemon_pos > cli_pos
     assert cluster_pos > daemon_pos, "apps cluster up all must run after aquarium CLI + systemd slices are installed"
     assert "AQUARIUM_SKIP_APPS_CLUSTER" in text
+
+
+def test_installer_caddyfile_imports_local_apps_routes_inside_home_domain():
+    text = (REPO / "install-aquarium.sh").read_text()
+    home_pos = text.find("$HOME_DOMAIN {")
+    auth_pos = text.find("handle /api/apps/auth*", home_pos)
+    import_pos = text.find("import /etc/caddy/apps.d/*.caddy", home_pos)
+    fallback_pos = text.find("reverse_proxy 127.0.0.1:3100", import_pos)
+    dash_pos = text.find("$DASH_DOMAIN {", home_pos)
+    assert home_pos > 0
+    assert home_pos < auth_pos < import_pos < fallback_pos < dash_pos
+    assert "install -d -m 755 /etc/caddy/apps.d" in text

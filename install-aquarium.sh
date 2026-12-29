@@ -568,6 +568,15 @@ $HOME_DOMAIN {
     handle @app_mcp_ws {
         reverse_proxy 127.0.0.1:9221
     }
+    # FG-33 local apps: only Caddy's forward_auth subrequest may reach /api/apps/auth.
+    handle /api/apps/auth* {
+        respond "Not found" 404
+    }
+    @aquarium_apps path /apps /apps/* /apps-dev /apps-dev/*
+    handle @aquarium_apps {
+        import /etc/caddy/apps.d/*.caddy
+        respond "Not found" 404
+    }
     handle {
         encode zstd gzip
         reverse_proxy 127.0.0.1:3100
@@ -589,6 +598,7 @@ $DASH_DOMAIN {
 }
 CADDY
   } > /etc/caddy/Caddyfile
+  install -d -m 755 /etc/caddy/apps.d
   caddy validate --config /etc/caddy/Caddyfile >/dev/null
   # restart, not reload: a running caddy still listens on the old admin address.
   systemctl enable -q caddy && systemctl restart caddy
