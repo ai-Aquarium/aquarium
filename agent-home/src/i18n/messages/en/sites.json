@@ -14,6 +14,7 @@
   },
   "runStatus": {
     "running": "Running",
+    "runningPct": "Running · {pct}%",
     "ok": "OK",
     "partial": "Partial",
     "error": "Failed"

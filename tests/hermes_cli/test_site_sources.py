@@ -829,3 +829,59 @@ def test_follow_up_runs_once_and_not_after_a_clean_run():
     assert ss.follow_up(last, now, ok_since=True) is None
     assert ss.follow_up(_scheduled("ok")[0], now) is None
     assert ss.follow_up(None, now) is None
+
+
+def test_run_progress_tracks_multi_login_entities_and_caps_running_pct():
+    prog = ss._RunProgress(total=6, per_login=2)
+    prog.start_login(0, "prime", "orders")
+    assert prog.completed == 0
+    prog.note_entity("orders")
+    assert prog.completed == 0
+    prog.note_entity("invoices")
+    assert prog.completed == 1
+    prog.finish_login(0)
+    assert prog.completed == 2
+    prog.start_login(2, "dunare", "orders")
+    prog.note_entity("orders")
+    prog.note_entity("invoices")
+    assert prog.completed == 5
+    prog.finish_login(2)
+    assert prog.completed == 6
+
+    executed = []
+
+    class _FakeConn:
+        async def execute(self, sql, *args):
+            executed.append((sql, args))
+
+    writer = ss.SiteWriter(
+        ss.Site(id="s1", slug="shop", name="Shop", base_url="https://shop.example", owner_user_id="u1"),
+        {"entities": [{"name": "orders", "kind": "variable", "key": ["id"], "columns": [{"name": "id", "type": "text"}]}]},
+        _FakeConn(),
+    )
+    run = ss.SiteRun(id="r1", mode="full", trigger="manual", pages=4, inserted=12, updated=3)
+    asyncio.run(
+        writer.update_progress(
+            run,
+            completed=6,
+            total=6,
+            pages_delta=2,
+            current_login="dunare",
+            current_entity="invoices",
+        )
+    )
+    assert len(executed) == 1
+    sql, args = executed[0]
+    assert "UPDATE _runs SET" in sql and "status = 'running'" in sql
+    assert args[1] == 6  # pages + pages_delta
+    assert args[2] == 12  # inserted
+    assert args[3] == 3  # updated
+    assert args[6] == {
+        "progress": {
+            "completed": 6,
+            "total": 6,
+            "percent": 99,
+            "login": "dunare",
+            "entity": "invoices",
+        }
+    }

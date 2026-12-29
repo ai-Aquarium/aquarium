@@ -2292,6 +2292,41 @@ class SiteWriter:
         self.run = run
         return run
 
+    async def update_progress(
+        self,
+        run: SiteRun,
+        *,
+        completed: int,
+        total: int,
+        pages_delta: int = 0,
+        current_login: Optional[str] = None,
+        current_entity: Optional[str] = None,
+    ) -> None:
+        """Persist live progress and counters to the active ``_runs`` row."""
+        total = max(1, int(total))
+        completed = max(0, min(int(completed), total))
+        percent = min(99, int(completed * 100 // total))
+        progress: Dict[str, Any] = {
+            "completed": completed,
+            "total": total,
+            "percent": percent,
+        }
+        if current_login:
+            progress["login"] = current_login
+        if current_entity:
+            progress["entity"] = current_entity
+        await self.conn.execute(
+            "UPDATE _runs SET pages = $2, inserted = $3, updated = $4, removed = $5, "
+            "versions = $6, detail = $7 WHERE id = $1::uuid AND status = 'running'",
+            run.id,
+            run.pages + max(0, int(pages_delta)),
+            run.inserted,
+            run.updated,
+            run.removed,
+            run.versions,
+            {"progress": progress},
+        )
+
     async def _change(self, entity: str, key: str, op: str, before: Any, after: Any) -> None:
         await self.conn.execute(
             "INSERT INTO _changes (entity, key, run_id, op, before, after) "
@@ -3359,6 +3394,59 @@ def _run_error(exc: BaseException, credential: Optional[Mapping[str, Any]]) -> s
     return error
 
 
+@dataclass
+class _RunProgress:
+    """Tracks live ``(login, entity)`` completion across a multi-step refresh."""
+
+    total: int
+    per_login: int
+    completed_base: int = 0
+    seen_entities: Set[str] = field(default_factory=set)
+    current_login: Optional[str] = None
+    current_entity: Optional[str] = None
+
+    @property
+    def completed(self) -> int:
+        # Entities before the currently active one in this login have finished.
+        done_in_login = max(0, len(self.seen_entities) - 1) if self.seen_entities else 0
+        return min(self.total, self.completed_base + done_in_login)
+
+    def note_entity(self, entity: str) -> None:
+        self.seen_entities.add(entity)
+        self.current_entity = entity
+
+    def start_login(self, login_index: int, login: Optional[str], first_entity: Optional[str]) -> None:
+        self.completed_base = login_index * self.per_login
+        self.seen_entities = set()
+        self.current_login = login
+        self.current_entity = first_entity
+
+    def finish_login(self, login_index: int) -> None:
+        self.completed_base = min(self.total, (login_index + 1) * self.per_login)
+        self.seen_entities = set()
+        self.current_entity = None
+
+
+async def _flush_progress(
+    writer: SiteWriter,
+    run: SiteRun,
+    progress: Optional[_RunProgress],
+    report: Any = None,
+) -> None:
+    if progress is None:
+        return
+    pages_delta = int(getattr(report, "pages", 0) or 0) if report is not None else 0
+    with contextlib.suppress(Exception):
+        await writer.update_progress(
+            run,
+            completed=progress.completed,
+            total=progress.total,
+            pages_delta=pages_delta,
+            current_login=progress.current_login,
+            current_entity=progress.current_entity,
+        )
+
+
 async def _drive_login(
     writer: SiteWriter,
     run: SiteRun,
@@ -3370,6 +3458,7 @@ async def _drive_login(
     login: Optional[str],
     full: List[str],
     next_cursors: Dict[str, Any],
+    progress: Optional[_RunProgress] = None,
 ) -> None:
     """Run the recipe once for one login; entity names it reports carry ``@login``."""
     suffix = f"@{login}" if login else ""
@@ -3388,7 +3477,7 @@ async def _drive_login(
             kwargs["report"] = report
         iterator = run_recipe(recipe, credential, **kwargs)
         try:
-            await _consume(writer, run, iterator, set(names))
+            await _consume(writer, run, iterator, set(names), progress=progress, report=report)
         except Exception as exc:
             # RecipeRunError: some entities failed, the rest completed and
             # the report says which. Anything else fails this login.
@@ -3439,14 +3528,19 @@ async def _drive(
     next_cursors: Dict[str, Any] = {}
     checked: List[Tuple[Optional[str], bool]] = []  # (login, session expired) for logins with a session
     login_errors: List[str] = []
+    per_login = max(1, len(modes))
+    first_entity = next(iter(modes), None)
+    progress = _RunProgress(total=max(1, len(targets) * per_login), per_login=per_login)
     try:
-        for login, credential in targets:
+        for idx, (login, credential) in enumerate(targets):
             writer.login = login
+            progress.start_login(idx, login, first_entity)
+            await _flush_progress(writer, run, progress)
             has_session = bool((credential or {}).get("session_state"))
             try:
                 await _drive_login(
                     writer, run, run_recipe, recipe, credential, modes, cursors.get(login) or {},
-                    login, full, next_cursors,
+                    login, full, next_cursors, progress=progress,
                 )
             except Exception as exc:  # noqa: BLE001 - recorded on the run
                 expired = type(exc).__name__ == "SessionExpired"
@@ -3461,9 +3555,13 @@ async def _drive(
                 run.errors.append(f"{login}: {message}")
                 run.failed_entities.add(f"*@{login}")
                 run.report.setdefault("logins", {}).setdefault(login, {})["error"] = message
+                progress.finish_login(idx)
+                await _flush_progress(writer, run, progress)
                 continue
             if has_session:
                 checked.append((login, False))
+            progress.finish_login(idx)
+            await _flush_progress(writer, run, progress)
         if targets and len(login_errors) == len(targets):
             error = "; ".join(login_errors)[:2000]
     except BaseException as exc:  # cancelled (its loop is closing) or shutting down
@@ -3816,7 +3914,15 @@ _BATCH = 200
 _DONE = object()
 
 
-async def _consume(writer: SiteWriter, run: SiteRun, iterator: Iterator[Any], allowed: Set[str]) -> None:
+async def _consume(
+    writer: SiteWriter,
+    run: SiteRun,
+    iterator: Iterator[Any],
+    allowed: Set[str],
+    *,
+    progress: Optional[_RunProgress] = None,
+    report: Any = None,
+) -> None:
     """Pull items from the (blocking) runner in a thread, write them in batches.
 
     The runner drives sync Playwright, which only works on the thread that
@@ -3827,7 +3933,16 @@ async def _consume(writer: SiteWriter, run: SiteRun, iterator: Iterator[Any], al
     loop = asyncio.get_running_loop()
     worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="site-refresh")
     try:
-        await _consume_batches(writer, run, it, allowed, raised, lambda fn: loop.run_in_executor(worker, fn))
+        await _consume_batches(
+            writer,
+            run,
+            it,
+            allowed,
+            raised,
+            lambda fn: loop.run_in_executor(worker, fn),
+            progress=progress,
+            report=report,
+        )
     finally:
         close = getattr(it, "close", None)
         if close is not None:
@@ -3843,6 +3958,9 @@ async def _consume_batches(
     allowed: Set[str],
     raised: List[BaseException],
     on_worker: Callable[[Callable[[], Any]], Any],
+    *,
+    progress: Optional[_RunProgress] = None,
+    report: Any = None,
 ) -> None:
 
     def _take() -> List[Any]:
@@ -3878,6 +3996,8 @@ async def _consume_batches(
             if spec is None:
                 run.failed += 1
                 continue
+            if progress is not None:
+                progress.note_entity(entity)
             if spec["kind"] == "fixed":
                 try:
                     await writer.record_fixed(entity, key, payload)
@@ -3894,6 +4014,7 @@ async def _consume_batches(
                 run.failed += len(records)
                 run.failed_entities.add(entity)
                 run.errors.append(str(exc))
+        await _flush_progress(writer, run, progress, report=report)
         if raised:
             raise raised[0]
 

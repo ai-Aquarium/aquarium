@@ -14,6 +14,7 @@
   },
   "runStatus": {
     "running": "執行中",
+    "runningPct": "執行中 · {pct}%",
     "ok": "成功",
     "partial": "部分完成",
     "error": "失敗"

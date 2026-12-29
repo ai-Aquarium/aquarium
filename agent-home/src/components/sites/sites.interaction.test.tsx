@@ -325,4 +325,45 @@ describe("Logins", () => {
     render(<SiteDetail {...props} site={site({ access: "read" })} grants={null} me="ken" />);
     expect(document.querySelector('[data-component="LoginsCard"]')).toBeNull();
   });
+
+  it("renders running progress percentage, current step hint, and live counts on RunsTab", () => {
+    const running = {
+      id: "run-1",
+      mode: "full" as const,
+      trigger: "manual",
+      status: "running",
+      started_at: "2026-12-29T17:18:00Z",
+      finished_at: null,
+      pages: 14,
+      inserted: 240,
+      updated: 18,
+      removed: 0,
+      versions: 2,
+      error: null,
+      detail: {
+        progress: { completed: 14, total: 30, percent: 47, login: "bluewave", entity: "care_refunds" },
+      },
+    };
+    const runningLegacy = {
+      id: "run-0",
+      mode: "full" as const,
+      trigger: "manual",
+      status: "running",
+      started_at: "2026-12-29T17:00:00Z",
+      finished_at: null,
+      pages: 0,
+      inserted: 0,
+      updated: 0,
+      removed: 0,
+      versions: 0,
+      error: null,
+      detail: null,
+    };
+    render(<SiteDetail {...props} initialTab="runs" runs={[running, runningLegacy]} site={site()} grants={[]} me="leo" />);
+    const tab = within(document.querySelector('[data-component="RunsTab"]') as HTMLElement);
+    expect(tab.getByText("Running · 47%")).toBeTruthy();
+    expect(tab.getByText("bluewave · care_refunds (14/30)")).toBeTruthy();
+    expect(tab.getByText("240")).toBeTruthy();
+    expect(tab.getByText("Running")).toBeTruthy();
+  });
 });
