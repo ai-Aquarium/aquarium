@@ -8,7 +8,7 @@ metadata:
   hermes:
     tags: [apps, clone, rea, clean-room, vibe-coding, nextjs, supabase, projects]
     category: software-development
-    related_skills: [vibe-code-app, create-in-house-tool, projects, promote-artifact]
+    related_skills: [vibe-code-app, app-unit-system-testing, create-in-house-tool, projects, promote-artifact]
 ---
 
 # Clone Web App Skill (Clean-Room)
@@ -184,9 +184,15 @@ When cloning any authenticated app:
    with no visible effect, and **every** copy-check blocker
    (copied bundle code, identical image/font hashes, raw evidence leaks, or
    unintended original brand/logo references) before handing off for review.
-7. **Review & Make it live.** Follow **vibe-code-app** and **promote-artifact**
-   so the person inspects the preview, parity report, and review warnings
-   before promoting or publishing.
+7. **Unit & system testing (pre-human QA).** Follow **app-unit-system-testing**
+   to run all 5 QA gates on the built dev preview before asking a human to test:
+   unit tests + `npm run check`, clean-DB migration check, live CRUD/API/MCP
+   system tests (cleaning up synthetic data), multi-role server-side RBAC checks
+   (when RBAC is present), and browser UI smoke verification with a concise
+   Human-Testing Readiness Report.
+8. **Review & Make it live.** Follow **vibe-code-app** and **promote-artifact**
+   so the person inspects the preview, parity report, test readiness report, and
+   review warnings before promoting or publishing.
 
 ## When to Ask the Person
 

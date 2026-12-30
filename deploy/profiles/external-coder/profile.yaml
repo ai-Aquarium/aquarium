@@ -10,6 +10,7 @@ description: >-
 skills:
   - software-development/vibe-code-app
   - software-development/clone-web-app
+  - software-development/app-unit-system-testing
   - software-development/create-in-house-tool
   - software-development/test-driven-development
   - software-development/systematic-debugging

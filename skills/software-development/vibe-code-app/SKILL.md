@@ -8,7 +8,7 @@ metadata:
   hermes:
     tags: [apps, vibe-coding, nextjs, supabase, kanban, projects, dev-prod, mcp]
     category: software-development
-    related_skills: [clone-web-app, create-in-house-tool, projects, promote-artifact]
+    related_skills: [clone-web-app, app-unit-system-testing, create-in-house-tool, projects, promote-artifact]
 ---
 
 # Vibe-Code App Skill
