@@ -340,10 +340,13 @@ def _git_init(project: Path, message: str) -> None:
 
 def _app_manifest(name: str, slug: str, *, port: int, web_url: str, hosting: str,
                   provider: Optional[str], base_paths: Mapping[str, str],
-                  rbac: bool = False) -> Dict[str, object]:
+                  rbac: bool = False,
+                  rbac_bootstrap_admin: Optional[str] = None) -> Dict[str, object]:
     config: Dict[str, object] = {}
     if rbac:
         config["rbac"] = True
+        if rbac_bootstrap_admin:
+            config["rbac_bootstrap_admin"] = rbac_bootstrap_admin
     return {
         "name": name,
         "stack": "nextjs-supabase",
@@ -376,6 +379,7 @@ def scaffold_in_house_tool(
     hosting: str = "local",
     provider: str | None = None,
     rbac: bool = False,
+    rbac_bootstrap_admin: str | None = None,
 ) -> ScaffoldResult:
     """Generate an in-house tool under ``root/<name>`` from ``template``.
 
@@ -412,6 +416,7 @@ def scaffold_in_house_tool(
         "provider": provider or "",
         "auth": "aquarium" if hosting == "local" else "supabase",
         "template_version": str(TEMPLATE_VERSION),
+        "rbac_bootstrap_admin": json.dumps(rbac_bootstrap_admin or ""),
     }
 
     written: List[str] = []
@@ -428,7 +433,8 @@ def scaffold_in_house_tool(
     manifest: Dict[str, object] = {}
     if app:
         manifest = _app_manifest(name, slug, port=tool_port, web_url=web_url, hosting=hosting,
-                                 provider=provider, base_paths=base_paths, rbac=rbac)
+                                 provider=provider, base_paths=base_paths, rbac=rbac,
+                                 rbac_bootstrap_admin=rbac_bootstrap_admin)
         _write("tool.config.json", (json.dumps(manifest, indent=2) + "\n").encode("utf-8"))
         _write("app/icon.png", render_app_icon(name))
         _git_init(project, f"chore: scaffold {name} from the {template} template v{TEMPLATE_VERSION}")

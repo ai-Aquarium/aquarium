@@ -382,10 +382,12 @@ async def _cmd_new_app(args, principal, registry, prod_store, mode) -> None:
     try:
         if hosting == "local":
             port, ref = runtime.allocate(name, "dev")
+        rbac_enabled = bool(getattr(args, "rbac", False))
         try:
             scaffold = scaffold_in_house_tool(
                 name, tools_root, template=template, hosting=hosting,
-                provider=provider, rbac=bool(getattr(args, "rbac", False)),
+                provider=provider, rbac=rbac_enabled,
+                rbac_bootstrap_admin=principal.user_id if rbac_enabled else None,
                 **({"port": port} if port else {}),
             )
         except TypeError as exc:

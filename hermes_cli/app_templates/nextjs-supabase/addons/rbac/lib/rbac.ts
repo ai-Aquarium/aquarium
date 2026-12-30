@@ -1,6 +1,7 @@
 import type { AppUser } from "./auth";
 import { getUser } from "./auth";
 import { db } from "./db";
+import { RBAC_BOOTSTRAP_ADMIN } from "./rbac-config";
 
 export interface PermissionOverride {
   permission: string;
@@ -82,9 +83,10 @@ export function stripProtectedFields<T extends Record<string, unknown>>(
 
 /**
  * Resolve the signed-in user to their effective in-app RBAC profile.
- * Auto-provisions on first visit: the very first user in an empty DB
- * bootstraps as super_user ('admin'); subsequent users start active with
- * no role until assigned one under /admin/access.
+ * Auto-provisions on first visit: only the recorded bootstrap admin
+ * (RBAC_BOOTSTRAP_ADMIN, the operator who scaffolded the app) is promoted
+ * to super_user ('admin'); all other visitors start active with no role
+ * until assigned one under /admin/access.
  */
 export async function resolveAccess(user: AppUser | null): Promise<EffectiveAccess | null> {
   if (!user) return null;
@@ -113,13 +115,12 @@ export async function resolveAccess(user: AppUser | null): Promise<EffectiveAcce
   );
 
   if (rowRes.rows.length === 0) {
-    const countRes = await pool.query(`SELECT COUNT(*)::int AS n FROM rbac_users`);
-    const isFirstUser = Number(countRes.rows[0]?.n ?? 0) === 0;
+    const isBootstrapAdmin = Boolean(RBAC_BOOTSTRAP_ADMIN && user.id === RBAC_BOOTSTRAP_ADMIN);
     await pool.query(
       `INSERT INTO rbac_users (aquarium_user_id, display_name, role_code, super_user, is_active, last_seen_at)
        VALUES ($1, $2, $3, $4, true, now())
        ON CONFLICT (aquarium_user_id) DO NOTHING`,
-      [user.id, user.id, isFirstUser ? "admin" : null, isFirstUser],
+      [user.id, user.id, isBootstrapAdmin ? "admin" : null, isBootstrapAdmin],
     );
     rowRes = await pool.query(
       `SELECT u.aquarium_user_id, u.display_name, u.role_code, u.super_user, u.is_active,
