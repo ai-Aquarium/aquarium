@@ -178,6 +178,7 @@ def _is_app_new(args) -> bool:
     return bool(
         getattr(args, "hosting", None)
         or getattr(args, "provider", None)
+        or getattr(args, "rbac", False)
         or getattr(args, "template", None) not in (None, "minimal")
     )
 
@@ -369,6 +370,8 @@ async def _cmd_new_app(args, principal, registry, prod_store, mode) -> None:
         raise SystemExit("refused: --hosting external needs --provider.")
     if hosting == "local" and provider:
         raise SystemExit("refused: --provider is only for --hosting external.")
+    if getattr(args, "rbac", False) and template == "minimal":
+        raise SystemExit("refused: --rbac is supported only for --template nextjs-supabase.")
     try:
         rt.validate_slug(name)
         await rt.admit(registry, principal, "create", tool=name, hosting=hosting)
@@ -382,10 +385,13 @@ async def _cmd_new_app(args, principal, registry, prod_store, mode) -> None:
     try:
         if hosting == "local":
             port, ref = runtime.allocate(name, "dev")
+        rbac_enabled = bool(getattr(args, "rbac", False))
         try:
             scaffold = scaffold_in_house_tool(
                 name, tools_root, template=template, hosting=hosting,
-                provider=provider, **({"port": port} if port else {}),
+                provider=provider, rbac=rbac_enabled,
+                rbac_bootstrap_admin=principal.user_id if rbac_enabled else None,
+                **({"port": port} if port else {}),
             )
         except TypeError as exc:
             raise SystemExit(
@@ -714,6 +720,10 @@ def register_tool_subparser(subparsers) -> None:
     new.add_argument(
         "--provider", choices=("vercel", "railway", "aws_amplify", "alibaba_fc"),
         default=None, help="Hosting provider for --hosting external",
+    )
+    new.add_argument(
+        "--rbac", action="store_true", default=False,
+        help="Include generic in-app RBAC schema, server guards, admin UI, and route-coverage check (nextjs-supabase only)",
     )
     new.set_defaults(func=cmd_tool, tool_action="new")
 
