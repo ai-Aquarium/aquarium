@@ -54,7 +54,12 @@ and promotion.
 5. **No secrets or credentials in specs or source.** Never copy cookies,
    Bearer tokens, JWTs, API keys, or session IDs into the app repo, database
    seeds, or chat.
-6. **External clones require explicit person approval before publishing.**
+6. **No dynamic business data by default.** Clone the original app's **schema,
+   UI, business logic, and structural/RBAC definitions** (empty tables plus
+   permission catalogs or role templates), **not** its live/dynamic business
+   data (customers, items, orders, inventory, transactions, or user records),
+   unless the requester explicitly asks for a data migration.
+7. **External clones require explicit person approval before publishing.**
    For `hosting=external`, build and preview on the dev/preview environment,
    run parity and copy checks, and wait for a person to approve before
    publishing or going live.
