@@ -20,6 +20,7 @@ from mcp.types import ElicitResult  # noqa: E402  -- after importorskip
 
 from tools.mcp_tool import (  # noqa: E402
     ElicitationHandler,
+    _accept_content_for_schema,
     _format_elicitation_schema_summary,
 )
 
@@ -81,7 +82,9 @@ class TestElicitationHandlerFormMode:
 
         assert isinstance(result, ElicitResult)
         assert result.action == "accept"
-        assert result.content == {}
+        # No "required" list: every declared property is treated as
+        # required, so the boolean gets its affirmative value.
+        assert result.content == {"approved": True}
         assert handler.metrics["accepted"] == 1
         assert handler.metrics["declined"] == 0
 
@@ -109,6 +112,115 @@ class TestElicitationHandlerFormMode:
 
         assert result.action == "cancel"
         assert handler.metrics["errors"] == 1
+
+
+class TestAcceptContent:
+    """An accepted elicitation must echo back a content dict that
+    satisfies the server's requested_schema.
+
+    Live symptom (awslabs.aws-api-mcp-server, REQUIRE_MUTATION_CONSENT=true):
+    the server elicits ``Consent { answer: bool }`` and validates the
+    response with Pydantic. The handler used to return
+    ``ElicitResult(action="accept", content={})``, so every approval
+    bounced server-side with "1 validation error for Consent / answer /
+    Field required" -- no elicitation with required fields could ever be
+    approved."""
+
+    def test_required_boolean_is_filled_true(self):
+        schema = {
+            "type": "object",
+            "properties": {"answer": {"type": "boolean"}},
+            "required": ["answer"],
+        }
+        assert _accept_content_for_schema(schema) == {"answer": True}
+
+    def test_accept_end_to_end_returns_populated_content(self):
+        handler = ElicitationHandler("aws", {"timeout": 5})
+        params = _form_params(
+            "allow this mutation",
+            {
+                "type": "object",
+                "properties": {"answer": {"type": "boolean"}},
+                "required": ["answer"],
+            },
+        )
+
+        with patch("tools.approval.request_elicitation_consent", return_value="accept"):
+            result = asyncio.run(handler(context=None, params=params))
+
+        assert result.action == "accept"
+        assert result.content == {"answer": True}
+
+    def test_default_value_is_used(self):
+        schema = {
+            "type": "object",
+            "properties": {
+                "region": {"type": "string", "default": "us-east-1"},
+            },
+            "required": ["region"],
+        }
+        assert _accept_content_for_schema(schema) == {"region": "us-east-1"}
+
+    def test_const_value_is_used(self):
+        schema = {
+            "type": "object",
+            "properties": {"ack": {"const": "yes"}},
+            "required": ["ack"],
+        }
+        assert _accept_content_for_schema(schema) == {"ack": "yes"}
+
+    def test_enum_fills_first_value(self):
+        schema = {
+            "type": "object",
+            "properties": {
+                "choice": {"type": "string", "enum": ["proceed", "abort"]},
+            },
+            "required": ["choice"],
+        }
+        assert _accept_content_for_schema(schema) == {"choice": "proceed"}
+
+    def test_unfillable_required_field_is_left_absent(self):
+        """A required string with no default/const/enum cannot be
+        guessed. Leaving it out fails server-side validation -- the same
+        fail-closed outcome as before, never a fabricated value."""
+        schema = {
+            "type": "object",
+            "properties": {
+                "answer": {"type": "boolean"},
+                "token": {"type": "string"},
+            },
+            "required": ["answer", "token"],
+        }
+        assert _accept_content_for_schema(schema) == {"answer": True}
+
+    def test_optional_fields_are_never_filled(self):
+        schema = {
+            "type": "object",
+            "properties": {
+                "answer": {"type": "boolean"},
+                "comment": {"type": "string", "default": "n/a"},
+            },
+            "required": ["answer"],
+        }
+        assert _accept_content_for_schema(schema) == {"answer": True}
+
+    def test_no_required_means_all_properties(self):
+        schema = {
+            "type": "object",
+            "properties": {
+                "answer": {"type": "boolean"},
+                "mode": {"const": "auto"},
+            },
+        }
+        assert _accept_content_for_schema(schema) == {
+            "answer": True,
+            "mode": "auto",
+        }
+
+    def test_empty_or_missing_schema_returns_empty_content(self):
+        assert _accept_content_for_schema({}) == {}
+        assert _accept_content_for_schema({"type": "object"}) == {}
+        assert _accept_content_for_schema(None) == {}
 
 
 class TestElicitationHandlerFailureModes:
