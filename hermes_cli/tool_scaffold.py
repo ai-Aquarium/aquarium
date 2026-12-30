@@ -180,12 +180,20 @@ def _template_files(template_dir: Path) -> Dict[str, Path]:
     return out
 
 
-def _template_sources(template: str, hosting: str, provider: Optional[str]) -> Dict[str, Path]:
+def _template_sources(
+    template: str,
+    hosting: str,
+    provider: Optional[str],
+    *,
+    rbac: bool = False,
+) -> Dict[str, Path]:
     root = TEMPLATES_DIR / template
     if template == "minimal":
         return _template_files(root)
     sources = _template_files(root / "base")
     sources.update(_template_files(root / "hosting" / (provider or hosting)))
+    if rbac:
+        sources.update(_template_files(root / "addons" / "rbac"))
     return sources
 
 
@@ -331,7 +339,11 @@ def _git_init(project: Path, message: str) -> None:
 # ── scaffold ─────────────────────────────────────────────────────────────────
 
 def _app_manifest(name: str, slug: str, *, port: int, web_url: str, hosting: str,
-                  provider: Optional[str], base_paths: Mapping[str, str]) -> Dict[str, object]:
+                  provider: Optional[str], base_paths: Mapping[str, str],
+                  rbac: bool = False) -> Dict[str, object]:
+    config: Dict[str, object] = {}
+    if rbac:
+        config["rbac"] = True
     return {
         "name": name,
         "stack": "nextjs-supabase",
@@ -350,7 +362,7 @@ def _app_manifest(name: str, slug: str, *, port: int, web_url: str, hosting: str
         "env": list(APP_ENV_NAMES),
         # Behavioural config lives here (and in the registry row), never in a
         # HERMES_* env var. Secrets are delivered by the runtime, never written.
-        "config": {},
+        "config": config,
     }
 
 
@@ -363,6 +375,7 @@ def scaffold_in_house_tool(
     template: str = "minimal",
     hosting: str = "local",
     provider: str | None = None,
+    rbac: bool = False,
 ) -> ScaffoldResult:
     """Generate an in-house tool under ``root/<name>`` from ``template``.
 
@@ -370,10 +383,14 @@ def scaffold_in_house_tool(
     default :data:`DEFAULT_PROVIDER`) is one of :data:`PROVIDERS`. ``minimal``
     is idempotent per file (a re-scaffold refreshes the template);
     ``nextjs-supabase`` refuses to overwrite an existing app repository.
+    Set ``rbac=True`` (``nextjs-supabase`` only) to include the generic
+    in-app RBAC migration, server-side guard, admin UI, and route-coverage check.
     """
     if not _NAME.fullmatch(name or ""):
         raise ValueError(f"Invalid tool name: {name!r}")
     provider = _check_choices(template, hosting, provider)
+    if rbac and template == "minimal":
+        raise ValueError("rbac=True is supported only for the nextjs-supabase template")
 
     slug = _slug(name)
     tool_port = port if port is not None else resolve_port(name)
@@ -405,13 +422,13 @@ def scaffold_in_house_tool(
         target.write_bytes(content)
         written.append(relative)
 
-    for relative, source in _template_sources(template, hosting, provider).items():
+    for relative, source in _template_sources(template, hosting, provider, rbac=rbac).items():
         _write(relative, _render(source.read_text(encoding="utf-8"), tokens).encode("utf-8"))
 
     manifest: Dict[str, object] = {}
     if app:
         manifest = _app_manifest(name, slug, port=tool_port, web_url=web_url, hosting=hosting,
-                                 provider=provider, base_paths=base_paths)
+                                 provider=provider, base_paths=base_paths, rbac=rbac)
         _write("tool.config.json", (json.dumps(manifest, indent=2) + "\n").encode("utf-8"))
         _write("app/icon.png", render_app_icon(name))
         _git_init(project, f"chore: scaffold {name} from the {template} template v{TEMPLATE_VERSION}")

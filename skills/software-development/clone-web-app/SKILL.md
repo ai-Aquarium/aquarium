@@ -139,10 +139,14 @@ When cloning any authenticated app:
    and whether in-app RBAC should be cloned.
 3. **Clone RBAC cleanly on top of Aquarium SSO.** For `hosting=local` apps, do
    not build a second password login unless the requester explicitly asks for
-   one; instead, store roles, permissions, and user-role assignments in the
-   app's own database keyed by Aquarium's `user_id` (from
-   `X-Aquarium-Principal`), enforce them in server-side API routes and UI
-   navigation, and include the role/user-permission management screen(s).
+   one; instead, scaffold with
+   `hermes tool new <slug> --template nextjs-supabase --hosting local --rbac` so
+   the app starts with `rbac_roles` / `rbac_users` / `rbac_user_permissions` /
+   `rbac_audit_logs`, `lib/rbac.ts`, `<ProtectedPage>`, `/admin/access`, and
+   the automated route-coverage test in `tests/rbac.test.ts` (which fails
+   `npm run check` if any non-public page or API route omits server-side RBAC
+   enforcement). Customize the role templates and permissions to match the
+   source app.
 
 ## Workflow (`hermes app clone`)
 

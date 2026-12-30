@@ -385,7 +385,8 @@ async def _cmd_new_app(args, principal, registry, prod_store, mode) -> None:
         try:
             scaffold = scaffold_in_house_tool(
                 name, tools_root, template=template, hosting=hosting,
-                provider=provider, **({"port": port} if port else {}),
+                provider=provider, rbac=bool(getattr(args, "rbac", False)),
+                **({"port": port} if port else {}),
             )
         except TypeError as exc:
             raise SystemExit(
@@ -714,6 +715,10 @@ def register_tool_subparser(subparsers) -> None:
     new.add_argument(
         "--provider", choices=("vercel", "railway", "aws_amplify", "alibaba_fc"),
         default=None, help="Hosting provider for --hosting external",
+    )
+    new.add_argument(
+        "--rbac", action="store_true", default=False,
+        help="Include generic in-app RBAC schema, server guards, admin UI, and route-coverage check (nextjs-supabase only)",
     )
     new.set_defaults(func=cmd_tool, tool_action="new")
 

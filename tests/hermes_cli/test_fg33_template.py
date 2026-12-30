@@ -352,3 +352,56 @@ def test_app_mcp_handler_handshakes_and_enforces_bearer(tmp_path: Path) -> None:
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert re.search(r"^# fail 0$", proc.stdout, re.M), proc.stdout
     assert re.search(r"^# pass [1-9]", proc.stdout, re.M), proc.stdout
+
+
+# ── generic opt-in RBAC scaffold & automated coverage check ──────────────────
+
+@needs_git
+def test_rbac_addon_scaffolds_cleanly_and_records_config(tmp_path: Path) -> None:
+    result = _scaffold_app(tmp_path, name="wms-demo", rbac=True)
+    project = result.root
+
+    expected_rbac_files = (
+        "supabase/migrations/00000000000001_rbac.sql",
+        "lib/rbac.ts",
+        "app/components/access-denied.tsx",
+        "app/components/protected-page.tsx",
+        "app/api/rbac/me/route.ts",
+        "app/api/rbac/roles/route.ts",
+        "app/api/rbac/users/route.ts",
+        "app/admin/access/page.tsx",
+        "app/admin/access/access-manager.tsx",
+        "tests/rbac.test.ts",
+    )
+    for rel in expected_rbac_files:
+        assert (project / rel).is_file(), rel
+        assert rel in result.files
+
+    for path in _text_files(project):
+        text = path.read_text(encoding="utf-8")
+        assert not TOKEN.search(text), f"unrendered token in {path}"
+        assert "HERMES_" not in text, path
+
+    manifest = json.loads((project / "tool.config.json").read_text())
+    assert manifest["config"].get("rbac") is True
+    assert validate_tool_config(manifest) == manifest
+
+    # Automated route-coverage check is present and wired into tests/rbac.test.ts.
+    rbac_test = (project / "tests/rbac.test.ts").read_text(encoding="utf-8")
+    assert "RBAC server-side route coverage" in rbac_test
+    assert "ProtectedPage" in rbac_test
+    assert "resolveAccess" in rbac_test
+
+
+def test_rbac_addon_rejected_on_minimal_template(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="nextjs-supabase"):
+        scaffold_in_house_tool("tiny", tmp_path, template="minimal", rbac=True)
+    assert not (tmp_path / "tiny").exists()
+
+
+@needs_git
+def test_default_scaffold_does_not_include_rbac_addon(tmp_path: Path) -> None:
+    result = _scaffold_app(tmp_path, name="plain-app")
+    assert not (result.root / "lib/rbac.ts").exists()
+    assert not (result.root / "tests/rbac.test.ts").exists()
+    assert result.manifest["config"] == {}
