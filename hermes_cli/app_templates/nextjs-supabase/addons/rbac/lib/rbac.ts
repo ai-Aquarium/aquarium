@@ -32,6 +32,10 @@ export function computeEffectivePermissions(
   return perms;
 }
 
+export function isActiveSuperUser(access: EffectiveAccess | null): boolean {
+  return Boolean(access && access.isActive && access.superUser);
+}
+
 export function hasPermission(access: EffectiveAccess | null, permission: string): boolean {
   if (!access || !access.isActive) return false;
   if (access.superUser || access.permissions.has("*")) return true;

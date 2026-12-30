@@ -5,6 +5,7 @@ import {
   computeEffectivePermissions,
   filterByScope,
   hasPermission,
+  isActiveSuperUser,
   isScopeAllowed,
   stripProtectedFields,
   type EffectiveAccess,
@@ -41,10 +42,13 @@ describe("RBAC engine", () => {
 
   it("grants super_user wildcard access while denying inactive users", () => {
     const activeSuper = makeAccess({ superUser: true, permissions: new Set(["*"]) });
+    expect(isActiveSuperUser(activeSuper)).toBe(true);
     expect(hasPermission(activeSuper, "admin:manage")).toBe(true);
 
     const inactiveSuper = makeAccess({ superUser: true, isActive: false, permissions: new Set(["*"]) });
+    expect(isActiveSuperUser(inactiveSuper)).toBe(false);
     expect(hasPermission(inactiveSuper, "records:read")).toBe(false);
+    expect(isActiveSuperUser(null)).toBe(false);
   });
 
   it("filters rows by allowed scopes and strips protected fields without permission", () => {

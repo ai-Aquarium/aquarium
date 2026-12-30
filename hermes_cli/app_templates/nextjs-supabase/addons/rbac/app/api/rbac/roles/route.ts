@@ -1,12 +1,14 @@
 import { NextResponse } from "next/server";
 import { getUser } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { logAudit, resolveAccess } from "@/lib/rbac";
+import { isActiveSuperUser, logAudit, resolveAccess } from "@/lib/rbac";
 
 export async function GET() {
   const access = await resolveAccess(await getUser());
   if (!access) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  if (!access.superUser) return NextResponse.json({ error: "Forbidden: super_user required" }, { status: 403 });
+  if (!isActiveSuperUser(access)) {
+    return NextResponse.json({ error: "Forbidden: active super_user required" }, { status: 403 });
+  }
 
   const pool = db();
   if (!pool) return NextResponse.json({ roles: [] });
@@ -19,7 +21,9 @@ export async function GET() {
 export async function PATCH(request: Request) {
   const access = await resolveAccess(await getUser());
   if (!access) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  if (!access.superUser) return NextResponse.json({ error: "Forbidden: super_user required" }, { status: 403 });
+  if (!isActiveSuperUser(access)) {
+    return NextResponse.json({ error: "Forbidden: active super_user required" }, { status: 403 });
+  }
 
   const body = (await request.json()) as {
     code?: string;
