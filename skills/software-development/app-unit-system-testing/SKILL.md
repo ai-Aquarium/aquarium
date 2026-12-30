@@ -63,20 +63,24 @@ with a concrete reason, e.g., Gate 4 only if the app has no in-app RBAC).
 ### Gate 2 — Database & Migration Verification
 
 1. Confirm all forward-only migrations in `supabase/migrations/` apply cleanly
-   against the app's dev database (`hermes tool build <slug>` or
-   `aquarium apps db migrate <slug> dev`).
+   against the app's dev database (for `hosting=local`, via
+   `hermes tool build <slug>` or `aquarium apps db migrate <slug> dev`; for
+   `hosting=external`, against the provider's dev/preview database).
 2. Verify schema integrity:
    - Required tables, foreign keys, indexes, and structural seed rows (e.g., role templates, permission catalog, document sequences) exist.
    - On clean-room clones without an explicit data migration request, confirm dynamic business tables (customers, orders, inventory, transactions, users) contain **0 rows** (excluding the current bootstrap admin if already signed in).
 
 ### Gate 3 — Live System & API Integration Tests
 
-Ensure the dev instance is running (`hermes tool start <slug>` / `hermes tool status <slug>`).
+Ensure the dev/preview instance is running (for `hosting=local`,
+`hermes tool start <slug>` / `hermes tool status <slug>`; for
+`hosting=external`, use the provider's preview deployment URL).
 
 1. **Health & page smoke sweep:** Fetch `/api/health` and every non-parameterized
-   app route on the running dev instance. Confirm HTTP `200`, no Next.js error
-   boundary (`Application error`, `NEXT_HTTP_ERROR_FALLBACK`), and no server
-   exceptions in `hermes tool logs <slug>`.
+   app route on the running dev/preview instance. Confirm HTTP `200`, no Next.js
+   error boundary (`Application error`, `NEXT_HTTP_ERROR_FALLBACK`), and no
+   server exceptions in the logs (`hermes tool logs <slug>` for local apps or
+   provider deployment logs for external apps).
 2. **CRUD & workflow round-trip:** Exercise the core API routes end-to-end
    against the live dev database:
    - Create a synthetic record (`POST`) -> verify persisted (`GET`) -> update (`PATCH`/`PUT`) -> exercise primary workflow transitions (e.g., approve/close/cancel) -> delete/cleanup (`DELETE` or transactional teardown).

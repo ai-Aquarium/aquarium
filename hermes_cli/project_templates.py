@@ -859,8 +859,10 @@ BUILTIN_TEMPLATES: List[dict] = [
                             "round-trips and 400/401/403/404 checks with full synthetic "
                             "test-data cleanup, (4) server-side RBAC enforcement across "
                             "roles/scopes/protected fields (when RBAC is present), and "
-                            "(5) browser UI smoke walk on `/apps-dev/{target_slug}/` "
-                            "with zero console/network errors. Fix every failure at its "
+                            "(5) browser UI smoke walk on the dev preview URL "
+                            "(`/apps-dev/{target_slug}/` for local apps or the provider "
+                            "preview URL for external apps) with zero console/network "
+                            "errors. Fix every failure at its "
                             "root cause, re-run, and attach a concise Human-Testing "
                             "Readiness Report."
                         ),
