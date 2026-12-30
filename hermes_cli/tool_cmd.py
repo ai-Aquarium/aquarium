@@ -178,6 +178,7 @@ def _is_app_new(args) -> bool:
     return bool(
         getattr(args, "hosting", None)
         or getattr(args, "provider", None)
+        or getattr(args, "rbac", False)
         or getattr(args, "template", None) not in (None, "minimal")
     )
 
@@ -369,6 +370,8 @@ async def _cmd_new_app(args, principal, registry, prod_store, mode) -> None:
         raise SystemExit("refused: --hosting external needs --provider.")
     if hosting == "local" and provider:
         raise SystemExit("refused: --provider is only for --hosting external.")
+    if getattr(args, "rbac", False) and template == "minimal":
+        raise SystemExit("refused: --rbac is supported only for --template nextjs-supabase.")
     try:
         rt.validate_slug(name)
         await rt.admit(registry, principal, "create", tool=name, hosting=hosting)

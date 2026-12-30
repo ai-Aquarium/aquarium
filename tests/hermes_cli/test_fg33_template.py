@@ -358,12 +358,14 @@ def test_app_mcp_handler_handshakes_and_enforces_bearer(tmp_path: Path) -> None:
 
 @needs_git
 def test_rbac_addon_scaffolds_cleanly_and_records_config(tmp_path: Path) -> None:
-    result = _scaffold_app(tmp_path, name="wms-demo", rbac=True)
+    result = _scaffold_app(tmp_path, name="wms-demo", rbac=True, rbac_bootstrap_admin="owner-123")
     project = result.root
 
     expected_rbac_files = (
         "supabase/migrations/00000000000001_rbac.sql",
         "lib/rbac.ts",
+        "lib/rbac-config.ts",
+        "app/page.tsx",
         "app/components/access-denied.tsx",
         "app/components/protected-page.tsx",
         "app/api/rbac/me/route.ts",
@@ -384,13 +386,26 @@ def test_rbac_addon_scaffolds_cleanly_and_records_config(tmp_path: Path) -> None
 
     manifest = json.loads((project / "tool.config.json").read_text())
     assert manifest["config"].get("rbac") is True
+    assert manifest["config"].get("rbac_bootstrap_admin") == "owner-123"
     assert validate_tool_config(manifest) == manifest
+
+    rbac_cfg = (project / "lib/rbac-config.ts").read_text(encoding="utf-8")
+    assert '"owner-123"' in rbac_cfg
 
     # Automated route-coverage check is present and wired into tests/rbac.test.ts.
     rbac_test = (project / "tests/rbac.test.ts").read_text(encoding="utf-8")
     assert "RBAC server-side route coverage" in rbac_test
     assert "ProtectedPage" in rbac_test
     assert "resolveAccess" in rbac_test
+
+
+def test_cli_rbac_flag_routes_to_app_handler() -> None:
+    from types import SimpleNamespace
+    from hermes_cli.tool_cmd import _is_app_new
+
+    assert _is_app_new(SimpleNamespace(hosting=None, provider=None, template=None, rbac=True))
+    assert _is_app_new(SimpleNamespace(hosting=None, provider=None, template="minimal", rbac=True))
+    assert not _is_app_new(SimpleNamespace(hosting=None, provider=None, template=None, rbac=False))
 
 
 def test_rbac_addon_rejected_on_minimal_template(tmp_path: Path) -> None:
