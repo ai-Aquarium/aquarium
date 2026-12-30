@@ -24,6 +24,26 @@ interface OverrideRow {
   granted: boolean;
 }
 
+function parseCommaList(raw: string): string[] {
+  return raw
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function parseOverrides(raw: string): Array<{ permission: string; granted: boolean }> {
+  return raw
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .map((tok) =>
+      tok.startsWith("-")
+        ? { permission: tok.slice(1).trim(), granted: false }
+        : { permission: tok.replace(/^\+/, "").trim(), granted: true },
+    )
+    .filter((o) => o.permission.length > 0);
+}
+
 export default function AccessManager({
   apiBase,
   initialUsers,
@@ -36,25 +56,46 @@ export default function AccessManager({
   initialOverrides: OverrideRow[];
 }) {
   const [users, setUsers] = useState(initialUsers);
-  const [roles, setRoles] = useState(initialRoles);
-  const [overrides, setOverrides] = useState<Record<string, Array<{ permission: string; granted: boolean }>>>(() => {
-    const map: Record<string, Array<{ permission: string; granted: boolean }>> = {};
+  const [roles] = useState(initialRoles);
+  const [rolePermDrafts, setRolePermDrafts] = useState<Record<string, string>>(() =>
+    Object.fromEntries(initialRoles.map((r) => [r.code, (r.default_permissions ?? []).join(", ")])),
+  );
+  const [roleScopeDrafts, setRoleScopeDrafts] = useState<Record<string, string>>(() =>
+    Object.fromEntries(initialRoles.map((r) => [r.code, (r.default_scopes ?? []).join(", ")])),
+  );
+  const [userScopeDrafts, setUserScopeDrafts] = useState<Record<string, string>>(() =>
+    Object.fromEntries(initialUsers.map((u) => [u.aquarium_user_id, (u.allowed_scopes ?? []).join(", ")])),
+  );
+  const [overrideDrafts, setOverrideDrafts] = useState<Record<string, string>>(() => {
+    const grouped: Record<string, string[]> = {};
     for (const ov of initialOverrides) {
-      if (!map[ov.aquarium_user_id]) map[ov.aquarium_user_id] = [];
-      map[ov.aquarium_user_id].push({ permission: ov.permission, granted: ov.granted });
+      if (!grouped[ov.aquarium_user_id]) grouped[ov.aquarium_user_id] = [];
+      grouped[ov.aquarium_user_id].push(`${ov.granted ? "+" : "-"}${ov.permission}`);
     }
-    return map;
+    return Object.fromEntries(
+      initialUsers.map((u) => [u.aquarium_user_id, (grouped[u.aquarium_user_id] ?? []).join(", ")]),
+    );
   });
   const [notice, setNotice] = useState("");
 
   async function saveRole(role: RoleRow) {
     setNotice("");
+    const payload = {
+      ...role,
+      default_permissions: parseCommaList(rolePermDrafts[role.code] ?? ""),
+      default_scopes: parseCommaList(roleScopeDrafts[role.code] ?? ""),
+    };
     const res = await fetch(`${apiBase}/api/rbac/roles`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(role),
+      body: JSON.stringify(payload),
     });
-    setNotice(res.ok ? `Saved role ${role.code}.` : `Failed to save role ${role.code}.`);
+    if (res.ok) {
+      setNotice(`Saved role ${role.code}.`);
+    } else {
+      const err = (await res.json().catch(() => ({}))) as { error?: string };
+      setNotice(err.error || `Failed to save role ${role.code}.`);
+    }
   }
 
   async function saveUser(user: UserRow) {
@@ -64,10 +105,16 @@ export default function AccessManager({
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         ...user,
-        overrides: overrides[user.aquarium_user_id] ?? [],
+        allowed_scopes: parseCommaList(userScopeDrafts[user.aquarium_user_id] ?? ""),
+        overrides: parseOverrides(overrideDrafts[user.aquarium_user_id] ?? ""),
       }),
     });
-    setNotice(res.ok ? `Updated ${user.display_name || user.aquarium_user_id}.` : "Failed to update user.");
+    if (res.ok) {
+      setNotice(`Updated ${user.display_name || user.aquarium_user_id}.`);
+    } else {
+      const err = (await res.json().catch(() => ({}))) as { error?: string };
+      setNotice(err.error || "Failed to update user.");
+    }
   }
 
   return (
@@ -87,28 +134,26 @@ export default function AccessManager({
             </tr>
           </thead>
           <tbody>
-            {roles.map((r, idx) => (
+            {roles.map((r) => (
               <tr key={r.code}>
                 <td style={{ padding: 6 }}><code>{r.code}</code> ({r.name})</td>
                 <td style={{ padding: 6 }}>
                   <input
                     style={{ width: "100%" }}
-                    value={(r.default_permissions ?? []).join(", ")}
-                    onChange={(e) => {
-                      const arr = e.target.value.split(",").map((s) => s.trim()).filter(Boolean);
-                      setRoles((prev) => prev.map((x, i) => (i === idx ? { ...x, default_permissions: arr } : x)));
-                    }}
+                    value={rolePermDrafts[r.code] ?? ""}
+                    onChange={(e) =>
+                      setRolePermDrafts((prev) => ({ ...prev, [r.code]: e.target.value }))
+                    }
                   />
                 </td>
                 <td style={{ padding: 6 }}>
                   <input
                     style={{ width: "100%" }}
-                    value={(r.default_scopes ?? []).join(", ")}
+                    value={roleScopeDrafts[r.code] ?? ""}
                     placeholder="All"
-                    onChange={(e) => {
-                      const arr = e.target.value.split(",").map((s) => s.trim()).filter(Boolean);
-                      setRoles((prev) => prev.map((x, i) => (i === idx ? { ...x, default_scopes: arr } : x)));
-                    }}
+                    onChange={(e) =>
+                      setRoleScopeDrafts((prev) => ({ ...prev, [r.code]: e.target.value }))
+                    }
                   />
                 </td>
                 <td style={{ padding: 6 }}>
@@ -135,80 +180,64 @@ export default function AccessManager({
             </tr>
           </thead>
           <tbody>
-            {users.map((u, idx) => {
-              const ovStr = (overrides[u.aquarium_user_id] ?? [])
-                .map((o) => `${o.granted ? "+" : "-"}${o.permission}`)
-                .join(", ");
-              return (
-                <tr key={u.aquarium_user_id}>
-                  <td style={{ padding: 6 }}>{u.display_name || u.aquarium_user_id}</td>
-                  <td style={{ padding: 6 }}>
-                    <select
-                      value={u.role_code ?? ""}
-                      onChange={(e) => {
-                        const val = e.target.value || null;
-                        setUsers((prev) => prev.map((x, i) => (i === idx ? { ...x, role_code: val } : x)));
-                      }}
-                    >
-                      <option value="">Unassigned</option>
-                      {roles.map((r) => (
-                        <option key={r.code} value={r.code}>{r.name}</option>
-                      ))}
-                    </select>
-                  </td>
-                  <td style={{ textAlign: "center", padding: 6 }}>
-                    <input
-                      type="checkbox"
-                      checked={u.super_user}
-                      onChange={(e) =>
-                        setUsers((prev) => prev.map((x, i) => (i === idx ? { ...x, super_user: e.target.checked } : x)))
-                      }
-                    />
-                  </td>
-                  <td style={{ textAlign: "center", padding: 6 }}>
-                    <input
-                      type="checkbox"
-                      checked={u.is_active}
-                      onChange={(e) =>
-                        setUsers((prev) => prev.map((x, i) => (i === idx ? { ...x, is_active: e.target.checked } : x)))
-                      }
-                    />
-                  </td>
-                  <td style={{ padding: 6 }}>
-                    <input
-                      value={(u.allowed_scopes ?? []).join(", ")}
-                      placeholder="All"
-                      onChange={(e) => {
-                        const arr = e.target.value.split(",").map((s) => s.trim()).filter(Boolean);
-                        setUsers((prev) => prev.map((x, i) => (i === idx ? { ...x, allowed_scopes: arr } : x)));
-                      }}
-                    />
-                  </td>
-                  <td style={{ padding: 6 }}>
-                    <input
-                      defaultValue={ovStr}
-                      placeholder="+records:export, -records:write"
-                      onBlur={(e) => {
-                        const parsed = e.target.value
-                          .split(",")
-                          .map((s) => s.trim())
-                          .filter(Boolean)
-                          .map((tok) =>
-                            tok.startsWith("-")
-                              ? { permission: tok.slice(1).trim(), granted: false }
-                              : { permission: tok.replace(/^\+/, "").trim(), granted: true },
-                          )
-                          .filter((o) => o.permission.length > 0);
-                        setOverrides((prev) => ({ ...prev, [u.aquarium_user_id]: parsed }));
-                      }}
-                    />
-                  </td>
-                  <td style={{ padding: 6 }}>
-                    <button type="button" onClick={() => saveUser(u)}>Save</button>
-                  </td>
-                </tr>
-              );
-            })}
+            {users.map((u, idx) => (
+              <tr key={u.aquarium_user_id}>
+                <td style={{ padding: 6 }}>{u.display_name || u.aquarium_user_id}</td>
+                <td style={{ padding: 6 }}>
+                  <select
+                    value={u.role_code ?? ""}
+                    onChange={(e) => {
+                      const val = e.target.value || null;
+                      setUsers((prev) => prev.map((x, i) => (i === idx ? { ...x, role_code: val } : x)));
+                    }}
+                  >
+                    <option value="">Unassigned</option>
+                    {roles.map((r) => (
+                      <option key={r.code} value={r.code}>{r.name}</option>
+                    ))}
+                  </select>
+                </td>
+                <td style={{ textAlign: "center", padding: 6 }}>
+                  <input
+                    type="checkbox"
+                    checked={u.super_user}
+                    onChange={(e) =>
+                      setUsers((prev) => prev.map((x, i) => (i === idx ? { ...x, super_user: e.target.checked } : x)))
+                    }
+                  />
+                </td>
+                <td style={{ textAlign: "center", padding: 6 }}>
+                  <input
+                    type="checkbox"
+                    checked={u.is_active}
+                    onChange={(e) =>
+                      setUsers((prev) => prev.map((x, i) => (i === idx ? { ...x, is_active: e.target.checked } : x)))
+                    }
+                  />
+                </td>
+                <td style={{ padding: 6 }}>
+                  <input
+                    value={userScopeDrafts[u.aquarium_user_id] ?? ""}
+                    placeholder="All"
+                    onChange={(e) =>
+                      setUserScopeDrafts((prev) => ({ ...prev, [u.aquarium_user_id]: e.target.value }))
+                    }
+                  />
+                </td>
+                <td style={{ padding: 6 }}>
+                  <input
+                    value={overrideDrafts[u.aquarium_user_id] ?? ""}
+                    placeholder="+records:export, -records:write"
+                    onChange={(e) =>
+                      setOverrideDrafts((prev) => ({ ...prev, [u.aquarium_user_id]: e.target.value }))
+                    }
+                  />
+                </td>
+                <td style={{ padding: 6 }}>
+                  <button type="button" onClick={() => saveUser(u)}>Save</button>
+                </td>
+              </tr>
+            ))}
           </tbody>
         </table>
       </section>
