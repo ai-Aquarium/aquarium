@@ -113,6 +113,32 @@ scroll, no change in view, and no focus or highlight. For a jump to a section,
 scroll to it and highlight it (for example a `:target` style), because the
 section may already be on screen.
 
+### Access Control & In-App RBAC
+
+Aquarium's front door (`hosting=local`) already handles **authentication** via
+Caddy `forward_auth` and forwards the verified user in `X-Aquarium-Principal`,
+plus **app-level visibility** (`private` vs `shared`). That does **not**
+replace an original app's **in-app role / permission layer** (modules, screens,
+actions such as view/create/edit/approve/export, or user-group/department
+scoping).
+
+When cloning any authenticated app:
+
+1. **Inspect for an access-control layer during capture.** Look for admin
+   menus/screens such as Users, Roles, User Groups, Permissions, Access Rights,
+   or Module/Function Matrices.
+2. **Ask before building if RBAC is hidden from the captured login.** A
+   non-admin login often hides admin/role screens and server-side guards
+   (`unknown` in the spec). Do not silently drop RBAC — ask the requester to
+   either re-capture with an admin account or confirm the role/permission matrix
+   and whether in-app RBAC should be cloned.
+3. **Clone RBAC cleanly on top of Aquarium SSO.** For `hosting=local` apps, do
+   not build a second password login unless the requester explicitly asks for
+   one; instead, store roles, permissions, and user-role assignments in the
+   app's own database keyed by Aquarium's `user_id` (from
+   `X-Aquarium-Principal`), enforce them in server-side API routes and UI
+   navigation, and include the role/user-permission management screen(s).
+
 ## Workflow (`hermes app clone`)
 
 1. **Confirm source & permission (person, agent-home).** Record source URLs,
