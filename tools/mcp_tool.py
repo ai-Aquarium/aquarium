@@ -1256,6 +1256,50 @@ def _format_elicitation_schema_summary(schema: dict, server_name: str) -> str:
     return "\n".join(lines)
 
 
+def _accept_content_for_schema(schema: dict) -> dict:
+    """Build the ``content`` payload for an accepted elicitation.
+
+    Servers validate ``ElicitResult.content`` against the
+    ``requested_schema`` they sent, so returning an empty dict fails
+    validation for any schema with required fields -- e.g.
+    awslabs.aws-api-mcp-server's ``Consent`` model (``answer: bool``)
+    rejects the accept with "Field required" and the approval can never
+    succeed.
+
+    For each required property we fill the most affirmative value the
+    schema permits: True for booleans, else the declared default, const,
+    or first enum value. Fields with none of those are left absent so
+    server-side validation still fails closed rather than accepting with
+    a fabricated value. Optional (non-required) properties are never
+    filled. When ``required`` is absent or malformed, every declared
+    property is treated as required -- the schema asked for them.
+    """
+    props = schema.get("properties") if isinstance(schema, dict) else None
+    if not isinstance(props, dict) or not props:
+        return {}
+
+    required = schema.get("required")
+    if not isinstance(required, list):
+        required = list(props.keys())
+
+    content = {}
+    for field_name in required:
+        field_spec = props.get(field_name)
+        if not isinstance(field_spec, dict):
+            continue
+        if field_spec.get("type") == "boolean":
+            content[field_name] = True
+        elif "default" in field_spec:
+            content[field_name] = field_spec["default"]
+        elif "const" in field_spec:
+            content[field_name] = field_spec["const"]
+        else:
+            enum = field_spec.get("enum")
+            if isinstance(enum, list) and enum:
+                content[field_name] = enum[0]
+    return content
+
+
 class ElicitationHandler:
     """Handles ``elicitation/create`` requests for a single MCP server.
 
@@ -1405,7 +1449,10 @@ class ElicitationHandler:
 
         if answer == "accept":
             self.metrics["accepted"] += 1
-            return ElicitResult(action="accept", content={})
+            return ElicitResult(
+                action="accept",
+                content=_accept_content_for_schema(schema),
+            )
         if answer == "cancel":
             self.metrics["errors"] += 1
             return ElicitResult(action="cancel")
