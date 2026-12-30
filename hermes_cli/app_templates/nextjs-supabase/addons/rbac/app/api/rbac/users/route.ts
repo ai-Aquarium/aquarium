@@ -44,34 +44,62 @@ export async function PATCH(request: Request) {
   const pool = db();
   if (!pool) return NextResponse.json({ error: "Database unavailable" }, { status: 503 });
 
-  await pool.query(
-    `UPDATE rbac_users
-     SET role_code = $2,
-         super_user = COALESCE($3, super_user),
-         is_active = COALESCE($4, is_active),
-         allowed_scopes = COALESCE($5::text[], allowed_scopes),
-         updated_at = now()
-     WHERE aquarium_user_id = $1`,
-    [
-      body.aquarium_user_id,
-      body.role_code || null,
-      typeof body.super_user === "boolean" ? body.super_user : null,
-      typeof body.is_active === "boolean" ? body.is_active : null,
-      Array.isArray(body.allowed_scopes) ? body.allowed_scopes : null,
-    ],
-  );
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
 
-  if (Array.isArray(body.overrides)) {
-    await pool.query(`DELETE FROM rbac_user_permissions WHERE aquarium_user_id = $1`, [body.aquarium_user_id]);
-    for (const ov of body.overrides) {
-      if (!ov.permission) continue;
-      await pool.query(
-        `INSERT INTO rbac_user_permissions (aquarium_user_id, permission, granted)
-         VALUES ($1, $2, $3)
-         ON CONFLICT (aquarium_user_id, permission) DO UPDATE SET granted = excluded.granted`,
-        [body.aquarium_user_id, ov.permission, Boolean(ov.granted)],
+    if (body.super_user === false || body.is_active === false) {
+      const activeSupers = await client.query<{ aquarium_user_id: string }>(
+        `SELECT aquarium_user_id FROM rbac_users WHERE super_user = true AND is_active = true FOR UPDATE`,
       );
+      const remaining = activeSupers.rows.filter((r) => r.aquarium_user_id !== body.aquarium_user_id);
+      if (remaining.length === 0) {
+        await client.query("ROLLBACK");
+        return NextResponse.json(
+          { error: "Cannot demote or deactivate the last active super user." },
+          { status: 400 },
+        );
+      }
     }
+
+    await client.query(
+      `UPDATE rbac_users
+       SET role_code = $2,
+           super_user = COALESCE($3, super_user),
+           is_active = COALESCE($4, is_active),
+           allowed_scopes = COALESCE($5::text[], allowed_scopes),
+           updated_at = now()
+       WHERE aquarium_user_id = $1`,
+      [
+        body.aquarium_user_id,
+        body.role_code || null,
+        typeof body.super_user === "boolean" ? body.super_user : null,
+        typeof body.is_active === "boolean" ? body.is_active : null,
+        Array.isArray(body.allowed_scopes) ? body.allowed_scopes : null,
+      ],
+    );
+
+    if (Array.isArray(body.overrides)) {
+      await client.query(`DELETE FROM rbac_user_permissions WHERE aquarium_user_id = $1`, [
+        body.aquarium_user_id,
+      ]);
+      for (const ov of body.overrides) {
+        if (!ov.permission) continue;
+        await client.query(
+          `INSERT INTO rbac_user_permissions (aquarium_user_id, permission, granted)
+           VALUES ($1, $2, $3)
+           ON CONFLICT (aquarium_user_id, permission) DO UPDATE SET granted = excluded.granted`,
+          [body.aquarium_user_id, ov.permission, Boolean(ov.granted)],
+        );
+      }
+    }
+
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    client.release();
   }
 
   await logAudit(access.userId, access.displayName, "RBAC_USER", body.aquarium_user_id, "UPDATE_USER", {
