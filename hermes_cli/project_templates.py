@@ -719,6 +719,12 @@ BUILTIN_TEMPLATES: List[dict] = [
                     "kind": "artifact",
                     "required": True,
                 },
+                {
+                    "title": "Unit & system test readiness report ({target_slug})",
+                    "spec": "5-gate QA report (unit/static check, clean-DB migrations, live API/CRUD round-trips, server-side RBAC, browser UI smoke) confirming readiness for human testing.",
+                    "kind": "artifact",
+                    "required": True,
+                },
             ],
             "playbook": {
                 "body": (
@@ -842,15 +848,37 @@ BUILTIN_TEMPLATES: List[dict] = [
                         "model_tier": "default",
                     },
                     {
+                        "key": "unit-and-system-test",
+                        "title": "Unit & system testing (pre-human QA)",
+                        "body": (
+                            "Follow the `app-unit-system-testing` skill to qualify "
+                            "`{target_slug}` for human testing across all 5 gates: "
+                            "(1) unit tests for business logic/RBAC + `npm run check`, "
+                            "(2) forward-only migrations applied cleanly with zero "
+                            "leaked dynamic source data, (3) live dev API/CRUD/workflow "
+                            "round-trips and 400/401/403/404 checks with full synthetic "
+                            "test-data cleanup, (4) server-side RBAC enforcement across "
+                            "roles/scopes/protected fields (when RBAC is present), and "
+                            "(5) browser UI smoke walk on `/apps-dev/{target_slug}/` "
+                            "with zero console/network errors. Fix every failure at its "
+                            "root cause, re-run, and attach a concise Human-Testing "
+                            "Readiness Report."
+                        ),
+                        "depends_on": ["parity-check"],
+                        "checkpoint": False,
+                        "toolsets": ["terminal", "file", "browser"],
+                        "model_tier": "default",
+                    },
+                    {
                         "key": "review-and-publish",
                         "title": "Review & Make it live",
                         "body": (
-                            "Present the dev preview, parity report, and review "
-                            "warnings to the person for approval. Promote local "
-                            "apps or publish external apps only after explicit "
-                            "person approval."
+                            "Present the dev preview, parity report, unit & system "
+                            "test readiness report, and review warnings to the person "
+                            "for approval. Promote local apps or publish external apps "
+                            "only after explicit person approval."
                         ),
-                        "depends_on": ["parity-check"],
+                        "depends_on": ["unit-and-system-test"],
                         "checkpoint": True,
                         "toolsets": ["terminal"],
                         "model_tier": "fast",

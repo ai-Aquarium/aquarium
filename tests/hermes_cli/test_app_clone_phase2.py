@@ -435,12 +435,31 @@ def test_clone_skill_and_coder_profiles():
     for profile in ("internal-coder", "external-coder"):
         profile_yaml = REPO_ROOT / "deploy" / "profiles" / profile / "profile.yaml"
         data = yaml.safe_load(profile_yaml.read_text(encoding="utf-8"))
-        assert "software-development/clone-web-app" in (data.get("skills") or [])
+        skills = data.get("skills") or []
+        assert "software-development/clone-web-app" in skills
+        assert "software-development/app-unit-system-testing" in skills
+
+    qa_skill_path = (
+        REPO_ROOT / "skills" / "software-development" / "app-unit-system-testing" / "SKILL.md"
+    )
+    assert qa_skill_path.is_file()
+    qa_skill_text = qa_skill_path.read_text(encoding="utf-8")
+    for phrase in (
+        "Gate 1",
+        "Gate 2",
+        "Gate 3",
+        "Gate 4",
+        "Gate 5",
+        "npm run check",
+        "Human-Testing Readiness Report",
+    ):
+        assert phrase in qa_skill_text
 
     vibe_skill = (REPO_ROOT / "skills" / "software-development" / "vibe-code-app" / "SKILL.md").read_text(
         encoding="utf-8"
     )
     assert "clone-web-app" in vibe_skill
+    assert "app-unit-system-testing" in vibe_skill
 
 
 # ---------------------------------------------------------------------------
@@ -464,8 +483,13 @@ def test_builtin_clone_template_and_use_template(tmp_path: Path):
             "create-app",
             "build-from-spec",
             "parity-check",
+            "unit-and-system-test",
             "review-and-publish",
         ]
+        by_key = {s["key"]: s for s in tmpl["method"]["playbook"]["steps"]}
+        assert by_key["unit-and-system-test"]["depends_on"] == ["parity-check"]
+        assert by_key["review-and-publish"]["depends_on"] == ["unit-and-system-test"]
+        assert "app-unit-system-testing" in by_key["unit-and-system-test"]["body"]
 
         # Idempotent re-call
         project_templates.ensure_builtin_templates(conn, owner_profile="default")
