@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { InputRow } from "@/components/projects/inputs/InputRow";
 import {
   downloadHref,
+  inlineHref,
   OpenArtifact,
   opensInBrowser,
 } from "@/components/projects/outputs/OpenArtifact";
@@ -101,10 +102,25 @@ describe("OpenArtifact", () => {
     expect(html).not.toContain("Download");
   });
 
-  it("downloadHref keeps an existing query", () => {
+  it("downloadHref keeps an existing query and avoids duplicating download=1", () => {
     expect(downloadHref("/api/x?y=1")).toBe("/api/x?y=1&download=1");
+    expect(downloadHref("/api/files/abc/content?download=1")).toBe(
+      "/api/files/abc/content?download=1",
+    );
     expect(downloadHref("https://example.com/a.pdf")).toBeNull();
     expect(downloadHref(null)).toBeNull();
+  });
+
+  it("inlineHref strips download=1 from /api/ routes for inline preview", () => {
+    expect(inlineHref("/api/files/abc/content?download=1")).toBe(
+      "/api/files/abc/content",
+    );
+    expect(inlineHref("/api/files/abc/content?foo=1&download=1")).toBe(
+      "/api/files/abc/content?foo=1",
+    );
+    expect(inlineHref("https://example.com/a.pdf?download=1")).toBe(
+      "https://example.com/a.pdf?download=1",
+    );
   });
 });
 

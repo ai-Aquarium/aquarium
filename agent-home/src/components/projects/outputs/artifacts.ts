@@ -3,6 +3,7 @@
  * shelf: ordering, version grouping, unattached detection, file badges and
  * the fallback from `project.outputs` when the artifacts read fails.
  */
+import { normalizeAppFileHref } from "@/lib/http/link-rel";
 import type {
   ProjectArtifact,
   ProjectDelivery,
@@ -259,14 +260,21 @@ export function artifactsFromOutputs(outputs: ProjectOutputWithDeliveries[]): Pr
       for (const { delivery } of v.files) {
         const title = deliveryTitle(delivery, output.title);
         const isUrl = delivery.link_kind === "url" && !!delivery.link_ref;
+        const href = isUrl ? (normalizeAppFileHref(delivery.link_ref) ?? null) : null;
         out.push({
           id: `d:${delivery.id}`,
           title,
           kind: "deliverable",
           ext: extOf(isUrl ? null : delivery.link_ref) ?? extOf(title),
           mime: null,
-          href: isUrl ? delivery.link_ref : null,
-          location: isUrl ? safeHost(delivery.link_ref) : delivery.link_kind === "file" ? "Files" : null,
+          href,
+          location: isUrl
+            ? href?.startsWith("/api/files/") || href?.startsWith("/view/")
+              ? "Files"
+              : safeHost(href)
+            : delivery.link_kind === "file"
+              ? "Files"
+              : null,
           source: "delivery",
           link_kind: delivery.link_kind,
           link_ref: delivery.link_ref,

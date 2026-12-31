@@ -15,7 +15,22 @@ export type OpenFile = (target: FileRefTarget) => Promise<void>;
  * null for external links (a Google Doc, a web page). */
 export function downloadHref(href: string | null | undefined): string | null {
   if (!href || !href.startsWith("/api/")) return null;
+  if (/(?:^|[?&])download=1(?:&|$)/.test(href.split("?")[1] ?? "")) return href;
   return `${href}${href.includes("?") ? "&" : "?"}download=1`;
+}
+
+/** Strip ``download=1`` from an app-served ``/api/`` href so inline viewers
+ * (e.g. PDF iframes) receive ``Content-Disposition: inline`` instead of an
+ * attachment download. */
+export function inlineHref(href: string): string {
+  if (!href.startsWith("/api/")) return href;
+  const qIndex = href.indexOf("?");
+  if (qIndex === -1) return href;
+  const params = new URLSearchParams(href.slice(qIndex + 1));
+  if (params.get("download") !== "1") return href;
+  params.delete("download");
+  const qs = params.toString();
+  return qs ? `${href.slice(0, qIndex)}?${qs}` : href.slice(0, qIndex);
 }
 
 /** Whether a tab can show a file this app serves. Every other type comes
@@ -115,7 +130,7 @@ export function OpenArtifact(
     viewing && file.href ? (
       <FilePreviewDialog
         title={file.title}
-        url={file.href}
+        url={inlineHref(file.href)}
         downloadUrl={href}
         mime={file.mime}
         onClose={() => setViewing(false)}
@@ -164,11 +179,12 @@ function OpenOnly({
 }) {
   const label = `Open ${file.title}`;
   if (file.href) {
+    const openHref = inlineHref(file.href);
     return (
       <a
-        href={file.href}
+        href={openHref}
         target="_blank"
-        rel={newTabRel(file.href)}
+        rel={newTabRel(openHref)}
         aria-label={label}
         className={className}
       >

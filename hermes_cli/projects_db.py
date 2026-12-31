@@ -2934,9 +2934,17 @@ def record_output_delivery(
     ``run_id`` not) is filed under that card's run, so the run's outcome
     counts it."""
     if link_ref:
-        from hermes_cli.projects_links_apps import reject_loopback_ref
+        from hermes_cli.projects_outputs_api import normalize_app_file_ref
 
-        reject_loopback_ref(link_ref)
+        normalized_app_ref = normalize_app_file_ref(link_ref)
+        if normalized_app_ref is not None:
+            link_ref = normalized_app_ref
+            if not link_kind:
+                link_kind = "url"
+        else:
+            from hermes_cli.projects_links_apps import reject_loopback_ref
+
+            reject_loopback_ref(link_ref)
     if not link_kind and link_ref and urlparse(link_ref).scheme in ("http", "https"):
         link_kind = "url"
     did = _new_row_id("d")
@@ -2997,14 +3005,30 @@ def find_duplicate_delivery(
     if output is None:
         return None
     run_id = _delivery_run_id(conn, output["project_id"], run_id, task_id)
+    note_norm = (note or "").strip()
     row = conn.execute(
         "SELECT * FROM project_output_deliveries "
         "WHERE output_id = ? AND link_ref = ? "
         "AND COALESCE(TRIM(note), '') = ? AND run_id IS ? "
         "ORDER BY delivered_at DESC, id DESC LIMIT 1",
-        (output_id, link_ref, (note or "").strip(), run_id),
+        (output_id, link_ref, note_norm, run_id),
     ).fetchone()
-    return dict(row) if row is not None else None
+    if row is not None:
+        return dict(row)
+    from hermes_cli.projects_outputs_api import normalize_app_file_ref
+
+    normalized_app_ref = normalize_app_file_ref(link_ref)
+    if normalized_app_ref is not None:
+        candidates = conn.execute(
+            "SELECT * FROM project_output_deliveries "
+            "WHERE output_id = ? AND COALESCE(TRIM(note), '') = ? AND run_id IS ? "
+            "ORDER BY delivered_at DESC, id DESC",
+            (output_id, note_norm, run_id),
+        ).fetchall()
+        for candidate in candidates:
+            if normalize_app_file_ref(candidate["link_ref"]) == normalized_app_ref:
+                return dict(candidate)
+    return None
 
 
 def get_output_deliveries(

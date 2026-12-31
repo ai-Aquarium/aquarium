@@ -1,3 +1,25 @@
+const APP_FILE_ROUTE_RE =
+  /^(\/api\/files\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/content|\/view\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+
+/**
+ * Strip the origin from an absolute URL pointing at this app's own UUID-keyed
+ * `/api/files/<uuid>/content` or `/view/<uuid>` routes so mistyped agent
+ * hostnames (e.g. `leolai` vs `leolau`) or domain changes still open on the
+ * current origin. Unrelated URLs are returned unchanged.
+ */
+export function normalizeAppFileHref(href: string | null | undefined): string | null | undefined {
+  if (!href || !/^https?:\/\//i.test(href)) return href;
+  try {
+    const parsed = new URL(href);
+    if (APP_FILE_ROUTE_RE.test(parsed.pathname)) {
+      return `${parsed.pathname}${parsed.search}`;
+    }
+  } catch {
+    // leave malformed hrefs alone
+  }
+  return href;
+}
+
 /**
  * `rel` for a link that opens in a new tab.
  *
