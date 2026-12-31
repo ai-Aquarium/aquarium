@@ -26,6 +26,15 @@ describe("RichText links", () => {
     expect(relOf(html, "https://example.com/x")).toBe("noopener noreferrer");
     expect(relOf(html, "//evil.example/x")).toBe("noopener noreferrer");
   });
+
+  it("normalizes mistyped-host UUID /api/files/... links to same-origin paths", () => {
+    const uid = "966ba56f-3e13-4fa2-9a79-837114a41f8f";
+    const typo = `https://home.leolai.ai-and-i.io/api/files/${uid}/content?download=1`;
+    const html = renderToStaticMarkup(<RichText content={`[v0.16](${typo})`} />);
+    const expected = `/api/files/${uid}/content?download=1`;
+    expect(relOf(html, expected)).toBe("noopener");
+    expect(html).not.toContain("home.leolai.ai-and-i.io");
+  });
 });
 
 describe("RichText viewer links", () => {

@@ -2934,9 +2934,17 @@ def record_output_delivery(
     ``run_id`` not) is filed under that card's run, so the run's outcome
     counts it."""
     if link_ref:
-        from hermes_cli.projects_links_apps import reject_loopback_ref
+        from hermes_cli.projects_outputs_api import normalize_app_file_ref
 
-        reject_loopback_ref(link_ref)
+        normalized_app_ref = normalize_app_file_ref(link_ref)
+        if normalized_app_ref is not None:
+            link_ref = normalized_app_ref
+            if not link_kind:
+                link_kind = "url"
+        else:
+            from hermes_cli.projects_links_apps import reject_loopback_ref
+
+            reject_loopback_ref(link_ref)
     if not link_kind and link_ref and urlparse(link_ref).scheme in ("http", "https"):
         link_kind = "url"
     did = _new_row_id("d")

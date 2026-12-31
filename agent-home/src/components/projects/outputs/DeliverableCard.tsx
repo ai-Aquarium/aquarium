@@ -16,6 +16,7 @@ import { OpenArtifact, type OpenFile } from "@/components/projects/outputs/OpenA
 import { useProjectAction } from "@/components/projects/useProjectAction";
 import { AppCard, itemFromLinkedApp } from "@/components/tools/AppCard";
 import { Pill, type Tone } from "@/components/ui/Pill";
+import { normalizeAppFileHref } from "@/lib/http/link-rel";
 import { useT } from "@/i18n/client";
 import type {
   ProjectArtifact,
@@ -109,17 +110,21 @@ export function DeliverableCard({
       <ul className="mt-1 flex flex-col gap-1">
         {v.files.map(({ delivery, artifact }) => {
           const name = artifact?.title ?? deliveryTitle(delivery, title);
-          const file = artifact ?? {
-            title: name,
-            href:
-              delivery.link_kind === "url" || /^https?:\/\//i.test(delivery.link_ref ?? "")
-                ? delivery.link_ref
-                : null,
-            link_kind: delivery.link_kind,
-            link_ref: delivery.link_ref,
-            ext: null,
-            mime: null,
-          };
+          const rawHref =
+            delivery.link_kind === "url" ||
+            /^(?:https?:\/\/|\/api\/files\/|\/view\/)/i.test(delivery.link_ref ?? "")
+              ? normalizeAppFileHref(delivery.link_ref) ?? null
+              : null;
+          const file = artifact
+            ? { ...artifact, href: normalizeAppFileHref(artifact.href) ?? null }
+            : {
+                title: name,
+                href: rawHref,
+                link_kind: delivery.link_kind,
+                link_ref: delivery.link_ref,
+                ext: null,
+                mime: null,
+              };
           return (
             <li
               key={delivery.id}

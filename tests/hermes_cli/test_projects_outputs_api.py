@@ -1034,3 +1034,47 @@ def test_same_file_in_a_new_run_is_a_new_version(env):
     assert client.post(url, json=dict(body, run_id=run1["id"])).json()["duplicate"]
     run2 = _run(project, [])
     assert not client.post(url, json=dict(body, run_id=run2["id"])).json().get("duplicate")
+
+
+def test_app_file_delivery_normalizes_relative_and_mistyped_host_urls(env):
+    """Relative /api/files/... links from `hermes files publish` are accepted
+    (not rejected as missing local filesystem paths), and absolute URLs with a
+    mistyped box hostname are stripped to same-origin relative paths on both
+    write and read."""
+    project = _project(env)
+    output = project["outputs"][0]
+    uid_en = "966ba56f-3e13-4fa2-9a79-837114a41f8f"
+    uid_zh = "0adf9fd6-5a4b-450d-b243-ffb17a834a94"
+    rel_url = f"/api/files/{uid_en}/content?download=1"
+    typo_url = f"https://home.leolai.ai-and-i.io/api/files/{uid_zh}/content?download=1"
+
+    assert _deliver(env, project, {"link_ref": rel_url, "note": "EN"}).status_code == 200
+    assert _deliver(env, project, {"link_ref": typo_url, "note": "ZH"}).status_code == 200
+
+    with projects_db.connect_closing() as conn:
+        refs = {
+            (d["link_kind"], d["link_ref"])
+            for d in projects_db.get_output_deliveries(conn, project_id=project["id"])
+        }
+    assert refs == {
+        ("url", rel_url),
+        ("url", f"/api/files/{uid_zh}/content?download=1"),
+    }
+
+    # Legacy DB row written before normalization still reads back as same-origin.
+    uid_legacy = "123e4567-e89b-42d3-a456-426614174000"
+    with projects_db.connect_closing() as conn:
+        conn.execute(
+            """INSERT INTO project_output_deliveries
+               (id, output_id, link_kind, link_ref, delivered_at)
+               VALUES (?, ?, 'url', ?, 1700000000)""",
+            (
+                "d_legacy_typo",
+                output["id"],
+                f"https://home.leolai.ai-and-i.io/api/files/{uid_legacy}/content?download=1",
+            ),
+        )
+        conn.commit()
+    item = {a["id"]: a for a in _artifacts(env, project["slug"])}["d:d_legacy_typo"]
+    assert item["href"] == f"/api/files/{uid_legacy}/content?download=1"
+    assert item["location"] == "Files"

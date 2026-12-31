@@ -149,6 +149,36 @@ def _url_meta(url: str) -> tuple[str, Optional[str], Optional[str]]:
     return tail or url, ext_of(tail), mime_of(tail)
 
 
+_UUID_RE = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+_ABS_APP_FILE_ROUTE_RE = re.compile(
+    rf"^(/api/files/{_UUID_RE}/content|/view/{_UUID_RE})$"
+)
+_REL_APP_FILE_ROUTE_RE = re.compile(
+    r"^(/api/files/[^/?#]+/content|/view/[^/?#]+)$"
+)
+
+
+def normalize_app_file_ref(ref: Optional[str]) -> Optional[str]:
+    """Normalize an internal Files download or viewer link to a same-origin
+    relative path (``/api/files/<id>/content?...`` or ``/view/<id>``).
+
+    Returns ``None`` for unrelated external URLs or local filesystem paths.
+    Stripping the scheme/host for UUID-addressed Files/viewer routes prevents
+    agent hostname typos (e.g. ``leolai`` vs ``leolau``) or domain changes from
+    breaking Open/Download links.
+    """
+    raw = str(ref or "").strip()
+    if not raw:
+        return None
+    parsed = urlparse(raw)
+    path = parsed.path or ""
+    if parsed.scheme in ("http", "https") and _ABS_APP_FILE_ROUTE_RE.match(path):
+        return f"{path}?{parsed.query}" if parsed.query else path
+    if not parsed.scheme and not parsed.netloc and _REL_APP_FILE_ROUTE_RE.match(path):
+        return f"{path}?{parsed.query}" if parsed.query else path
+    return None
+
+
 def _is_file_content_route(url: str) -> bool:
     """A link to this app's own ``/api/files/<id>/content`` route, whose last
     path segment ("content") is no file name."""
@@ -458,6 +488,9 @@ def retain_delivery(
     from hermes_cli.projects_links_apps import reject_loopback_ref
 
     ref = str(link_ref or "").strip()
+    app_route = normalize_app_file_ref(ref)
+    if app_route is not None:
+        return "url", app_route
     if ref:
         reject_loopback_ref(ref)
     if not ref or _is_web_url(ref) or not os.path.isabs(ref):
@@ -674,7 +707,10 @@ def build_artifacts(project, ctx: dict) -> list[dict]:
     for d in ctx["deliveries"]:
         output = ctx["outputs"].get(d["output_id"])
         ref = d.get("link_ref")
-        kind = d.get("link_kind") or ("url" if _is_web_url(ref) else None)
+        app_href = normalize_app_file_ref(ref)
+        kind = d.get("link_kind") or (
+            "url" if (_is_web_url(ref) or app_href is not None) else None
+        )
         task = ctx["tasks"].get(d.get("task_id") or "")
         run = ctx["runs"].get(d.get("run_id") or "") or (
             ctx["run_of_task"].get(task.id) if task else None
@@ -684,12 +720,14 @@ def build_artifacts(project, ctx: dict) -> list[dict]:
         name = d.get("label") or ref
         file_id: Optional[str] = None
         if kind == "url" and ref:
-            href = ref
+            href = app_href or ref
             attached_urls.add(ref)
-            location = urlparse(ref).hostname
+            if app_href:
+                attached_urls.add(app_href)
+            location = "Files" if app_href else urlparse(ref).hostname
             if not d.get("label"):
                 name = uploaded_names.get(_doc_url_key(ref)) or (
-                    None if _is_file_content_route(ref) else _url_meta(ref)[0]
+                    None if _is_file_content_route(href) else _url_meta(href)[0]
                 )
         elif kind in ("workspace", "path") and ref:
             file_id = path_to_id.get(ref)

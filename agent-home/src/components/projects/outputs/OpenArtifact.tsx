@@ -15,6 +15,7 @@ export type OpenFile = (target: FileRefTarget) => Promise<void>;
  * null for external links (a Google Doc, a web page). */
 export function downloadHref(href: string | null | undefined): string | null {
   if (!href || !href.startsWith("/api/")) return null;
+  if (/(?:^|[?&])download=1(?:&|$)/.test(href.split("?")[1] ?? "")) return href;
   return `${href}${href.includes("?") ? "&" : "?"}download=1`;
 }
 

@@ -10,7 +10,7 @@ import { ChatFile } from "@/components/chat/ChatFile";
 import { ChatMedia } from "@/components/chat/ChatMedia";
 import { ViewerLink } from "@/components/chat/ViewerLink";
 import { mediaFileName, mediaRefPath } from "@/lib/chat/media-ref";
-import { newTabRel } from "@/lib/http/link-rel";
+import { newTabRel, normalizeAppFileHref } from "@/lib/http/link-rel";
 import { viewerFileId } from "@/lib/nav/viewer-back";
 
 /** The plain text of a link's rendered children. */
@@ -42,11 +42,12 @@ export function RichText({ content }: { content: string }) {
         rehypePlugins={[rehypeRaw, rehypeSanitize]}
         components={{
           a: ({ children, href }) => {
-            const viewId = viewerFileId(href);
+            const safeHref = normalizeAppFileHref(href) ?? undefined;
+            const viewId = viewerFileId(safeHref);
             if (viewId) return <ViewerLink id={viewId}>{children}</ViewerLink>;
             // A private-bucket file ref answers with JSON, so a raw link would
             // open that JSON; the chip resolves it to an openable URL.
-            const mediaPath = href ? mediaRefPath(href) : null;
+            const mediaPath = safeHref ? mediaRefPath(safeHref) : null;
             if (mediaPath) {
               return (
                 <ChatFile
@@ -57,9 +58,9 @@ export function RichText({ content }: { content: string }) {
             }
             return (
               <a
-                href={href}
+                href={safeHref}
                 target="_blank"
-                rel={newTabRel(href)}
+                rel={newTabRel(safeHref)}
                 className="underline underline-offset-2"
               >
                 {children}
