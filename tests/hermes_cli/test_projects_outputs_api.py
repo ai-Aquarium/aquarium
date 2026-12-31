@@ -1078,3 +1078,15 @@ def test_app_file_delivery_normalizes_relative_and_mistyped_host_urls(env):
     item = {a["id"]: a for a in _artifacts(env, project["slug"])}["d:d_legacy_typo"]
     assert item["href"] == f"/api/files/{uid_legacy}/content?download=1"
     assert item["location"] == "Files"
+
+    # Re-delivering the same legacy URL deduplicates against the pre-upgrade row.
+    resp = _deliver(
+        env,
+        project,
+        {
+            "link_ref": f"https://home.leolai.ai-and-i.io/api/files/{uid_legacy}/content?download=1"
+        },
+    )
+    assert resp.status_code == 200
+    assert resp.json().get("duplicate") is True
+    assert resp.json()["delivery_id"] == "d_legacy_typo"
