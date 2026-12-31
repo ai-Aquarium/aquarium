@@ -442,7 +442,17 @@ def _git(repo: Path, *args: str) -> str:
     ).stdout.strip()
 
 
-def _fake_scaffold(name, root, *, template="minimal", hosting="local", provider=None, port=None):
+def _fake_scaffold(
+    name,
+    root,
+    *,
+    template="minimal",
+    hosting="local",
+    provider=None,
+    port=None,
+    rbac=False,
+    rbac_bootstrap_admin=None,
+):
     project = Path(root) / name
     project.mkdir(parents=True, exist_ok=True)
     (project / "tool.config.json").write_text(json.dumps(
