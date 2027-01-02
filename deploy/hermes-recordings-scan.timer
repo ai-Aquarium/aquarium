@@ -1,0 +1,16 @@
+; Every 15 minutes, with jitter so a restart storm does not align the runs.
+; A drop waited at most ~15 minutes for its transcript; recordings the sidecar
+; could not reach stay in incoming/ and are retried on the next pass.
+
+[Unit]
+Description=Periodic Hermes recordings drop-zone scan
+
+[Timer]
+OnCalendar=*-*-* *:0/15:00
+RandomizedDelaySec=2m
+; A box that was off still catches up, once, rather than skipping a slot.
+Persistent=true
+Unit=hermes-recordings-scan.service
+
+[Install]
+WantedBy=timers.target

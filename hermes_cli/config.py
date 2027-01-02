@@ -2299,6 +2299,20 @@ DEFAULT_CONFIG = {
         },
     },
 
+    # Recordings archive (audio-archive pipeline): /api/recordings on the web
+    # server plus the hermes-recordings-scan timer's batch worker. Audio and
+    # transcripts live under ``dir`` alongside recordings.db; the hermes-stt
+    # sidecar at ``stt_url`` does the actual transcription.
+    "recordings": {
+        "enabled": True,
+        "dir": "/opt/data/recordings",
+        "stt_url": "http://127.0.0.1:8792",
+        "language": "auto",       # auto | en | zh | yue | ja | ko
+        "keep_audio": True,       # keep processed/<date>/ audio after transcribe
+        "segment_seconds": 30,    # max chunk length clients should post
+        "stt_timeout_seconds": 1800,
+    },
+
     "voice": {
         "record_key": "ctrl+b",
         "max_recording_seconds": 120,
