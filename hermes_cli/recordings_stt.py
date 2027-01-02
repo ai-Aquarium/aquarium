@@ -74,14 +74,16 @@ def wav_is_pcm16(path: Path) -> bool:
 def decode_to_wav16(src: Path, dst: Path, *, ffmpeg: str = "ffmpeg") -> Path:
     """Decode ``src`` into a s16le 16 kHz mono WAV at ``dst``; returns ``dst``.
 
-    A WAV that is already in target format is copied untouched. Anything else
-    goes through ``ffmpeg -i src -f wav -ac 1 -ar 16000``. A missing ffmpeg or
-    a file it cannot read raises :class:`AudioDecodeError` — the caller's 400,
-    not a retryable failure.
+    A WAV that is already in target format is copied untouched — judged by
+    content, not extension, since callers store uploads under opaque temp
+    names (``.src``, ``.bin``). Anything else goes through
+    ``ffmpeg -i src -f wav -ac 1 -ar 16000``. A missing ffmpeg or a file it
+    cannot read raises :class:`AudioDecodeError` — the caller's 400, not a
+    retryable failure.
     """
     src = Path(src)
     dst = Path(dst)
-    if src.suffix.lower() in (".wav", ".wave") and wav_is_pcm16(src):
+    if wav_is_pcm16(src):
         if src != dst:
             dst.write_bytes(src.read_bytes())
         return dst
