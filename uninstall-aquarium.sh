@@ -98,8 +98,8 @@ SBIN_GLOBS=('aquarium-app-*')
 SUDOERS_GLOBS=('hermes-*' 'aquarium-*')   # every file of deploy/sudoers.d is named like this
 
 # Inside the data root: everything the installer puts there.
-ROOT_ENTRIES=(hermes-agent hermes-home hermes-embed supabase deploy aquarium-secrets.env hermes.env
-  deploy-hermes.sh backups)
+ROOT_ENTRIES=(hermes-agent hermes-home hermes-embed hermes-stt recordings supabase deploy
+  aquarium-secrets.env hermes.env deploy-hermes.sh backups)
 
 # Everything else outside the data root (folders are removed with their contents).
 SYSTEM_PATHS=(/etc/aquarium /etc/hermes-tools /usr/local/lib/hermes-tools /usr/local/lib/aquarium
@@ -321,7 +321,8 @@ do_backup() {
   if [ "${#tarlist[@]}" -gt 0 ]; then
     st=0
     tar -C "$(p /)" -czf "$(p "$dest")/files.tar.gz" --ignore-failed-read --warning=no-file-changed \
-      --exclude="${APP#/}" --exclude="${ROOT#/}/hermes-embed" --exclude="${ROOT#/}/supabase/src" \
+      --exclude="${APP#/}" --exclude="${ROOT#/}/hermes-embed" --exclude="${ROOT#/}/hermes-stt" \
+      --exclude="${ROOT#/}/supabase/src" \
       --exclude="${SUPA#/}/volumes/db/data" --exclude="${APPS_BASE#/}/db" \
       --exclude=node_modules --exclude=.venv --exclude=.cache --exclude=.npm \
       "${tarlist[@]}" || st=$?

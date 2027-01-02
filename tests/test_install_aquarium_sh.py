@@ -163,12 +163,13 @@ def test_jwt_is_a_valid_hs256_supabase_key(role):
 
 def test_fix_paths_rewrites_only_the_install_root():
     proc = _bash(
-        f'APP=/srv/aq/hermes-agent\nEMBED=/srv/aq/hermes-embed\n{_function("fix_paths")}\n'
-        "printf 'ExecStart=/opt/data/hermes-agent/.venv/bin/hermes\\nWorkingDirectory=/opt/data/hermes-embed\\nEnvironmentFile=/opt/data/hermes.env\\n' | fix_paths"
+        f'APP=/srv/aq/hermes-agent\nEMBED=/srv/aq/hermes-embed\nSTT=/srv/aq/hermes-stt\n{_function("fix_paths")}\n'
+        "printf 'ExecStart=/opt/data/hermes-agent/.venv/bin/hermes\\nWorkingDirectory=/opt/data/hermes-embed\\nExecStart=/opt/data/hermes-stt/venv/bin/python\\nEnvironmentFile=/opt/data/hermes.env\\n' | fix_paths"
     )
     assert proc.stdout.splitlines() == [
         "ExecStart=/srv/aq/hermes-agent/.venv/bin/hermes",
         "WorkingDirectory=/srv/aq/hermes-embed",
+        "ExecStart=/srv/aq/hermes-stt/venv/bin/python",
         "EnvironmentFile=/opt/data/hermes.env",
     ]
 
@@ -177,12 +178,16 @@ def test_fix_paths_rewrites_only_the_install_root():
     "agent-home/deploy/agent-home.service",
     "app-mcp/deploy/app-mcp.service",
     "deploy/hermes-embed.service",
+    "deploy/hermes-stt.service",
+    "deploy/hermes-recordings-scan.service",
 ])
 def test_installed_units_exist_and_use_rewritable_paths(unit):
     assert f"fix_paths < {unit}" in TEXT
     body = (REPO_ROOT / unit).read_text()
     exec_start = re.search(r"^ExecStart=(\S+)", body, re.MULTILINE).group(1)
-    assert exec_start.startswith(("/opt/data/hermes-agent/", "/opt/data/hermes-embed/", "/usr/")), exec_start
+    assert exec_start.startswith(
+        ("/opt/data/hermes-agent/", "/opt/data/hermes-embed/", "/opt/data/hermes-stt/", "/usr/")
+    ), exec_start
 
 
 def test_check_reports_and_fails():
@@ -192,7 +197,8 @@ def test_check_reports_and_fails():
 
 def test_health_checks_decide_the_exit_code():
     assert TEXT.rstrip().endswith("exit $fail")
-    for unit in ("hermes-embed", "hermes-dashboard", "hermes-gateway", "app-mcp", "agent-home"):
+    for unit in ("hermes-embed", "hermes-dashboard", "hermes-gateway", "app-mcp", "agent-home",
+                 "hermes-stt"):
         assert unit in TEXT[TEXT.index('log "Health checks"'):]
 
 
@@ -254,6 +260,54 @@ def test_existing_model_keys_file_is_kept():
     assert '[ -f "$HERMES_HOME_DIR/.env" ] || install' in TEXT
 
 
+def test_recordings_defaults_come_from_default_config():
+    # The installer's config merge only writes overrides; the recordings block
+    # lives in DEFAULT_CONFIG and deep-merges at read time, so no explicit
+    # keys are needed in the generated config.yaml.
+    from hermes_cli.config import DEFAULT_CONFIG
+
+    rec = DEFAULT_CONFIG["recordings"]
+    assert rec["enabled"] is True
+    assert rec["dir"] == "/opt/data/recordings"
+    assert rec["stt_url"] == "http://127.0.0.1:8792"
+
+
+def test_stt_sidecar_is_installed_and_wired_like_the_embedding_service():
+    step8 = _step(8)
+    assert "Speech-to-text" in step8
+    assert 'mkvenv "$STT/venv"' in step8
+    pin = re.search(r'"(sherpa-onnx[^"]*)"', step8).group(1)
+    assert ">=" in pin and "<" in pin, "sherpa-onnx needs floor + ceiling (dependency pinning policy)"
+    assert "sense-voice-int8" in step8 and "silero_vad.onnx" in step8
+    # the drop zone + archive, private to the service account like the other raw stores
+    assert "install -d -o hermes -g hermes -m 700" in step8
+    for child in ("incoming", "live", "processed", "transcripts"):
+        assert f'"$ROOT/recordings/{child}"' in step8
+    # units land under $UNIT_DIR and only the timer is auto-enabled, never the oneshot
+    assert 'fix_paths < deploy/hermes-stt.service > "$UNIT_DIR/hermes-stt.service"' in step8
+    assert "hermes-recordings-scan.timer" in step8
+    assert re.search(r"systemctl enable[^\n]*--now hermes-recordings-scan\.timer", step8)
+    assert not re.search(r"systemctl enable[^\n]*hermes-recordings-scan\.service", step8)
+    assert "enable --now hermes-stt" in step8
+    # the shipped unit names the original box's owner; a fresh install files
+    # transcripts under the owner it just enrolled (step 6)
+    assert "s/--as leo_owner/--as $OWNER_ID/" in step8
+    # the service joins the restart list and the health checks
+    assert re.search(r"systemctl restart [^\n]*hermes-stt", TEXT)
+
+
+def test_skip_stt_model_mirrors_skip_embed_model():
+    step8 = _step(8)
+    # documented in the settings comment block, and used in the code
+    assert re.search(r"^#\s+AQUARIUM_SKIP_STT_MODEL=1", TEXT, re.MULTILINE)
+    # no weights on disk -> the service cannot run --offline, same as the embed opt-out
+    assert "sed -i 's/ --offline//' \"$UNIT_DIR/hermes-stt.service\"" in step8
+    assert step8.count("${AQUARIUM_SKIP_STT_MODEL:-0}") >= 2
+    health = TEXT[TEXT.index('log "Health checks"'):]
+    assert "${AQUARIUM_SKIP_STT_MODEL:-0}" in health
+    assert "http://127.0.0.1:8792/health" in health
+
+
 def _step(number: int) -> str:
     """Body of the installer section ``# ---- N. ...`` up to the next section."""
     match = re.search(
@@ -282,14 +336,14 @@ def test_pgvector_is_created_once_before_any_service_starts():
 
 
 def _unit_value(service: str, key: str) -> str:
-    """Value of ``key`` in the unit the step-9 loop writes for hermes-<service>."""
-    step9 = _step(9)
+    """Value of ``key`` in the unit the step-10 loop writes for hermes-<service>."""
+    step10 = _step(10)
     stop = re.search(
-        rf"\[ \$svc = dashboard \]; then(.*?)else(.*?)fi", step9, re.DOTALL
+        rf"\[ \$svc = dashboard \]; then(.*?)else(.*?)fi", step10, re.DOTALL
     )
     branch = stop.group(1) if service == "dashboard" else stop.group(2)
     variables = dict(re.findall(r"^\s+(\w+)=(\S+)$", branch, re.MULTILINE))
-    raw = re.search(rf"^{key}=(\S+)$", step9, re.MULTILINE).group(1)
+    raw = re.search(rf"^{key}=(\S+)$", step10, re.MULTILINE).group(1)
     return variables.get(raw.lstrip("$"), raw) if raw.startswith("$") else raw
 
 

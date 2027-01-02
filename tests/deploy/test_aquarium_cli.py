@@ -291,7 +291,7 @@ class Box:
         (rel / "app-mcp").mkdir()
         os.symlink(f"releases/{version}", self.p("/opt/aquarium/current"))
         os.symlink(str(self.p("/opt/aquarium/current")), self.p("/opt/data/hermes-agent"))
-        # a fresh install writes this env file inside the release (install-aquarium.sh step 8)
+        # a fresh install writes this env file inside the release (install-aquarium.sh step 9)
         self.write("/opt/data/hermes-agent/app-mcp/app-mcp.env", "APP_MCP_TICKET_SECRET=x\n", mode=0o600)
         self.write("/etc/aquarium/agent-home.env", "PORT=3100\n", mode=0o600)
         self.write("/usr/local/sbin/aquarium", "# old aquarium\n", mode=0o755)
@@ -959,9 +959,12 @@ def test_uninstall_needs_yes_and_keeps_data(box, capsys):
 def test_uninstall_purge_data(box, capsys):
     released_box(box)
     box.p("/opt/data/supabase/docker").mkdir(parents=True)
+    box.p("/opt/data/recordings/incoming").mkdir(parents=True)
     assert box.run("uninstall", "--yes", "--purge-data") == 0
+    assert "/opt/data/recordings" in capsys.readouterr().out
     assert not box.p("/opt/data/hermes-home").exists()
     assert not box.p("/opt/data/supabase").exists()
+    assert not box.p("/opt/data/recordings").exists()
     assert "docker compose down -v" in box.log()
     assert list(box.p("/var/backups/aquarium").glob("*.gpg")), "backups always survive"
 
@@ -1071,3 +1074,40 @@ def test_migrate_probe_gets_the_owner_address_on_stdin(box, monkeypatch, tmp_pat
     assert calls[-1][1] == b"HERMES_DB_ADMIN_URL=postgresql://owner@db/x\n"
     aq.run_probe(cfg, rel, "google")
     assert calls[-1][0][-1] == "google" and calls[-1][1] is None
+
+
+# --------------------------------------------------------------------------- optional units (stt + recordings)
+
+
+def test_optional_units_refresh_only_when_already_installed(box, tmp_path):
+    released_box(box)
+    src = tmp_path / "src"
+    (src / "deploy").mkdir(parents=True)
+    for _inst, source in aq.OPTIONAL_UNITS:
+        (src / source).parent.mkdir(parents=True, exist_ok=True)
+        (src / source).write_text("new unit\n")
+    cfg = aq.load_config()
+    shipped = {inst for inst, *_ in aq.root_copies(cfg, src)}
+    for inst, _source in aq.OPTIONAL_UNITS:
+        assert inst not in shipped, f"{inst}: an update must not turn the feature on"
+    for inst, _source in aq.OPTIONAL_UNITS:
+        box.write(inst, "old unit\n")
+    shipped = {inst for inst, *_ in aq.root_copies(cfg, src)}
+    for inst, _source in aq.OPTIONAL_UNITS:
+        assert inst in shipped, f"{inst}: an opted-in box gets the refreshed copy"
+
+
+def test_stt_health_probes_only_when_the_sidecar_is_enabled(box):
+    released_box(box)
+    names = [n for n, _ in aq.health_checks(aq.load_config(), aq.service_units())]
+    assert "stt service answers" not in names
+    assert all("stt service" not in r[1] for r in aq.check_http(aq.load_config()))
+    box.write("/etc/systemd/system/hermes-stt.service", "[Service]\n")
+    box.units.append("hermes-stt.service")
+    box.set_systemd(down=[])
+    Handler.routes["/stt-health"] = (200, b"{}")
+    conf = box.p("/etc/aquarium/aquarium.conf")
+    conf.write_text(conf.read_text() + f"STT_URL={box.url}/stt-health\n")
+    names = [n for n, _ in aq.health_checks(aq.load_config(), aq.service_units())]
+    assert "stt service answers" in names
+    assert (aq.OK, "stt service: HTTP 200", "") in aq.check_http(aq.load_config())
