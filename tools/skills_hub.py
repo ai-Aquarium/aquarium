@@ -524,6 +524,10 @@ class GitHubSource(SkillSource):
         # `tools/skills_guard.py::TRUSTED_REPOS`). Sample layout:
         # https://github.com/NVIDIA/skills/tree/main/skills
         {"repo": "NVIDIA/skills", "path": "skills/"},
+        # K-Dense scientific-agent-skills: 170+ research-domain skills (bio,
+        # chem, med, physics, data science). Community trust — docs carrying
+        # pip/sudo install lines scan CAUTION and need --force to install.
+        {"repo": "K-Dense-AI/scientific-agent-skills", "path": "skills/"},
         {"repo": "garrytan/gstack", "path": ""},
     ]
 
