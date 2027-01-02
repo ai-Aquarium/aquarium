@@ -406,7 +406,10 @@ class SenseVoiceEngine:
             config.silero_vad.max_speech_duration = float(self._max_segment_seconds)
             config.sample_rate = TARGET_SAMPLE_RATE
             config.num_threads = 1
-            self._vad = sherpa_onnx.Vad(config)
+            self._vad = sherpa_onnx.VoiceActivityDetector(
+                config,
+                buffer_size_in_seconds=max(60.0, self._max_segment_seconds * 2),
+            )
             logger.info("loaded silero-vad from %s", self._vad_model)
         logger.info("stt engine ready: %s", self._resolved.model_dir)
 
@@ -426,7 +429,7 @@ class SenseVoiceEngine:
         import numpy
 
         vad = self._vad
-        # The released Vad API consumes fixed-size windows at the model's own
+        # VoiceActivityDetector consumes fixed-size windows at the model's own
         # sample rate; segments come back with .start/.samples at 16 kHz.
         window_size = 512
         pcm = numpy.asarray(samples, dtype=numpy.float32)
@@ -437,14 +440,15 @@ class SenseVoiceEngine:
                 chunk = numpy.pad(chunk, (0, window_size - len(chunk)))
             vad.accept_waveform(chunk)
             while not vad.empty():
-                segment = vad.front()
+                segment = vad.front
                 segments.append((segment.start, segment.start + len(segment.samples)))
                 vad.pop()
         vad.flush()
         while not vad.empty():
-            segment = vad.front()
+            segment = vad.front
             segments.append((segment.start, segment.start + len(segment.samples)))
             vad.pop()
+        vad.reset()  # state carries across calls — clear so the next file starts clean
         return segments
 
     def transcribe(
