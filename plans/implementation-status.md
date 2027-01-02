@@ -2,6 +2,23 @@
 
 Tracking file for in-flight feature work. Update as phases land.
 
+## Audio archive pipeline — recordings library + live-transcription widget
+
+Plan: `plans/2027-01-02-audio-archive-pipeline.md` (**3 PRs** for P1–P3; P4 deferred)
+Status: **in flight** — updated 2027-01-02
+
+| PR | Scope | Status |
+|----|-------|--------|
+| 0 | Plan doc + this status entry | in PR |
+| 1 | `hermes-stt` sidecar (sherpa-onnx + SenseVoice-Small int8 + silero-vad, :8792) | in PR |
+| 2 | recordings backend: `recordings`/`recording_segments` tables, lifecycle API, batch folder worker → documents/RAG | pending |
+| 3 | agent-home `RecordWidget` (FAB → pill → half-sheet) + `/recordings` library + BFF routes | pending |
+| 4 | deferred: real WS streaming, speaker diarization, retention GC | not planned |
+
+UX approved by mockup: Canva `DAHfeLNmOxA` — persistent widget floating over
+every page (root-layout `RecordingProvider`); foreground-only capture
+(PWA limit), background capture stays on the native-app → folder-sync path.
+
 ## Goal Atlas: auto-correlation UI for Goals ↔ Playbooks ↔ Skills ↔ Data
 
 Plan: `plans/2026-12-01-goal-atlas-correlation-ui.md`
