@@ -136,6 +136,8 @@ PAGES: Tuple[PageSpec, ...] = (
     PageSpec("/files/browse", ("BrowseView", "FilesTabs")),
     PageSpec("/files/bridge", ("FilesTabs",)),
     PageSpec("/view/zz-smoke-missing", ("HtmlViewerUnavailable",)),
+    PageSpec("/recordings", ("RecordingsList",), quick=True),
+    PageSpec("/recordings/zz-smoke-missing", not_found=True),
     PageSpec("/bridge"),
     PageSpec("/system", ("SystemHub", "HubCard")),
     PageSpec("/memory", ("MemoryView",), quick=True),
