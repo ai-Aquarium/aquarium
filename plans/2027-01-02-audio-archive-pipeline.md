@@ -41,10 +41,10 @@ Folder drop:                                   │                    POST /tran
                                                                         (same path as uploads)
 ```
 
-- **`hermes-stt` sidecar** (mirrors `hermes-embed` on :8791): a small FastAPI service holding SenseVoice int8 + silero-vad warm in RAM. Isolated failure domain; the main API's event loop never blocks on audio. `ProtectSystem=strict`, loopback only.
-- **web_server** gains a WebSocket proxy `/api/audio/stream` (WS infra exists: `/api/ws`, `/api/pty`) + a thin `recordings_api` (list/get/delete recordings, save live session, stats). Both auth-gated by `gated_auth_middleware` via the `hermes_session_at` cookie.
-- **agent-home** adds BFF routes + the `/recordings` page (live view + library) + optional composer mic reusing the same WS.
-- **Batch job** — `hermes_cli/recordings_worker.py` run by systemd timer (or `cronjob` skill): scans `incoming/`, POSTs each file to `hermes-stt /transcribe`, writes transcript + JSON sidecar, moves audio to `processed/YYYY-MM-DD/`, calls the documents ingest path.
+- **`hermes-stt` sidecar** (mirrors `hermes-embed` on :8791): a small stdlib-HTTP service holding SenseVoice int8 + silero-vad warm in RAM. Isolated failure domain; the main API's event loop never blocks on audio. `ProtectSystem=strict`, loopback only. **Built in PR #1517** (`scripts/stt_server.py`, `deploy/hermes-stt.service`, `docs/deployment/local-stt.md`).
+- **web_server** gains a thin `recordings_api` (start → segment → finalize lifecycle for live capture; list/get/patch/delete for the library; import for manual upload). All endpoints auth-gated by `gated_auth_middleware` via the `hermes_session_at` cookie. A real WebSocket `/api/audio/stream` is deferred to P4 — v1 streaming is chunked POSTs (see below).
+- **agent-home** adds BFF routes mirroring every recordings endpoint + the `/recordings` library page + the persistent RecordWidget (the capture surface).
+- **Batch job** — `hermes_cli/recordings_worker.py` run by systemd timer (or `cronjob` skill): scans `incoming/`, POSTs each file to `hermes-stt /v1/transcribe`, writes transcript + JSON sidecar, moves audio to `processed/YYYY-MM-DD/`, calls the documents ingest path.
 
 ## Storage layout (box)
 
@@ -57,22 +57,44 @@ Folder drop:                                   │                    POST /tran
 recordings.db                   # id, source, started_at, duration, lang, path, status
 ```
 
-## APIs
+## Frozen API contract (PR2 backend ↔ PR3 frontend code against THIS)
 
-**`hermes-stt` (:8792)**
-- `WS /stream` — binary frames = opus/pcm chunks; JSON control `{type:"lang_hint","lang":"yue"|"en"|null}`; emits `{type:"segment", id, t0, t1, lang, emotion, text}` and `{type:"final", duration}`
-- `POST /transcribe` — multipart file → `{text, segments[], lang, emotion_events[]}`
-- `GET /health`
+Types: `t0_s`/`t1_s`/`duration_s` are float seconds. `lang` ∈ `en|zh|yue|ja|ko` (auto-detected per segment). `emotion`/`event` are SenseVoice tag strings or `null`. `source` ∈ `widget|upload|folder|gateway`. `status` ∈ `recording|processing|ready|failed`.
 
-**web_server**
-- `WS /api/audio/stream` — auth check, then frames proxied to `hermes-stt`; replies relayed to browser
-- `GET /api/recordings` — list w/ filters (date, lang, source, q)
-- `GET /api/recordings/{id}` — transcript + segments + audio URL
-- `POST /api/recordings` — finalize a live session (audio ref + segments → transcript docs → RAG ingest)
-- `DELETE /api/recordings/{id}`; `POST /api/recordings/import` (manual upload, same as folder drop)
+**`hermes-stt` (:8792)** — as built in PR #1517:
 
-**agent-home BFF**
-- `app/api/audio/stream/route.ts` — Next.js can't hold a true WS through route handlers; use either (a) direct WS from browser to `agent-home` Node server route (custom server), or (b) simpler: short-POST chunked mode — client POSTs a segment (~every VAD pause or 5 s) to `POST /api/audio/segment`, server forwards to `hermes-stt`, returns text. **Recommend (b) for v1** — no WS plumbing through Next/Caddy, still ~real-time UX; keep WS as phase-2 upgrade on the Python side only.
+- `GET /health` → `{ok: true, model, model_file, revision, loaded: true, vad: true}`
+- `POST /v1/transcribe?language=auto|en|zh|yue|ja|ko&use_itn=true` — JSON `{"path": "/abs/file.wav"}` or raw WAV/PCM body → `{text, segments: [{start_s, end_s, text, lang, emotion, event}], duration_s, elapsed_s, model}`
+- web_server/worker own the ffmpeg decode for mp4/m4a/webm → wav before calling this (stt accepts 16-bit PCM WAV or raw s16le only).
+
+**web_server — recordings API** (all under existing auth middleware):
+
+- `POST /api/recordings` — start live session. Body `{source: "widget", language_hint?: "auto|en|yue|...", title?: string}` → `201 {id: "rec_<ulid>", status: "recording", started_at}`
+- `POST /api/recordings/{id}/segments` — append one audio chunk (~per VAD pause or ≤10 s). `multipart/form-data` field `audio` **or** JSON `{audio: "<base64>", mime_type: "audio/wav|audio/mp4|audio/webm|audio/m4a", client_t0_s?: number}` → `{segments: [Segment]}` where `Segment = {id, seq, t0_s, t1_s, text, lang, emotion, event}` (usually one new segment; empty array if VAD found nothing). 404 if session isn't `recording`.
+- `POST /api/recordings/{id}/finalize` — `{duration_s?: number, title?: string}` → writes transcript files, kicks documents/RAG ingest, returns `{id, status: "ready", duration_s, segment_count}`
+- `POST /api/recordings/{id}/abort` — discard session + buffered audio → `204`
+- `GET /api/recordings?from=YYYY-MM-DD&to=&lang=&source=&q=&starred=1&limit=50&offset=0` → `{recordings: [{id, title, source, status, started_at, duration_s, lang, segment_count, emotions: string[], starred}], total}`
+- `GET /api/recordings/{id}` → `{id, title, source, status, started_at, duration_s, lang, starred, audio_url, segments: [Segment]}` — `audio_url` is the same-origin `/api/recordings/{id}/audio` path
+- `GET /api/recordings/{id}/audio` — streams stored audio (Range optional for v1)
+- `PATCH /api/recordings/{id}` — `{title?, starred?}` → updated row
+- `DELETE /api/recordings/{id}` — removes audio + transcript + rows → `204`
+- `POST /api/recordings/import` — `multipart/form-data` file → `{id, status: "processing"}`; worker transcribes async; client polls `GET /api/recordings/{id}`
+
+**agent-home BFF** — thin forwards of all of the above (same shapes, bridged `hermes_session_at` cookie):
+
+- `app/api/recordings/route.ts` — GET list + POST start
+- `app/api/recordings/[id]/route.ts` — GET detail, PATCH, DELETE
+- `app/api/recordings/[id]/segments/route.ts` — POST chunk (forward raw body + content-type)
+- `app/api/recordings/[id]/finalize/route.ts`, `.../abort/route.ts` — POST
+- `app/api/recordings/[id]/audio/route.ts` — GET proxy
+- `app/api/recordings/import/route.ts` — POST multipart
+
+**Storage (box)** — `recordings.db` (sqlite, `root:hermes` 0700 dir):
+
+- `recordings(id PK, title, source, status, language_hint, started_at, duration_s, lang, audio_path, transcript_path, starred DEFAULT 0, created_at, updated_at)`
+- `recording_segments(id PK, recording_id FK, seq, t0_s, t1_s, text, lang, emotion, event)`
+
+Live-capture flow: `POST /api/recordings` → repeat `…/segments` (each chunk decoded via ffmpeg if needed, forwarded to `hermes-stt /v1/transcribe`, segment rows inserted) → `…/finalize` writes `transcripts/YYYY-MM-DD/<id>.txt|json` and enqueues RAG ingest.
 
 ## Frontend: persistent RecordWidget + `/recordings` library (mobile-first)
 
