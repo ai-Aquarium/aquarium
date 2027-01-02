@@ -702,6 +702,18 @@ SIGNED_IN = {
     # dashboard_auth.routes: the caller's own login session
     "GET /api/auth/me",
     "POST /api/auth/ws-ticket",
+    # recordings_api: audio recordings scoped to the signed-in caller
+    # (audio-archive pipeline; gated_auth_middleware enforces sign-in)
+    "POST /api/recordings",
+    "POST /api/recordings/{recording_id}/segments",
+    "POST /api/recordings/{recording_id}/finalize",
+    "POST /api/recordings/{recording_id}/abort",
+    "GET /api/recordings",
+    "GET /api/recordings/{recording_id}",
+    "GET /api/recordings/{recording_id}/audio",
+    "PATCH /api/recordings/{recording_id}",
+    "DELETE /api/recordings/{recording_id}",
+    "POST /api/recordings/import",
 }
 
 
