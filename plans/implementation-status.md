@@ -5,15 +5,26 @@ Tracking file for in-flight feature work. Update as phases land.
 ## Audio archive pipeline — recordings library + live-transcription widget
 
 Plan: `plans/2027-01-02-audio-archive-pipeline.md` (**3 PRs** for P1–P3; P4 deferred)
-Status: **in flight** — updated 2027-01-02
+Status: **live on both boxes** — updated 2027-01-03
 
 | PR | Scope | Status |
 |----|-------|--------|
-| 0 | Plan doc + this status entry | in PR |
-| 1 | `hermes-stt` sidecar (sherpa-onnx + SenseVoice-Small int8 + silero-vad, :8792) | in PR |
-| 2 | recordings backend: `recordings`/`recording_segments` tables, lifecycle API, batch folder worker → documents/RAG | pending |
-| 3 | agent-home `RecordWidget` (FAB → pill → half-sheet) + `/recordings` library + BFF routes | pending |
+| 0 (#1516) | Plan doc + this status entry | merged |
+| 1 (#1517) | `hermes-stt` sidecar (sherpa-onnx + SenseVoice-Small int8 + silero-vad, :8792) | merged |
+| 2 (#1518, fix #1520) | recordings backend: `recordings`/`recording_segments` tables, lifecycle API, batch folder worker → documents/RAG | merged |
+| 3 (#1519) | agent-home `RecordWidget` (FAB → pill → half-sheet) + `/recordings` library + BFF routes | merged |
+| 5 (#1521) | installer + upgrade wiring (`install-aquarium.sh` STT/model/timer steps, `deploy/aquarium.py` unit refresh + health check, `AQUARIUM_SKIP_STT_MODEL`) | merged |
+| fix (#1522) | `VoiceActivityDetector` API (sherpa-onnx 2.x has no `sherpa_onnx.Vad`; `front` is a property) | merged |
+| fix (#1523) | smoke `PAGES` specs for `/recordings` routes | merged |
+| fix (#1524) | scan unit drops `--as leo_owner` (worker resolves box owner); `ingested` counts real ingests | in PR |
 | 4 | deferred: real WS streaming, speaker diarization, retention GC | not planned |
+
+Live integration done 2027-01-03: `hermes` + `hsd` both at `dca043d0e`,
+`hermes-stt` + scan timer enabled, `/opt/data/recordings` tree created,
+SenseVoice int8 + silero-vad on disk. Smoke-tested end-to-end on both:
+Cantonese (`yue.wav`) and Mandarin (`zh.wav`) folder drops → correct
+transcripts + emotion/lang tags → RAG ingest. Remaining: first real
+widget → segment → transcript run through the agent-home UI.
 
 UX approved by mockup: Canva `DAHfeLNmOxA` — persistent widget floating over
 every page (root-layout `RecordingProvider`); foreground-only capture
