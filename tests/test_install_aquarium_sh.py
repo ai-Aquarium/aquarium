@@ -289,9 +289,11 @@ def test_stt_sidecar_is_installed_and_wired_like_the_embedding_service():
     assert re.search(r"systemctl enable[^\n]*--now hermes-recordings-scan\.timer", step8)
     assert not re.search(r"systemctl enable[^\n]*hermes-recordings-scan\.service", step8)
     assert "enable --now hermes-stt" in step8
-    # the shipped unit names the original box's owner; a fresh install files
-    # transcripts under the owner it just enrolled (step 6)
-    assert "s/--as leo_owner/--as $OWNER_ID/" in step8
+    # the shipped unit's ExecStart names no principal: the worker files
+    # transcripts under the box's owner, so no per-install rewrite is needed
+    scan_unit = Path("deploy/hermes-recordings-scan.service").read_text()
+    exec_start = re.search(r"^ExecStart=(.*)", scan_unit, re.MULTILINE).group(1)
+    assert "--as" not in exec_start
     # the service joins the restart list and the health checks
     assert re.search(r"systemctl restart [^\n]*hermes-stt", TEXT)
 

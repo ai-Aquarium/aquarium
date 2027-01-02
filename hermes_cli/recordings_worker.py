@@ -144,7 +144,7 @@ def process_file(
     keep_audio: bool = True,
     timeout: float = recordings_stt.DEFAULT_TIMEOUT_SECONDS,
     transcribe: Callable[..., Dict[str, Any]] = recordings_stt.transcribe,
-    ingest: Optional[Callable[[Path], Any]] = None,
+    ingest: Optional[Callable[[Path], bool]] = None,
     decode: Callable[[Path, Path], Path] = recordings_stt.decode_to_wav16,
 ) -> Optional[Dict[str, Any]]:
     """Transcribe one drop-zone file end to end; returns the updated row.
@@ -200,7 +200,7 @@ def process_file(
     except OSError:
         pass
     if ingest is not None and updated is not None:
-        ingest(txt_path)
+        updated["_ingested"] = bool(ingest(txt_path))
     return updated
 
 
@@ -212,7 +212,7 @@ def scan(
     keep_audio: bool = True,
     timeout: float = recordings_stt.DEFAULT_TIMEOUT_SECONDS,
     transcribe: Callable[..., Dict[str, Any]] = recordings_stt.transcribe,
-    ingest: Optional[Callable[[Path], Any]] = None,
+    ingest: Optional[Callable[[Path], bool]] = None,
     decode: Callable[[Path, Path], Path] = recordings_stt.decode_to_wav16,
 ) -> ScanSummary:
     """One pass over ``incoming/``. Raises only for engine-unreachable."""
@@ -248,7 +248,7 @@ def scan(
             continue
         if rec is not None and rec["status"] == "ready":
             summary.transcribed += 1
-            if ingest is not None:
+            if rec.pop("_ingested", False):
                 summary.ingested += 1
         elif rec is not None:
             summary.skipped += 1
@@ -261,14 +261,15 @@ def scan(
 
 
 def _make_ingest(acting_as: str, mode: Optional[str] = None):
-    """Build the ``ingest(txt_path) -> None`` callback, or ``None`` if unwired.
+    """Build the ``ingest(txt_path) -> bool`` callback, or ``None`` if unwired.
 
     Resolves the principal lazily at scan time so a box with no memory tier
     (or no enrolled principal) still gets transcripts on disk — same trade-off
-    the API's finalize makes.
+    the API's finalize makes. The callback returns False when it skipped, so
+    the scan summary counts real ingests, not attempts.
     """
 
-    def ingest(txt_path: Path) -> None:
+    def ingest(txt_path: Path) -> bool:
         from hermes_cli.access import PrincipalStore
         from hermes_cli.config import load_config
         from hermes_cli.datastore import get_store
@@ -283,7 +284,7 @@ def _make_ingest(acting_as: str, mode: Optional[str] = None):
         rag = RagStore(PgvectorMemoryStore(app_store, config=config))
         text = Path(txt_path).read_text(encoding="utf-8")
 
-        async def _run() -> None:
+        async def _run() -> bool:
             principal = (
                 await principals.get(acting_as)
                 if acting_as
@@ -294,7 +295,7 @@ def _make_ingest(acting_as: str, mode: Optional[str] = None):
                     "recordings scan: no principal %r — ingest skipped",
                     acting_as or "(owner)",
                 )
-                return
+                return False
             await rag.initialize()
             await rag.ingest(
                 principal,
@@ -303,8 +304,9 @@ def _make_ingest(acting_as: str, mode: Optional[str] = None):
                 title=Path(txt_path).stem,
                 text=text,
             )
+            return True
 
-        asyncio.run(_run())
+        return asyncio.run(_run())
 
     return ingest
 

@@ -76,13 +76,18 @@ def _drop(root, name="memo.wav"):
 def test_scan_folder_drop_end_to_end(root, decode, transcribe):
     path = _drop(root, "meeting.m4a")
     ingested = []
+
+    def _ingest(p):
+        ingested.append(p)
+        return True
+
     summary = recordings_worker.scan(
         root,
         stt_url="http://127.0.0.1:8792",
         language="auto",
         decode=decode,
         transcribe=transcribe,
-        ingest=ingested.append,
+        ingest=_ingest,
     )
     assert summary.seen == 1
     assert summary.transcribed == 1
@@ -193,6 +198,22 @@ def test_keep_audio_false_removes_source(root, decode, transcribe):
     rec = recordings_db.list_recordings(root)[0][0]
     assert rec["audio_path"] is None
     assert rec["status"] == "ready"
+
+
+def test_ingest_skip_is_not_counted(root, decode, transcribe):
+    _drop(root, "meeting.m4a")
+    seen = []
+
+    def _ingest(p):
+        seen.append(p)
+        return False  # principal missing — callback skipped, like _make_ingest
+
+    summary = recordings_worker.scan(
+        root, stt_url="x", decode=decode, transcribe=transcribe, ingest=_ingest,
+    )
+    assert summary.transcribed == 1
+    assert summary.ingested == 0
+    assert seen  # the callback still ran
 
 
 def test_non_audio_files_are_skipped(root, decode, transcribe):
