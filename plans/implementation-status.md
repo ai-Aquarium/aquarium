@@ -9,10 +9,10 @@ Status: **in flight** — updated 2027-01-02
 
 | PR | Scope | Status |
 |----|-------|--------|
-| 0 | Plan doc + this status entry | in PR |
-| 1 | `hermes-stt` sidecar (sherpa-onnx + SenseVoice-Small int8 + silero-vad, :8792) | in PR |
-| 2 | recordings backend: `recordings`/`recording_segments` tables, lifecycle API, batch folder worker → documents/RAG | pending |
-| 3 | agent-home `RecordWidget` (FAB → pill → half-sheet) + `/recordings` library + BFF routes | pending |
+| 0 | Plan doc + this status entry | in PR (#1516) |
+| 1 | `hermes-stt` sidecar (sherpa-onnx + SenseVoice-Small int8 + silero-vad, :8792) | in PR (#1517) |
+| 2 | recordings backend: `recordings`/`recording_segments` tables, lifecycle API, batch folder worker → documents/RAG | in PR (#1518) |
+| 3 | agent-home `RecordWidget` (FAB → pill → half-sheet) + `/recordings` library + BFF routes | in PR (#1519) |
 | 4 | deferred: real WS streaming, speaker diarization, retention GC | not planned |
 
 UX approved by mockup: Canva `DAHfeLNmOxA` — persistent widget floating over
