@@ -1,0 +1,64 @@
+; Hermes local speech-to-text service — see docs/deployment/local-stt.md.
+;
+; Tracked in git and installed from here, not hand-written on the box:
+;   install -m 644 deploy/hermes-stt.service /etc/systemd/system/
+;   systemctl daemon-reload && systemctl enable --now hermes-stt
+;
+; deploy_state.py's unit glob is `hermes-*`, so the installed copy and its hash
+; land in the deployment-state repo — a divergence between this file and what is
+; running shows up in the weekly drift check instead of being invisible.
+;
+; Paths are this deployment's (/opt/data/...); a different box edits them here
+; and commits, so the change is reviewable.
+;
+; Layout under /opt/data/hermes-stt/:
+;   venv/                       sherpa-onnx (+ numpy)
+;   models/sense-voice-int8/    model.int8.onnx + tokens.txt
+;   models/silero_vad.onnx      silero-vad weights
+
+[Unit]
+Description=Hermes local speech-to-text service (SenseVoice, loopback only)
+After=network.target
+
+[Service]
+Type=simple
+User=hermes
+Group=hermes
+WorkingDirectory=/opt/data/hermes-stt
+ExecStart=/opt/data/hermes-stt/venv/bin/python \
+    /opt/data/hermes-agent/scripts/stt_server.py \
+    --model-dir /opt/data/hermes-stt/models/sense-voice-int8 \
+    --vad-model /opt/data/hermes-stt/models/silero_vad.onnx \
+    --cache-dir /opt/data/hermes-stt/models \
+    --host 127.0.0.1 --port 8792 --num-threads 4 --offline
+# onnxruntime takes its worker count from --num-threads; OMP caps the rest of
+# the native runtime so a batch transcription job loses to live chat on the
+# shared cores instead of competing evenly with it.
+Environment=OMP_NUM_THREADS=3
+Environment=MKL_NUM_THREADS=3
+Restart=on-failure
+RestartSec=5
+
+# Hardening. The model is third-party code executing on the box; it gets a
+# writable model cache and nothing else.
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/opt/data/hermes-stt
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictAddressFamilies=AF_INET AF_UNIX
+# SenseVoice-Small int8 is ~250 MB of weights; allow headroom for a second
+# (language, use_itn) recognizer instance and the VAD. Re-measure RSS after
+# the first real workload and tighten toward the real number.
+MemoryMax=6G
+CPUWeight=50
+CPUQuota=300%
+Nice=10
+
+[Install]
+WantedBy=multi-user.target
