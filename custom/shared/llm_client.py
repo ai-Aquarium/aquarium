@@ -1,8 +1,9 @@
 """Shared chat-completion helper for custom messaging/triage scripts.
 
-Uses OpenCode Go as primary when ``OPENCODE_GO_API_KEY`` is set in the
-environment, and automatically falls back to DeepSeek (``DEEPSEEK_API_KEY``)
-on any error or when ``OPENCODE_GO_API_KEY`` is not configured.
+Uses a 3-tier fallback chain matching core Hermes triage:
+1. Alibaba Token Plan (``ALIBABA_CODING_PLAN_API_KEY``) when configured
+2. OpenCode Go (``OPENCODE_GO_API_KEY``) when configured
+3. DeepSeek API (``DEEPSEEK_API_KEY``) as last resort
 """
 
 from __future__ import annotations
@@ -14,25 +15,37 @@ from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
+DEFAULT_ALIBABA_URL = (
+    "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1/chat/completions"
+)
+DEFAULT_ALIBABA_MODEL = "deepseek-v4.1-flash"
 DEFAULT_OPENCODE_GO_URL = "https://opencode.ai/zen/go/v1/chat/completions"
 DEFAULT_OPENCODE_GO_MODEL = "deepseek-v4.1-flash"
 DEFAULT_DEEPSEEK_URL = "https://api.deepseek.com/v1/chat/completions"
-DEFAULT_DEEPSEEK_MODEL = "deepseek-chat"
+DEFAULT_DEEPSEEK_MODEL = "deepseek-flash"
 _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
 
-def _resolve_opencode_url() -> str:
-    base = (os.environ.get("OPENCODE_GO_BASE_URL") or "").strip().rstrip("/")
+def _resolve_completions_url(env_var: str, default_url: str) -> str:
+    base = (os.environ.get(env_var) or "").strip().rstrip("/")
     if not base:
-        return DEFAULT_OPENCODE_GO_URL
+        return default_url
     parsed = urlparse(base)
     if parsed.scheme != "https" and not (
         parsed.scheme == "http" and parsed.hostname in _LOOPBACK_HOSTS
     ):
-        raise ValueError("OPENCODE_GO_BASE_URL must use https:// for remote hosts")
+        raise ValueError(f"{env_var} must use https:// for remote hosts")
     if base.endswith("/chat/completions"):
         return base
     return f"{base}/chat/completions"
+
+
+def _resolve_alibaba_url() -> str:
+    return _resolve_completions_url("ALIBABA_CODING_PLAN_BASE_URL", DEFAULT_ALIBABA_URL)
+
+
+def _resolve_opencode_url() -> str:
+    return _resolve_completions_url("OPENCODE_GO_BASE_URL", DEFAULT_OPENCODE_GO_URL)
 
 
 def _post_completion(
@@ -77,17 +90,41 @@ def chat_completion(
     deepseek_url: Optional[str] = None,
     deepseek_api_key: Optional[str] = None,
     opencode_model: Optional[str] = None,
+    alibaba_model: Optional[str] = None,
     timeout: int = 30,
     log_prefix: str = "[llm]",
     session_id: Optional[str] = None,
 ) -> Optional[str]:
-    """Send a chat completion using OpenCode Go primary with DeepSeek fallback."""
+    """Send a chat completion using Alibaba Token Plan → OpenCode Go → DeepSeek."""
+    alibaba_key = (os.environ.get("ALIBABA_CODING_PLAN_API_KEY") or "").strip()
     opencode_key = (os.environ.get("OPENCODE_GO_API_KEY") or "").strip()
     deepseek_key = (
         deepseek_api_key
         if deepseek_api_key is not None
         else os.environ.get("DEEPSEEK_API_KEY", "")
     ).strip()
+
+    if alibaba_key:
+        ali_model = alibaba_model or DEFAULT_ALIBABA_MODEL
+        ali_payload: Dict[str, Any] = {
+            "model": ali_model,
+            "messages": messages,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+        }
+        if response_format is not None:
+            ali_payload["response_format"] = response_format
+        try:
+            content = _post_completion(
+                _resolve_alibaba_url(),
+                alibaba_key,
+                ali_payload,
+                timeout=timeout,
+            )
+            return _validate_content(content, response_format)
+        except Exception as exc:
+            next_tier = "OpenCode Go" if opencode_key else "DeepSeek"
+            print(f"{log_prefix} Alibaba Token Plan API error (falling back to {next_tier}): {exc}")
 
     if opencode_key:
         oc_model = opencode_model or DEFAULT_OPENCODE_GO_MODEL
