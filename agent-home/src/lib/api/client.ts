@@ -386,6 +386,7 @@ const BOX_WIDE_PATHS = [
   "/api/logs",
   "/api/gateway/drain",
   "/api/audio",
+  "/api/recordings",
   "/api/wa-bridges",
   "/api/email-accounts",
   "/api/comms/people",

@@ -3,6 +3,8 @@ import type { ReactNode } from "react";
 
 import { BrandingProvider } from "@/components/brand/BrandingProvider";
 import { ChunkErrorListener } from "@/components/ChunkErrorListener";
+import { RecordingProvider } from "@/components/recordings/RecordingProvider";
+import { RecordWidget } from "@/components/recordings/RecordWidget";
 import { CommandPalette } from "@/components/search/CommandPalette";
 import { ServiceWorkerRegister } from "@/components/ServiceWorkerRegister";
 import { ThemeScript } from "@/components/ThemeScript";
@@ -37,6 +39,12 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
             {children}
             <CommandPalette />
           </BrandingProvider>
+          {/* The recorder lives at layout level so a capture survives page
+              navigation (the widget is the capture surface, /recordings the
+              library). Inside I18nProvider for its strings. */}
+          <RecordingProvider>
+            <RecordWidget />
+          </RecordingProvider>
         </I18nProvider>
         <ServiceWorkerRegister />
         <ChunkErrorListener />

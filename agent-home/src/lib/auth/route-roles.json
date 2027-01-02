@@ -568,5 +568,15 @@
   "GET /api/work-queue/my-position": "signed-in",
   "POST /api/work-queue/[id]/priority": "admin",
   "POST /api/work-queue/[id]/cancel": "admin",
-  "PUT /api/work-queue/settings": "admin"
+  "PUT /api/work-queue/settings": "admin",
+  "GET /api/recordings": "signed-in",
+  "POST /api/recordings": "signed-in",
+  "GET /api/recordings/[id]": "signed-in",
+  "PATCH /api/recordings/[id]": "signed-in",
+  "DELETE /api/recordings/[id]": "signed-in",
+  "POST /api/recordings/[id]/segments": "signed-in",
+  "POST /api/recordings/[id]/finalize": "signed-in",
+  "POST /api/recordings/[id]/abort": "signed-in",
+  "GET /api/recordings/[id]/audio": "signed-in",
+  "POST /api/recordings/import": "signed-in"
 }
