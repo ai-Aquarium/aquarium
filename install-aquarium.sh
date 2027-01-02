@@ -26,8 +26,9 @@
 #
 # Installs: system packages, Docker, Node 22, uv, Caddy; the Aquarium release (or checkout) and its
 # Python/Node dependencies; self-hosted Supabase (Docker Compose); the database roles and
-# first owner; the local embedding service (bge-m3); app-mcp; agent-home; the dashboard
-# and gateway; systemd units and the Caddy site with automatic TLS. Then runs health checks.
+# first owner; the local embedding service (bge-m3) and speech-to-text sidecar (SenseVoice);
+# app-mcp; agent-home; the dashboard and gateway; systemd units and the Caddy site with
+# automatic TLS. Then runs health checks.
 #
 # Re-running is safe: generated secrets are kept in $AQUARIUM_ROOT/aquarium-secrets.env
 # (root-only) and reused; existing Supabase data and config.yaml are never overwritten.
@@ -48,6 +49,7 @@
 #   AQUARIUM_INSTALLER_REF     git ref to fetch deploy/install/ from when this script is piped
 #                              from curl (default: AQUARIUM_BRANCH)
 #   AQUARIUM_SKIP_EMBED_MODEL=1  don't download the ~2.3 GB embedding model now
+#   AQUARIUM_SKIP_STT_MODEL=1    don't download the ~250 MB speech-to-text model now
 set -Eeuo pipefail
 
 ROOT=${AQUARIUM_ROOT:-/opt/data}
@@ -63,10 +65,16 @@ APP=$ROOT/hermes-agent
 HERMES_HOME_DIR=$ROOT/hermes-home
 SUPA=$ROOT/supabase/docker
 EMBED=$ROOT/hermes-embed
+STT=$ROOT/hermes-stt
 SECRETS=$ROOT/aquarium-secrets.env
 APP_ENV=$ROOT/hermes.env
+UNIT_DIR=/etc/systemd/system
 EMBED_MODEL=BAAI/bge-m3
 EMBED_REV=5617a9f61b028005a4858fdac845db406aefb181
+# SenseVoice-Small int8 (en/zh/yue/ja/ko + emotion/event tags) + silero-vad, the
+# same artifacts docs/deployment/local-stt.md's cold rebuild downloads.
+STT_RELEASE=https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models
+STT_MODEL=sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17
 
 log()  { printf '\n\033[1;36m==> %s\033[0m\n' "$*"; }
 die()  { printf '\033[1;31mERROR: %s\033[0m\n' "$*" >&2; exit 1; }
@@ -122,6 +130,7 @@ mkvenv() {  # mkvenv DIR: (re)create a 3.11 venv the hermes account can execute
     rm -rf "$1" && uv venv -q "$1" --python 3.11
   fi
 }
+fix_paths() { sed "s#/opt/data/hermes-agent#$APP#g; s#/opt/data/hermes-embed#$EMBED#g; s#/opt/data/hermes-stt#$STT#g"; }
 
 # ---------------------------------------------------------------- 0. preflight
 [ "$(id -u)" -eq 0 ] || die "run as root (sudo)"
@@ -427,7 +436,53 @@ from huggingface_hub import snapshot_download
 snapshot_download('$EMBED_MODEL', revision='$EMBED_REV', cache_dir='$EMBED/models')"
 fi
 
-# ---------------------------------------------------------------- 8. agent-home + app-mcp env
+# ---------------------------------------------------------------- 8. speech-to-text service
+log "Speech-to-text service (SenseVoice int8, sherpa-onnx)"
+# Sibling of the embedding service: own venv, own model dir, a loopback-only unit.
+# These are the same steps docs/deployment/local-stt.md documents for a cold rebuild.
+install -d -o hermes -g hermes "$STT" "$STT/models"
+mkvenv "$STT/venv"
+uv pip install -q --python "$STT/venv/bin/python" "sherpa-onnx>=1.13,<3"
+if [ "${AQUARIUM_SKIP_STT_MODEL:-0}" != 1 ]; then
+  if [ ! -f "$STT/models/sense-voice-int8/model.int8.onnx" ]; then
+    curl -fL "$STT_RELEASE/$STT_MODEL.tar.bz2" -o /tmp/sense-voice.tar.bz2
+    tar -xf /tmp/sense-voice.tar.bz2 -C "$STT/models/"
+    [ -d "$STT/models/sense-voice-int8" ] || mv "$STT/models/$STT_MODEL" "$STT/models/sense-voice-int8"
+    rm -f /tmp/sense-voice.tar.bz2
+  fi
+  [ -f "$STT/models/silero_vad.onnx" ] || curl -fL "$STT_RELEASE/silero_vad.onnx" -o "$STT/models/silero_vad.onnx"
+  chown -R hermes:hermes "$STT/models"
+fi
+# The archive the scan worker and the recordings API share; closed like the other
+# raw stores (deploy/hermes-close-data). The unit's ExecStartPre recreates it too.
+install -d -o hermes -g hermes -m 700 \
+  "$ROOT/recordings" "$ROOT/recordings/incoming" "$ROOT/recordings/live" \
+  "$ROOT/recordings/processed" "$ROOT/recordings/transcripts"
+fix_paths < deploy/hermes-stt.service > "$UNIT_DIR/hermes-stt.service"
+# --as names the principal transcripts ingest under; the shipped unit carries the
+# original box's owner, a fresh install files them under this install's owner.
+fix_paths < deploy/hermes-recordings-scan.service \
+  | sed -e "s#/opt/data/recordings#$ROOT/recordings#g" \
+        -e "s#/opt/data/hermes-home#$HERMES_HOME_DIR#g" \
+        -e "s#/opt/data/hermes.env#$APP_ENV#g" \
+        -e "s/--as leo_owner/--as $OWNER_ID/" \
+  > "$UNIT_DIR/hermes-recordings-scan.service"
+install -m 644 deploy/hermes-recordings-scan.timer "$UNIT_DIR/hermes-recordings-scan.timer"
+# Same opt-out as the embedding model: the service is installed but the weights are
+# not on disk yet, so --offline would forbid the first start from fetching them.
+if [ "${AQUARIUM_SKIP_STT_MODEL:-0}" = 1 ]; then sed -i 's/ --offline//' "$UNIT_DIR/hermes-stt.service"; fi
+systemctl daemon-reload
+if [ "${AQUARIUM_SKIP_STT_MODEL:-0}" != 1 ]; then
+  systemctl enable --now hermes-stt
+else
+  # Without the weights the service cannot serve yet; enable it for boot but do not
+  # crash-loop it now. Start it once the documented download has been done.
+  systemctl enable -q hermes-stt
+  echo "  note: AQUARIUM_SKIP_STT_MODEL=1 — model download deferred; see docs/deployment/local-stt.md"
+fi
+systemctl enable -q --now hermes-recordings-scan.timer
+
+# ---------------------------------------------------------------- 9. agent-home + app-mcp env
 log "agent-home and app-mcp settings"
 AH_DB_URL="postgresql://agent_home_app.$TENANT:$READ_DB_PASSWORD@127.0.0.1:$DB_PORT/postgres"
 # Secrets stay outside the checkout, root:root 0600: systemd reads them as root
@@ -460,10 +515,8 @@ else
   chown -R root:root "$APP/.venv"
 fi
 
-# ---------------------------------------------------------------- 9. systemd
+# ---------------------------------------------------------------- 10. systemd
 log "systemd units"
-UNIT_DIR=/etc/systemd/system
-fix_paths() { sed "s#/opt/data/hermes-agent#$APP#g; s#/opt/data/hermes-embed#$EMBED#g"; }
 fix_paths < agent-home/deploy/agent-home.service > $UNIT_DIR/agent-home.service
 fix_paths < app-mcp/deploy/app-mcp.service > $UNIT_DIR/app-mcp.service
 # app-mcp's coverage ledger and its nightly sweep; copied as is (`aquarium update` keeps them
@@ -536,7 +589,7 @@ bash deploy/hermes-tools-setup --hermes-home "$HERMES_HOME_DIR" --hermes-bin "$A
   --env-file "$APP_ENV" --enable --backup-dir /var/backups/hermes-tools-install >/dev/null
 systemctl daemon-reload
 systemctl enable -q hermes-embed hermes-dashboard hermes-gateway app-mcp agent-home
-systemctl restart hermes-embed hermes-dashboard hermes-gateway app-mcp agent-home
+systemctl restart hermes-embed hermes-stt hermes-dashboard hermes-gateway app-mcp agent-home
 if [ $APPMCP_SWEEP = 1 ]; then systemctl enable -q --now hermes-appmcp-hint-sweep.timer; fi
 # Local apps (FG-33): point the watcher at this box's checkout, HERMES_HOME, and
 # DB credentials via a drop-in (keeping the base unit byte-equal for deploy checks),
@@ -565,7 +618,7 @@ if [ "${AQUARIUM_SKIP_APPS_CLUSTER:-0}" != 1 ] && [ -f "$APP/deploy/install/apps
     || aq_warn "could not start local-apps database clusters; run: sudo aquarium apps cluster up all"
 fi
 
-# ---------------------------------------------------------------- 10. Caddy
+# ---------------------------------------------------------------- 11. Caddy
 if [ -n "$HOME_DOMAIN$DASH_DOMAIN" ]; then
   log "Caddy + TLS"
   sse='@sse path /api/chat/stream /api/chat/attach /api/sessions/*/chat/stream*'
@@ -631,7 +684,7 @@ sleep 20
 run_env "$APP/.venv/bin/python" -I -m hermes_cli.db_migrate --dsn-stdin < /etc/aquarium/db-admin.env >/dev/null
 systemctl restart agent-home
 
-# ---------------------------------------------------------------- 11. health checks
+# ---------------------------------------------------------------- 12. health checks
 log "Health checks"
 fail=0
 check() { if eval "$2" >/dev/null 2>&1; then echo "  ok    $1"; else echo "  FAIL  $1"; fail=1; fi; }
@@ -640,6 +693,10 @@ for u in hermes-embed hermes-dashboard hermes-gateway app-mcp agent-home; do
   for _ in $(seq 1 12); do systemctl is-active -q "$u" && break; sleep 5; done
   check "service $u active" "systemctl is-active -q $u"
 done
+if [ "${AQUARIUM_SKIP_STT_MODEL:-0}" != 1 ]; then
+  for _ in $(seq 1 12); do systemctl is-active -q hermes-stt && break; sleep 5; done
+  check "service hermes-stt active" "systemctl is-active -q hermes-stt"
+fi
 check "supabase containers healthy" "[ \$(docker ps --filter health=unhealthy -q | wc -l) -eq 0 ]"
 check "postgres reachable (pooler)" "'$APP/.venv/bin/python' -c \"import asyncio,asyncpg;asyncio.run(asyncpg.connect('$DATABASE_URL'))\""
 for _ in $(seq 1 24); do curl -sf -o /dev/null http://127.0.0.1:3100/login && break; sleep 5; done
@@ -648,6 +705,10 @@ check "dashboard :9119" "curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1
 if [ "${AQUARIUM_SKIP_EMBED_MODEL:-0}" != 1 ]; then
   for _ in $(seq 1 36); do curl -sf -m 30 -X POST http://127.0.0.1:8791/embed -H 'Content-Type: application/json' -d '{"texts":["ok"]}' -o /dev/null && break; sleep 5; done
   check "embedding :8791" "curl -sf -m 30 -X POST http://127.0.0.1:8791/embed -H 'Content-Type: application/json' -d '{\"texts\":[\"ok\"]}'"
+fi
+if [ "${AQUARIUM_SKIP_STT_MODEL:-0}" != 1 ]; then
+  for _ in $(seq 1 24); do curl -sf -m 10 -o /dev/null http://127.0.0.1:8792/health && break; sleep 5; done
+  check "stt :8792/health" "curl -sf -m 10 -o /dev/null http://127.0.0.1:8792/health"
 fi
 [ -n "$HOME_DOMAIN" ] && check "https://$HOME_DOMAIN/login" "curl -sf -o /dev/null https://$HOME_DOMAIN/login"
 

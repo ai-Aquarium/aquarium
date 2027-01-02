@@ -201,6 +201,7 @@ curl -fsSL https://raw.githubusercontent.com/ai-Aquarium/aquarium/develop/instal
 |---|---|---|
 | `AQUARIUM_ROOT` | `/opt/data` | where data and settings live. **Keep the default** if you want to update with `aquarium-update.sh` (section 12): git updates only work with `/opt/data`. |
 | `AQUARIUM_SKIP_EMBED_MODEL=1` | off | do not download the 2.3 GB search model now (faster, but memory search needs it later) |
+| `AQUARIUM_SKIP_STT_MODEL=1` | off | do not download the ~250 MB speech-to-text model now (recordings transcription needs it; see `docs/deployment/local-stt.md`) |
 
 ## 2.4 What the installer does
 
@@ -238,11 +239,13 @@ At the end the installer prints health checks and a summary, for example:
   ok    service hermes-gateway active
   ok    service app-mcp active
   ok    service agent-home active
+  ok    service hermes-stt active
   ok    supabase containers healthy
   ok    postgres reachable (pooler)
   ok    agent-home :3100/login
   ok    dashboard :9119
   ok    embedding :8791
+  ok    stt :8792/health
   ok    https://home.example.com/login
 
 Aquarium installed for Example Org (home.example.com).
@@ -793,6 +796,8 @@ security checks from the app.
 | `hermes-gateway` | messaging (Telegram, WhatsApp, email…), schedules | — |
 | `app-mcp` | tools for apps the assistant builds | 127.0.0.1:9220/9221 |
 | `hermes-embed` | local embedding model for memory search | 127.0.0.1:8791 |
+| `hermes-stt` | local speech-to-text for the recordings archive (SenseVoice) | 127.0.0.1:8792 |
+| `hermes-recordings-scan.timer` | scans `/opt/data/recordings/incoming/` every 15 min | — |
 | `hermes-wa-bridge@<name>` | one per linked WhatsApp phone | — |
 | `caddy` | HTTPS for your two domains | 80, 443 |
 | Docker `supabase-*` | the database (Postgres) and its services | 127.0.0.1:5432/8000 |

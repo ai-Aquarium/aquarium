@@ -121,6 +121,17 @@ APP_MCP_UNITS = [
     (f"{SYSTEMD}/hermes-appmcp-hint-sweep.service", "deploy/hermes-appmcp-hint-sweep.service"),
     (f"{SYSTEMD}/hermes-appmcp-hint-sweep.timer", "deploy/hermes-appmcp-hint-sweep.timer"),
 ]
+#: Optional sidecar units (audio-archive pipeline; see docs/deployment/local-stt.md).
+#: Unlike APP_MCP_UNITS these are never force-installed: root_copies() ships an
+#: entry only when its installed path already exists, so an update refreshes them
+#: on a box that opted in (installer-built or set up by hand) and leaves every
+#: other box alone. Like the other tracked units they carry this deployment's
+#: paths verbatim — a box that moved them edits and commits its copy.
+OPTIONAL_UNITS = [
+    (f"{SYSTEMD}/hermes-stt.service", "deploy/hermes-stt.service"),
+    (f"{SYSTEMD}/hermes-recordings-scan.service", "deploy/hermes-recordings-scan.service"),
+    (f"{SYSTEMD}/hermes-recordings-scan.timer", "deploy/hermes-recordings-scan.timer"),
+]
 BUILD_CACHE = "/var/cache/aquarium"
 
 VERSION_RE = re.compile(r"^v\d+\.\d+\.\d+(?:-[0-9A-Za-z][0-9A-Za-z.-]{0,40})?$")
@@ -159,6 +170,7 @@ DEFAULTS: Dict[str, str] = {
     "DASHBOARD_URL": "http://127.0.0.1:9119/",
     "AGENT_HOME_URL": "http://127.0.0.1:3100/login",
     "EMBED_URL": "http://127.0.0.1:8791/embed",
+    "STT_URL": "http://127.0.0.1:8792/health",
     "HOME_DOMAIN": "",
     "DASHBOARD_DOMAIN": "",
     "HEALTH_WAIT_SECONDS": "120",
@@ -565,7 +577,7 @@ def db_ready(cfg: Dict[str, str]) -> bool:
 
 
 def health_checks(cfg: Dict[str, str], units: Sequence[str]) -> List[Tuple[str, Callable[[], bool]]]:
-    """Same checks as install-aquarium.sh step 11 and PRODUCTION.md §5.7."""
+    """Same checks as install-aquarium.sh step 12 and PRODUCTION.md §5.7."""
     checks: List[Tuple[str, Callable[[], bool]]] = []
     for unit in units:
         checks.append((f"service {unit} active",
@@ -578,6 +590,9 @@ def health_checks(cfg: Dict[str, str], units: Sequence[str]) -> List[Tuple[str, 
     if "hermes-embed.service" in units:
         checks.append(("embedding service answers", lambda: http_status(
             cfg["EMBED_URL"], data=b'{"texts":["ok"]}', timeout=30) == 200))
+    if "hermes-stt.service" in units:
+        checks.append(("stt service answers",
+                       lambda: http_status(cfg["STT_URL"], timeout=30) == 200))
     if cfg["HOME_DOMAIN"]:
         checks.append((f"https://{cfg['HOME_DOMAIN']}/login",
                        lambda: http_status(f"https://{cfg['HOME_DOMAIN']}/login") == 200))
@@ -890,6 +905,7 @@ def _root_copy_items(cfg: Dict[str, str], src: Path) -> List[Tuple[str, Path, st
             items.append((f"/usr/local/sbin/{f.name}", f, f"app runtime helper {f.name}", "bin"))
     items.append((f"{cfg['DATA_ROOT']}/deploy-hermes.sh", src / "deploy/hermes-deploy.sh", "deploy script", "bin"))
     items += [(inst, src / source, f"app-mcp unit {Path(inst).name}", "unit") for inst, source in APP_MCP_UNITS]
+    items += [(inst, src / source, f"optional unit {Path(inst).name}", "unit") for inst, source in OPTIONAL_UNITS]
     # Last: the job replacing this command keeps running the copy it loaded.
     items.append((SELF_INSTALL, src / "deploy/aquarium.py", "admin command", "bin"))
     return items
@@ -4619,6 +4635,10 @@ def check_http(cfg: Dict[str, str]) -> List[Tuple[str, str, str]]:
         code = http_status(cfg["EMBED_URL"], data=b'{"texts":["ok"]}', timeout=30)
         rows.append((OK if code == 200 else FAILED, f"embedding service: HTTP {code}",
                      "" if code == 200 else "`aquarium logs hermes-embed`; first start loads the model (~1 min)."))
+    if "hermes-stt.service" in service_units():
+        code = http_status(cfg["STT_URL"], timeout=30)
+        rows.append((OK if code == 200 else FAILED, f"stt service: HTTP {code}",
+                     "" if code == 200 else "`aquarium logs hermes-stt`; first start loads the model."))
     return rows
 
 
@@ -5049,7 +5069,8 @@ def cmd_uninstall(args: argparse.Namespace, cfg: Dict[str, str]) -> int:
     units = sorted(set(service_units()) | set(bridge_units()) | set(enabled_units("hermes-*.timer"))
                    | {p.name for p in P(SYSTEMD).glob("hermes-offsite-*")}
                    | {p.name for p in P(SYSTEMD).glob("hermes-appmcp-*")})
-    data = [cfg["SUPABASE_DIR"].rsplit("/docker", 1)[0]] + hermes_homes(cfg) + [ETC, f"{cfg['DATA_ROOT']}/hermes-embed"]
+    data = [cfg["SUPABASE_DIR"].rsplit("/docker", 1)[0]] + hermes_homes(cfg) + [
+        ETC, f"{cfg['DATA_ROOT']}/hermes-embed", f"{cfg['DATA_ROOT']}/recordings"]
     say("This removes Aquarium from this server:")
     say(f"  stop and remove {len(units)} services: {', '.join(units)}")
     say(f"  remove {AQ}, {real(compat_path(cfg))}, {SELF_INSTALL}, {VPN_HELPER} and /etc/sudoers.d/hermes-*")

@@ -35,6 +35,13 @@ install -m 644 deploy/hermes-stt.service /etc/systemd/system/
 systemctl daemon-reload && systemctl enable --now hermes-stt
 ```
 
+Boxes built by `install-aquarium.sh` (step 8) get all of this automatically:
+the venv, the weights (`AQUARIUM_SKIP_STT_MODEL=1` defers the download and
+drops `--offline`), the `/opt/data/recordings` drop zone, this unit,
+`hermes-recordings-scan.{service,timer}`, and the health check. `aquarium
+update` refreshes an installed unit from the release but never installs it on
+a box that does not have it (`OPTIONAL_UNITS` in `deploy/aquarium.py`).
+
 Each non-obvious line is doing a job:
 
 - **`--host 127.0.0.1`** — the listener is loopback, so there is no remote

@@ -540,7 +540,7 @@ def test_caddy_admin_api_is_a_private_unix_socket(tmp_path):
     assert "home.example.com {" in text and "dash.example.com {" in text
     # A running caddy still listens on its old admin address, so a reload
     # would miss it: the installer must restart.
-    step = TEXT[TEXT.index("10. Caddy"):]
+    step = TEXT[TEXT.index("11. Caddy"):]
     assert "systemctl restart caddy" in step and "reload-or-restart caddy" not in step
 
 
@@ -558,7 +558,7 @@ def test_service_secrets_are_written_outside_the_checkout_root_only():
     """F16: the hermes user (and so the agent's shell) must not be able to read
     the agent-home session key or app-mcp ticket key; systemd reads them as root."""
     text = TEXT
-    step = text[text.index("8. agent-home + app-mcp env"):text.index("9. systemd")]
+    step = text[text.index("9. agent-home + app-mcp env"):text.index("10. systemd")]
     assert 'cat > /etc/aquarium/agent-home.env <<ENV' in step
     assert "> /etc/aquarium/app-mcp.env" in step
     assert "umask 077" in step.split("cat > /etc/aquarium/agent-home.env")[0]
