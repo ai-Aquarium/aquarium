@@ -459,13 +459,12 @@ install -d -o hermes -g hermes -m 700 \
   "$ROOT/recordings" "$ROOT/recordings/incoming" "$ROOT/recordings/live" \
   "$ROOT/recordings/processed" "$ROOT/recordings/transcripts"
 fix_paths < deploy/hermes-stt.service > "$UNIT_DIR/hermes-stt.service"
-# --as names the principal transcripts ingest under; the shipped unit carries the
-# original box's owner, a fresh install files them under this install's owner.
+# No --as flag: the worker files transcripts under the box's owner principal,
+# so the same unit works on any install without a principal name baked in.
 fix_paths < deploy/hermes-recordings-scan.service \
   | sed -e "s#/opt/data/recordings#$ROOT/recordings#g" \
         -e "s#/opt/data/hermes-home#$HERMES_HOME_DIR#g" \
         -e "s#/opt/data/hermes.env#$APP_ENV#g" \
-        -e "s/--as leo_owner/--as $OWNER_ID/" \
   > "$UNIT_DIR/hermes-recordings-scan.service"
 install -m 644 deploy/hermes-recordings-scan.timer "$UNIT_DIR/hermes-recordings-scan.timer"
 # Same opt-out as the embedding model: the service is installed but the weights are

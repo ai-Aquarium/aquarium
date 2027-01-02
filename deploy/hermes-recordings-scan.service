@@ -43,8 +43,9 @@ ExecStartPre=+/usr/bin/install -d -o hermes -g hermes -m 700 \
     /opt/data/recordings/live \
     /opt/data/recordings/processed \
     /opt/data/recordings/transcripts
-ExecStart=/opt/data/hermes-agent/.venv/bin/python -I -m hermes_cli.recordings_worker \
-    --as leo_owner
+; No principal flag: the worker resolves the box's owner principal, so the
+; same unit works on any install. Pass --as <name> to file under another.
+ExecStart=/opt/data/hermes-agent/.venv/bin/python -I -m hermes_cli.recordings_worker
 
 ; Transcription is CPU-bound and the box's cores are shared with the gateway.
 ; One file at a time, losing to a live conversation is the correct outcome.
