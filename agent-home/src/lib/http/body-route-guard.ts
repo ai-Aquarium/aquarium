@@ -21,6 +21,8 @@ export const BODY_ROUTES = [
   "/api/chat/upload",
   "/api/projects/[slug]/files/upload",
   "/api/files/import",
+  "/api/recordings/[id]/segments",
+  "/api/recordings/import",
 ] as const;
 
 export type CookieReader = { get(name: string): { value: string } | undefined };

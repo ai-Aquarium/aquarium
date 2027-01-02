@@ -24,6 +24,8 @@ const ROUTES: RouteNode[] = [
   { pattern: "/inbox/:id", label: "Message", parent: "/inbox" },
   { pattern: "/todos", label: "To-dos", parent: "/" },
   { pattern: "/todos/:id", label: "To-do", parent: "/todos" },
+  { pattern: "/recordings", label: "Recordings", parent: "/" },
+  { pattern: "/recordings/:id", label: "Recording", parent: "/recordings" },
   { pattern: "/projects", label: "Projects", parent: "/" },
   { pattern: "/projects/new", label: "New project", parent: "/projects" },
   { pattern: "/projects/:slug", label: "Project", parent: "/projects" },

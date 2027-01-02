@@ -117,6 +117,6 @@ export const config = {
   // Node runtime: an edge bundle would also pull instrumentation.ts (undici).
   runtime: "nodejs",
   matcher: [
-    "/((?!_next/static|_next/image|favicon.ico|api/chat/upload/?$|api/files/import/?$|api/projects/[^/]+/files/upload/?$).*)",
+    "/((?!_next/static|_next/image|favicon.ico|api/chat/upload/?$|api/files/import/?$|api/projects/[^/]+/files/upload/?$|api/recordings/import/?$|api/recordings/[^/]+/segments/?$).*)",
   ],
 };
