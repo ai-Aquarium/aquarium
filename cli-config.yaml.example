@@ -1098,6 +1098,21 @@ stt:
   #   model: "voxtral-mini-latest"  # voxtral-mini-latest | voxtral-mini-2602
 
 # =============================================================================
+# Recordings Archive (meetings, calls, voice memos)
+# =============================================================================
+# The /api/recordings endpoints and the hermes-recordings-scan batch worker.
+# Audio dropped into <dir>/incoming/ is transcribed by the local hermes-stt
+# sidecar (SenseVoice) and ingested into the documents/RAG store.
+# recordings:
+#   enabled: true
+#   dir: "/opt/data/recordings"        # incoming/, processed/, transcripts/, recordings.db
+#   stt_url: "http://127.0.0.1:8792"   # hermes-stt sidecar (see deploy/hermes-stt.service)
+#   language: "auto"                   # auto | en | zh | yue | ja | ko
+#   keep_audio: true                   # keep processed/<date>/ audio after transcribe
+#   segment_seconds: 30                # max chunk length for live segment POSTs
+#   stt_timeout_seconds: 1800          # per-call ceiling; ~0.3x realtime on CPU
+
+# =============================================================================
 # Response Pacing (Messaging Platforms)
 # =============================================================================
 # Add human-like delays between message chunks.

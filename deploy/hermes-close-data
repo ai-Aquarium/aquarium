@@ -24,7 +24,7 @@ done
 [ -d "$DATA" ] || { echo "--data must be an existing folder" >&2; exit 2; }
 getent group "$GROUP" >/dev/null || { echo "no group $GROUP" >&2; exit 2; }
 
-CLOSED=(email-messages whatsapp-messages telegram-messages calendar backups)
+CLOSED=(email-messages whatsapp-messages telegram-messages calendar backups recordings)
 shopt -s nullglob
 for d in "${CLOSED[@]/#/$DATA/}" "$DATA"/restore-*; do
   [ -d "$d" ] && [ ! -L "$d" ] || continue
