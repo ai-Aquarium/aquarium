@@ -22,7 +22,7 @@ DEFAULT_ALIBABA_MODEL = "deepseek-v4.1-flash"
 DEFAULT_OPENCODE_GO_URL = "https://opencode.ai/zen/go/v1/chat/completions"
 DEFAULT_OPENCODE_GO_MODEL = "deepseek-v4.1-flash"
 DEFAULT_DEEPSEEK_URL = "https://api.deepseek.com/v1/chat/completions"
-DEFAULT_DEEPSEEK_MODEL = "deepseek-flash"
+DEFAULT_DEEPSEEK_MODEL = "deepseek-chat"
 _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
 
